@@ -362,6 +362,44 @@ describe('ImportSourceRoutes', () => {
       expect(response.body.run.eventsPreservedLocalEdits).toBe(1);
     });
 
+    it('forwards eventsDispatchIncomplete as the only dispatch field in the run summary', async () => {
+      const stub = mockInterface.createImportSourceFromFile as sinon.SinonStub;
+      stub.resolves({
+        source: makeFileSource(),
+        run: { ...makeRun(), eventsDispatchIncomplete: 2 },
+      });
+
+      registerFileRoute();
+
+      const response = await request(testApp(router))
+        .post('/handler')
+        .attach('file', Buffer.from(VALID_ICS), {
+          filename: 'calendar.ics',
+          contentType: 'text/calendar',
+        });
+
+      expect(response.status).toBe(201);
+      expect(response.body.run.eventsDispatchIncomplete).toBe(2);
+      // The wire carries a count only: no event id, listener error text or
+      // peer name rides along, and no SyncResult field is spread through.
+      expect(Object.keys(response.body.run).sort()).toEqual([
+        'errorMessage',
+        'eventsCreated',
+        'eventsDisappeared',
+        'eventsDispatchIncomplete',
+        'eventsPreservedLocalEdits',
+        'eventsSkippedLocallyEdited',
+        'eventsSkippedSyncManaged',
+        'eventsUnchanged',
+        'eventsUpdated',
+        'finishedAt',
+        'id',
+        'importSourceId',
+        'outcome',
+        'startedAt',
+      ]);
+    });
+
     it('accepts an octet-stream MIME when the filename ends in .ics', async () => {
       const stub = mockInterface.createImportSourceFromFile as sinon.SinonStub;
       stub.resolves({ source: makeFileSource(), run: makeRun() });
