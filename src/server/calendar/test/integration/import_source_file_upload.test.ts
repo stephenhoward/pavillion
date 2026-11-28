@@ -1,5 +1,6 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { EventEmitter } from 'events';
+import type { Transaction } from 'sequelize';
 
 import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
@@ -7,11 +8,39 @@ import { EventEntity } from '@/server/calendar/entity/event';
 import { EventImportOriginEntity } from '@/server/calendar/entity/event_import_origin';
 import { ImportSourceEntity } from '@/server/calendar/entity/import_source';
 import CalendarInterface from '@/server/calendar/interface';
-import { ImportSourceParseError } from '@/common/exceptions/import';
+import { ImportSourceFileInternalError, ImportSourceParseError } from '@/common/exceptions/import';
+import db from '@/server/common/entity/db';
 import AccountService from '@/server/accounts/service/account';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
+
+/**
+ * The logger module is mocked wholesale because pino is silent under test;
+ * recording the calls is the only way to see which error the write phase
+ * logged when a run fails.
+ */
+const { logCalls } = vi.hoisted(() => ({
+  logCalls: [] as Array<{ domain: string; level: string; args: unknown[] }>,
+}));
+
+vi.mock('@/server/common/helper/logger', () => {
+  const loggerFor = (domain: string): Record<string, unknown> => {
+    const record = (level: string) => (...args: unknown[]) => { logCalls.push({ domain, level, args }); };
+    const stub: Record<string, unknown> = {
+      trace: record('trace'),
+      debug: record('debug'),
+      info: record('info'),
+      warn: record('warn'),
+      error: record('error'),
+      fatal: record('fatal'),
+      level: 'silent',
+    };
+    stub.child = () => stub;
+    return stub;
+  };
+  return { createLogger: loggerFor, default: loggerFor('root') };
+});
 
 /**
  * Real-DB integration tests for the file-upload import path (pv-84da.1.4 +
@@ -98,6 +127,56 @@ describe('ImportSource file upload integration', () => {
       // Rollback is atomic: no source row, no event rows added.
       expect(sourcesAfter).toBe(sourcesBefore);
       expect(eventsAfter).toBe(eventsBefore);
+    });
+
+    describe('when the origin read fails in the prepare phase', () => {
+      afterEach(() => {
+        vi.restoreAllMocks();
+        logCalls.length = 0;
+      });
+
+      it('returns ImportSourceFileInternalError, commits no write transaction and logs the read failure', async () => {
+        const sourcesBefore = await ImportSourceEntity.count({ where: { calendar_id: calendarA.id } });
+        const eventsBefore = await EventEntity.count({ where: { calendar_id: calendarA.id } });
+        const originsBefore = await EventImportOriginEntity.count();
+
+        // The prepare phase's existing-origin read is the only origin lookup an
+        // upload makes before writing.
+        const readFailure = new Error('origin read failed');
+        const findAllSpy = vi.spyOn(EventImportOriginEntity, 'findAll').mockRejectedValueOnce(readFailure);
+
+        // Count every transaction the upload opens that goes on to commit.
+        let commits = 0;
+        const openTransaction = db.transaction.bind(db);
+        vi.spyOn(db, 'transaction').mockImplementation(((fn: (t: Transaction) => Promise<unknown>) =>
+          openTransaction(async (t: Transaction) => {
+            t.afterCommit(() => { commits++; });
+            return fn(t);
+          })) as typeof db.transaction);
+
+        await expect(
+          calendarInterface.createImportSourceFromFile(
+            account,
+            calendarA.id,
+            icsWith('origin-read-fails@example.test', 'Never Written'),
+            'origin-read-fails.ics',
+          ),
+        ).rejects.toBeInstanceOf(ImportSourceFileInternalError);
+
+        expect(findAllSpy).toHaveBeenCalledTimes(1);
+        expect(commits).toBe(0);
+        expect(await ImportSourceEntity.count({ where: { calendar_id: calendarA.id } })).toBe(sourcesBefore);
+        expect(await EventEntity.count({ where: { calendar_id: calendarA.id } })).toBe(eventsBefore);
+        expect(await EventImportOriginEntity.count()).toBe(originsBefore);
+
+        // The write phase rethrows the prepare-phase error, so the logged cause
+        // is the read failure itself, not a failure of the write loop running
+        // on a run that was never prepared.
+        const failureLog = logCalls.find(c =>
+          c.domain === 'calendar.import.sync' && c.args[1] === 'ics.sync.transaction_failed');
+        expect(failureLog?.level).toBe('error');
+        expect((failureLog?.args[0] as { err: unknown }).err).toBe(readFailure);
+      });
     });
   });
 
