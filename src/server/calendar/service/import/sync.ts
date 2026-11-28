@@ -646,8 +646,15 @@ class SyncService {
     //                 source's type + url so the match rules can branch on
     //                 who owns each event (file upload refresh model).
     //
-    // The read runs outside the write transaction; the per-source rate limiter
-    // already serialises runs of one source.
+    // The read runs outside the write transaction and takes no locks, so two
+    // imports of the same source can interleave between this read and the
+    // write phase, each deciding against origin rows the other is about to
+    // change. Nothing serialises them: SyncRateLimiter is a per-process
+    // sliding window, not a lock, and file uploads bypass it. The race
+    // predates the prepare/write split (the read took no locks inside the
+    // transaction either) and is accepted for now. Anything that makes the
+    // prepare phase slower, such as fetching over the network here, widens
+    // the window and must revisit this.
     const existingByKey = new Map<string, EventImportOriginEntity>();
     // Origin rows passed over per key because two non-uploading sources collided.
     const duplicateOriginsByKey = new Map<string, number>();
