@@ -144,6 +144,17 @@ image that no container uses, keeping only the running image and the
 `previous` one. To go back further, pin that version and Docker downloads
 it again (step 3 below).
 
+Two limits apply:
+
+- Rolling back to `previous` after the newer version has applied database
+  migrations may not be supported. The older version may not run against
+  the migrated database, which is why step 2 below restores your backup.
+- The cleanup assumes one Pavillion instance per server. It removes any
+  application image no container uses, so a second Pavillion stack on the
+  same server, using the same image repository at another tag, loses its
+  image whenever its containers have been removed (by `docker compose down`,
+  for example).
+
 If an upgrade fails:
 
 1. Stop the containers:
@@ -206,6 +217,15 @@ The containers started but `/health` did not respond within the timeout.
 Check `docker compose logs app` for errors. Common causes: migration
 failure, database connection issue, missing configuration in
 `config/local.yaml`.
+
+### "Disk Space Warning" or "CRITICAL: Disk Space" email
+
+Pavillion emails its administrators when the disk holding the backups
+fills past a threshold. When `bin/deploy.sh` can't download a new image
+it reports `docker compose pull failed`, and a full disk is one cause.
+Both messages point to
+[When the disk alert arrives](monitoring-and-logs.md#when-the-disk-alert-arrives),
+which starts by measuring what holds the space.
 
 ## Getting Help
 
