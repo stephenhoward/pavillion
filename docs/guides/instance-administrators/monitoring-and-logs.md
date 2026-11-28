@@ -289,7 +289,7 @@ Build Cache     0         0         0B        0B
 
 Each row is one kind of thing Docker stores, and **SIZE** is the space it takes. Compare those sizes with the used figure from step 1 to see which row holds the space.
 
-**RECLAIMABLE** is the part of that row no container is using right now. On the **Images** row, that's images no container runs, such as the versions left from earlier upgrades: in the sample, 5.2GB of the 8.4GB. On the **Local Volumes** row it is not space to recover. A volume counts as reclaimable whenever no container has it attached, and Pavillion's database and media volumes are in that state whenever their containers are stopped.
+**RECLAIMABLE** is the part of that row no container is using right now. On the **Images** row, that's images no container runs, such as the versions left from earlier upgrades: in the sample, 5.2GB of the 8.4GB. On the **Local Volumes** row it is not space to recover. A volume counts as reclaimable when no container refers to it, and Pavillion's database and media volumes are in that state whenever their containers have been removed, by `docker compose down` for example. A stopped container still refers to its volumes.
 
 For one line per volume with its size, run `docker system df -v`.
 
@@ -297,7 +297,9 @@ Measure with `docker system df` rather than by looking at Docker's folders yours
 
 ### 3. If `docker system df` shows images hold the space
 
-Run the upgrade script:
+This step is an upgrade, so first check when the last backup succeeded: the **Last Backup** card in the **System Status** panel, or `pavillion_backup_last_success_timestamp_seconds` on the metrics endpoint. The [pre-upgrade checklist](./upgrading#pre-upgrade-checklist) covers the rest of what to do before an upgrade.
+
+Then run the upgrade script:
 
 ```bash
 ./bin/deploy.sh
@@ -310,12 +312,17 @@ If `docker system df` still shows images holding the space afterwards, run `./bi
 **If you pin `PAVILLION_IMAGE_TAG` in `.env`:**
 
 - Pinned to a version, such as `v1.1.0`: `./bin/deploy.sh` redeploys that version, and after a healthy redeploy it still removes the application images no container uses.
-- Pinned to `previous`: the script stops before downloading anything and tells you to change the setting. Remove the line, or set it to the version you want to run, then run the script again. [Rollback](./upgrading#rollback) explains the setting.
+- Pinned to `previous`: the script stops before downloading an image and tells you to change the setting. Remove the line, or set it to the version you want to run, then run the script again. [Rollback](./upgrading#rollback) explains the setting.
 
-**If the download fails for lack of space.** The script reports `docker compose pull failed` and points to this section. Only on a server that runs nothing but Pavillion, and only while every Pavillion container is up, you can make room for the download with:
+**If the download fails for lack of space.** The script reports `docker compose pull failed` and points to this section. Only on a server that runs nothing but Pavillion, and only while every Pavillion container is up, you can make room for the download. First list the containers:
 
 ```bash
-docker compose ps        # every Pavillion container should show "Up"
+docker compose ps -a
+```
+
+Every line should show `Up` in its **STATUS** column, and the list should include `pavillion-app`, `pavillion-worker`, `pavillion-db`, `pavillion-socket-proxy` and `pavillion-autoheal`, plus `pavillion-caddy` if you run the bundled Caddy. If one is missing or not up, stop here. Otherwise run:
+
+```bash
 docker image prune -a    # asks you to confirm
 ```
 
@@ -328,17 +335,18 @@ Then run `./bin/deploy.sh` again.
 None of these is a cleanup step. Each can delete Pavillion's data:
 
 - `docker volume prune`
+- `docker volume prune -a` (or `--all`)
 - `docker system prune --volumes`
 - `docker compose down -v`
 - `docker volume rm` with any volume below, or anything else that removes one
 
-The two prune commands can remove any volume no container is using at that moment, and `docker compose down -v` removes Pavillion's volumes outright. These are the volumes they would take:
+The prune commands remove volumes no container refers to at that moment. What plain `docker volume prune` and `docker system prune --volumes` include depends on your Docker version: on Docker 23 and later they remove only unnamed volumes, and `docker volume prune -a` removes named ones such as Pavillion's, while earlier versions remove named volumes without the flag. `docker compose down -v` removes Pavillion's volumes outright. These are the volumes at stake:
 
 | Volume | What it holds |
 |---|---|
 | `pavillion-db` | The database: every account, calendar and event, and the keys your calendars sign federation traffic with |
 | `pavillion-media` | Uploaded images (event images, avatars, banners), when media is stored on the server |
-| `pavillion-backups` | The nightly database backups, in the host backups directory |
+| `pavillion-backups` | The link between Pavillion and the host backups directory, where the nightly database backups are written. Removing the volume disconnects that directory from Pavillion and leaves the backup files in it on disk |
 | `pavillion-caddy-data`, `pavillion-caddy-config` | The bundled Caddy's TLS certificates and their keys, and its saved configuration |
 
 ### 5. If it shows something else

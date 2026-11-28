@@ -42,6 +42,27 @@ describe('disk alert guide section', () => {
     expect(DISK_ALERT_GUIDE_URL.endsWith(`#${slug}`)).toBe(true);
   });
 
+  it('names every command never to run and every data volume', () => {
+    const text = section(guide, HEADING);
+    const neverRun = [
+      'docker volume prune',
+      'docker volume prune -a',
+      'docker system prune --volumes',
+      'docker compose down -v',
+    ];
+    const volumes = [
+      'pavillion-db',
+      'pavillion-media',
+      'pavillion-backups',
+      'pavillion-caddy-data',
+      'pavillion-caddy-config',
+    ];
+
+    for (const name of [...neverRun, ...volumes]) {
+      expect(text, name).toContain(`\`${name}\``);
+    }
+  });
+
   it('names no likelihood word anywhere in the section', () => {
     const text = section(guide, HEADING);
 
