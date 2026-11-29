@@ -199,12 +199,20 @@ RUN mkdir -p /app/storage/media /app/logs \
 #   --force-remove-essential cannot override fails the build here, loudly.
 #
 # Guards, in the same RUN so they cannot be cached apart from the purge:
-# - Package guard: fails if dpkg still lists any Perl package. Its pattern is
-#   deliberately broader than the purge pattern, so a Perl package the purge
-#   does not name (a renamed module package, say) fails the build instead of
-#   shipping.
-# - Filesystem guard: fails if a Perl interpreter is still on disk, whatever
-#   dpkg believes, e.g. one left by a package that is not named perl.
+# - Client record check: fails unless dpkg still records postgresql-client-17.
+#   It keeps the client visible to image scanners, and it keeps the package
+#   guard honest: the post-purge listing is read once, under its own failure
+#   check, so a dpkg database the purge broke fails the build instead of
+#   yielding an empty listing that every "no Perl" check would pass.
+# - Package guard: fails if that listing still holds any Perl package. Its
+#   pattern is deliberately broader than the purge pattern, so a Perl package
+#   the purge does not name (a renamed module package, say) fails the build
+#   instead of shipping.
+# - Filesystem guard: fails if a Perl interpreter is still in /usr/bin,
+#   whatever dpkg believes (e.g. one left by a package not named perl), if
+#   any perl is still on PATH elsewhere, or if a /usr/bin pg_dump, pg_restore
+#   or psql entry survives the wrapper purge, which would mean the wrapper
+#   package was not the one that owned them.
 # - Smoke check: runs pg_dump, pg_restore and psql by bare name and requires
 #   major 17. That proves PATH, the client version the postgres:17 server
 #   needs, and that every shared library still resolves (a missing one fails
@@ -215,14 +223,23 @@ RUN ln -s /usr/lib/postgresql/17/bin/pg_dump /usr/lib/postgresql/17/bin/pg_resto
     && if [ -n "$perl_packages" ]; then \
         dpkg --purge --force-remove-essential --force-depends $perl_packages; \
     fi \
-    && if dpkg-query -W -f='${binary:Package}\n' | grep -Eq '^(perl|perl-.*|lib.*perl.*)(:.*)?$'; then \
+    && if ! installed="$(dpkg-query -W -f='${binary:Package}\n')"; then \
+        echo "dpkg-query cannot list packages after the purge" >&2; exit 1; \
+    fi \
+    && if ! dpkg-query -W postgresql-client-17 >/dev/null; then \
+        echo "postgresql-client-17 is no longer recorded by dpkg" >&2; exit 1; \
+    fi \
+    && if printf '%s\n' "$installed" | grep -Eq '^(perl|perl-.*|lib.*perl.*)(:.*)?$'; then \
         echo "Perl packages remain after the purge:" >&2; \
-        dpkg-query -W -f='${binary:Package}\n' | grep -E '^(perl|perl-.*|lib.*perl.*)(:.*)?$' >&2; \
+        printf '%s\n' "$installed" | grep -E '^(perl|perl-.*|lib.*perl.*)(:.*)?$' >&2; \
         exit 1; \
     fi \
-    && for f in /usr/bin/perl /usr/bin/perl5*; do \
-        if [ -e "$f" ] || [ -L "$f" ]; then echo "Perl interpreter remains on disk: $f" >&2; exit 1; fi; \
+    && for f in /usr/bin/perl /usr/bin/perl5* /usr/bin/pg_dump /usr/bin/pg_restore /usr/bin/psql; do \
+        if [ -e "$f" ] || [ -L "$f" ]; then echo "$f remains on disk after the purge" >&2; exit 1; fi; \
     done \
+    && if command -v perl >/dev/null; then \
+        echo "perl is still on PATH: $(command -v perl)" >&2; exit 1; \
+    fi \
     && for b in pg_dump pg_restore psql; do \
         "$b" --version | grep -q ' 17\.' || { echo "$b is not major 17" >&2; exit 1; }; \
     done
