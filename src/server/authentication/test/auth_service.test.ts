@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import sinon from 'sinon';
+import config from 'config';
 import { DateTime } from 'luxon';
 
 import { Account } from '@/common/model/account';
@@ -11,10 +12,30 @@ import AccountsDomain from '@/server/accounts';
 import { EventEmitter } from 'events';
 import ConfigurationDomain from '@/server/configuration';
 import SetupDomain from '@/server/setup';
+import type ConfigurationInterface from '@/server/configuration/interface';
 import { initI18Next } from '@/server/common/test/lib/i18next';
 
 initI18Next();
 
+
+/**
+ * Builds the domains an AuthenticationService needs, with no configuration
+ * interface unless one is passed.
+ */
+function buildService(configurationInterface?: Pick<ConfigurationInterface, 'getAllSettings'>) {
+  const eventBus = new EventEmitter();
+  const configurationDomain = new ConfigurationDomain(eventBus);
+  const setupDomain = new SetupDomain(configurationDomain.interface);
+  const emailInterface = new EmailInterface();
+  const accountDomain = new AccountsDomain(eventBus, configurationDomain.interface, setupDomain.interface, emailInterface);
+  const service = new AuthenticationService(
+    eventBus,
+    accountDomain.interface,
+    emailInterface,
+    configurationInterface as ConfigurationInterface | undefined,
+  );
+  return { service, accountDomain, emailInterface };
+}
 
 describe( 'checkPassword', async () => {
   let sandbox: sinon.SinonSandbox = sinon.createSandbox();
@@ -22,11 +43,7 @@ describe( 'checkPassword', async () => {
   let accountDomain: AccountsDomain;
 
   beforeEach( () => {
-    const eventBus = new EventEmitter();
-    const configurationDomain = new ConfigurationDomain(eventBus);
-    const setupDomain = new SetupDomain();
-    accountDomain = new AccountsDomain(eventBus, configurationDomain.interface, setupDomain.interface);
-    service = new AuthenticationService(eventBus,accountDomain.interface);
+    ({ service, accountDomain } = buildService());
   });
 
   afterEach( () => {
@@ -79,11 +96,7 @@ describe('resetPassword', async () => {
   let accountDomain: AccountsDomain;
 
   beforeEach( () => {
-    const eventBus = new EventEmitter();
-    const configurationDomain = new ConfigurationDomain(eventBus);
-    const setupDomain = new SetupDomain();
-    accountDomain = new AccountsDomain(eventBus, configurationDomain.interface, setupDomain.interface);
-    service = new AuthenticationService(eventBus,accountDomain.interface);
+    ({ service, accountDomain } = buildService());
   });
 
   afterEach( () => {
@@ -154,10 +167,7 @@ describe('validatePasswordResetCode', async () => {
   });
 
   it('should not query for an empty code', async () => {
-    const eventBus = new EventEmitter();
-    const configurationDomain = new ConfigurationDomain(eventBus);
-    const accountDomain = new AccountsDomain(eventBus, configurationDomain.interface, new SetupDomain().interface);
-    const service = new AuthenticationService(eventBus, accountDomain.interface);
+    const { service } = buildService();
     let findSecretStub = sandbox.stub(AccountSecretsEntity, 'findOne');
 
     expect( await service.validatePasswordResetCode('') ).toBe(undefined);
@@ -173,13 +183,8 @@ describe('initiateEmailChange', async () => {
   let sendEmailStub: sinon.SinonStub;
 
   beforeEach( () => {
-    const eventBus = new EventEmitter();
-    const configurationDomain = new ConfigurationDomain(eventBus);
-    const setupDomain = new SetupDomain();
-    accountDomain = new AccountsDomain(eventBus, configurationDomain.interface, setupDomain.interface);
-    emailInterface = new EmailInterface();
+    ({ service, accountDomain, emailInterface } = buildService());
     sendEmailStub = sandbox.stub(emailInterface, 'sendEmail').resolves(null);
-    service = new AuthenticationService(eventBus, accountDomain.interface, emailInterface);
     // checkPassword succeeds by default; specific tests override.
     sandbox.stub(service, 'checkPassword').resolves(true);
   });
@@ -259,6 +264,76 @@ describe('initiateEmailChange', async () => {
   });
 });
 
+describe('instance name sign-off', () => {
+  // The sign-off as rendered by the English templates: the `signature` key
+  // followed by the instance name on its own line. Matching the whole
+  // sign-off matters for the domain fallback, because the domain also
+  // appears in each email's link.
+  const textSignOff = (name: string) => `Thank you,\n${name}\n`;
+  const htmlSignOff = (name: string) => new RegExp(`<p>Thank you,<br>\\s*${name.replace(/\./g, '\\.')}</p>`);
+  const titled = { getAllSettings: () => Promise.resolve({ siteTitle: 'Riverside Events' }) };
+  const untitled = { getAllSettings: () => Promise.resolve({ siteTitle: '' }) };
+
+  afterEach(() => {
+    sinon.restore();
+  });
+
+  async function sendEmailChange(configurationInterface?: Pick<ConfigurationInterface, 'getAllSettings'>) {
+    const { service, accountDomain, emailInterface } = buildService(configurationInterface);
+    const sendEmailStub = sinon.stub(emailInterface, 'sendEmail').resolves(null);
+    sinon.stub(service, 'checkPassword').resolves(true);
+    sinon.stub(accountDomain.interface, 'getAccountByEmail').resolves(undefined);
+    sinon.stub(AccountSecretsEntity, 'findByPk').resolves(AccountSecretsEntity.build({ id: '1234' }));
+    sinon.stub(AccountSecretsEntity.prototype, 'save').resolves();
+
+    await service.initiateEmailChange(new Account('1234', 'testme', 'old@example.com'), 'new@example.com', 'password');
+
+    expect(sendEmailStub.calledOnce).toBe(true);
+    return sendEmailStub.firstCall.args[0];
+  }
+
+  async function sendPasswordReset(configurationInterface?: Pick<ConfigurationInterface, 'getAllSettings'>) {
+    const { service, accountDomain, emailInterface } = buildService(configurationInterface);
+    const sendEmailStub = sinon.stub(emailInterface, 'sendEmail').resolves(null);
+    sinon.stub(accountDomain.interface, 'getAccountByEmail').resolves(new Account('1234', 'testme', 'testme@example.com'));
+    sinon.stub(accountDomain.interface, 'generatePasswordResetCodeForAccount').resolves('reset-code');
+    sinon.stub(AccountSecretsEntity, 'findByPk').resolves(AccountSecretsEntity.build({ id: '1234' }));
+
+    await service.generatePasswordResetCode('testme@example.com');
+
+    expect(sendEmailStub.calledOnce).toBe(true);
+    return sendEmailStub.firstCall.args[0];
+  }
+
+  it('signs the email-change confirmation with the configured site title', async () => {
+    const message = await sendEmailChange(titled);
+
+    expect(message.textMessage).toContain(textSignOff('Riverside Events'));
+    expect(message.htmlMessage).toMatch(htmlSignOff('Riverside Events'));
+  });
+
+  it('signs the email-change confirmation with the domain when no configuration interface is given', async () => {
+    const message = await sendEmailChange();
+
+    expect(message.textMessage).toContain(textSignOff(config.get<string>('domain')));
+    expect(message.htmlMessage).toMatch(htmlSignOff(config.get<string>('domain')));
+  });
+
+  it('signs the password reset email with the configured site title', async () => {
+    const message = await sendPasswordReset(titled);
+
+    expect(message.textMessage).toContain(textSignOff('Riverside Events'));
+    expect(message.htmlMessage).toMatch(htmlSignOff('Riverside Events'));
+  });
+
+  it('signs the password reset email with the domain when no site title is set', async () => {
+    const message = await sendPasswordReset(untitled);
+
+    expect(message.textMessage).toContain(textSignOff(config.get<string>('domain')));
+    expect(message.htmlMessage).toMatch(htmlSignOff(config.get<string>('domain')));
+  });
+});
+
 describe('confirmEmailChange', async () => {
   let sandbox: sinon.SinonSandbox = sinon.createSandbox();
   let service: AuthenticationService;
@@ -266,12 +341,7 @@ describe('confirmEmailChange', async () => {
   const validToken = 'a'.repeat(32);
 
   beforeEach( () => {
-    const eventBus = new EventEmitter();
-    const configurationDomain = new ConfigurationDomain(eventBus);
-    const setupDomain = new SetupDomain();
-    accountDomain = new AccountsDomain(eventBus, configurationDomain.interface, setupDomain.interface);
-    const emailInterface = new EmailInterface();
-    service = new AuthenticationService(eventBus, accountDomain.interface, emailInterface);
+    ({ service, accountDomain } = buildService());
   });
 
   afterEach( () => {
