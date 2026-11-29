@@ -243,19 +243,21 @@ const createUrlSource = async (url: string) => {
 };
 
 /**
- * Build one clause per calendar-wide dedup counter that is nonzero.
+ * Build one clause per run counter that is nonzero and worth explaining.
  *
- * These counters are the only record that an incoming event was
- * deliberately left alone — skipped because a URL-sync source owns its
- * origin, or preserved because the origin is flagged `locally_edited` —
- * so a run that reports zero created and zero updated still explains
- * itself. Shared by both run-summary toasts; the file-upload and manual
- * sync paths differ only in their leading sentence.
+ * The calendar-wide dedup counters are the only record that an incoming
+ * event was deliberately left alone — skipped because a URL-sync source owns
+ * its origin, or preserved because the origin is flagged `locally_edited` —
+ * so a run that reports zero created and zero updated still explains itself.
+ * The dispatch-incomplete counter covers this instance's own follow-up work
+ * on committed writes only; its clause says nothing about delivery to peers.
+ * Shared by both run-summary toasts; the file-upload and manual sync paths
+ * differ only in their leading sentence.
  *
  * @param summary - The finished run's wire summary
- * @returns Zero, one, or two localized clauses
+ * @returns Zero to three localized clauses
  */
-const buildDedupClauses = (summary: ImportRunSummary): string[] => {
+const buildRunClauses = (summary: ImportRunSummary): string[] => {
   const clauses: string[] = [];
 
   if (summary.eventsSkippedSyncManaged > 0) {
@@ -266,6 +268,11 @@ const buildDedupClauses = (summary: ImportRunSummary): string[] => {
   if (summary.eventsPreservedLocalEdits > 0) {
     clauses.push(
       t('sync_preserved_local_edits', { preserved: summary.eventsPreservedLocalEdits }),
+    );
+  }
+  if (summary.eventsDispatchIncomplete > 0) {
+    clauses.push(
+      t('sync_dispatch_incomplete', { count: summary.eventsDispatchIncomplete }),
     );
   }
 
@@ -288,7 +295,7 @@ const buildImportSummary = (run: ImportRunSummary): string =>
         created: run.eventsCreated,
         updated: run.eventsUpdated,
       }),
-    ...buildDedupClauses(run),
+    ...buildRunClauses(run),
   ].join(' ');
 
 /**
@@ -352,7 +359,7 @@ const executeRemove = async () => {
  * Compose the success-toast text for a finished manual sync run.
  *
  * Leads with the created/updated counts (or the no-changes variant when
- * neither moved), then appends the dedup clauses.
+ * neither moved), then appends the run clauses.
  *
  * @param summary - The finished run's wire summary
  * @returns The localized toast message
@@ -366,7 +373,7 @@ const buildSyncMessage = (summary: ImportRunSummary): string => {
     })
     : t('sync_success_no_changes');
 
-  return [lead, ...buildDedupClauses(summary)].join(' ');
+  return [lead, ...buildRunClauses(summary)].join(' ');
 };
 
 /**
