@@ -2529,31 +2529,41 @@ class ProcessInboxService {
    * Processes an Unfollow action (via Undo) by removing a follower relationship.
    *
    * SECURITY: only the actor that sent the Follow may undo it. Before the
-   * follower row is removed, the Undo must pass an ownership gate:
+   * follower row is removed, the Undo must pass an ownership gate made of
+   * two checks:
    *
-   *   - the Undo's `actor` equals the stored Follow's `actor` exactly (URI
-   *     equality, so one calendar on a multi-calendar peer cannot unfollow
-   *     a sibling), and
-   *   - the Undo row's verified `auth_origin` host equals that actor's host.
-   *     `auth_origin` is the sender's verified identity; the Follow's
-   *     `actor` only identifies the follower being removed. The stored
-   *     Follow row's own `auth_origin` is not consulted, so a Follow stored
-   *     before that column existed can still be undone by its sender.
+   *   - Actor equality: the Undo's `actor` equals the stored Follow's
+   *     `actor` exactly (URI equality, so one calendar on a multi-calendar
+   *     peer cannot unfollow a sibling). It needs no verified origin.
+   *   - Origin: the Undo row's verified `auth_origin` host equals that
+   *     actor's host. `auth_origin` is the sender's verified identity; the
+   *     Follow's `actor` only identifies the follower being removed. The
+   *     stored Follow row's own `auth_origin` is not consulted, so a Follow
+   *     stored before that column existed can still be undone by its sender.
    *
-   * The gate fails closed: a missing Undo row or actor, a null
-   * `auth_origin`, or an unparseable URL all reject. A rejection is logged
-   * and returns without removing anything and without throwing, so the Undo
-   * row is still marked processed.
+   * Which checks run depends on the path:
    *
-   * The gate is skipped only when `trustLocalOrigin` is set, on the local
-   * in-process dispatch path, where rows carry no `auth_origin` because no
-   * remote party exists to authenticate.
+   *   - HTTP (`trustLocalOrigin` unset): both checks run. A missing Undo row
+   *     or Undo actor, a different actor, a null `auth_origin`, a host
+   *     mismatch, or an unparseable URL rejects.
+   *   - Local in-process dispatch (`trustLocalOrigin` set): the origin check
+   *     is skipped, because local rows carry no `auth_origin` (DEC-013) and
+   *     no remote party exists to authenticate. Actor equality runs only
+   *     when an Undo row is supplied; a missing or different Undo actor then
+   *     rejects. A call with no Undo row has nothing to compare and skips it.
+   *     The one production caller, the `Undo` case of `dispatchByType`,
+   *     always passes the Undo row, so every local Undo(Follow) is
+   *     actor-checked.
+   *
+   * A rejection is logged and returns without removing anything and without
+   * throwing, so the Undo row is still marked processed.
    *
    * @param {Calendar} calendar - The calendar being unfollowed
    * @param {ActivityPubInboxMessageEntity} message - The original Follow inbox message entity
    * @param {ActivityPubInboxMessageEntity} [undoMessage] - The inbound Undo inbox message entity
    * @param {{ trustLocalOrigin?: boolean }} [options] - When `trustLocalOrigin`
-   *   is true, the ownership gate is skipped.
+   *   is true, the origin check is skipped and actor equality runs only if
+   *   `undoMessage` is supplied.
    * @returns {Promise<void>}
    */
   async processUnfollowAccount(
@@ -2576,21 +2586,24 @@ class ProcessInboxService {
       return;
     }
 
-    if (!options.trustLocalOrigin) {
-      const rawUndoActor = (undoMessage?.message as any)?.actor;
-      const undoActor = typeof rawUndoActor === 'string' ? rawUndoActor : undefined;
-      const reject = (reason: string) => logActivityRejection({
-        rejection_type: 'ownership_verification_failed',
-        activity_type: 'Undo',
-        actor_uri: undoActor ?? 'unknown',
-        actor_domain: this.extractDomain(undoActor ?? 'unknown'),
-        calendar_id: calendar.id,
-        calendar_url_name: calendar.urlName,
-        reason,
-        message_id: undoMessage?.id,
-        additional_context: { followId: message.id },
-      });
+    const rawUndoActor = (undoMessage?.message as any)?.actor;
+    const undoActor = typeof rawUndoActor === 'string' ? rawUndoActor : undefined;
+    const reject = (reason: string) => logActivityRejection({
+      rejection_type: 'ownership_verification_failed',
+      activity_type: 'Undo',
+      actor_uri: undoActor ?? 'unknown',
+      actor_domain: this.extractDomain(undoActor ?? 'unknown'),
+      calendar_id: calendar.id,
+      calendar_url_name: calendar.urlName,
+      reason,
+      message_id: undoMessage?.id,
+      additional_context: { followId: message.id },
+    });
 
+    // The Undo's actor must be the Follow's actor. This needs no verified
+    // origin, so it runs on the local dispatch path too; a direct local
+    // call that supplies no Undo row has nothing to compare.
+    if (!options.trustLocalOrigin || undoMessage) {
       if (!undoActor) {
         reject('Undo(Follow) rejected: Undo carries no actor to verify');
         return;
@@ -2599,6 +2612,9 @@ class ProcessInboxService {
         reject('Undo(Follow) rejected: Undo actor is not the actor of the Follow');
         return;
       }
+    }
+
+    if (!options.trustLocalOrigin) {
       if (!undoMessage?.auth_origin) {
         reject('Undo(Follow) rejected: Undo has no verified origin');
         return;
