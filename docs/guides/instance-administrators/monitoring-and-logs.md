@@ -4,9 +4,9 @@ description: Monitor a Pavillion instance honestly — the metrics endpoint an e
 
 # Monitoring and logs
 
-> Status: in progress. The metrics section below is complete. The healthcheck, autoheal and log-management topics listed under [Still to come](#still-to-come) are not written yet.
+> Status: in progress. The metrics, outbound federation and disk alert sections below are complete. The healthcheck, autoheal and log-management topics listed under [Still to come](#still-to-come) are not written yet.
 
-Pavillion ships with enough self-healing to recover from most short-lived problems on its own — Docker healthchecks plus the `autoheal` sidecar that restarts unhealthy containers. What it doesn't ship is alerting. If your instance is down at 3am, nothing is going to wake you up unless you wire that part yourself. What Pavillion does give you is something you can wire to: a metrics endpoint that reports backup, disk, database and job-queue health in the format most monitoring tools already read. This guide can help you add monitoring, so you find out the backup disk is filling up before your backups fail.
+Pavillion ships with enough self-healing to recover from most short-lived problems on its own — Docker healthchecks plus the `autoheal` sidecar that restarts unhealthy containers. It ships two alerts, both emailed to the instance's administrators: a backup-failed email when a backup still fails after its retries, and the disk warning and critical emails when the disk holding the backups passes its warning or critical threshold, covered in [When the disk alert arrives](#when-the-disk-alert-arrives). Every other alert is yours to wire. If your instance is down at 3am, nothing is going to wake you up unless you set that up yourself. What Pavillion does give you is something you can wire to: a metrics endpoint that reports backup, disk, database and job-queue health in the format most monitoring tools already read. This guide can help you add monitoring, so you find out the backup disk is filling up before your backups fail.
 
 ## Metrics for an external monitor
 
@@ -19,7 +19,7 @@ The `app` container serves [OpenMetrics](https://openmetrics.io/) text at `/metr
 | `pavillion_backup_last_success_timestamp_seconds` | When the most recent verified database backup finished |
 | `pavillion_backup_last_success_size_bytes` | How large that backup was |
 | `pavillion_restore_drill_last_success_timestamp_seconds` | When a restore drill last passed. Missing until one has; a failed drill does not move it |
-| `pavillion_disk_total_bytes`, `pavillion_disk_free_bytes`, `pavillion_disk_used_bytes` | Filesystem usage, one sample per `volume` label: `backups` and `media` |
+| `pavillion_disk_total_bytes`, `pavillion_disk_free_bytes`, `pavillion_disk_used_bytes` | Filesystem usage, one sample per `volume` label: `backups` and `media`. `total` includes blocks the filesystem reserves for the system, so `used` plus `free` can come to less than `total`, and the usage percentage that matches `df` and the disk alert email is used ÷ (used + free) |
 | `pavillion_disk_snapshot_timestamp_seconds` | When the background worker last measured a volume. Only `volume="backups"` carries it — see below |
 | `pavillion_db_size_bytes` | The database's size on disk |
 | `pavillion_queue_depth` | Background jobs waiting or running, one sample per `queue` label |
@@ -254,6 +254,112 @@ The metrics endpoint reports the same count without a shell on the server: `pavi
 
 **The first start after upgrading.** Before Pavillion could catch up on interrupted deliveries, those rows were left behind for good. The first start of a version that catches up delivers all of them, however old. Run the count above before you upgrade so you know how many to expect; activities that were since deleted or undone are skipped rather than sent.
 
+<!-- The disk alert emails (src/server/housekeeping/model/disk-alert-guide-url.ts) and bin/deploy.sh's failed-download message link this heading's anchor, #when-the-disk-alert-arrives. Do not rename the heading. -->
+## When the disk alert arrives
+
+This section is for an administrator who has just received Pavillion's disk warning or critical email, and it doesn't assume you use Docker day to day. It starts with two measurements. Each step after them begins with what the measurements showed, so take both measurements first and then follow the step that matches. Step 4, the commands never to run, applies whichever step matches.
+
+Run the commands on the server, from the Pavillion checkout (`/opt/pavillion` if you used `bin/provision.sh`). If someone else runs the server for you, send them this section.
+
+### 1. Confirm which disk is full
+
+```bash
+df -h /
+```
+
+The email's figure is for the disk that holds the host backups directory. On a default install that's the server's main disk, mounted at `/`, which is the disk this command shows. If you set `BACKUP_HOST_DIR` in `.env` to keep backups somewhere else, run `df -h` with nothing after it and find the row whose **Use%** matches the email's figure (`df` rounds it to a whole percent). The **Mounted on** column names that disk.
+
+It's the same disk the metrics endpoint reports as `volume="backups"`, and the one behind the **Disk Usage** bar in the **System Status** panel under **Settings → Instance → General** (expand the panel to see the bar). The **Measured** line under the bar says when the worker last checked. The worker checks once an hour, so after you free space the panel can take up to an hour to show it.
+
+### 2. See what Docker is holding
+
+```bash
+docker system df
+```
+
+The output looks like this (the figures here are made up):
+
+```
+TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE
+Images          11        7         8.4GB     5.2GB (61%)
+Containers      7         7         1.1MB     0B (0%)
+Local Volumes   7         6         2.6GB     0B (0%)
+Build Cache     0         0         0B        0B
+```
+
+Each row is one kind of thing Docker stores, and **SIZE** is the space it takes. Compare those sizes with the used figure from step 1 to see which row holds the space.
+
+**RECLAIMABLE** is the part of that row no container is using right now. On the **Images** row, that's images no container runs, such as the versions left from earlier upgrades: in the sample, 5.2GB of the 8.4GB. On the **Local Volumes** row it is not space to recover. A volume counts as reclaimable when no container refers to it, and Pavillion's database and media volumes are in that state whenever their containers have been removed, by `docker compose down` for example. A stopped container still refers to its volumes.
+
+For one line per volume with its size, run `docker system df -v`.
+
+Measure with `docker system df` rather than by looking at Docker's folders yourself. On recent Docker versions images are stored under `/var/lib/containerd`, not `/var/lib/docker`, so measuring `/var/lib/docker` by hand under-reports what the images take.
+
+### 3. If `docker system df` shows images hold the space
+
+This step is an upgrade, so first check when the last backup succeeded: the **Last Backup** card in the **System Status** panel, or `pavillion_backup_last_success_timestamp_seconds` on the metrics endpoint. The [pre-upgrade checklist](./upgrading#pre-upgrade-checklist) covers the rest of what to do before an upgrade.
+
+Then run the upgrade script:
+
+```bash
+./bin/deploy.sh
+```
+
+This is an upgrade, not only a cleanup. The script pulls the latest code and the configured version of Pavillion, starts that version (which applies any database migrations it brings) and, once the health check passes, removes the application images no container uses. It keeps two: the one now running, and the one that was running before, tagged `previous` so you can [roll back](./upgrading#rollback). It ends by logging how many images it removed and how much space that freed. Downloading the new version needs enough free space for one image.
+
+If `docker system df` still shows images holding the space afterwards, run `./bin/deploy.sh` once more. The first run after you upgrade from a version without this cleanup can update `bin/deploy.sh` itself and still finish with the old copy, which removes nothing. The second run uses the new copy.
+
+**If you pin `PAVILLION_IMAGE_TAG` in `.env`:**
+
+- Pinned to a version, such as `v1.1.0`: `./bin/deploy.sh` redeploys that version, and after a healthy redeploy it still removes the application images no container uses, other than `previous`.
+- Pinned to `previous`: the script stops before downloading an image and tells you to change the setting. It reads `PAVILLION_IMAGE_TAG` from your shell as well as from `.env`, so remove it from both (`unset PAVILLION_IMAGE_TAG` clears it in the shell), or set it to the version you want to run, then run the script again. [Rollback](./upgrading#rollback) explains the setting.
+
+**If the download fails for lack of space.** The script reports `docker compose pull failed` and points to this section. Only on a server that runs nothing but Pavillion, and only while every Pavillion container is up, you can make room for the download. First list the containers:
+
+```bash
+docker compose ps -a
+```
+
+Every line should show `Up` in its **STATUS** column, and the list should include `pavillion-app`, `pavillion-worker`, `pavillion-db`, `pavillion-socket-proxy` and `pavillion-autoheal`, plus `pavillion-caddy` if you run the bundled Caddy. If one is missing or not up, stop here. Otherwise run:
+
+```bash
+docker image prune -a    # asks you to confirm
+```
+
+`docker image prune -a` removes every image on the server that no container is using. That's why both conditions matter: on a server that runs other software, it removes that software's images too, and while every Pavillion container is up, each image Pavillion needs is in use, so the command keeps it. It also removes the `previous` rollback image, so until your next upgrade tags a new one, rolling back means downloading the older version again. It removes images and nothing else: your database, media and backups are untouched.
+
+Then run `./bin/deploy.sh` again.
+
+### 4. Commands never to run
+
+None of these is a cleanup step. Each can delete Pavillion's data:
+
+- `docker volume prune`
+- `docker volume prune -a` (or `--all`)
+- `docker system prune --volumes`
+- `docker compose down -v`
+- `docker volume rm` with any volume below, or anything else that removes one
+
+The prune commands remove volumes no container refers to at that moment. What plain `docker volume prune` and `docker system prune --volumes` include depends on your Docker version: on Docker 23 and later they remove only unnamed volumes, and `docker volume prune -a` removes named ones such as Pavillion's, while earlier versions remove named volumes without the flag. `docker compose down -v` removes Pavillion's volumes outright. These are the volumes at stake:
+
+| Volume | What it holds |
+|---|---|
+| `pavillion-db` | The database: every account, calendar and event, and the keys your calendars sign federation traffic with |
+| `pavillion-media` | Uploaded images (event images, avatars, banners), when media is stored on the server |
+| `pavillion-backups` | The link between Pavillion and the host backups directory, where the nightly database backups are written. Removing the volume disconnects that directory from Pavillion and leaves the backup files in it on disk |
+| `pavillion-caddy-data`, `pavillion-caddy-config` | The bundled Caddy's TLS certificates and their keys, and its saved configuration |
+
+### 5. If it shows something else
+
+If `docker system df` doesn't show images holding the space, measure what Pavillion stores before you change anything:
+
+- **The database:** `pavillion_db_size_bytes` on the metrics endpoint, or the `pavillion-db` line of `docker system df -v`.
+- **Uploaded media:** the `pavillion-media` line of `docker system df -v`. The metrics endpoint's `volume="media"` series describe the disk media is stored on, not how much media there is.
+- **Backups:** `du -sh /opt/pavillion/backups`, or your `BACKUP_HOST_DIR`. The System Status panel shows the size of the last backup, not the total.
+- **Anything outside Pavillion:** if those don't add up to the used figure from step 1, `sudo du -xh --max-depth=1 / | sort -h` lists the top-level folders on that disk by size.
+
+Once you've checked those, expanding the server's disk is one option, and the right one when what fills it is data you need to keep.
+
 ## Still to come
 
 These topics are planned for this guide and not written yet:
@@ -261,6 +367,6 @@ These topics are planned for this guide and not written yet:
 - The healthcheck endpoints: `app` on `/health`, `worker` on its internal port, what each one actually verifies
 - How `autoheal` works, what containers it watches (the ones with `autoheal=true`), what it doesn't watch and why
 - Reading container logs: `docker compose logs -f app`, what to grep for, the patterns that indicate database trouble vs. federation trouble vs. email trouble
-- What Pavillion doesn't have: built-in alerting. Either you watch `docker compose ps` manually, or you point an external monitor at `/health`, or you accept that you'll find out when a user emails you
+- What Pavillion doesn't alert on: anything besides a failed backup and disk usage. Either you watch `docker compose ps` manually, or you point an external monitor at `/health`, or you accept that you'll find out when a user emails you
 - A short list of external monitoring options worth considering for community-scale instances (Uptime Kuma, Healthchecks.io, Better Stack) — short on opinions about which, longer on what to watch for
 - Log retention and rotation. The default is "until the disk fills up." That's almost never what you want
