@@ -663,6 +663,10 @@ class ImportSourceRoutes {
  * The two calendar-wide dedup counters are optional on `SyncResult` (the
  * per-source path leaves them unset) but always numeric on the wire, so
  * the client can render their clauses without null-guarding.
+ *
+ * Every field is forwarded by name, never spread: `eventsDispatchIncomplete`
+ * reaches the editor as a bare count, and no event id, listener error text or
+ * peer name from the dispatch tally may follow it onto the wire.
  */
 function toImportRunSummary(
   result: SyncResult,
@@ -681,6 +685,7 @@ function toImportRunSummary(
     eventsSkippedSyncManaged: result.eventsSkippedSyncManaged ?? 0,
     eventsPreservedLocalEdits: result.eventsPreservedLocalEdits ?? 0,
     eventsUnchanged: result.eventsUnchanged ?? 0,
+    eventsDispatchIncomplete: result.eventsDispatchIncomplete,
     errorMessage: result.errorMessage,
   };
 }

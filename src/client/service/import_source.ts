@@ -65,6 +65,12 @@ export type ImportRunSummary = {
    * data is unchanged. Not rewritten or federated. Always present on the wire.
    */
   eventsUnchanged: number;
+  /**
+   * Domain events from this run's committed writes whose local listeners
+   * failed or had not settled by the deadline. Says nothing about delivery to
+   * any peer. A count only; always present on the wire.
+   */
+  eventsDispatchIncomplete: number;
   errorMessage: string | null;
 };
 
