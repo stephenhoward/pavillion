@@ -7,12 +7,13 @@
  * across DST transitions.
  *
  * Audit notes (pv-j1pi.4):
- *   All tests in this file are RETAINED. They exercise date / time / timezone inputs
+ *   All tests in this file are RETAINED. They exercise date / time inputs
  *   that live on `event_recurrence.vue` and are explicitly OUT OF SCOPE for the
  *   sheet refactor (see epic pv-j1pi DESIGN: "Changes to date/time inputs (stay
- *   inline on main editor)"). The inline date/time/timezone controls are not
+ *   inline on main editor)"). The inline date/time controls are not
  *   moving into RecurrenceEditorSheet.vue, so these tests keep mounting the
- *   wrapper component.
+ *   wrapper component. The zone is the event's, owned by the event editor and
+ *   passed in as the timezone prop.
  */
 import { describe, it, expect, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
@@ -35,7 +36,7 @@ vi.mock('lucide-vue-next', () => ({
   },
 }));
 
-const mountRecurrence = (schedule: CalendarEventSchedule) => {
+const mountRecurrence = (schedule: CalendarEventSchedule, timezone = 'America/New_York') => {
   initI18Next();
   return mount(EventRecurrence, {
     global: {
@@ -46,24 +47,23 @@ const mountRecurrence = (schedule: CalendarEventSchedule) => {
     },
     props: {
       schedule,
+      timezone,
       canRemove: false,
     },
   });
 };
 
 describe('event_recurrence.vue — DST-safe timezone handling', () => {
-  it('sets startDate with the selected timezone zone when date and time are provided', async () => {
+  it('sets startDate in the event zone when date and time are provided', async () => {
     const schedule = new CalendarEventSchedule();
-    const wrapper = mountRecurrence(schedule);
+    const wrapper = mountRecurrence(schedule, 'America/New_York');
 
-    // Simulate user selecting a date/time and a specific timezone
+    // Simulate user entering a date/time
     const dateInput = wrapper.find('input[type="date"]');
     const timeInput = wrapper.find('input[type="time"]');
-    const tzSelect = wrapper.find('select.grid-input');
 
     await dateInput.setValue('2026-03-02');
     await timeInput.setValue('17:00');
-    await tzSelect.setValue('America/New_York');
 
     // Trigger the update
     await dateInput.trigger('input');
@@ -72,7 +72,7 @@ describe('event_recurrence.vue — DST-safe timezone handling', () => {
     expect(schedule.startDate).not.toBeNull();
     const dt = schedule.startDate as DateTime;
 
-    // Wall-clock hour should be 17 in the selected timezone
+    // Wall-clock hour should be 17 in the event zone
     expect(dt.setZone('America/New_York').hour).toBe(17);
     // The zone name should be the IANA timezone, not UTC or local
     expect(dt.zoneName).toBe('America/New_York');
@@ -80,14 +80,12 @@ describe('event_recurrence.vue — DST-safe timezone handling', () => {
 
   it('preserves wall-clock hour (17:00) across a DST boundary when timezone is set', async () => {
     const schedule = new CalendarEventSchedule();
-    const wrapper = mountRecurrence(schedule);
+    // Event zone America/New_York; Mar 2 is before DST (EST, UTC-5)
+    const wrapper = mountRecurrence(schedule, 'America/New_York');
 
     const dateInput = wrapper.find('input[type="date"]');
     const timeInput = wrapper.find('input[type="time"]');
-    const tzSelect = wrapper.find('select.grid-input');
 
-    // Set timezone to America/New_York before DST (EST, UTC-5)
-    await tzSelect.setValue('America/New_York');
     await dateInput.setValue('2026-03-02');
     await timeInput.setValue('17:00');
     await dateInput.trigger('input');

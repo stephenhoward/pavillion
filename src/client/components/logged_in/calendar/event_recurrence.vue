@@ -52,10 +52,6 @@
     gap: 0.5rem;
   }
 
-  .grid-field--full {
-    grid-column: 1 / -1;
-  }
-
   .grid-label {
     font-size: 0.875rem;
     font-weight: 500;
@@ -183,18 +179,6 @@
           {{ t('error_end_before_start') }}
         </p>
       </div>
-
-      <div class="grid-field grid-field--full">
-        <label class="grid-label" :for="timezoneId">{{ t('timezone_label') }}</label>
-        <select :id="timezoneId"
-                v-model="state.timezone"
-                @change="syncScheduleFromDateTime()"
-                class="grid-input">
-          <option v-for="tz in timezones" :key="tz" :value="tz">
-            {{ formatTimezone(tz) }}
-          </option>
-        </select>
-      </div>
     </div>
 
     <!-- Recurrence summary + trigger -->
@@ -223,7 +207,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, useId } from 'vue';
+import { computed, reactive, ref, useId, watch } from 'vue';
 import { CalendarEventSchedule } from '@/common/model/events';
 import { useTranslation } from 'i18next-vue';
 import i18next from 'i18next';
@@ -242,6 +226,12 @@ const props = defineProps({
     type: Number,
     default: 0,
   },
+  // The event's one IANA zone, owned by the event editor. The date and time
+  // fields show the schedule in it and build its instants from it.
+  timezone: {
+    type: String,
+    required: true,
+  },
 });
 
 const emit = defineEmits(['remove-schedule']);
@@ -254,128 +244,12 @@ const { t } = useTranslation('event_editor', {
 // utilities that resolve their own keys, such as generateRecurrenceText).
 const { t: tEventEditor } = useTranslation('event_editor');
 
-/**
- * Returns the full list of IANA timezone identifiers supported by the browser.
- * Falls back to a representative set if the API is unavailable.
- */
-const getTimezones = (): string[] => {
-  if (typeof Intl !== 'undefined' && typeof Intl.supportedValuesOf === 'function') {
-    return Intl.supportedValuesOf('timeZone');
-  }
-  // Fallback for environments without Intl.supportedValuesOf
-  return [
-    'Africa/Cairo',
-    'Africa/Johannesburg',
-    'Africa/Lagos',
-    'Africa/Nairobi',
-    'America/Anchorage',
-    'America/Argentina/Buenos_Aires',
-    'America/Bogota',
-    'America/Chicago',
-    'America/Denver',
-    'America/Halifax',
-    'America/Lima',
-    'America/Los_Angeles',
-    'America/Mexico_City',
-    'America/New_York',
-    'America/Santiago',
-    'America/Sao_Paulo',
-    'America/St_Johns',
-    'America/Toronto',
-    'America/Vancouver',
-    'Asia/Bangkok',
-    'Asia/Colombo',
-    'Asia/Dhaka',
-    'Asia/Dubai',
-    'Asia/Hong_Kong',
-    'Asia/Jakarta',
-    'Asia/Karachi',
-    'Asia/Kolkata',
-    'Asia/Manila',
-    'Asia/Seoul',
-    'Asia/Shanghai',
-    'Asia/Singapore',
-    'Asia/Taipei',
-    'Asia/Tehran',
-    'Asia/Tokyo',
-    'Atlantic/Reykjavik',
-    'Australia/Adelaide',
-    'Australia/Brisbane',
-    'Australia/Melbourne',
-    'Australia/Perth',
-    'Australia/Sydney',
-    'Europe/Amsterdam',
-    'Europe/Athens',
-    'Europe/Berlin',
-    'Europe/Brussels',
-    'Europe/Dublin',
-    'Europe/Helsinki',
-    'Europe/Istanbul',
-    'Europe/Lisbon',
-    'Europe/London',
-    'Europe/Madrid',
-    'Europe/Moscow',
-    'Europe/Oslo',
-    'Europe/Paris',
-    'Europe/Prague',
-    'Europe/Rome',
-    'Europe/Stockholm',
-    'Europe/Vienna',
-    'Europe/Warsaw',
-    'Europe/Zurich',
-    'Pacific/Auckland',
-    'Pacific/Fiji',
-    'Pacific/Honolulu',
-    'UTC',
-  ];
-};
-
-const timezones = getTimezones();
-
-/**
- * Formats an IANA timezone identifier for display by replacing
- * underscores with spaces (e.g., "America/New_York" becomes "America/New York").
- */
-const formatTimezone = (tz: string): string => {
-  return tz.replace(/_/g, ' ');
-};
-
-/**
- * Returns the user's local timezone from the browser, or 'UTC' as a fallback.
- */
-const getLocalTimezone = (): string => {
-  try {
-    const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (local && timezones.includes(local)) {
-      return local;
-    }
-  }
-  catch {
-    // Fall through to default
-  }
-  return 'UTC';
-};
-
-/**
- * Returns the zone the editor opens in: the loaded schedule's own zone when the
- * select offers it, otherwise the browser's zone. The date and time fields are
- * shown in this zone, so the select and the digits always agree and an edit
- * rebuilds startDate at the instant it was loaded with.
- */
-const getInitialTimezone = (): string => {
-  const scheduleZone = props.schedule.startDate?.zoneName;
-  if (scheduleZone && timezones.includes(scheduleZone)) {
-    return scheduleZone;
-  }
-  return getLocalTimezone();
-};
-
-const initialTimezone = getInitialTimezone();
-
-// Initialize date/time fields from startDate, shown in the initial zone
+// Initialize date/time fields from startDate, shown in the event's zone at the
+// schedule's own instant (a schedule stored in another zone shows its instant
+// in this one)
 const initDateTime = () => {
   if (props.schedule.startDate) {
-    const dt = props.schedule.startDate.setZone(initialTimezone);
+    const dt = props.schedule.startDate.setZone(props.timezone);
     return {
       date: dt.toFormat('yyyy-MM-dd'),
       time: dt.toFormat('HH:mm'),
@@ -393,7 +267,7 @@ const initDateTime = () => {
  */
 const initEndDateTime = () => {
   if (props.schedule.eventEndTime) {
-    const dt = props.schedule.eventEndTime.setZone(initialTimezone);
+    const dt = props.schedule.eventEndTime.setZone(props.timezone);
     return {
       eventEndDate: dt.toFormat('yyyy-MM-dd'),
       eventEndTime: dt.toFormat('HH:mm'),
@@ -401,7 +275,7 @@ const initEndDateTime = () => {
     };
   }
   // Default end date to start date
-  const startDate = props.schedule.startDate?.setZone(initialTimezone);
+  const startDate = props.schedule.startDate?.setZone(props.timezone);
   return {
     eventEndDate: startDate ? startDate.toFormat('yyyy-MM-dd') : '',
     eventEndTime: '',
@@ -420,7 +294,6 @@ const state = reactive({
   eventEndTime: initialEndTime,
   eventEndDateManuallySet: initialEndDateManuallySet,
   previousStartDate: initialDate,
-  timezone: initialTimezone,
   timeIncomplete: { start: false, end: false },
 });
 
@@ -436,12 +309,11 @@ const startDateId = `${fieldIdBase}-start-date`;
 const startTimeId = `${fieldIdBase}-start-time`;
 const endDateId = `${fieldIdBase}-end-date`;
 const endTimeId = `${fieldIdBase}-end-time`;
-const timezoneId = `${fieldIdBase}-timezone`;
 const startTimeErrorId = `${fieldIdBase}-start-time-error`;
 const endTimeErrorId = `${fieldIdBase}-end-time-error`;
 const endBeforeStartErrorId = `${fieldIdBase}-end-before-start-error`;
 
-// Start and end are both shown in the schedule's zone as zero-padded local
+// Start and end are both shown in the event's zone as zero-padded local
 // strings, so a string comparison orders them. A native time input has no
 // value until it is complete, so an unfinished end time never trips this.
 const endBeforeStart = computed(() => {
@@ -493,9 +365,9 @@ defineExpose({ checkTimeInputs });
 
 /**
  * Builds a timezone-aware DateTime from the user-entered date and time fields,
- * using the selected IANA timezone (state.timezone).
+ * using the event's IANA zone (the timezone prop).
  *
- * Using { zone: state.timezone } ensures Luxon interprets the wall-clock time
+ * Using { zone: props.timezone } ensures Luxon interprets the wall-clock time
  * in the selected timezone rather than the system's local timezone. This
  * preserves the user's intended time across DST boundaries when recurring
  * event instances are generated -- without this, RRule would see a UTC-naive
@@ -504,7 +376,7 @@ defineExpose({ checkTimeInputs });
 const updateStartDate = () => {
   if (state.date && state.time) {
     const dateTimeString = `${state.date}T${state.time}`;
-    props.schedule.startDate = DateTime.fromISO(dateTimeString, { zone: state.timezone });
+    props.schedule.startDate = DateTime.fromISO(dateTimeString, { zone: props.timezone });
   }
   syncScheduleFromDateTime();
 };
@@ -539,14 +411,14 @@ const onEndDateManualChange = () => {
 const buildEventEndTime = (): DateTime | null => {
   if (state.eventEndDate && state.eventEndTime) {
     const dateTimeString = `${state.eventEndDate}T${state.eventEndTime}`;
-    return DateTime.fromISO(dateTimeString, { zone: state.timezone });
+    return DateTime.fromISO(dateTimeString, { zone: props.timezone });
   }
   return null;
 };
 
 /**
  * Syncs schedule.startDate, schedule.eventEndTime, and (for non-recurring
- * events) schedule.endDate from the current date/time/timezone inputs.
+ * events) schedule.endDate from the current date/time inputs and the event's zone.
  *
  * Recurrence-rule fields (interval, byDay, count, endDate for recurring
  * events) are owned by RecurrenceEditorSheet and are not touched here.
@@ -555,7 +427,7 @@ const syncScheduleFromDateTime = () => {
   // Update startDate from separate date/time fields
   if (state.date && state.time) {
     const dateTimeString = `${state.date}T${state.time}`;
-    props.schedule.startDate = DateTime.fromISO(dateTimeString, { zone: state.timezone });
+    props.schedule.startDate = DateTime.fromISO(dateTimeString, { zone: props.timezone });
   }
 
   // Build eventEndTime from end date/time fields
@@ -566,6 +438,12 @@ const syncScheduleFromDateTime = () => {
     props.schedule.endDate = props.schedule.eventEndTime;
   }
 };
+
+// A change of the event's zone re-zones this schedule: the wall-clock digits
+// shown stay as they are and the instants move to that time in the new zone.
+watch(() => props.timezone, () => {
+  syncScheduleFromDateTime();
+});
 
 const openRecurrenceSheet = () => {
   state.showRecurrenceSheet = true;
