@@ -1,6 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import config from 'config';
-import type { DateTime } from 'luxon';
+import { DateTime } from 'luxon';
 
 import { Account } from "@/common/model/account";
 import { Calendar } from "@/common/model/calendar";
@@ -31,6 +31,7 @@ import { validateContentLanguages, foldContentLanguages } from '@/server/calenda
 import { validateMediaTransform } from '@/server/calendar/service/media_transform';
 import { validateSchedulesByDay, validateSchedulesEndTime } from '@/server/calendar/service/schedule_by_day';
 import { remapCancellations } from '@/server/calendar/service/cancellation_remap';
+import { normalizeScheduleZones, withStoredStartAndZone } from '@/server/calendar/service/schedule_zones';
 import CategoryService from './categories';
 import { EventCategoryEntity } from '@/server/calendar/entity/event_category';
 import { EventSeriesEntity, EventSeriesContentEntity } from '@/server/calendar/entity/event_series';
@@ -198,6 +199,63 @@ function applyScheduleZone(
   parsed.endDate = inStored(parsed.endDate);
   parsed.eventEndTime = inStored(parsed.eventEndTime);
   return storedZone;
+}
+
+/** An update entry to write, and the zone it would be stored in had it not been normalized. */
+interface NormalizedUpdateEntry {
+  schedule: Record<string, any>;
+  mergedZone: string | null;
+}
+
+/**
+ * Normalizes an update payload's schedules to one zone after the merge
+ * (DEC-023 rule 1): entries that name a stored row first take its start, zone and
+ * exclusion flag for any the payload omitted ({@link withStoredStartAndZone}),
+ * so a partial update cannot pick a different base, or keep a different
+ * zone, than the stored result. Entries naming no stored row are left for
+ * the caller's own check.
+ *
+ * @param incoming - the update payload's schedule entries, in order
+ * @param stored - the event's stored schedule rows
+ * @returns each entry as it will be written, with its pre-normalization zone
+ */
+function normalizeUpdateSchedules(
+  incoming: Iterable<any>,
+  stored: EventScheduleEntity[],
+): NormalizedUpdateEntry[] {
+  const storedById = new Map(stored.map(s => [s.id, s]));
+  // Spread, not Array.from: an unvalidated peer value that is not iterable
+  // still fails here exactly as the caller's loop over it did.
+  const merged = [...incoming].map((schedule) => {
+    const row = schedule?.id ? storedById.get(schedule.id) : undefined;
+    return row ? withStoredStartAndZone(schedule, row.toModel()) : schedule;
+  });
+  return normalizeScheduleZones(merged).map((schedule, i) => {
+    const row = merged[i]?.id ? storedById.get(merged[i].id) : undefined;
+    return {
+      schedule,
+      mergedZone: row ? (CalendarEventSchedule.parseZone(merged[i].timezone) ?? row.timezone) : null,
+    };
+  });
+}
+
+/**
+ * A stored date column the payload did not send, kept at the instant it
+ * would have stood for in `fromZone` once its row is written in `toZone`.
+ * Columns hold wall-clock digits read in the row's zone, so changing the zone
+ * without rewriting them would move the instant.
+ *
+ * @param stored - the column as stored
+ * @param fromZone - the zone the row would be stored in without normalization
+ * @param toZone - the zone the row is written in
+ * @returns the column to write
+ */
+function storedDateInZone(stored: Date | null, fromZone: string | null, toZone: string): Date | null {
+  if (!stored || !fromZone || fromZone === toZone) {
+    return stored;
+  }
+  const wall = DateTime.fromJSDate(stored, { zone: 'UTC' }).setZone(fromZone, { keepLocalTime: true });
+  return EventScheduleEntity.toStorageDate(wall.setZone(toZone)) ?? stored;
 }
 
 const DEFAULT_ORIGINATOR_CONTEXT: EventOriginatorContext = { source: 'user' };
@@ -753,6 +811,12 @@ class EventService {
     // Bounds-check media transform values before any persistence.
     validateMediaTransform(eventParams);
 
+    // One zone per event (DEC-023 rule 1), before anything reads the schedules, so
+    // the remote-calendar delegation below sends one zone too.
+    if (eventParams.schedules) {
+      eventParams.schedules = normalizeScheduleZones(eventParams.schedules);
+    }
+
     // Validate every language's imageAlt before the event row or any content
     // row is written — the per-language loop below throws, and this method
     // holds no transaction when called without one. Import writes normalize
@@ -1082,6 +1146,11 @@ class EventService {
           if (remoteMembership && remoteMembership.calendarActor) {
             // This is a remote calendar event - delegate to remote update
             const remoteCalendarActor = remoteMembership.calendarActor.toModel();
+            // No stored rows to merge with here, so the payload is normalized
+            // as sent; the owning instance normalizes again after its merge.
+            if (eventParams.schedules) {
+              eventParams.schedules = normalizeScheduleZones(eventParams.schedules);
+            }
             return this.updateRemoteEventViaActivityPub(account, remoteCalendarActor, eventId, eventParams);
           }
         }
@@ -1467,7 +1536,10 @@ class EventService {
     const oldPositives = existingPositives.map(s => s.toModel());
     const newPositives: CalendarEventSchedule[] = [];
 
-    for (const schedule of incomingPositiveSchedules) {
+    // One zone per event (DEC-023 rule 1), chosen after the merge with the stored
+    // rows so a partial entry cannot store a second zone. Instants do not
+    // change, so the remap below sees the same occurrences either way.
+    for (const { schedule, mergedZone } of normalizeUpdateSchedules(incomingPositiveSchedules, existingPositives)) {
       if (schedule.id) {
         // The partition above admits only ids of this event's positive rows.
         const scheduleEntity = existingPositives.find(s => s.id === schedule.id)!;
@@ -1501,8 +1573,12 @@ class EventService {
         await scheduleEntity.update({
           timezone: zone,
           start_date: newStartDate,
-          end_date: 'end' in schedule ? (toStorage(parsed.endDate) ?? null) : scheduleEntity.end_date,
-          event_end_time: 'eventEndTime' in schedule ? (toStorage(parsed.eventEndTime) ?? null) : scheduleEntity.event_end_time,
+          end_date: 'end' in schedule
+            ? (toStorage(parsed.endDate) ?? null)
+            : storedDateInZone(scheduleEntity.end_date, mergedZone, zone),
+          event_end_time: 'eventEndTime' in schedule
+            ? (toStorage(parsed.eventEndTime) ?? null)
+            : storedDateInZone(scheduleEntity.event_end_time, mergedZone, zone),
           frequency: newFrequency,
           interval: 'interval' in schedule ? (parsed.interval ?? 0) : scheduleEntity.interval,
           count: 'count' in schedule ? (parsed.count ?? 0) : scheduleEntity.count,
@@ -1610,6 +1686,11 @@ class EventService {
     // before anything reads them; a peer cannot be shown a validation error.
     if (eventParams.content) {
       eventParams.content = foldContentLanguages(eventParams.content);
+    }
+
+    // One zone per event (DEC-023 rule 1): a peer may send schedules in several.
+    if (eventParams.schedules) {
+      eventParams.schedules = normalizeScheduleZones(eventParams.schedules);
     }
 
     const event = CalendarEvent.fromObject(eventParams);
@@ -1768,7 +1849,9 @@ class EventService {
       let existingSchedules = await EventScheduleEntity.findAll({ where: { event_id: eventParams.id } });
       let existingScheduleIds = existingSchedules.map(s => s.id);
 
-      for (let schedule of eventParams.schedules) {
+      // One zone per event (DEC-023 rule 1), chosen after the merge with the stored
+      // rows, as on the owner update path.
+      for (const { schedule, mergedZone } of normalizeUpdateSchedules(eventParams.schedules, existingSchedules)) {
         if (schedule.id) {
           let scheduleEntity = existingSchedules.find(s => s.id === schedule.id);
 
@@ -1800,8 +1883,12 @@ class EventService {
           await scheduleEntity.update({
             timezone: zone,
             start_date: toStorage(parsed.startDate) ?? scheduleEntity.start_date,
-            end_date: 'end' in schedule ? (toStorage(parsed.endDate) ?? null) : scheduleEntity.end_date,
-            event_end_time: 'eventEndTime' in schedule ? (toStorage(parsed.eventEndTime) ?? null) : scheduleEntity.event_end_time,
+            end_date: 'end' in schedule
+              ? (toStorage(parsed.endDate) ?? null)
+              : storedDateInZone(scheduleEntity.end_date, mergedZone, zone),
+            event_end_time: 'eventEndTime' in schedule
+              ? (toStorage(parsed.eventEndTime) ?? null)
+              : storedDateInZone(scheduleEntity.event_end_time, mergedZone, zone),
             frequency: (parsed.frequency as string) ?? scheduleEntity.frequency,
             interval: parsed.interval ?? scheduleEntity.interval,
             count: parsed.count ?? scheduleEntity.count,

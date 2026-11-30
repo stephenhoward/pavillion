@@ -187,11 +187,11 @@ describe('Event API', () => {
       return schedule.toObject();
     };
 
-    const createWithSchedule = async (authKey: string, schedule: Record<string, any>) => {
+    const createWithSchedules = async (authKey: string, schedules: Record<string, any>[]) => {
       const created = await env.authPost(authKey, '/api/v1/events', {
         calendarId: calendar.id,
         content: { en: { name: 'Zoned Event', description: 'Weekly event' } },
-        schedules: [schedule],
+        schedules,
       });
       expect(created.status, 'event created').toBe(201);
       // The ActivityPub eventCreated listener writes in its own transaction
@@ -200,6 +200,9 @@ describe('Event API', () => {
       await waitFor(async () => (await EventObjectEntity.count({ where: { event_id: created.body.id } })) > 0);
       return created.body.id as string;
     };
+
+    const createWithSchedule = (authKey: string, schedule: Record<string, any>) =>
+      createWithSchedules(authKey, [schedule]);
 
     it('createEvent: should keep the schedule zone the client sent', async () => {
       const authKey = await env.login(userEmail, userPassword);
@@ -281,6 +284,107 @@ describe('Event API', () => {
       expect(updated.status, 'event updated').toBe(200);
 
       expect(await storedOccurrences(eventId), 'local time held across the DST change').toEqual(KEPT_OCCURRENCES);
+    });
+
+    // A one-hour one-off at `localStart` in `zone`, as the editor sends it.
+    const oneOffSchedule = (zone: string, localStart: string, id: string = ''): Record<string, any> => {
+      const start = DateTime.fromISO(localStart, { zone });
+      const schedule = new CalendarEventSchedule(id, start, start.plus({ hours: 1 }));
+      schedule.eventEndTime = start.plus({ hours: 1 });
+      return schedule.toObject();
+    };
+
+    // Each stored schedule row's zone and instants, keyed by frequency.
+    const storedRows = async (eventId: string) => {
+      const rows = await EventScheduleEntity.findAll({ where: { event_id: eventId } });
+      return Object.fromEntries(rows.map((row) => {
+        const model = row.toModel();
+        return [row.frequency ?? 'once', {
+          id: row.id,
+          timezone: row.timezone,
+          start: model.startDate?.toUTC().toISO(),
+          end: model.endDate?.toUTC().toISO() ?? null,
+          eventEndTime: model.eventEndTime?.toUTC().toISO() ?? null,
+        }];
+      }));
+    };
+
+    it('createEvent: should store schedules sent in two zones in the base schedule\'s zone, at the same instants', async () => {
+      const authKey = await env.login(userEmail, userPassword);
+      // The weekly LA schedule starts first (17:15Z), so LA is the base zone.
+      const eventId = await createWithSchedules(authKey, [
+        oneOffSchedule('America/New_York', '2026-10-29T12:00'),
+        zonedSchedule('America/Los_Angeles'),
+      ]);
+
+      const rows = await storedRows(eventId);
+      expect(rows.weekly).toMatchObject({
+        timezone: 'America/Los_Angeles', start: '2026-10-27T17:15:00.000Z', eventEndTime: '2026-10-27T18:15:00.000Z',
+      });
+      expect(rows.once).toMatchObject({
+        timezone: 'America/Los_Angeles',
+        start: '2026-10-29T16:00:00.000Z',
+        end: '2026-10-29T17:00:00.000Z',
+        eventEndTime: '2026-10-29T17:00:00.000Z',
+      });
+    });
+
+    it('updateEvent: should store schedules sent in two zones in the base schedule\'s zone, at the same instants', async () => {
+      const authKey = await env.login(userEmail, userPassword);
+      const eventId = await createWithSchedule(authKey, zonedSchedule('America/Los_Angeles'));
+      const existing = await EventScheduleEntity.findOne({ where: { event_id: eventId } });
+
+      const updated = await env.authPut(authKey, `/api/v1/events/${eventId}`, {
+        calendarId: calendar.id,
+        content: { en: { name: 'Zoned Event', description: 'Weekly event' } },
+        schedules: [
+          zonedSchedule('America/Los_Angeles', existing!.id),
+          oneOffSchedule('America/New_York', '2026-10-29T12:00'),
+        ],
+      });
+      expect(updated.status, 'event updated').toBe(200);
+
+      const rows = await storedRows(eventId);
+      expect(rows.weekly).toMatchObject({
+        id: existing!.id, timezone: 'America/Los_Angeles', start: '2026-10-27T17:15:00.000Z',
+      });
+      expect(rows.once).toMatchObject({
+        timezone: 'America/Los_Angeles',
+        start: '2026-10-29T16:00:00.000Z',
+        eventEndTime: '2026-10-29T17:00:00.000Z',
+      });
+    });
+
+    it('updateEvent: should move a schedule the payload names by id alone into the new base zone, at the same instants', async () => {
+      const authKey = await env.login(userEmail, userPassword);
+      const eventId = await createWithSchedules(authKey, [
+        zonedSchedule('America/Los_Angeles'),
+        oneOffSchedule('America/Los_Angeles', '2026-10-29T09:00'),
+      ]);
+      const before = await storedRows(eventId);
+
+      // The weekly base moves to New York (10:15 EDT, still the earliest
+      // start); the one-off is sent as its id only, so its start, zone and
+      // end come from the stored row.
+      const updated = await env.authPut(authKey, `/api/v1/events/${eventId}`, {
+        calendarId: calendar.id,
+        content: { en: { name: 'Zoned Event', description: 'Weekly event' } },
+        schedules: [
+          zonedSchedule('America/New_York', before.weekly.id),
+          { id: before.once.id },
+        ],
+      });
+      expect(updated.status, 'event updated').toBe(200);
+
+      const rows = await storedRows(eventId);
+      expect(rows.weekly).toMatchObject({ timezone: 'America/New_York', start: '2026-10-27T14:15:00.000Z' });
+      expect(rows.once).toEqual({
+        id: before.once.id,
+        timezone: 'America/New_York',
+        start: '2026-10-29T16:00:00.000Z',
+        end: '2026-10-29T17:00:00.000Z',
+        eventEndTime: '2026-10-29T17:00:00.000Z',
+      });
     });
 
     it('updateRemoteEvent: should keep the stored zone when the schedule carries none', async () => {
