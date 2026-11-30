@@ -1,6 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createMemoryHistory, createRouter, Router, RouteRecordRaw } from 'vue-router';
 import { flushPromises } from '@vue/test-utils';
+import i18next from 'i18next';
+
+import enCalendars from '@/client/locales/en/calendars.json';
+import esCalendars from '@/client/locales/es/calendars.json';
+import frCalendars from '@/client/locales/fr/calendars.json';
 
 import { ImportSource } from '@/common/model/import_source';
 import { mountComponent } from '@/client/test/lib/vue';
@@ -226,8 +231,45 @@ describe('ImportSourcesSection', () => {
       eventsDisappeared: 0,
       eventsSkippedSyncManaged: 0,
       eventsPreservedLocalEdits: 0,
+      eventsDispatchIncomplete: 0,
       errorMessage: null,
       ...overrides,
+    });
+
+    /** Uploads a file whose run carries `overrides`; returns the success toast text. */
+    const uploadAndReadToast = async (overrides: Record<string, unknown>): Promise<string> => {
+      listSourcesMock.mockResolvedValue([]);
+      const fileSource = buildSource('file-id', null, {
+        sourceType: 'file',
+        originalFilename: 'events.ics',
+        verificationState: 'verified',
+      });
+      createSourceFromFileMock.mockResolvedValue({ source: fileSource, run: buildFileRun(overrides) });
+
+      const { wrapper } = mountSection();
+      await flushPromises();
+      await wrapper.find('.empty-state .btn--cta').trigger('click');
+      await flushPromises();
+
+      const file = new File(['x'], 'events.ics', { type: 'text/calendar' });
+      wrapper.findComponent(AddImportSourceForm).vm.$emit('submit', { type: 'file', file });
+      await flushPromises();
+
+      const { toasts } = useToast();
+      return toasts.value.filter((t: Toast) => t.type === 'success')[0]?.message ?? '';
+    };
+
+    it.each([
+      [1, '1 event may not have finished processing. If it is missing for your followers, contact your instance administrator.'],
+      [3, '3 events may not have finished processing. If they are missing for your followers, contact your instance administrator.'],
+    ])('appends the dispatch-incomplete clause to the file-import toast at a count of %i', async (count, clause) => {
+      const message = await uploadAndReadToast({ eventsDispatchIncomplete: count });
+      expect(message).toBe(`Import complete: 3 added, 1 updated. ${clause}`);
+    });
+
+    it('omits the dispatch-incomplete clause from the file-import toast when the count is zero', async () => {
+      const message = await uploadAndReadToast({ eventsDispatchIncomplete: 0 });
+      expect(message).toBe('Import complete: 3 added, 1 updated.');
     });
 
     it('dispatches a file submit to createSourceFromFile, prepends, and shows a summary toast — no wizard', async () => {
@@ -770,6 +812,55 @@ describe('ImportSourcesSection', () => {
       expect(message).not.toMatch(/preserved/);
     });
 
+    /** Runs a manual sync whose summary carries `eventsDispatchIncomplete`; returns the success toast text. */
+    const syncAndReadToast = async (eventsDispatchIncomplete: number): Promise<string> => {
+      const s1 = buildSource('id-1', 'https://example.com/a.ics');
+      s1.verificationState = 'verified';
+      s1.canSync = true;
+      listSourcesMock.mockResolvedValue([s1]);
+
+      syncSourceMock.mockResolvedValue({
+        id: 'run-5',
+        importSourceId: 'id-1',
+        startedAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
+        outcome: 'success',
+        eventsCreated: 4,
+        eventsUpdated: 0,
+        eventsSkippedLocallyEdited: 0,
+        eventsDisappeared: 0,
+        eventsSkippedSyncManaged: 0,
+        eventsPreservedLocalEdits: 0,
+        eventsUnchanged: 0,
+        eventsDispatchIncomplete,
+        errorMessage: null,
+      });
+      getSourceMock.mockResolvedValue(s1);
+
+      const { wrapper } = mountSection();
+      await flushPromises();
+
+      const syncBtn = wrapper.find('.import-source-row .btn-ghost:not(.btn-ghost--danger):not(.import-source-row__verify-btn)');
+      await syncBtn.trigger('click');
+      await flushPromises();
+
+      const { toasts } = useToast();
+      return toasts.value.filter(t => t.type === 'success')[0]?.message ?? '';
+    };
+
+    it.each([
+      [1, '1 event may not have finished processing. If it is missing for your followers, contact your instance administrator.'],
+      [5, '5 events may not have finished processing. If they are missing for your followers, contact your instance administrator.'],
+    ])('appends the dispatch-incomplete clause to the sync toast at a count of %i', async (count, clause) => {
+      const message = await syncAndReadToast(count);
+      expect(message).toBe(`Sync complete: 4 added, 0 updated. ${clause}`);
+    });
+
+    it('omits the dispatch-incomplete clause from the sync toast when the count is zero', async () => {
+      const message = await syncAndReadToast(0);
+      expect(message).toBe('Sync complete: 4 added, 0 updated.');
+    });
+
     it('surfaces error without crashing when syncSource fails', async () => {
       const s1 = buildSource('id-1', 'https://example.com/a.ics');
       s1.verificationState = 'verified';
@@ -1079,5 +1170,44 @@ describe('ImportSourcesSection', () => {
       // exact translation string.
       expect(ariaLabel.toLowerCase()).toContain('verified');
     });
+  });
+});
+
+describe('sync_dispatch_incomplete translations', () => {
+  const BUNDLES: Record<string, Record<string, Record<string, string>>> = {
+    en: enCalendars as any,
+    es: esCalendars as any,
+    fr: frCalendars as any,
+  };
+
+  /** Renders the clause through a real i18next instance so plural resolution is the runtime's. */
+  const render = async (locale: string, count: number): Promise<string> => {
+    const instance = i18next.createInstance();
+    await instance.init({
+      lng: locale,
+      ns: ['calendars'],
+      defaultNS: 'calendars',
+      resources: { [locale]: { calendars: BUNDLES[locale] } },
+    });
+    return instance.t('import.sync_dispatch_incomplete', { count });
+  };
+
+  it('declares the same plural suffixes in en, es and fr', () => {
+    const suffixes = (locale: string) =>
+      Object.keys(BUNDLES[locale].import)
+        .filter(key => key.startsWith('sync_dispatch_incomplete'))
+        .sort();
+    expect(suffixes('en')).toEqual(['sync_dispatch_incomplete_one', 'sync_dispatch_incomplete_other']);
+    expect(suffixes('es')).toEqual(suffixes('en'));
+    expect(suffixes('fr')).toEqual(suffixes('en'));
+  });
+
+  it.each([
+    ['es', 1, /^Es posible que 1 evento no haya terminado/],
+    ['es', 4, /^Es posible que 4 eventos no hayan terminado/],
+    ['fr', 1, /^Il est possible qu'un événement n'ait pas fini d'être traité\./],
+    ['fr', 4, /^Il est possible que 4 événements n'aient pas fini d'être traités\./],
+  ])('renders the %s clause with correct agreement at a count of %i', async (locale, count, expected) => {
+    expect(await render(locale, count)).toMatch(expected);
   });
 });
