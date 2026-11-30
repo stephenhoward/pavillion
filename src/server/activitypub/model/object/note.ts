@@ -1,5 +1,5 @@
 import config from 'config';
-import he from 'he';
+import { encode } from 'he';
 
 import { Calendar } from '@/common/model/calendar';
 import { CalendarEvent } from '@/common/model/events';
@@ -122,10 +122,10 @@ class NoteObject extends ActivityPubObject {
     const formattedStartTime = resolveEventStartTime(event);
 
     const buildContent = (title: string, location: string | null): string => {
-      const escapedTitle = he.encode(title);
-      const escapedHref = he.encode(anchorHref);
+      const escapedTitle = encode(title);
+      const escapedHref = encode(anchorHref);
       const locationSegment = location && location.trim().length > 0
-        ? ` · ${he.encode(location)}`
+        ? ` · ${encode(location)}`
         : '';
       return `<p><a href="${escapedHref}">${escapedTitle}</a> · ${formattedStartTime}${locationSegment}</p>`;
     };
@@ -136,7 +136,7 @@ class NoteObject extends ActivityPubObject {
       type: this.type,
       id: this.id,
       attributedTo: this.attributedTo,
-      name: he.encode(name),
+      name: encode(name),
       content: buildContent(name, locationName),
       to: ['https://www.w3.org/ns/activitystreams#Public'],
       cc: [`https://${domain}/calendars/${calendar.urlName}/followers`],
@@ -166,7 +166,7 @@ class NoteObject extends ActivityPubObject {
       for (const lang of contentLanguages) {
         const c = event._content[lang];
         if (c.name) {
-          nameMap[lang] = he.encode(c.name);
+          nameMap[lang] = encode(c.name);
           contentMap[lang] = buildContent(c.name, locationName);
         }
       }

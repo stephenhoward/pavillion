@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import config from 'config';
-import he from 'he';
+import { encode } from 'he';
 import { DateTime } from 'luxon';
 
 import { Calendar } from '@/common/model/calendar';
@@ -244,7 +244,7 @@ describe('NoteObject', () => {
       // name: fully encoded — the raw tag fragment must not appear
       expect(result.name).not.toContain('<script>');
       expect(result.name).not.toContain('</a>');
-      expect(result.name).toBe(he.encode(hostile));
+      expect(result.name).toBe(encode(hostile));
 
       // content: the only `<a>` / `</a>` / `<p>` tags allowed are the ones
       // Pavillion itself wrote into the template. The hostile title's tags
@@ -270,7 +270,7 @@ describe('NoteObject', () => {
       // The literal `onerror=` token remains visible inside the encoded text
       // (it is benign without `<`/`>`), but no `<img` tag can fire.
       expect(result.content).not.toContain('<img');
-      expect(result.content).toContain(he.encode('<img src=x onerror=alert(1)>'));
+      expect(result.content).toContain(encode('<img src=x onerror=alert(1)>'));
     });
 
   });

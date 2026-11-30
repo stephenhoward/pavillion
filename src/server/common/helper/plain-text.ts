@@ -1,5 +1,5 @@
 import striptags from 'striptags';
-import he from 'he';
+import { decode } from 'he';
 
 /**
  * Bidi control characters. These can be used to spoof displayed text direction
@@ -110,7 +110,7 @@ export function toPlainText(text: unknown): string {
 
   // Step 2: Decode HTML entities so that encoded tags become real tags
   // before we strip them (e.g. &lt;script&gt; -> <script>)
-  const decoded = he.decode(text);
+  const decoded = decode(text);
 
   // Step 3: Strip any remaining HTML tags
   const stripped = striptags(decoded);

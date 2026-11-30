@@ -1,5 +1,5 @@
 import config from 'config';
-import he from 'he';
+import { decode } from 'he';
 import { DateTime } from 'luxon';
 import striptags from 'striptags';
 
@@ -33,7 +33,7 @@ const URL_PROMPT_EN_LABELS: Record<UrlPrompt, string> = {
  * Strips HTML tags and decodes HTML entities from a string.
  */
 function stripHtmlTags(html: string): string {
-  return striptags(he.decode(html)).trim();
+  return striptags(decode(html)).trim();
 }
 
 /**
