@@ -4,9 +4,30 @@ description: Diagnose common Pavillion failures — container start failures, da
 
 # Troubleshooting
 
-> Status: placeholder. This guide will be written before launch.
+> Status: in progress. The section on [imports that may not have finished processing](#an-import-says-events-may-not-have-finished-processing) is complete. The rest of this guide is still to be written.
 
 A symptom-indexed troubleshooting guide. Each entry names the visible failure, the underlying cause, and the fix. The aim is to teach you to read the symptom — not to memorize incantations.
+
+## An import says events may not have finished processing
+
+A calendar owner's ICS import notification ends with *3 events may not have finished processing. If they are missing for your followers, contact your instance administrator.* That sentence tells the owner to contact you. If you run the instance and own the calendar, you're reading the right guide.
+
+The events are saved on the calendar. After an import saves its events, Pavillion runs follow-up work on each new or changed one, mainly writing it to the calendar's outbox so it reaches the calendar's followers. The import waits for that work for up to `database.pool.acquire` plus 15 seconds (45 seconds with the default 30-second acquire timeout), then reports. The number in the sentence counts the events whose follow-up work failed, plus those whose work was still running when the wait ran out. It says nothing about delivery to other instances; [Outbound federation delivery](./monitoring-and-logs#outbound-federation-delivery) covers that.
+
+Look in the app container's log for four lines:
+
+```bash
+docker compose logs app | grep -E 'dispatch_incomplete|late_settled|Domain-event handler failed|Unguarded domain-event listener failed'
+```
+
+- **`ics.sync.dispatch_incomplete`**, a warning, one per import that reported a non-zero number. It carries the `importSourceId` and `calendarId` and, as `eventsDispatchIncomplete`, the number the owner saw.
+- **`[ActivityPub] Domain-event handler failed`**, an error, in the `context` field. The prefix names the part of Pavillion whose work failed: most often `[ActivityPub]`, sometimes `[Calendar]`. An import writes one per failed event, and the log message is the error itself. This line tells you why the work failed.
+- **`[Events] Unguarded domain-event listener failed`**, an error, in the `context` field. Same meaning, from a step that failed outside the usual error handling. Report it as a bug, with the error message.
+- **`events.dispatch.late_settled`**, a warning, written only when the wait ran out before the work finished, once the last of it has finished. Its `incomplete` field is the final number of events whose work failed. If it reads `0`, everything finished in the end and nothing is missing. This line carries no ids: match it to an import by time, as the first `late_settled` line after that import's `dispatch_incomplete` line. Two imports running at the same time can't be told apart this way.
+
+After a large import, wait for the `late_settled` line before acting on the number: it can come back `0`, or lower than the number the owner saw. If no `late_settled` line follows a `dispatch_incomplete` line, either nothing was still running when the wait ran out, so every counted event failed and the error lines say why, or some of the work has still not finished.
+
+There is no automatic remedy yet. Pavillion doesn't retry the failed work, and running the same import again won't either: an event that hasn't changed at the source is left as it is, so its follow-up work doesn't run a second time. Fix the cause the error lines name before the owner's next import.
 
 ## Planned scope
 

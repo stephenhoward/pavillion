@@ -126,6 +126,18 @@ A few rules are specific to uploading a file again:
 - **Events that a feed source owns are left alone.** If the same event also arrives through a connected feed URL, the feed stays in charge of it and the upload skips it — the notification counts these as *skipped (managed by sync)*. Events you've edited on Pavillion are counted as *preserved (edited locally)*.
 - **Keep the file rows in the list while you're still re-uploading.** Removing an import source doesn't delete the events it brought in, but it does make Pavillion forget where they came from. Upload the same export again after removing its row and you'll get a second copy of every event.
 
+## When events may not have finished processing
+
+After an import saves your events, Pavillion does some follow-up work on each new or changed one, mainly getting it ready to send to the calendars that follow yours. The import waits a short while for that work before it reports. If some of it failed, or was still running when the wait ran out, the notification ends with a sentence like this one:
+
+*3 events may not have finished processing. If they are missing for your followers, contact your instance administrator.*
+
+The events are on your calendar either way. The sentence is about whether they reached the calendars that follow yours.
+
+A large import can show this sentence while the work is still going, because a big file can need longer than the import waits. Wait a few minutes before contacting anyone, then look for the events on a calendar that follows yours. If they still haven't arrived, your instance administrator can check the server's logs for what went wrong — the [troubleshooting guide](/guides/instance-administrators/troubleshooting#an-import-says-events-may-not-have-finished-processing) covers what to look for. If you run your own instance, that's you.
+
+Importing the same file or syncing the same feed again won't resend those events. A second import leaves events that haven't changed at the source as they are.
+
 ## Things that trip people up
 
 The places imports most often go sideways during a migration:

@@ -4,9 +4,19 @@ description: Put a TLS-terminating reverse proxy in front of Pavillion — when 
 
 # Reverse proxy and TLS
 
-> Status: placeholder. This guide will be written before launch.
+> Status: in progress. The section on [read timeouts for calendar imports](#read-timeouts-for-calendar-imports) is complete. The rest of this guide is still to be written.
 
 Pavillion's app container listens on plain HTTP. Something else has to terminate TLS and pass traffic in. The two practical options are running your own reverse proxy (the usual choice if your server already hosts other things) or enabling the bundled standalone Caddy that ships with the Compose file. This guide names the choice and walks through both.
+
+## Read timeouts for calendar imports
+
+If you bring your own proxy, set its read timeout longer than your calendar owners' largest ICS imports take.
+
+An ICS import, whether a file upload or a **Sync now** on a feed, holds its request open until it has finished. After it saves its events, it waits up to `database.pool.acquire` plus 15 seconds for the follow-up work on those events before it responds: 45 seconds with the default 30-second acquire timeout. Your proxy's read timeout has to exceed that wait plus the time the import itself takes. If it doesn't, the proxy closes the connection first. The import still finishes on the server, but the calendar owner sees an error instead of the result.
+
+Pavillion's web client sets no timeout on these requests, and the bundled Caddy sets no response timeout, so on the standalone setup there's nothing to change. nginx's `proxy_read_timeout` defaults to 60 seconds, which leaves an import that hits the full 45-second wait only 15 seconds for its own work. Raise it, and raise it again if you raise `database.pool.acquire`.
+
+The [troubleshooting guide](./troubleshooting#an-import-says-events-may-not-have-finished-processing) covers what the wait reports.
 
 ## Planned scope
 
