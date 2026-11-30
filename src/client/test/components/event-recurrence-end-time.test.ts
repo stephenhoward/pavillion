@@ -33,6 +33,9 @@ import { initI18Next } from '@/client/service/locale';
 import { CalendarEventSchedule } from '@/common/model/events';
 import EventRecurrence from '@/client/components/logged_in/calendar/event_recurrence.vue';
 
+/** The event's zone, passed to the component as its timezone prop. */
+const ZONE = 'America/New_York';
+
 /**
  * Build a CalendarEventSchedule with optional eventEndTime pre-set.
  */
@@ -41,13 +44,13 @@ function makeSchedule(opts: {
   eventEndTimeISO?: string | null;
 } = {}): CalendarEventSchedule {
   const startDt = opts.startISO
-    ? DateTime.fromISO(opts.startISO)
-    : DateTime.fromISO('2026-05-01T09:00:00');
+    ? DateTime.fromISO(opts.startISO, { zone: ZONE })
+    : DateTime.fromISO('2026-05-01T09:00:00', { zone: ZONE });
 
   const schedule = new CalendarEventSchedule(uuidv4(), startDt);
 
   if (opts.eventEndTimeISO) {
-    schedule.eventEndTime = DateTime.fromISO(opts.eventEndTimeISO);
+    schedule.eventEndTime = DateTime.fromISO(opts.eventEndTimeISO, { zone: ZONE });
   }
   else {
     schedule.eventEndTime = null;
@@ -69,6 +72,7 @@ function mountRecurrence(schedule: CalendarEventSchedule) {
     },
     props: {
       schedule,
+      timezone: ZONE,
       index: 0,
       canRemove: false,
     },

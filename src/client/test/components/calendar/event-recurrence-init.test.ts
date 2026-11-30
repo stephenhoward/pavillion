@@ -15,7 +15,7 @@
  *     logic (`useEventDuplication`) that is independent of the sheet refactor.
  *     Each retained block is annotated below.
  */
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { CalendarEvent, CalendarEventSchedule, EventFrequency } from '@/common/model/events';
 import { DateTime } from 'luxon';
@@ -37,7 +37,7 @@ vi.mock('lucide-vue-next', () => ({
   },
 }));
 
-const mountRecurrence = (schedule: CalendarEventSchedule) => {
+const mountRecurrence = (schedule: CalendarEventSchedule, timezone = 'America/New_York') => {
   initI18Next();
   return mount(EventRecurrence, {
     global: {
@@ -51,6 +51,7 @@ const mountRecurrence = (schedule: CalendarEventSchedule) => {
     },
     props: {
       schedule,
+      timezone,
       canRemove: false,
     },
   });
@@ -154,74 +155,62 @@ describe('event_recurrence.vue — initialization from existing schedule data', 
     });
   });
 
-  describe('timezone select initialization', () => {
-    const BROWSER_ZONE = 'America/New_York';
-
-    /**
-     * Stubs the browser zone that getLocalTimezone() reads, leaving every
-     * other Intl.DateTimeFormat behaviour (Luxon formatting) untouched.
-     */
-    const stubBrowserZone = (zone: string) => {
-      const original = Intl.DateTimeFormat.prototype.resolvedOptions;
-      vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(function (this: Intl.DateTimeFormat) {
-        return { ...original.call(this), timeZone: zone };
-      });
-    };
-
-    afterEach(() => {
-      vi.restoreAllMocks();
-    });
-
-    const findInputs = (wrapper: ReturnType<typeof mountRecurrence>) => ({
-      zone: wrapper.find('select.grid-input').element as HTMLSelectElement,
+  // The zone select moved to the event editor (edit-event-zone.test.ts),
+  // which owns the event's one zone and passes it down as the timezone prop.
+  describe('timezone prop', () => {
+    const findTimeFields = (wrapper: ReturnType<typeof mountRecurrence>) => ({
       date: wrapper.find('input[type="date"]').element as HTMLInputElement,
       time: wrapper.find('input[type="time"]').element as HTMLInputElement,
     });
 
-    it('selects the loaded schedule\'s zone, not the browser zone', () => {
-      stubBrowserZone(BROWSER_ZONE);
-      const start = DateTime.fromISO('2026-10-27T10:15', { zone: 'America/Los_Angeles' });
-      const schedule = new CalendarEventSchedule('sched-la', start);
+    it('renders no zone select of its own', () => {
+      const wrapper = mountRecurrence(new CalendarEventSchedule());
 
-      const inputs = findInputs(mountRecurrence(schedule));
-
-      expect(inputs.zone.value).toBe('America/Los_Angeles');
-      expect(inputs.date.value).toBe('2026-10-27');
-      expect(inputs.time.value).toBe('10:15');
+      expect(wrapper.find('select').exists()).toBe(false);
     });
 
-    it('keeps the instant when the schedule is re-saved without edits to the time', async () => {
-      stubBrowserZone(BROWSER_ZONE);
+    it('shows a UTC schedule\'s UTC digits when the event zone is UTC', () => {
+      const start = DateTime.fromISO('2026-10-27T17:15:00Z', { zone: 'UTC' });
+      const schedule = new CalendarEventSchedule('sched-utc', start);
+
+      const fields = findTimeFields(mountRecurrence(schedule, 'UTC'));
+
+      expect(fields.date.value).toBe('2026-10-27');
+      expect(fields.time.value).toBe('17:15');
+    });
+
+    it('shows a schedule stored in another zone at its own instant in the event zone', () => {
       const start = DateTime.fromISO('2026-10-27T10:15', { zone: 'America/Los_Angeles' });
       const schedule = new CalendarEventSchedule('sched-la', start);
-      const wrapper = mountRecurrence(schedule);
+
+      const fields = findTimeFields(mountRecurrence(schedule, 'America/New_York'));
+
+      expect(fields.time.value).toBe('13:15');
+    });
+
+    it('keeps the instant when the schedule is rebuilt without edits to the time', async () => {
+      const start = DateTime.fromISO('2026-10-27T10:15', { zone: 'America/Los_Angeles' });
+      const schedule = new CalendarEventSchedule('sched-la', start);
+      const wrapper = mountRecurrence(schedule, 'America/Los_Angeles');
 
       // Any edit runs syncScheduleFromDateTime, which rebuilds startDate from
-      // the displayed digits in the selected zone.
-      await wrapper.find('select.grid-input').trigger('change');
+      // the displayed digits in the event zone.
+      await wrapper.find('input[type="time"]').trigger('input');
 
       expect(schedule.startDate?.zoneName).toBe('America/Los_Angeles');
       expect(schedule.startDate?.toMillis()).toBe(start.toMillis());
     });
 
-    it('falls back to the browser zone, showing the time in it, when the schedule zone is not offered', () => {
-      stubBrowserZone(BROWSER_ZONE);
-      // 'UTC' is absent from Intl.supportedValuesOf('timeZone') in current engines.
-      const start = DateTime.fromISO('2026-10-27T17:15:00Z', { zone: 'UTC' });
-      const schedule = new CalendarEventSchedule('sched-utc', start);
+    it('re-zones on a zone change: digits kept, instant moved', async () => {
+      const start = DateTime.fromISO('2026-10-27T10:15', { zone: 'America/Los_Angeles' });
+      const schedule = new CalendarEventSchedule('sched-la', start);
+      const wrapper = mountRecurrence(schedule, 'America/Los_Angeles');
 
-      const inputs = findInputs(mountRecurrence(schedule));
+      await wrapper.setProps({ timezone: 'Europe/Berlin' });
 
-      expect(inputs.zone.value).toBe(BROWSER_ZONE);
-      expect(inputs.time.value).toBe('13:15');
-    });
-
-    it('uses the browser zone for a schedule with no start date', () => {
-      stubBrowserZone(BROWSER_ZONE);
-
-      const inputs = findInputs(mountRecurrence(new CalendarEventSchedule()));
-
-      expect(inputs.zone.value).toBe(BROWSER_ZONE);
+      expect(findTimeFields(wrapper).time.value).toBe('10:15');
+      expect(schedule.startDate?.zoneName).toBe('Europe/Berlin');
+      expect(schedule.startDate?.toISO()).toBe('2026-10-27T10:15:00.000+01:00');
     });
   });
 

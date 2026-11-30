@@ -362,6 +362,11 @@ form {
   }
 }
 
+/* Event zone, above the schedule list */
+.event-zone-field {
+  margin-bottom: 1rem;
+}
+
 /* Schedule list */
 .schedule-list {
   display: flex;
@@ -967,6 +972,26 @@ form {
             <h2 class="section-header">{{ t('date_time_section') }}</h2>
 
             <div class="section-card">
+              <!-- One zone for the whole event: every schedule is shown and
+                   saved in it. Kept outside the schedule group so a schedule
+                   error still focuses the first schedule control. -->
+              <div class="translatable-form-fields event-zone-field">
+                <div class="form-field">
+                  <label for="event-timezone" class="field-label">
+                    {{ tRecurrence('timezone_label') }}
+                  </label>
+                  <select
+                    id="event-timezone"
+                    v-model="eventZone"
+                    class="field-input"
+                  >
+                    <option v-for="tz in timezones" :key="tz" :value="tz">
+                      {{ formatTimezone(tz) }}
+                    </option>
+                  </select>
+                </div>
+              </div>
+
               <div
                 class="schedule-list"
                 role="group"
@@ -982,6 +1007,7 @@ form {
                   <EventRecurrenceView
                     ref="recurrenceViews"
                     :schedule="schedule"
+                    :timezone="eventZone"
                     :index="index"
                     :can-remove="editorState.event.schedules.length > 1"
                     @remove-schedule="editorState.event.dropSchedule(index)"
@@ -1138,6 +1164,7 @@ import { useTranslation } from 'i18next-vue';
 import i18next from 'i18next';
 import { ArrowLeft, Plus } from 'lucide-vue-next';
 import EventRecurrenceView from './event_recurrence.vue';
+import { browserTimezone, formatTimezone, timezoneOptions } from './event-zones';
 import EventCancellationsPanel from './EventCancellationsPanel.vue';
 import SingleEventCancelControl from './SingleEventCancelControl.vue';
 import languagePicker from '@/client/components/common/language-picker.vue';
@@ -1186,6 +1213,9 @@ const { t: tExternalLink } = useTranslation('event_editor', {
 });
 const { t: tCancellations } = useTranslation('event_editor', {
   keyPrefix: 'cancellations',
+});
+const { t: tRecurrence } = useTranslation('event_editor', {
+  keyPrefix: 'recurrence',
 });
 
 // Event editor composable
@@ -1273,6 +1303,43 @@ const locationPickerRef = ref(null);
 
 // One schedule editor per schedule (v-for ref, so an array)
 const recurrenceViews = ref([]);
+
+/**
+ * The event's one time zone (DEC-023): every schedule is shown and saved in
+ * it. It opens in the base schedule's zone, and in the browser's only when no
+ * schedule has a start (a new event). The zone it opened in is always offered,
+ * even when the browser's list lacks it, so an edit never silently moves the
+ * event to another zone.
+ */
+const loadedZone = ref(browserTimezone());
+const eventZone = ref(loadedZone.value);
+const timezones = computed(() => timezoneOptions(loadedZone.value));
+
+// Runs before the form renders (pre flush), so the schedule editors mount in
+// the loaded zone rather than re-zoning from a provisional one.
+watch(
+  () => editorState.event,
+  (event) => {
+    if (!event) return;
+    loadedZone.value = event.baseSchedule()?.startDate?.zoneName ?? browserTimezone();
+    eventZone.value = loadedZone.value;
+  },
+  { immediate: true },
+);
+
+/**
+ * Puts every positive schedule in the event's zone at its own instants. A
+ * schedule the user did not touch can still carry another zone from storage.
+ */
+const applyEventZone = (event) => {
+  const zone = eventZone.value;
+  for (const schedule of event.schedules) {
+    if (schedule.isExclusion) continue;
+    schedule.startDate = schedule.startDate?.setZone(zone) ?? null;
+    schedule.endDate = schedule.endDate?.setZone(zone) ?? null;
+    schedule.eventEndTime = schedule.eventEndTime?.setZone(zone) ?? null;
+  }
+};
 
 // The dropdown shows 'more_info' when the event has no prompt set; the
 // value is only persisted as urlPrompt when the user actually provides a
@@ -1567,6 +1634,7 @@ const handleSaveEvent = async () => {
       // loaded without a prompt, but the UI defaulted to 'more_info').
       editorState.event.urlPrompt = urlPromptProxy.value;
     }
+    applyEventZone(editorState.event);
   }
 
   await saveEvent(t, () => {

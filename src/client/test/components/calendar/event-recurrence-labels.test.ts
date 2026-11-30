@@ -1,7 +1,7 @@
 /**
  * Accessible-name tests for the schedule grid in event_recurrence.vue.
  *
- * Each Date, Time, End Date, End Time and Timezone control must be
+ * Each Date, Time, End Date and End Time control must be
  * programmatically associated with its visible label, and each schedule's
  * grid must be a group named by its "Schedule N" header. Several schedules
  * render at once in the event editor, so ids must be unique per instance.
@@ -21,7 +21,9 @@ vi.mock('lucide-vue-next', () => ({
   CalendarSync: { name: 'CalendarSync', template: '<span />' },
 }));
 
-const EXPECTED_LABELS = ['Date', 'Time', 'End Date', 'End Time', 'Timezone'];
+// The Timezone select is the event's, rendered once by the event editor
+// (edit-event-zone.test.ts), not per schedule.
+const EXPECTED_LABELS = ['Date', 'Time', 'End Date', 'End Time'];
 
 const makeSchedule = (): CalendarEventSchedule => {
   const schedule = new CalendarEventSchedule();
@@ -38,7 +40,7 @@ const mountSchedules = (count: number): HTMLElement => {
   const Host = defineComponent({
     setup() {
       return () => h('div', schedules.map((schedule, index) =>
-        h(EventRecurrence, { key: index, schedule, index, canRemove: count > 1 }),
+        h(EventRecurrence, { key: index, schedule, timezone: 'UTC', index, canRemove: count > 1 }),
       ));
     },
   });
@@ -111,7 +113,7 @@ describe('event_recurrence.vue — schedule grid labels', () => {
     });
   });
 
-  it('derives the five control ids from one per-instance base', () => {
+  it('derives the four control ids from one per-instance base', () => {
     const root = mountSchedules(1);
     const grid = root.querySelector<HTMLElement>('.schedule-grid')!;
     const ids = Array.from(grid.querySelectorAll('label.grid-label'))
@@ -122,7 +124,6 @@ describe('event_recurrence.vue — schedule grid labels', () => {
       `${base}-start-time`,
       `${base}-end-date`,
       `${base}-end-time`,
-      `${base}-timezone`,
     ]);
   });
 
