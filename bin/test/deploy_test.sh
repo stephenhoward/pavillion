@@ -1112,6 +1112,8 @@ MIXED="unmatched'
 TWICE=first
 TWICE=second
 COMMENTED=x.example.org # note
+ONLY_COMMENT= # note
+HASH=#x
 EMPTY=
 INJECT=$(touch injected)
 ENVEOF
@@ -1123,6 +1125,8 @@ SQ|single quoted|single quotes removed
 MIXED|"unmatched'|unmatched quotes kept
 TWICE|second|last of two lines wins
 COMMENTED|x.example.org|unquoted inline comment stripped, as Compose does
+ONLY_COMMENT||a comment after an empty value is not the value
+HASH|#x|a '#' with no whitespace before it is part of the value
 EMPTY||empty value
 MISSING||missing name prints nothing
 INJECT|$(touch injected)|command substitution is returned literally
@@ -1144,6 +1148,10 @@ assert_eq "3000" "$(with_deploy "$ws_helpers" APP_PORT= resolve_setting APP_PORT
 assert_eq "3000" "$(with_deploy "$ws_helpers" resolve_setting APP_PORT 3000)" "resolve_setting: default last"
 printf 'APP_PORT=\n' > "${ws_helpers}/.env"
 assert_eq "3000" "$(with_deploy "$ws_helpers" resolve_setting APP_PORT 3000)" "resolve_setting: an empty .env value is absent"
+printf 'APP_PORT=""\n' > "${ws_helpers}/.env"
+assert_eq "3000" "$(with_deploy "$ws_helpers" resolve_setting APP_PORT 3000)" "resolve_setting: an empty quoted .env value is absent"
+printf 'APP_PORT= # note\n' > "${ws_helpers}/.env"
+assert_eq "3000" "$(with_deploy "$ws_helpers" resolve_setting APP_PORT 3000)" "resolve_setting: a .env value that is only a comment is absent"
 rm -f "${ws_helpers}/.env"
 assert_eq "3000" "$(with_deploy "$ws_helpers" resolve_setting APP_PORT 3000)" "resolve_setting: no .env falls to the default"
 
@@ -1230,5 +1238,248 @@ kept_id=$(img_id 4)
 big_keep="${kept_id}"$'\n'"$(for ((i = 0; i < 4000; i++)); do img_id 9; echo; done)"
 assert_eq "" "$(with_deploy "$ws_helpers" select_candidates "${kept_id} <none>" "$big_keep")" \
   "select_candidates: an id early in a keep set larger than a pipe buffer is still kept"
+
+# ---- instance domain and standalone profile (full main, PATH shims) ----
+#
+# These cases run main end to end. The docker shim logs every call to
+# <ws>/docker.log and, on `compose up`, copies .env to <ws>/env_at_up so a
+# case can tell what was written before the stack started. The curl shim
+# answers every health poll.
+
+# add_deploy_shims <ws>: install the logging docker and curl shims in <ws>/shim.
+add_deploy_shims() {
+  local ws="$1"
+  mkdir -p "${ws}/shim"
+  cat > "${ws}/shim/docker" <<EOF
+#!/usr/bin/env bash
+echo "docker \$*" >> "${ws}/docker.log"
+if [[ "\${1:-} \${2:-}" == "compose up" && -f "${ws}/.env" ]]; then
+  cp "${ws}/.env" "${ws}/env_at_up"
+fi
+exit 0
+EOF
+  cat > "${ws}/shim/curl" <<EOF
+#!/usr/bin/env bash
+echo "curl \$*" >> "${ws}/curl.log"
+exit 0
+EOF
+  chmod +x "${ws}/shim/docker" "${ws}/shim/curl"
+  : > "${ws}/docker.log"
+}
+
+# main_ws -> stdout: a workspace with the real manifest, the real
+# config/local.yaml.example and the deploy shims, and no .env (install mode).
+main_ws() {
+  local ws
+  ws=$(mktemp_dir)
+  setup_workspace "$ws" ""
+  cp "${SCRIPT_DIR}/../deploy-manifest.tsv" "${ws}/bin/"
+  mkdir -p "${ws}/config"
+  cp "${SCRIPT_DIR}/../../config/local.yaml.example" "${ws}/config/"
+  add_deploy_shims "$ws"
+  echo "$ws"
+}
+
+# upgrade_ws <local.yaml domain or ""> [.env line ...] -> stdout: a main_ws
+# whose .env holds every manifest secret followed by the given lines, and
+# whose config/local.yaml sets that domain (no file when it is empty).
+upgrade_ws() {
+  local domain="$1"
+  shift
+  local ws
+  ws=$(main_ws)
+  {
+    cat "${FIXTURES}/env_complete"
+    echo "CALENDAR_IMPORT_HMAC_SECRET=existing"
+    if [[ $# -gt 0 ]]; then printf '%s\n' "$@"; fi
+  } > "${ws}/.env"
+  if [[ -n "$domain" ]]; then
+    printf '# Pavillion Local Configuration\ndomain: "%s"\n' "$domain" > "${ws}/config/local.yaml"
+  fi
+  echo "$ws"
+}
+
+# deploy_main <ws> [NAME=value ...] [-- deploy argument ...] -> stdout: the
+# run's output, then EXIT:<code>. Runs non-interactively with the shims on
+# PATH, after unsetting the settings deploy.sh resolves.
+deploy_main() {
+  local ws="$1"
+  shift
+  local -a envs=()
+  while [[ $# -gt 0 && "$1" != "--" ]]; do
+    envs+=("$1")
+    shift
+  done
+  if [[ $# -gt 0 ]]; then shift; fi
+  (
+    unset DOMAIN APP_PORT COMPOSE_PROFILES BACKUP_HOST_DIR PAVILLION_IMAGE_TAG
+    cd "$ws" && env ${envs[@]+"${envs[@]}"} PATH="${ws}/shim:${PATH}" \
+      bash bin/deploy.sh --non-interactive --health-timeout=3 "$@" 2>&1
+    echo "EXIT:$?"
+  ) || true
+}
+
+# save_files <ws> / files_unchanged <ws>: snapshot .env and config/local.yaml,
+# then report "yes" if both are byte-identical to the snapshot.
+save_files() {
+  cp "$1/.env" "$1/saved.env"
+  cp "$1/config/local.yaml" "$1/saved.local.yaml"
+}
+files_unchanged() {
+  if cmp -s "$1/.env" "$1/saved.env" && cmp -s "$1/config/local.yaml" "$1/saved.local.yaml"; then
+    echo yes
+  else
+    echo no
+  fi
+}
+
+# composed_up <ws> -> "yes" if the run reached docker compose up.
+composed_up() { if grep -q 'compose up' "$1/docker.log"; then echo yes; else echo no; fi; }
+# warn_lines <output> -> stdout: the run's [WARN] lines.
+warn_lines() { printf '%s\n' "$1" | grep -F '[WARN]' || true; }
+
+echo "test: install with --domain writes DOMAIN to .env and the domain to config/local.yaml"
+ws=$(main_ws)
+output=$(deploy_main "$ws" -- --domain=events.example.org)
+assert_eq "0" "${output##*EXIT:}" "install exits 0"
+assert_eq "DOMAIN=events.example.org" "$(grep '^DOMAIN=' "${ws}/.env" || true)" "install writes one DOMAIN line to .env"
+assert_eq 'domain: "events.example.org"' "$(grep '^domain:' "${ws}/config/local.yaml" || true)" \
+  "install writes the domain to config/local.yaml"
+assert_eq "yes" "$(sed 's|events\.example\.org|pavillion.example.org|g' "${ws}/config/local.yaml" \
+  | cmp -s - "${ws}/config/local.yaml.example" && echo yes || echo no)" \
+  "config/local.yaml differs from the example only where the placeholder domain was"
+assert_eq "DOMAIN=events.example.org" "$(grep '^DOMAIN=' "${ws}/env_at_up" || true)" "DOMAIN is in .env before docker compose up"
+assert_eq "" "$(grep '^COMPOSE_PROFILES=' "${ws}/.env" || true)" "without the standalone profile, COMPOSE_PROFILES is not written"
+
+echo "test: install with COMPOSE_PROFILES=standalone in the environment records the profile"
+ws=$(main_ws)
+output=$(deploy_main "$ws" COMPOSE_PROFILES=standalone -- --domain=events.example.org)
+assert_eq "0" "${output##*EXIT:}" "standalone install exits 0"
+assert_eq "COMPOSE_PROFILES=standalone" "$(grep '^COMPOSE_PROFILES=' "${ws}/env_at_up" || true)" \
+  "COMPOSE_PROFILES=standalone is in .env before docker compose up"
+assert_eq "DOMAIN=events.example.org" "$(grep '^DOMAIN=' "${ws}/env_at_up" || true)" "standalone install also writes DOMAIN"
+
+echo "test: install with an invalid --domain exits 1 and writes no domain"
+ws=$(main_ws)
+output=$(deploy_main "$ws" -- '--domain=Events.example.org')
+assert_eq "1" "${output##*EXIT:}" "an uppercase --domain exits 1"
+assert_contains "$output" "lowercase hostname such as events.example.org" "the error names the accepted form"
+assert_contains "$output" "--domain" "the error names where the value came from"
+assert_eq "no" "$([[ -f "${ws}/config/local.yaml" ]] && echo yes || echo no)" "no config/local.yaml is written"
+assert_eq "" "$(grep '^DOMAIN=' "${ws}/.env" || true)" "no DOMAIN is written to .env"
+assert_eq "no" "$(composed_up "$ws")" "an invalid --domain never reaches docker compose up"
+
+echo "test: an existing .env DOMAIN wins over a different --domain"
+ws=$(main_ws)
+printf 'DOMAIN=stored.example.org\n' > "${ws}/.env"
+output=$(deploy_main "$ws" -- --domain=flag.example.org --install-only)
+assert_eq "0" "${output##*EXIT:}" "install with a stored DOMAIN exits 0"
+warnings=$(warn_lines "$output")
+assert_eq "1" "$(count_lines "$warnings" 'stored.example.org')" "one warning names the kept value"
+assert_contains "$warnings" "flag.example.org" "the warning also names the --domain value"
+assert_eq "DOMAIN=stored.example.org" "$(grep '^DOMAIN=' "${ws}/.env" || true)" ".env keeps its one DOMAIN line"
+assert_eq 'domain: "stored.example.org"' "$(grep '^domain:' "${ws}/config/local.yaml" || true)" \
+  "config/local.yaml gets the kept value"
+
+echo "test: upgrade with standalone active and no DOMAIN backfills it from config/local.yaml"
+ws=$(upgrade_ws events.example.org COMPOSE_PROFILES=standalone)
+output=$(deploy_main "$ws" -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "backfill upgrade exits 0"
+assert_eq "DOMAIN=events.example.org" "$(tail -n1 "${ws}/.env")" "DOMAIN is appended as the last line of .env"
+assert_contains "$output" "DOMAIN=events.example.org" "the backfill is logged"
+assert_eq "DOMAIN=events.example.org" "$(grep '^DOMAIN=' "${ws}/env_at_up" | tail -n1)" "DOMAIN is in .env before docker compose up"
+
+echo "test: upgrade with standalone active and an empty DOMAIN backfills it"
+for empty_line in 'DOMAIN=' 'DOMAIN=""' 'DOMAIN= # set me'; do
+  ws=$(upgrade_ws events.example.org COMPOSE_PROFILES=standalone "$empty_line")
+  output=$(deploy_main "$ws" -- --skip-git-pull)
+  assert_eq "0" "${output##*EXIT:}" "[${empty_line}] upgrade exits 0"
+  assert_eq "DOMAIN=events.example.org" "$(tail -n1 "${ws}/.env")" "[${empty_line}] the last line of .env is the domain"
+done
+
+echo "test: upgrade leaves an .env that sets DOMAIN byte-identical"
+ws=$(upgrade_ws events.example.org COMPOSE_PROFILES=standalone DOMAIN=events.example.org)
+save_files "$ws"
+output=$(deploy_main "$ws" -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "upgrade with DOMAIN set exits 0"
+assert_eq "yes" "$(files_unchanged "$ws")" ".env and config/local.yaml are byte-identical"
+assert_eq "" "$(warn_lines "$output")" "agreeing values produce no warning"
+
+echo "test: upgrade without the standalone profile backfills nothing"
+ws=$(upgrade_ws events.example.org)
+save_files "$ws"
+output=$(deploy_main "$ws" -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "non-standalone upgrade exits 0"
+assert_eq "yes" "$(files_unchanged "$ws")" ".env and config/local.yaml are byte-identical"
+
+echo "test: upgrade with .env and config/local.yaml disagreeing warns and rewrites neither"
+ws=$(upgrade_ws yaml.example.org COMPOSE_PROFILES=standalone DOMAIN=env.example.org)
+save_files "$ws"
+output=$(deploy_main "$ws" -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "disagreeing upgrade exits 0"
+warnings=$(warn_lines "$output")
+assert_eq "1" "$(count_lines "$warnings" 'env.example.org')" "one warning names the .env value"
+assert_contains "$warnings" "yaml.example.org" "the warning names the config/local.yaml value"
+assert_eq "yes" "$(files_unchanged "$ws")" ".env and config/local.yaml are byte-identical"
+
+echo "test: upgrade with standalone active and no resolvable domain exits 3 before compose up"
+ws=$(upgrade_ws "" COMPOSE_PROFILES=standalone)
+output=$(deploy_main "$ws" -- --skip-git-pull)
+assert_eq "3" "${output##*EXIT:}" "no domain under standalone exits 3"
+assert_contains "$output" "DOMAIN=<your domain>" "the error says to add DOMAIN to .env"
+assert_eq "no" "$(composed_up "$ws")" "docker compose up never runs"
+output=$(deploy_main "$ws" -- --docker-only)
+assert_eq "3" "${output##*EXIT:}" "--docker-only with no domain under standalone exits 3"
+assert_eq "no" "$(composed_up "$ws")" "--docker-only never reaches docker compose up"
+
+echo "test: a stored domain failing the hostname rule warns and never blocks the upgrade"
+ws=$(upgrade_ws Events.Example.org DOMAIN=Events.Example.org)
+save_files "$ws"
+output=$(deploy_main "$ws" -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "an uppercase stored domain exits 0"
+assert_contains "$(warn_lines "$output")" "Events.Example.org" "a warning names the stored value"
+assert_eq "yes" "$(files_unchanged "$ws")" ".env and config/local.yaml are byte-identical"
+
+echo "test: a standalone backfill copies an uppercase stored domain verbatim, with a warning"
+ws=$(upgrade_ws Events.Example.org COMPOSE_PROFILES=standalone)
+output=$(deploy_main "$ws" -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "uppercase backfill exits 0"
+assert_contains "$(warn_lines "$output")" "Events.Example.org" "a warning names the stored value"
+assert_eq "DOMAIN=Events.Example.org" "$(tail -n1 "${ws}/.env")" "the stored value is copied verbatim"
+
+echo "test: a standalone stored domain containing a scheme exits 3 before compose up"
+ws=$(upgrade_ws https://events.example.org COMPOSE_PROFILES=standalone)
+cp "${ws}/.env" "${ws}/saved.env"
+output=$(deploy_main "$ws" -- --skip-git-pull)
+assert_eq "3" "${output##*EXIT:}" "a scheme in config/local.yaml exits 3"
+assert_contains "$output" "https://events.example.org" "the error names the stored value"
+assert_eq "no" "$(composed_up "$ws")" "docker compose up never runs"
+assert_eq "yes" "$(cmp -s "${ws}/.env" "${ws}/saved.env" && echo yes || echo no)" "the value is not copied to .env"
+ws=$(upgrade_ws "" COMPOSE_PROFILES=standalone 'DOMAIN=https://events.example.org')
+output=$(deploy_main "$ws" -- --skip-git-pull)
+assert_eq "3" "${output##*EXIT:}" "a scheme in .env exits 3"
+assert_eq "no" "$(composed_up "$ws")" "docker compose up never runs"
+
+echo "test: a shell-exported DOMAIN differing from .env warns once and wins"
+ws=$(upgrade_ws "" DOMAIN=env.example.org)
+save_files_env=$(cat "${ws}/.env")
+output=$(deploy_main "$ws" DOMAIN=shell.example.org -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "shell-versus-.env upgrade exits 0"
+warnings=$(warn_lines "$output")
+assert_eq "1" "$(count_lines "$warnings" 'shell.example.org')" "one warning names the shell value"
+assert_contains "$warnings" "keeping 'shell.example.org'" "the shell value is the one kept"
+assert_contains "$warnings" "env.example.org" "the warning names the .env value"
+assert_eq "$save_files_env" "$(cat "${ws}/.env")" ".env is not rewritten"
+ws=$(upgrade_ws "" COMPOSE_PROFILES=standalone 'DOMAIN=https://events.example.org')
+output=$(deploy_main "$ws" DOMAIN=shell.example.org -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "a usable shell DOMAIN wins over an unusable .env value under standalone"
+
+echo "test: --domain on upgrade is compared, warned about and never written"
+ws=$(upgrade_ws events.example.org DOMAIN=events.example.org)
+save_files "$ws"
+output=$(deploy_main "$ws" -- --skip-git-pull --domain=other.example.org)
+assert_eq "0" "${output##*EXIT:}" "upgrade with a differing --domain exits 0"
+assert_contains "$(warn_lines "$output")" "other.example.org" "a warning names the --domain value"
+assert_eq "yes" "$(files_unchanged "$ws")" ".env and config/local.yaml are byte-identical"
 
 report_results

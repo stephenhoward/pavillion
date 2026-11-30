@@ -3,10 +3,15 @@
 #
 # Modes (auto-detected):
 #   install   — no .env present. Generates all secrets, prompts for domain,
-#               creates config/local.yaml, runs docker compose up.
+#               creates config/local.yaml, writes DOMAIN to .env, writes
+#               COMPOSE_PROFILES=standalone to .env when the shell enables
+#               that profile and .env does not set COMPOSE_PROFILES, then
+#               runs docker compose up.
 #   upgrade   — .env present. Optionally git pulls, generates any missing
 #               'regenerable' secrets, prompts (or bails) for missing
-#               'stable' secrets, runs docker compose pull + up.
+#               'stable' secrets, runs docker compose pull + up. With the
+#               standalone profile active and no DOMAIN in .env, appends
+#               DOMAIN from config/local.yaml; nothing else is written.
 #
 # Flags:
 #   --non-interactive
@@ -15,7 +20,9 @@
 #   --skip-git-pull
 #       Skip the git pull step in upgrade mode.
 #   --domain=<value>
-#       First-install domain. Ignored on upgrade.
+#       First-install domain, a lowercase hostname such as
+#       events.example.org; an invalid value exits 1. A domain already
+#       stored wins over it (see "Domain"); on upgrade it is only compared.
 #   --health-timeout=<seconds>
 #       How long to poll /health before declaring failure. Default 120.
 #   --help
@@ -29,12 +36,22 @@
 #   environment first (an exported empty value falls to the default), then
 #   .env, then the default.
 #
+# Domain:
+#   Each run resolves one domain: DOMAIN (shell, then .env), then the
+#   domain: key of config/local.yaml, then --domain or the prompt (install
+#   only). When these disagree, one warning names the values, the first is
+#   kept and no file is rewritten. A stored value that is not a lowercase
+#   hostname warns and is used as is. With the standalone profile active,
+#   the domain is required, and a stored one may not contain a scheme,
+#   port, path or whitespace.
+#
 # Exit codes:
 #   0  success (including "nothing to do")
-#   1  generic failure
+#   1  generic failure, including an invalid --domain or prompted domain
 #   2  missing 'stable' secret in non-interactive mode
 #   3  safety check failed (dirty tree, wrong directory,
-#      PAVILLION_IMAGE_TAG=previous, etc.)
+#      PAVILLION_IMAGE_TAG=previous, the standalone profile active with no
+#      usable domain, etc.)
 #   4  docker compose up succeeded but /health never returned 200
 #
 # Application images:
@@ -59,6 +76,11 @@ NON_INTERACTIVE=0
 SKIP_GIT_PULL=0
 DOMAIN_ARG=""
 HEALTH_TIMEOUT=120
+# The one domain this run uses, set by resolve_instance_domain (see
+# "Domain" above), and where it came from, for messages.
+INSTANCE_DOMAIN=""
+INSTANCE_DOMAIN_SOURCE=""
+DOMAIN_RESOLVED=0
 MANIFEST="${REPO_ROOT}/bin/deploy-manifest.tsv"
 ENV_FILE="${REPO_ROOT}/.env"
 SECRETS_DIR="${REPO_ROOT}/secrets"
@@ -194,7 +216,13 @@ env_append() {
 # comment after the value is dropped, as Compose drops one from .env.
 unquote_value() {
   local value="$1"
-  value="${value#"${value%%[![:space:]]*}"}"
+  local trimmed="${value#"${value%%[![:space:]]*}"}"
+  # 'NAME= # note' is a comment after an empty value, not the value '# note'.
+  if [[ "$trimmed" != "$value" && "$trimmed" == "#"* ]]; then
+    printf '\n'
+    return 0
+  fi
+  value="$trimmed"
   local quote="${value:0:1}"
   if [[ "$quote" == '"' || "$quote" == "'" ]]; then
     local rest="${value:1}"
@@ -232,20 +260,27 @@ resolve_setting() {
   local name="$1"
   local default="$2"
   local value
-  if value=$(printenv "$name"); then
-    printf '%s\n' "${value:-$default}"
-  elif env_has "$ENV_FILE" "$name"; then
-    env_get "$ENV_FILE" "$name"
-  else
-    printf '%s\n' "$default"
-  fi
+  value=$(printenv "$name") || value=$(env_get "$ENV_FILE" "$name")
+  printf '%s\n' "${value:-$default}"
 }
 
-# standalone_active -> exit 0 if the resolved COMPOSE_PROFILES, split on
-# commas, contains exactly 'standalone'.
+# env_value_set <env_file> <name> -> exit 0 if <name>'s parsed value is
+# non-empty. Unlike env_has, NAME="" and 'NAME= # note' count as absent, as
+# they do for Compose's ${NAME:-default}.
+env_value_set() {
+  [[ -n "$(env_get "$1" "$2")" ]]
+}
+
+# standalone_active -> exit 0 if the resolved COMPOSE_PROFILES includes
+# 'standalone'.
 standalone_active() {
-  local profiles
-  profiles=$(resolve_setting COMPOSE_PROFILES "")
+  profiles_include_standalone "$(resolve_setting COMPOSE_PROFILES "")"
+}
+
+# profiles_include_standalone <profiles> -> exit 0 if <profiles>, split on
+# commas, contains exactly 'standalone'.
+profiles_include_standalone() {
+  local profiles="$1"
   [[ -n "$profiles" ]] || return 1
   local -a names
   IFS=',' read -r -a names <<< "$profiles"
@@ -300,6 +335,22 @@ validate_domain() {
 validate_app_port() {
   local port_re='^([0123456789.]+:)?[0123456789]+$'
   [[ "$1" =~ $port_re ]]
+}
+
+# domain_storable <value>: a stored domain that can be copied between .env
+# and config/local.yaml and used for the proxy check — non-empty, with no
+# scheme, port or path (':' or '/'), no whitespace, and none of | & \ " ' $,
+# which write_local_yaml's sed, YAML quoting or Compose's .env interpolation
+# would interpret. Looser than validate_domain on purpose: a stored value
+# failing that rule only warns.
+domain_storable() {
+  local value="$1"
+  [[ -n "$value" && "$value" != *[[:space:]]* ]] || return 1
+  local ch
+  for ch in ':' '/' '|' '&' '\' '"' "'" '$'; do
+    [[ "$value" != *"$ch"* ]] || return 1
+  done
+  return 0
 }
 
 # write_secret_file <name> <value>
@@ -512,19 +563,172 @@ write_local_yaml() {
   log_success "Created config/local.yaml with domain '${domain}'"
 }
 
-# run_install: first-install flow. Resolves all (missing) secrets, then
-# prompts for the domain and writes config/local.yaml.
+# ---- Instance domain ----
+
+# log_invalid_domain_input <value> <origin>: the error for new input that
+# fails validate_domain.
+log_invalid_domain_input() {
+  log_error "Invalid domain '${1}' from ${2}."
+  log_error "  DOMAIN must be a lowercase hostname such as events.example.org: letters, digits, '-' and '.',"
+  log_error "  with no scheme, port, path or trailing dot."
+}
+
+# resolve_instance_domain [install]: set INSTANCE_DOMAIN to the one domain
+# this run uses — DOMAIN as Compose resolves it (shell, then .env), then
+# config/local.yaml's domain:, then, in install mode only, --domain or the
+# prompt. Other sources that differ from the kept value are named in one
+# warning, and no file is rewritten. New input (flag or prompt) failing
+# validate_domain returns 1; a stored value failing it warns and is used as
+# is. Writes nothing. Logs to stdout, so call it directly, never in $(...).
+resolve_instance_domain() {
+  local mode="${1:-}"
+  DOMAIN_RESOLVED=1
+  INSTANCE_DOMAIN=""
+  INSTANCE_DOMAIN_SOURCE=""
+
+  if [[ "$mode" == install && -n "$DOMAIN_ARG" ]] && ! validate_domain "$DOMAIN_ARG"; then
+    log_invalid_domain_input "$DOMAIN_ARG" "--domain"
+    return 1
+  fi
+
+  local shell_value env_value yaml_value
+  shell_value=$(printenv DOMAIN || true)
+  env_value=$(env_get "$ENV_FILE" DOMAIN)
+  yaml_value=$(local_yaml_domain)
+
+  local value source=""
+  value=$(resolve_setting DOMAIN "")
+  if [[ -n "$value" && -n "$shell_value" ]]; then
+    source="DOMAIN in the shell environment"
+  elif [[ -n "$value" ]]; then
+    source="DOMAIN in .env"
+  elif [[ -n "$yaml_value" ]]; then
+    value="$yaml_value"
+    source="domain: in config/local.yaml"
+  fi
+
+  if [[ -n "$value" ]]; then
+    local -a others=("$shell_value" "$env_value" "$yaml_value" "$DOMAIN_ARG")
+    local -a labels=("DOMAIN in the shell environment" "DOMAIN in .env" "domain: in config/local.yaml" "--domain")
+    local i differing=""
+    for i in 0 1 2 3; do
+      if [[ -n "${others[$i]}" && "${others[$i]}" != "$value" ]]; then
+        differing="${differing}, '${others[$i]}' (${labels[$i]})"
+      fi
+    done
+    if [[ -n "$differing" ]]; then
+      log_warn "Domain settings disagree: keeping '${value}' (${source}) over ${differing#, }. No file is rewritten; make them agree by hand if the kept value is wrong."
+    fi
+    if ! validate_domain "$value"; then
+      log_warn "The domain '${value}' (${source}) is not a lowercase hostname such as events.example.org. Using it as is."
+    fi
+    INSTANCE_DOMAIN="$value"
+    INSTANCE_DOMAIN_SOURCE="$source"
+    return 0
+  fi
+
+  [[ "$mode" == install ]] || return 0
+  local input
+  input=$(prompt_domain) || return 1
+  if ! validate_domain "$input"; then
+    log_invalid_domain_input "$input" "the domain prompt"
+    return 1
+  fi
+  INSTANCE_DOMAIN="$input"
+  INSTANCE_DOMAIN_SOURCE="--domain or the prompt"
+  return 0
+}
+
+# require_storable_domain <value> <source>: return 3, with an explanation,
+# when a stored domain cannot be copied between files or used by the proxy.
+require_storable_domain() {
+  domain_storable "$1" && return 0
+  log_error "The domain '${1}' (${2}) is not a bare hostname: it contains a scheme, port, path,"
+  log_error "  whitespace, a quote or one of | & \$ and cannot be used for the bundled proxy or copied to another file."
+  log_error "  Set it to the hostname alone, e.g. DOMAIN=events.example.org in ${ENV_FILE}"
+  log_error "  and domain: \"events.example.org\" in config/local.yaml, then re-run bin/deploy.sh."
+  return 3
+}
+
+# write_install_domain: write INSTANCE_DOMAIN to whichever of
+# config/local.yaml and .env lacks it. A stored value about to be copied
+# must pass require_storable_domain.
+write_install_domain() {
+  local needs_env=0
+  local needs_yaml=0
+  env_value_set "$ENV_FILE" DOMAIN || needs_env=1
+  [[ -f "${REPO_ROOT}/config/local.yaml" ]] || needs_yaml=1
+  if [[ $needs_env -eq 1 || $needs_yaml -eq 1 ]]; then
+    require_storable_domain "$INSTANCE_DOMAIN" "$INSTANCE_DOMAIN_SOURCE" || return $?
+  fi
+  write_local_yaml "$INSTANCE_DOMAIN" || return $?
+  if [[ $needs_env -eq 1 ]]; then
+    env_append "$ENV_FILE" DOMAIN "$INSTANCE_DOMAIN"
+    log_success "Wrote DOMAIN=${INSTANCE_DOMAIN} to .env"
+  fi
+  return 0
+}
+
+# write_install_profiles: when the shell environment enables the standalone
+# profile and .env sets no COMPOSE_PROFILES, append COMPOSE_PROFILES=standalone
+# so later runs keep managing the bundled proxy.
+write_install_profiles() {
+  local profiles
+  profiles=$(printenv COMPOSE_PROFILES) || return 0
+  profiles_include_standalone "$profiles" || return 0
+  if env_value_set "$ENV_FILE" COMPOSE_PROFILES; then
+    return 0
+  fi
+  env_append "$ENV_FILE" COMPOSE_PROFILES standalone
+  log_success "Wrote COMPOSE_PROFILES=standalone to .env"
+  return 0
+}
+
+# backfill_domain: on upgrade, with the standalone profile active and no
+# non-empty DOMAIN in .env, append config/local.yaml's domain so the bundled
+# proxy learns it. An .env that sets DOMAIN is never changed.
+backfill_domain() {
+  standalone_active || return 0
+  if env_value_set "$ENV_FILE" DOMAIN; then
+    return 0
+  fi
+  local yaml_value
+  yaml_value=$(local_yaml_domain)
+  [[ -n "$yaml_value" ]] || return 0
+  require_storable_domain "$yaml_value" "domain: in config/local.yaml" || return $?
+  env_append "$ENV_FILE" DOMAIN "$yaml_value"
+  log_info "Added DOMAIN=${yaml_value} to .env from config/local.yaml for the bundled proxy."
+  return 0
+}
+
+# require_proxy_domain: with the standalone profile active, return 3 unless
+# a usable domain is resolved. Resolves (writing nothing) when no earlier
+# step has, as on the --docker-only path.
+require_proxy_domain() {
+  if [[ $DOMAIN_RESOLVED -eq 0 ]]; then
+    resolve_instance_domain || return $?
+  fi
+  standalone_active || return 0
+  if [[ -z "$INSTANCE_DOMAIN" ]]; then
+    log_error "The standalone profile is active (COMPOSE_PROFILES), but no domain is set for its proxy."
+    log_error "  Add DOMAIN=<your domain> to ${ENV_FILE} and re-run bin/deploy.sh."
+    return 3
+  fi
+  require_storable_domain "$INSTANCE_DOMAIN" "$INSTANCE_DOMAIN_SOURCE"
+}
+
+# run_install: first-install flow. Resolves all (missing) secrets, then the
+# domain, and writes it to config/local.yaml and .env, recording a
+# standalone profile given in the shell.
 run_install() {
   log_info "First-install mode. Generating secrets, configuring local.yaml."
 
   # Resolve all secrets (on first install, all will be missing and generated).
   resolve_missing || return $?
 
-  local domain
-  if ! domain=$(prompt_domain); then
-    return 1
-  fi
-  write_local_yaml "$domain" || return $?
+  resolve_instance_domain install || return $?
+  write_install_domain || return $?
+  write_install_profiles
 
   log_success "Install phase complete."
   return 0
@@ -999,9 +1203,11 @@ prune_app_images() {
   return 0
 }
 
-# run_docker: pull, tag the replaced image for rollback, up, poll /health,
-# and only after a healthy start remove old application images.
+# run_docker: refuse a standalone deploy without a usable domain, then pull,
+# tag the replaced image for rollback, up, poll /health, and only after a
+# healthy start remove old application images.
 run_docker() {
+  require_proxy_domain || return $?
   local cleanup=0
   if app_image_context; then
     cleanup=1
@@ -1057,6 +1263,8 @@ main() {
   else
     run_git_pull || exit $?
     resolve_missing || exit $?
+    resolve_instance_domain || exit $?
+    backfill_domain || exit $?
   fi
 
   run_docker || exit $?
