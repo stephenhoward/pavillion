@@ -1,4 +1,5 @@
 import pino from 'pino';
+import { logSerializers } from '@/server/common/helper/log-serializers';
 
 const isProduction = process.env.NODE_ENV === 'production';
 const isTest = process.env.NODE_ENV === 'test';
@@ -13,6 +14,7 @@ const isTest = process.env.NODE_ENV === 'test';
  * Override with LOG_LEVEL environment variable.
  */
 const logger = pino({
+  serializers: logSerializers,
   level: process.env.LOG_LEVEL || (isTest ? 'silent' : (isProduction ? 'info' : 'debug')),
   ...(!isProduction && !isTest ? {
     transport: {

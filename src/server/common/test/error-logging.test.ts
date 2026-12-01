@@ -1,4 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { DatabaseError } from 'sequelize';
+import logger from '@/server/common/helper/logger';
 import { logError, getSafeErrorMessage, isKnownError } from '@/server/common/helper/error-logger';
 
 // Define some test error types
@@ -22,6 +24,21 @@ describe('Error Logging Utilities', () => {
       const error = new Error('Test error message');
       // This test just verifies the function doesn't throw
       expect(() => logError(error, 'Test context')).not.toThrow();
+    });
+
+    it('does not put database driver values in the log line', () => {
+      const spy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+      const driver = Object.assign(new Error('invalid input syntax for type uuid: "leak@example.com"'), { code: '22P02' });
+      logError(new DatabaseError(driver as any), 'ctx');
+      expect(String(spy.mock.calls[0][1])).not.toContain('leak@example.com');
+      spy.mockRestore();
+    });
+
+    it('logs a plain error with its own message', () => {
+      const spy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+      logError(new Error('plain failure'), 'ctx');
+      expect(spy.mock.calls[0][1]).toBe('plain failure');
+      spy.mockRestore();
     });
 
     it('should log non-Error values', () => {
