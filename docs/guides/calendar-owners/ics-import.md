@@ -132,7 +132,7 @@ After an import saves your events, Pavillion does some follow-up work on each ne
 
 *3 events may not have finished processing. If they are missing for your followers, contact your instance administrator.*
 
-The events are on your calendar either way. The sentence is about whether they reached the calendars that follow yours.
+The events are on your calendar either way. The sentence is about whether Pavillion finished getting them ready to send to the calendars that follow yours.
 
 A large import can show this sentence while the work is still going, because a big file can need longer than the import waits. Wait a few minutes before contacting anyone, then look for the events on a calendar that follows yours. If they still haven't arrived, your instance administrator can check the server's logs for what went wrong — the [troubleshooting guide](/guides/instance-administrators/troubleshooting#an-import-says-events-may-not-have-finished-processing) covers what to look for. If you run your own instance, that's you.
 

@@ -21,7 +21,7 @@ docker compose logs app | grep -E 'dispatch_incomplete|late_settled|Domain-event
 ```
 
 - **`ics.sync.dispatch_incomplete`**, a warning, one per import that reported a non-zero number. It carries the `importSourceId` and `calendarId` and, as `eventsDispatchIncomplete`, the number the owner saw.
-- **`[ActivityPub] Domain-event handler failed`**, an error, in the `context` field. The prefix names the part of Pavillion whose work failed: most often `[ActivityPub]`, sometimes `[Calendar]`. An import writes one per failed event, and the log message is the error itself. This line tells you why the work failed.
+- **`[ActivityPub] Domain-event handler failed`**, an error, in the `context` field. An import writes one per failed event, and the log message is the error itself. This line tells you why the work failed.
 - **`[Events] Unguarded domain-event listener failed`**, an error, in the `context` field. Same meaning, from a step that failed outside the usual error handling. Report it as a bug, with the error message.
 - **`events.dispatch.late_settled`**, a warning, written only when the wait ran out before the work finished, once the last of it has finished. Its `incomplete` field is the final number of events whose work failed. If it reads `0`, everything finished in the end and nothing is missing. This line carries no ids: match it to an import by time, as the first `late_settled` line after that import's `dispatch_incomplete` line. Two imports running at the same time can't be told apart this way.
 
