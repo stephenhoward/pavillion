@@ -12,7 +12,8 @@ SKILL.md.
 carrying no `spec:*` label and no Advisory Review heading, none of whose
 children is `in_progress` or `closed` (started children mean shipped work;
 all-open children are author-written, part of the brief). Take as many rows
-not flagged `needs_human` as *Order of work* (SKILL.md) leaves. The rule
+not flagged `needs_human` as this pass's own cap of **3** allows (*Order of
+work*, SKILL.md); revise-pass roots do not count against it. The rule
 lives in `selectDrafting` in `scripts/lib/spec.ts`; amend it there and
 nowhere else.
 
@@ -90,4 +91,4 @@ created.
 
 For report.md: id, title, resulting label, advisor verdict lines, count of
 decisions made, any refusals; rows *skipped (needs-human)* and
-*not taken (cap)* with priority and title.
+*not taken (drafting cap)* with priority and title.

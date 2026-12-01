@@ -4,8 +4,9 @@ Re-drafts roots sent back with `spec:revise` as `--reshape` does, re-advises
 them as `--readvise` does, under the drafting pass's rules, and ends each on
 a row of *Outcome labels* (labels-and-blocks.md). Read drafting-pass.md too:
 steps 3–5 reuse its *Refuse rather than guess*, **Advise** and **Write**.
-Roots are `spec.ts select revise`, in the printed order; each counts against
-the shared cap in *Order of work* (SKILL.md).
+Roots are `spec.ts select revise`, in the printed order; take as many rows
+not flagged `needs_human` as this pass's own cap of **2** allows (*Order of
+work*, SKILL.md).
 
 ## 0. Check it was only drafted
 
@@ -67,4 +68,5 @@ follow every earlier one, unchanged.
 ## Report lines
 
 For report.md: id, title, revision number, resulting label, advisor verdict
-lines, whether the note was fully addressed, and any refusal.
+lines, whether the note was fully addressed, and any refusal; rows
+*not taken (revise cap)* with priority and title.
