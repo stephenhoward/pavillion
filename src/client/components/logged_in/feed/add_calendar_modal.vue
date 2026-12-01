@@ -190,15 +190,18 @@ const handleFollow = async () => {
 };
 
 /**
- * Load source categories and local categories for the mapping step.
+ * Load source categories, local categories and any saved mappings for the
+ * mapping step. Saved mappings outlive an unfollow, so a refollow must open
+ * with them selected: saving replaces the whole set.
  * Automatically skips the step if there are no source categories.
  */
 const loadMappingStep = async (calendarId: string, actorId: string) => {
   try {
     const feedService = new FeedService();
-    const [sourceCategories, calendarCategories] = await Promise.all([
+    const [sourceCategories, calendarCategories, savedMappings] = await Promise.all([
       feedService.getSourceCategories(calendarId, actorId),
       feedService.getCalendarCategories(calendarId),
+      feedService.getCategoryMappings(calendarId, actorId),
     ]);
 
     if (sourceCategories.length === 0) {
@@ -210,7 +213,7 @@ const loadMappingStep = async (calendarId: string, actorId: string) => {
     pendingActorId.value = actorId;
     pendingSourceCategories.value = sourceCategories;
     localCategories.value = calendarCategories;
-    pendingMappings.value = [];
+    pendingMappings.value = savedMappings;
     showMappingStep.value = true;
     await nextTick();
     mappingStepRef.value?.focus();
