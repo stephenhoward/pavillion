@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import sinon from 'sinon';
 import i18next from 'i18next';
@@ -306,5 +306,109 @@ describe('AddCalendarModal — mapping step', () => {
         expect(wrapper.vm.isValidIdentifier).toBe(expected);
       });
     }
+  });
+
+  describe('Follow waits for the lookup of the identifier on screen', () => {
+    type Preview = { name: string; domain: string; actorUrl: string };
+
+    // A lookup on a slow connection: resolves only when the test says so.
+    function pendingLookups() {
+      const pending = new Map<string, { resolve: (p: Preview) => void; reject: (e: Error) => void }>();
+      sandbox.stub(FeedService.prototype, 'lookupRemoteCalendar').callsFake((id: string) =>
+        new Promise((resolve, reject) => pending.set(id, { resolve, reject })));
+      return pending;
+    }
+
+    function previewFor(name: string): Preview {
+      return { name, domain: 'remote.com', actorUrl: `https://remote.com/calendars/${name}` };
+    }
+
+    async function typeIdentifier(wrapper: ReturnType<typeof mountModal>, value: string) {
+      await wrapper.find('input#calendar-identifier').setValue(value);
+      vi.advanceTimersByTime(500);
+      await flushPromises();
+    }
+
+    function followButton(wrapper: ReturnType<typeof mountModal>) {
+      return wrapper.findAll('button').find((b) => b.text() === 'Follow')!;
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      mockFollowCalendar.mockResolvedValue(null);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('keeps Follow disabled until the lookup returns, then shows the auto-repost switches', async () => {
+      const pending = pendingLookups();
+      const wrapper = mountModal();
+
+      await typeIdentifier(wrapper, 'river@remote.com');
+      expect(followButton(wrapper).attributes('disabled')).toBeDefined();
+      await followButton(wrapper).trigger('click');
+      expect(mockFollowCalendar).not.toHaveBeenCalled();
+
+      pending.get('river@remote.com')!.resolve(previewFor('river'));
+      await flushPromises();
+
+      expect(wrapper.find('#auto-repost-originals').exists()).toBe(true);
+      expect(followButton(wrapper).attributes('disabled')).toBeUndefined();
+    });
+
+    it('ignores a lookup that returns after the identifier was changed', async () => {
+      const pending = pendingLookups();
+      const wrapper = mountModal();
+
+      await typeIdentifier(wrapper, 'river@remote.com');
+      await typeIdentifier(wrapper, 'river-seed@remote.com');
+
+      // The first identifier's lookup comes back while the second is still running.
+      pending.get('river@remote.com')!.resolve(previewFor('river'));
+      await flushPromises();
+
+      expect(wrapper.find('.preview-section').exists()).toBe(false);
+      expect(wrapper.find('.loading-state').exists()).toBe(true);
+      expect(followButton(wrapper).attributes('disabled')).toBeDefined();
+      await followButton(wrapper).trigger('click');
+      expect(mockFollowCalendar).not.toHaveBeenCalled();
+
+      pending.get('river-seed@remote.com')!.resolve(previewFor('river-seed'));
+      await flushPromises();
+
+      expect(wrapper.find('.preview-section').text()).toContain('river-seed');
+      await followButton(wrapper).trigger('click');
+      expect(mockFollowCalendar).toHaveBeenCalledWith('river-seed@remote.com', false, false);
+    });
+
+    it('keeps Follow disabled and shows the error when the lookup fails', async () => {
+      const pending = pendingLookups();
+      const wrapper = mountModal();
+
+      await typeIdentifier(wrapper, 'river@remote.com');
+      pending.get('river@remote.com')!.reject(new Error('Network error'));
+      await flushPromises();
+
+      const error = wrapper.find('.error-state');
+      expect(error.text()).toBe('Could not find calendar. Please check the identifier and try again.');
+      expect(followButton(wrapper).attributes('disabled')).toBeDefined();
+      expect(error.attributes('id')).toBeTruthy();
+      expect(followButton(wrapper).attributes('aria-describedby')).toBe(error.attributes('id'));
+    });
+
+    it('describes the disabled Follow button with the lookup status while the lookup runs', async () => {
+      pendingLookups();
+      const wrapper = mountModal();
+
+      await typeIdentifier(wrapper, 'river@remote.com');
+
+      const status = wrapper.find('.loading-state');
+      expect(status.attributes('role')).toBe('status');
+      expect(status.text()).toBe('Looking up calendar...');
+      expect(status.attributes('id')).toBeTruthy();
+      expect(followButton(wrapper).attributes('aria-describedby')).toBe(status.attributes('id'));
+    });
   });
 });
