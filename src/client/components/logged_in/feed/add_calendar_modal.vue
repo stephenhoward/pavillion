@@ -63,13 +63,33 @@ const canLookup = computed(() => {
 });
 
 const canFollow = computed(() => {
-  return preview.value !== null && !isFollowing.value;
+  return preview.value !== null && !isLookingUp.value && !isFollowing.value;
+});
+
+// Explains a disabled Follow button to assistive technology: the lookup in
+// progress, or why it failed.
+const followDescribedBy = computed(() => {
+  if (isLookingUp.value) {
+    return 'calendar-lookup-status';
+  }
+  if (lookupError.value) {
+    return 'calendar-lookup-error';
+  }
+  return undefined;
 });
 
 let lookupTimeout: ReturnType<typeof setTimeout> | null = null;
 
+// Each lookup takes a ticket. A response whose ticket is no longer current
+// belongs to an identifier the owner has since changed, and is dropped, so a
+// slow earlier lookup cannot put up a preview, and enable Follow, for the
+// identifier now in the field.
+let lookupTicket = 0;
+
 const handleIdentifierInput = () => {
-  // Clear previous lookup results
+  // Clear previous lookup results and abandon any lookup in flight
+  lookupTicket++;
+  isLookingUp.value = false;
   preview.value = null;
   lookupError.value = '';
 
@@ -90,6 +110,7 @@ const lookupRemoteCalendar = async () => {
     return;
   }
 
+  const ticket = ++lookupTicket;
   isLookingUp.value = true;
   lookupError.value = '';
   preview.value = null;
@@ -97,6 +118,9 @@ const lookupRemoteCalendar = async () => {
   try {
     const feedService = new FeedService();
     const result = await feedService.lookupRemoteCalendar(identifier.value.trim());
+    if (ticket !== lookupTicket) {
+      return;
+    }
 
     // Check for self-follow (local calendar matching selected calendar)
     if (result.calendarId && result.calendarId === feedStore.selectedCalendarId) {
@@ -107,6 +131,9 @@ const lookupRemoteCalendar = async () => {
     preview.value = result;
   }
   catch (error: any) {
+    if (ticket !== lookupTicket) {
+      return;
+    }
     console.error('Error looking up remote calendar:', error);
     // Map exception types to translated error messages
     switch (error.constructor) {
@@ -130,7 +157,9 @@ const lookupRemoteCalendar = async () => {
     }
   }
   finally {
-    isLookingUp.value = false;
+    if (ticket === lookupTicket) {
+      isLookingUp.value = false;
+    }
   }
 };
 
@@ -263,6 +292,7 @@ const saveMappingsAndClose = async () => {
 
 const handleClose = () => {
   // Reset form
+  lookupTicket++;
   identifier.value = '';
   autoRepostOriginals.value = false;
   autoRepostReposts.value = false;
@@ -316,6 +346,7 @@ const handleClose = () => {
 
       <div
         v-if="isLookingUp"
+        id="calendar-lookup-status"
         class="loading-state"
         role="status"
         aria-live="polite"
@@ -326,6 +357,7 @@ const handleClose = () => {
 
       <div
         v-if="lookupError"
+        id="calendar-lookup-error"
         class="error-state"
         role="alert"
       >
@@ -384,6 +416,7 @@ const handleClose = () => {
           class="btn btn--primary"
           :disabled="!canFollow"
           :aria-disabled="!canFollow"
+          :aria-describedby="followDescribedBy"
           @click="handleFollow"
         >
           {{ isFollowing ? t('add_calendar_modal.following_button') : t('add_calendar_modal.follow_button') }}
