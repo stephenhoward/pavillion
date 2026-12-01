@@ -53,12 +53,18 @@ writes them as `pavillion_<timestamp>_<type>.dump` files to the
 `/opt/pavillion/backups` on the host.
 
 The nightly backup could be many hours old when you upgrade, so take a
-fresh copy with `pg_dump` right before any major upgrade:
+fresh one right before any major upgrade, then list the backups and note
+the ID of the new one. You need it if you roll back:
 
 ```bash
-docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > \
-  backup-pre-upgrade-$(date +%Y%m%d-%H%M%S).sql
+./scripts/backup.sh create
+./scripts/backup.sh list
 ```
+
+`create` only queues the job, so run `list` again until the new backup
+appears. See
+[Run a backup by hand](/guides/instance-administrators/backups#run-a-backup-by-hand)
+for what each command does.
 
 If you use local media storage (not S3), back up the media volume too:
 
@@ -148,7 +154,7 @@ Two limits apply:
 
 - Rolling back to `previous` after the newer version has applied database
   migrations may not be supported. The older version may not run against
-  the migrated database, which is why step 2 below restores your backup.
+  the migrated database, which is why step 1 below restores your backup.
 - The cleanup assumes one Pavillion instance per server. It removes any
   application image no container uses, so a second Pavillion stack on the
   same server, using the same image repository at another tag, loses its
@@ -157,13 +163,29 @@ Two limits apply:
 
 If an upgrade fails:
 
-1. Stop the containers:
+1. While the upgraded version is still running, restore the database
+   backup you noted before the upgrade:
+
+   ```bash
+   ./scripts/backup.sh restore <backup-id>
+   ```
+
+   The command asks you to confirm, and can end with `Failed to restore
+   backup` and exit code 1 even when your data comes back. See
+   [Rolling back a running instance](/guides/instance-administrators/backups#rolling-back-a-running-instance)
+   for what you will see and how to check the result.
+
+   The restore runs in the worker, which starts only after the app is
+   healthy. If the upgraded version never gets that far, this step is not
+   available. The guide does not yet give a tested procedure for that case.
+   The backup file you took before the upgrade stays in the backups
+   directory on the host, `/opt/pavillion/backups`.
+
+2. Stop the containers:
 
    ```bash
    docker compose down
    ```
-
-2. Restore your database backup (see step 2 of the pre-upgrade checklist).
 
 3. Pin the image to start by setting `PAVILLION_IMAGE_TAG` in `.env`. To
    use the image kept from before the upgrade:
