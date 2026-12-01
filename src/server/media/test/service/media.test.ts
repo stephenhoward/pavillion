@@ -4,6 +4,7 @@ import { EventEmitter } from 'events';
 import MediaService from '@/server/media/service/media';
 import { Media } from '@/common/model/media';
 import { MediaFileTooLargeError, MediaInvalidTypeError, MediaStorageError } from '@/common/exceptions/media';
+import { InsufficientCalendarPermissionsError } from '@/common/exceptions/calendar';
 import { MediaEntity } from '@/server/media/entity/media';
 import CalendarInterface from '@/server/calendar/interface';
 import { Account } from '@/common/model/account';
@@ -310,5 +311,45 @@ describe('uploadFile storage error handling', () => {
         'image/png',
       ),
     ).rejects.toThrow(MediaStorageError);
+  });
+
+  describe('when the account cannot edit the target calendar', () => {
+    const otherCalendar = new Calendar('c3d4e5f6-0002-4000-8000-000000000002', 'othercalendar');
+
+    // Stubs every write path so a refusal that happens after the write is detectable.
+    function stubWritePaths() {
+      sandbox.stub(MediaEntity, 'findOne').resolves(null);
+      const fakeSave = sandbox.stub().resolves();
+      const fromModel = sandbox.stub(MediaEntity, 'fromModel').returns({ save: fakeSave } as unknown as MediaEntity);
+      const fakeDisk = { put: sandbox.stub().resolves() };
+      mediaService['storageDisk'] = fakeDisk as any;
+      return { fakeSave, fromModel, fakeDisk };
+    }
+
+    it('rejects when the account has no editable calendars', async () => {
+      (calendarService.editableCalendarsForUser as sinon.SinonStub).resolves([]);
+      const { fakeSave, fromModel, fakeDisk } = stubWritePaths();
+
+      await expect(
+        mediaService.uploadFile(testAccount, calendarId, PNG_BYTES, 'photo.png', 'image/png'),
+      ).rejects.toThrow(InsufficientCalendarPermissionsError);
+
+      expect(fakeDisk.put.called).toBe(false);
+      expect(fromModel.called).toBe(false);
+      expect(fakeSave.called).toBe(false);
+    });
+
+    it('rejects when the only editable calendar is a different one', async () => {
+      (calendarService.editableCalendarsForUser as sinon.SinonStub).resolves([otherCalendar]);
+      const { fakeSave, fromModel, fakeDisk } = stubWritePaths();
+
+      await expect(
+        mediaService.uploadFile(testAccount, calendarId, PNG_BYTES, 'photo.png', 'image/png'),
+      ).rejects.toThrow(InsufficientCalendarPermissionsError);
+
+      expect(fakeDisk.put.called).toBe(false);
+      expect(fromModel.called).toBe(false);
+      expect(fakeSave.called).toBe(false);
+    });
   });
 });

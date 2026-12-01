@@ -77,3 +77,4 @@ class PasswordResetEmail extends EmailMessage {
 - Translation namespace must match the email file name
 - Include `subject` key in every translation file
 - Pass `language` to `buildMessage()` for user's preferred language
+- Plain-text templates are compiled unescaped by `compileTemplate` (by the `.text.hbs` suffix); write `{{value}}` in both templates and never `{{{`.

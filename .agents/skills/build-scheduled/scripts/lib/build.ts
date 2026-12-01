@@ -439,7 +439,9 @@ function validBranch(name: string): boolean {
 /**
  * Strict parse of the last `## Build state` block, the shape
  * formatBuildState writes. Headings inside fenced text — a `## Build stall`
- * report — never count. A malformed last block is a stall reason; there is
+ * report — never count. A block ends at its `stopped:` line: text after it, up
+ * to the next heading, is not part of the block, while everything up to and
+ * including that line is still parsed strictly. A malformed last block is a stall reason; there is
  * no fallback to an earlier block. No block at all is `state: null`.
  */
 export function parseBuildState(notes: string | undefined): BuildStateParse {
@@ -470,11 +472,14 @@ function parseStateBody(body: string[]): BuildStateParse {
   const firing = hasFiring ? body[2].slice('firing: '.length) : null;
   if (firing !== null && !RUN_ID.test(firing)) return bad('firing must be the run id preflight minted', body[2]);
 
-  const stopped = body[body.length - 1].match(/^stopped: (\S.*)$/);
-  if (!stopped) return bad('last line must be "stopped: <reason | none>"', body[body.length - 1]);
+  const end = body.findIndex((l, i) => i >= head && l.startsWith('stopped:'));
+  if (end === -1) return bad('no "stopped: <reason | none>" line after the chain lines', body[body.length - 1]);
+  if (end === head) return bad('expected at least one chain line before stopped', body[end]);
+  const stopped = body[end].match(/^stopped: (\S.*)$/);
+  if (!stopped) return bad('stopped line must be "stopped: <reason | none>"', body[end]);
 
   const chains: BuildChain[] = [];
-  for (const line of body.slice(head, -1)) {
+  for (const line of body.slice(head, end)) {
     const m = line.match(/^chain (\d+): (.+); next: (\S+)$/);
     if (!m) return bad('expected "chain <k>: <levels>; next: <branch|done>"', line);
     const index = Number(m[1]);
@@ -691,13 +696,23 @@ function holdReason(b: BuildBead): string | null {
  * taken as unlabelled.
  */
 export function selectRoot(beads: BuildBead[], lane?: Lane): Selection {
-  if (lane === undefined) return selectFrom(beads, []);
+  if (lane === undefined) return selectFrom(beads, [], beads);
   const filtered = filterLane(beads, lane);
-  const s = selectFrom(filtered.beads, skipsReadBy(beads, filtered.skipped, selectable));
+  const s = selectFrom(filtered.beads, skipsReadBy(beads, filtered.skipped, selectable), beads);
   return { ...s, lane, unlabelled: s.root !== null && filtered.unlabelled.has(s.root) };
 }
 
-function selectFrom(beads: BuildBead[], skipped: Skip[]): Selection {
+/** The first open `blocks` dependency of a root, read from every loaded bead (any lane); a blocker not loaded counts as not open. */
+function openBlocker(b: BuildBead, all: BuildBead[]): string | null {
+  for (const d of b.dependencies ?? []) {
+    if ((d.type ?? d.dependency_type) !== 'blocks') continue;
+    const id = d.depends_on_id ?? d.id;
+    if (id && all.some(o => o.id === id && o.status !== 'closed')) return id;
+  }
+  return null;
+}
+
+function selectFrom(beads: BuildBead[], skipped: Skip[], all: BuildBead[]): Selection {
   const roots = beads.filter(b => isRoot(b) && b.status !== 'closed').sort((a, b) => a.id.localeCompare(b.id));
 
   const building = roots.filter(b => labelsOf(b).includes('spec:building'));
@@ -716,11 +731,13 @@ function selectFrom(beads: BuildBead[], skipped: Skip[]): Selection {
     const ready: [string, ReadySource] | null = b.spec_ready_at
       ? [b.spec_ready_at, 'label-event']
       : noted ? [noted, 'notes'] : b.updated_at ? [b.updated_at, 'updated_at'] : null;
+    let blocker: string | null;
     const reason = holdReason(b)
       ?? (hasHeading(b.notes, 'Bead Analysis') ? null : 'no Bead Analysis heading: run /analyze-bead')
       ?? (state.ok && state.state === null ? null : 'spec:ready but already has a Build state block')
       ?? (Number.isSafeInteger(b.priority) && b.priority >= 0 ? null : 'no priority to order by')
-      ?? (ready ? null : 'no time ready: no label event, Spec state line or updated_at');
+      ?? (ready ? null : 'no time ready: no label event, Spec state line or updated_at')
+      ?? ((blocker = openBlocker(b, all)) ? `blocked by open ${blocker}: no leaf can be ready` : null);
     if (reason) {
       skipped.push({ id: b.id, reason });
       continue;

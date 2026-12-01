@@ -93,6 +93,9 @@ describe('Disk alert emails, rendered', () => {
     const copy = readLocale(locale, namespace);
     const parts = { subject: email.subject, text: email.text, html };
 
+    // The plain-text body carries real characters, not HTML entities (checked before normalize decodes them).
+    expect(email.text).not.toMatch(/&(#x?[0-9a-f]+|amp|lt|gt|quot);/i);
+
     // Rendered, with no unresolved placeholder or raw key.
     for (const [part, content] of Object.entries(parts)) {
       expect(content, part).toBeTruthy();

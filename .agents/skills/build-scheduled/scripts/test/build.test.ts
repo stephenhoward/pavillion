@@ -462,6 +462,27 @@ describe('parseBuildState', () => {
     expect(r.ok && r.state?.prs).toEqual([101, 102]);
   });
 
+  it.each([
+    ['one heading-less line', `${GOOD_BLOCK}\nPre-purge enumeration: 14 rows found.`],
+    ['a blank line and prose', `${GOOD_BLOCK}\n\nprose\nmore prose`],
+  ])('ignores heading-less text appended after the stopped line (%s)', (_name, notes) => {
+    const r = parseBuildState(notes);
+    expect(r).toEqual(parseBuildState(GOOD_BLOCK));
+    expect(r.ok).toBe(true);
+  });
+
+  it('ignores a second stopped line and a chain-looking line after the first stopped line', () => {
+    const r = parseBuildState(`${GOOD_BLOCK}\nstopped: stalled\nchain 3: feat.evil → #999; next: done`);
+    expect(r).toEqual(parseBuildState(GOOD_BLOCK));
+    expect(r.ok && r.state?.stopped).toBe('none');
+    expect(r.ok && r.state?.prs).toEqual([101, 102]);
+  });
+
+  it('still rejects a block with prose where the stopped line belongs', () => {
+    const r = parseBuildState(stateBlock(['firings: 0', 'restart: none', 'chain 1: -; next: done', 'some prose']));
+    expect(r.ok).toBe(false);
+  });
+
   it('stalls on a malformed last block rather than falling back', () => {
     const bad = stateBlock(['firings: 1', 'restart: none', 'chain 1: feat.alpha → #12a; next: done', 'stopped: none']);
     const r = parseBuildState(`${GOOD_BLOCK}\n\n${bad}`);
@@ -533,6 +554,26 @@ describe('parseSpecState', () => {
 // =============================================================================
 
 describe('selectRoot', () => {
+  it('skips a root with an open blocks dependency, naming the blocker, and picks the blocker', () => {
+    const s = selectRoot([
+      ready('pv-aaa', '2026-11-01T00:00:00Z', { dependencies: [{ depends_on_id: 'pv-bbb', type: 'blocks' }] }),
+      ready('pv-bbb', '2026-11-05T00:00:00Z'),
+    ]);
+    expect(s).toMatchObject({ root: 'pv-bbb', kind: 'ready' });
+    expect(s.skipped).toContainEqual({ id: 'pv-aaa', reason: expect.stringContaining('pv-bbb') });
+  });
+
+  it('does not skip a root whose blocks dependency is closed or is not a blocks edge', () => {
+    const s = selectRoot([
+      ready('pv-aaa', '2026-11-01T00:00:00Z', {
+        dependencies: [{ id: 'pv-ccc', dependency_type: 'blocks' }, { depends_on_id: 'pv-bbb', type: 'related' }],
+      }),
+      ready('pv-bbb', '2026-11-05T00:00:00Z'),
+      bead({ id: 'pv-ccc', status: 'closed' }),
+    ]);
+    expect(s).toMatchObject({ root: 'pv-aaa' });
+  });
+
   it('takes the earliest spec:ready root by updated_at and names the source', () => {
     const s = selectRoot([ready('pv-bbb', '2026-11-06T14:00:00Z'), ready('pv-aaa', '2026-11-07T00:00:00Z')]);
     expect(s).toMatchObject({ root: 'pv-bbb', kind: 'ready', source: 'updated_at' });
@@ -728,7 +769,7 @@ describe('priorEpicGate', () => {
 
 describe('priorEpicGate with a malformed last block', () => {
   const PROSE = 'Everything above merged; nothing further to do here.';
-  const notes = `${ANALYSED}\n\n${GOOD_BLOCK}\n${PROSE}`;
+  const notes = `${ANALYSED}\n\n${GOOD_BLOCK.replace('stopped: none', `${PROSE}\nstopped: none`)}`;
   const root = bead({ id: 'pv-gmwe', status: 'closed', labels: ['spec:built'], notes });
 
   it('is still malformed to parseBuildState', () => {
@@ -1762,6 +1803,13 @@ describe('runWrite', () => {
     expect(parseBuildState(argv[4])).toMatchObject({ ok: true, state: { firings: 2, restart: 'none' } });
   });
 
+  it('writes after a block followed by a heading-less line', () => {
+    const runner = fakeRunner([show(['spec:building'], `${EARLIER}\nleaf note with no heading`), update]);
+    expect(write(runner).ok).toBe(true);
+    const argv = runner.calls.find(c => c[1] === 'update')!;
+    expect(argv).toContain('--append-notes');
+  });
+
   it('stalls with the Build state and a separate fenced Build stall block in the same call', () => {
     const runner = fakeRunner([show(['spec:building']), update]);
     const stall = { step: 'chain 1 level 2 build-gate', report: '## Build state\nfirings: 0' };
@@ -1864,6 +1912,11 @@ describe('firingContext', () => {
     expect(firingContext(notes(block(3, 'stalled', G)), RUN_A)).toMatchObject({ start: 0, restart: 'resume', counted: false });
     expect(firingContext(notes(block(3, 'stalled', G), block(1, 'none', RUN_A, 'resume')), RUN_A))
       .toMatchObject({ start: 0, restart: 'none', counted: true });
+  });
+
+  it('reads a block followed by a heading-less line', () => {
+    expect(firingContext(notes(`${block(2, 'budget', G)}\nleaf note with no heading`), RUN_A))
+      .toMatchObject({ ok: true, start: 2, restart: 'none', counted: false });
   });
 
   it('fails on a malformed block it has to read', () => {

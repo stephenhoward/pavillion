@@ -1,10 +1,23 @@
-import { describe, it, expect, afterEach, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, afterEach, beforeAll, beforeEach, afterAll, vi } from 'vitest';
+
+// The signed-request path resolves the remote actor's hostname before the
+// (stubbed) key fetch and pins the connection to the address it validated.
+// The remote hostname here is fictional, so DNS is mocked to answer every
+// name with one public address. vi.mock is hoisted, so ip-validation captures
+// the mock when it promisifies dns.lookup at load time.
+vi.mock('dns', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('dns') & { default: typeof import('dns') }>();
+  return { ...actual, default: { ...actual.default, lookup: vi.fn() } };
+});
+
 import request from 'supertest';
 import sinon from 'sinon';
 import axios from 'axios';
 import httpSignature from 'http-signature';
 import express from 'express';
 import { EventEmitter } from 'events';
+import dns from 'dns';
+import { mockDnsLookup, PUBLIC_IP } from '@/server/activitypub/test/helper/pinned-dns';
 
 import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
@@ -67,6 +80,10 @@ describe('ActivityPub inbox dispatch when two local calendars follow one remote'
     secondFollower = await calendarInterface.createCalendar(account, secondFollowerName);
   });
 
+  beforeEach(() => {
+    mockDnsLookup(vi.mocked(dns.lookup), [PUBLIC_IP]);
+  });
+
   afterEach(() => {
     sandbox.restore();
   });
@@ -79,15 +96,10 @@ describe('ActivityPub inbox dispatch when two local calendars follow one remote'
 
   // Invariant (DEC-013): every local recipient of an activity is dispatched
   // to. The design is one `ap_inbox` row per (recipient calendar, activity).
-  //
-  // Today the table is keyed on the activity id alone: the second follower's
-  // delivery collapses onto the first follower's row (`writeInboxRow`
-  // findOrCreate on `id`), and the dispatch listener loads that row by
-  // primary key, so the second recipient is never dispatched to — the event
-  // reaches one follower and silently skips the other.
-  //
-  // Un-skip when the ap_inbox composite-key change lands.
-  it.skip('delivers one Create(Event) to both local followers of the same remote calendar', async () => {
+  // The table is keyed on (calendar_id, id), so the second follower's
+  // delivery gets its own row and its own dispatch rather than collapsing onto
+  // the first follower's.
+  it('delivers one Create(Event) to both local followers of the same remote calendar', async () => {
     const remoteDomain = 'remotedomain.dev';
     const remoteCalendar = 'sharedsource';
     const remoteActorUri = `https://${remoteDomain}/calendars/${remoteCalendar}`;

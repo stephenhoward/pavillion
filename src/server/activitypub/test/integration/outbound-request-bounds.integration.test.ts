@@ -3,14 +3,17 @@
  *
  * Each case runs the real code path against a real HTTP stub peer: the outbox
  * drain resolving a recipient's inbox, the drain's delivery POST, and the
- * signed-in remote-calendar lookup route. The peer either sends a body larger
- * than the cap or sends headers and then trickles the body slower than the
- * idle timeout, which only the overall deadline can stop.
+ * signed-in remote-calendar lookup route, the inbound signature's key fetches,
+ * `fetchRemoteObject`, and the calendar domain's remote-editor lookup. The
+ * peer either sends a body larger than the cap or sends headers and then
+ * trickles the body slower than the idle timeout, which only the overall
+ * deadline can stop.
  *
  * Federation hostnames are https and public, so the stub is reached by
  * rewriting `https://<peer>/path` to the stub's loopback port at the axios
  * boundary — the request config (caps, signal) still goes to real axios
- * untouched. The private-address check is mocked out for the same reason.
+ * untouched. The private-address checks are mocked out for the same reason;
+ * the address they would pin is only used for https, so it never applies.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import sinon from 'sinon';
@@ -19,6 +22,8 @@ import config from 'config';
 import http from 'http';
 import { AddressInfo } from 'net';
 import { EventEmitter } from 'events';
+import { Request, Response } from 'express';
+import httpSignature from 'http-signature';
 import { v4 as uuidv4 } from 'uuid';
 
 import { Calendar } from '@/common/model/calendar';
@@ -26,11 +31,14 @@ import ProcessInboxService from '@/server/activitypub/service/inbox';
 import ProcessOutboxService from '@/server/activitypub/service/outbox';
 import CalendarActorService from '@/server/activitypub/service/calendar_actor';
 import { addToOutbox } from '@/server/activitypub/helper/outbox';
+import { verifyHttpSignature } from '@/server/activitypub/helper/http_signature';
+import { fetchRemoteObject } from '@/server/activitypub/helper/remote-fetch';
 import CreateActivity from '@/server/activitypub/model/action/create';
 import { ActivityPubOutboxMessageEntity, FollowerCalendarEntity } from '@/server/activitypub/entity/activitypub';
 import { CalendarActorEntity } from '@/server/activitypub/entity/calendar_actor';
 import { CalendarEntity } from '@/server/calendar/entity/calendar';
 import CalendarInterface from '@/server/calendar/interface';
+import CalendarService from '@/server/calendar/service/calendar';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
 import AccountService from '@/server/accounts/service/account';
@@ -48,6 +56,7 @@ vi.mock('@/server/common/constants', async (importOriginal) => ({
 vi.mock('@/server/common/helper/ip-validation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/server/common/helper/ip-validation')>()),
   validateUrlNotPrivate: vi.fn(async () => {}),
+  resolvePublicAddress: vi.fn(async () => '127.0.0.1'),
 }));
 
 const DOMAIN = config.get<string>('domain');
@@ -77,12 +86,16 @@ interface StubPeer {
  *   /actor?inbox=/x   an actor document whose inbox is https://peer.example/x
  *   /actor-big        an actor document larger than ACTOR_PROFILE_MAX_BYTES
  *   /actor-trickle    headers, then the body a byte at a time, never finishing
+ *   /actor-keyref     an actor document whose publicKey is the URL https://peer.example/key-trickle
+ *   /key-trickle      headers, then the body a byte at a time, never finishing
+ *   /object-trickle   headers, then the body a byte at a time, never finishing
  *   /inbox-ok         202, empty
  *   /inbox-big        200 with a body larger than DELIVERY_RESPONSE_MAX_BYTES
  *   /inbox-event      200 with an event document of 128 KiB, over DELIVERY_RESPONSE_MAX_BYTES
  *   /inbox-huge       200 with a body larger than SIGNED_DELIVERY_RESPONSE_MAX_BYTES
  *   /inbox-trickle    headers, then the body a byte at a time, never finishing
- *   /.well-known/webfinger[-big]   WebFinger pointing at /actor-big or /actor-trickle
+ *   /.well-known/webfinger[-big|-trickle]   WebFinger naming /<target> (default /actor-big),
+ *                                           or larger than the cap, or trickled
  */
 async function startStubPeer(): Promise<StubPeer> {
   const log: PeerLog = { cutOff: [], requested: [] };
@@ -118,7 +131,13 @@ async function startStubPeer(): Promise<StubPeer> {
         return;
       }
       case '/actor-trickle':
+      case '/key-trickle':
+      case '/object-trickle':
         trickle(res, url.pathname, actorType);
+        return;
+      case '/actor-keyref':
+        res.writeHead(200, { 'content-type': actorType });
+        res.end(JSON.stringify({ id: `${PEER}/actor-keyref`, publicKey: `${PEER}/key-trickle` }));
         return;
       case '/inbox-ok':
         res.writeHead(202).end();
@@ -147,6 +166,9 @@ async function startStubPeer(): Promise<StubPeer> {
       case '/.well-known/webfinger-big':
         res.writeHead(200, { 'content-type': 'application/jrd+json' });
         res.end(JSON.stringify({ links: [], pad: 'x'.repeat(ACTOR_PROFILE_MAX_BYTES * 2) }));
+        return;
+      case '/.well-known/webfinger-trickle':
+        trickle(res, url.pathname, 'application/jrd+json');
         return;
       default:
         res.writeHead(404).end();
@@ -267,6 +289,20 @@ describe('Outbound federation request bounds', () => {
     sandbox.restore();
   });
 
+  /**
+   * The WebFinger URL is fixed by the code under test, so choose the route the
+   * stub serves for it by rewriting the path: `/.well-known/<webfinger>`,
+   * naming `/<target>` as the actor.
+   */
+  function serveWebFinger(target: string, webfinger = 'webfinger'): void {
+    getSpy.callsFake((url: string, cfg?: any) => {
+      const rewritten = url.includes('/.well-known/webfinger')
+        ? `https://lookup.example/.well-known/${webfinger}?target=${target}`
+        : url;
+      return realGet(toStub(rewritten, peer.port), cfg);
+    });
+  }
+
   describe('outbox drain: resolving the recipient inbox', () => {
     it('fails the delivery, and moves on, when the actor document is larger than the cap', async () => {
       const bigCalendar = await createFollowedCalendar('boundbigactor', `${PEER}/actor-big`);
@@ -350,14 +386,7 @@ describe('Outbound federation request bounds', () => {
 
     /** Looks up calendar@lookup.example, whose WebFinger answer names `target`. */
     async function lookup(target: string, webfinger = 'webfinger') {
-      // The WebFinger URL is fixed by the code under test, so choose the route
-      // the stub serves for it by rewriting the path here.
-      getSpy.callsFake((url: string, cfg?: any) => {
-        const rewritten = url.includes('/.well-known/webfinger')
-          ? `https://lookup.example/.well-known/${webfinger}?target=${target}`
-          : url;
-        return realGet(toStub(rewritten, peer.port), cfg);
-      });
+      serveWebFinger(target, webfinger);
       return env.authGet(authKey, '/api/v1/social/lookup?identifier=calendar@lookup.example');
     }
 
@@ -412,6 +441,111 @@ describe('Outbound federation request bounds', () => {
 
       expect(Date.now() - startedAt).toBeLessThan(ENDED_BY_DEADLINE_WITHIN_MS);
       await vi.waitFor(() => expect(peer.log.cutOff).toContain('/inbox-trickle'));
+    });
+  });
+
+  describe('inbound signature: fetching the key named by keyId', () => {
+    /** Runs the signature middleware on a request whose keyId is `keyId`. */
+    async function verify(keyId: string): Promise<{ status?: number; nextCalled: boolean }> {
+      sandbox.stub(httpSignature, 'parseRequest').returns({
+        params: { keyId, signature: 'sig', headers: ['(request-target)', 'host', 'date'] },
+      } as any);
+      const outcome: { status?: number; nextCalled: boolean } = { nextCalled: false };
+      const req = { headers: { date: new Date().toUTCString(), host: DOMAIN }, body: { actor: keyId } };
+      const res = {
+        status(code: number) {
+          outcome.status = code;
+          return this;
+        },
+        json() {
+          return this;
+        },
+      };
+      await verifyHttpSignature(req as unknown as Request, res as unknown as Response, () => {
+        outcome.nextCalled = true;
+      });
+      return outcome;
+    }
+
+    it('refuses the signature at the overall deadline when the actor document trickles', async () => {
+      const startedAt = Date.now();
+      const outcome = await verify(`${PEER}/actor-trickle?k=${uuidv4()}#main-key`);
+
+      expect(Date.now() - startedAt).toBeLessThan(ENDED_BY_DEADLINE_WITHIN_MS);
+      expect(outcome).toEqual({ status: 401, nextCalled: false });
+      await vi.waitFor(() => expect(peer.log.cutOff).toContain('/actor-trickle'));
+    });
+
+    it('refuses the signature at the overall deadline when the publicKey document trickles', async () => {
+      const startedAt = Date.now();
+      const outcome = await verify(`${PEER}/actor-keyref?k=${uuidv4()}#main-key`);
+
+      expect(Date.now() - startedAt).toBeLessThan(ENDED_BY_DEADLINE_WITHIN_MS);
+      expect(outcome).toEqual({ status: 401, nextCalled: false });
+      expect(peer.log.requested).toContain('/actor-keyref');
+      await vi.waitFor(() => expect(peer.log.cutOff).toContain('/key-trickle'));
+    });
+  });
+
+  describe('fetchRemoteObject', () => {
+    it('returns null at the overall deadline when the object trickles', async () => {
+      const startedAt = Date.now();
+      const result = await fetchRemoteObject(`${PEER}/object-trickle`);
+
+      expect(Date.now() - startedAt).toBeLessThan(ENDED_BY_DEADLINE_WITHIN_MS);
+      expect(result).toBeNull();
+      await vi.waitFor(() => expect(peer.log.cutOff).toContain('/object-trickle'));
+    });
+
+    it('applies the deadline when the caller overrides the size cap', async () => {
+      const startedAt = Date.now();
+      const result = await fetchRemoteObject(`${PEER}/object-trickle`, undefined, { maxContentLength: 2_048 });
+
+      expect(Date.now() - startedAt).toBeLessThan(ENDED_BY_DEADLINE_WITHIN_MS);
+      expect(result).toBeNull();
+      expect(getSpy.firstCall.args[1].maxContentLength).toBe(2_048);
+    });
+  });
+
+  describe('remote-editor lookup', () => {
+    /** Looks up editor@peer.example, as granting a remote editor does. */
+    function lookupRemoteUser(): Promise<unknown> {
+      const service = new CalendarService();
+      return (service as any).lookupRemoteUser('editor', PEER_HOST);
+    }
+
+    it('fails without buffering the WebFinger response when it is larger than the cap', async () => {
+      serveWebFinger('actor-big', 'webfinger-big');
+
+      await expect(lookupRemoteUser()).rejects.toThrow(/^Failed to lookup user: maxContentLength/);
+      expect(peer.log.requested).not.toContain('/actor-big');
+    });
+
+    it('fails at the overall deadline when the WebFinger response trickles', async () => {
+      serveWebFinger('actor-big', 'webfinger-trickle');
+      const startedAt = Date.now();
+
+      await expect(lookupRemoteUser()).rejects.toThrow(/^Failed to lookup user:/);
+
+      expect(Date.now() - startedAt).toBeLessThan(ENDED_BY_DEADLINE_WITHIN_MS);
+      await vi.waitFor(() => expect(peer.log.cutOff).toContain('/.well-known/webfinger-trickle'));
+    });
+
+    it('fails without buffering the actor document when it is larger than the cap', async () => {
+      serveWebFinger('actor-big');
+
+      await expect(lookupRemoteUser()).rejects.toThrow(/^Failed to fetch user actor: maxContentLength/);
+      expect(peer.log.requested).toContain('/actor-big');
+    });
+
+    it('fails at the overall deadline when the actor document trickles', async () => {
+      serveWebFinger('actor-trickle');
+      const startedAt = Date.now();
+
+      await expect(lookupRemoteUser()).rejects.toThrow(/^Failed to fetch user actor:/);
+
+      expect(Date.now() - startedAt).toBeLessThan(ENDED_BY_DEADLINE_WITHIN_MS);
+      await vi.waitFor(() => expect(peer.log.cutOff).toContain('/actor-trickle'));
     });
   });
 });

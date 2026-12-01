@@ -1015,29 +1015,31 @@ class ProcessInboxService {
     });
 
     if (existingApObject) {
-      // On the local in-process dispatch path (`trustLocalOrigin`), the
-      // EventObjectEntity for this event is written by handleEventCreated
-      // BEFORE the outbox fans the Create out to same-instance followers, so
-      // an existing row is expected — it is NOT a duplicate delivery. Local
-      // originals now federate as Create(Event) (Announce is reserved for
-      // reposts), so the auto-repost cascade for same-instance followers must
-      // be driven here; this is the Create-path equivalent of the
-      // processShareEvent → checkAndPerformAutoRepost cascade that previously
-      // ran when originals were Announced. isOriginal is true because a Create
-      // is always authored by its actor (matches the trailing call below).
-      if (options.trustLocalOrigin) {
-        await this.checkAndPerformAutoRepost(calendar, actorUri, apObjectId, true);
-      }
-      // Remote re-delivery of an already-known event is a genuine duplicate: skip.
+      // The event is already known on this instance, but not necessarily to
+      // this calendar, so the event is not ingested again while this
+      // calendar's auto-repost still runs:
+      //   - On the local in-process dispatch path (`trustLocalOrigin`), the
+      //     EventObjectEntity is written by handleEventCreated BEFORE the
+      //     outbox fans the Create out to same-instance followers. Local
+      //     originals federate as Create(Event) (Announce is reserved for
+      //     reposts), so this is where their followers' cascade is driven.
+      //   - A peer delivers one Create to each local follower's inbox, each
+      //     with its own ap_inbox row (DEC-013); the first ingests the event
+      //     and every later follower arrives here.
+      // checkAndPerformAutoRepost holds every guard — follow and policy,
+      // attribution to this actor, dismissal, an existing share, an ended
+      // event — so a genuine re-delivery to the same calendar is a no-op.
+      // isOriginal is true because a Create is always authored by its actor
+      // (matches the trailing call below).
+      await this.checkAndPerformAutoRepost(calendar, actorUri, apObjectId, true);
       return null;
     }
 
     // An older local event may have no EventObjectEntity at all, because it
-    // was never given a federation identity; local catch-up still replays its
-    // Create. Resolve it to the local event (creating the row) rather than
-    // copying it as a remote one. DEC-014 rule 2 does not describe this case:
-    // it expects the row to exist. The branch is gated on attribution, and the
-    // wording change to DEC-014 has been proposed to the maintainer.
+    // was never given a federation identity; local dispatch (live fan-out and
+    // catch-up) still carries its Create. Resolve it to the local event
+    // (creating the row) rather than copying it as a remote one, gated on the
+    // row's attribution matching the Create's actor (DEC-014 rule 2).
     if (options.trustLocalOrigin) {
       const localObject = await findOrCreateLocalEventObject(apObjectId, this.calendarInterface);
       if (localObject) {
@@ -2264,7 +2266,7 @@ class ProcessInboxService {
       });
     }
     else {
-      // Re-accept rather than skip (maintainer ruling, 2026-11-22). Accepting
+      // Re-accept rather than skip (DEC-025). Accepting
       // again is idempotent: no second row, no second notification. Answering
       // a repeat Follow with a fresh Accept is the fediverse norm for a follow
       // stuck pending, which is how a follower left by a stale row recovers.

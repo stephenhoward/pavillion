@@ -977,23 +977,18 @@ describe('actorOwnsObject', () => {
   });
 });
 
-describe('processCreateEvent existing-object auto-repost trust gate', () => {
-  // Guards the trustLocalOrigin branch added to processCreateEvent's
-  // existingApObject early-return. Local originals now federate as
-  // Create(Event) (Announce is repost-only). handleEventCreated pre-creates the
-  // EventObjectEntity before the outbox fans the Create out to same-instance
-  // followers, so a local-dispatch Create ALWAYS finds an existing row. The
-  // auto-repost cascade for same-instance followers must therefore be driven
-  // from this branch — but ONLY on the trusted local-dispatch path. Remote
-  // re-delivery of a known event must NOT re-trigger auto-repost (the negative
-  // case is the security boundary).
+describe('processCreateEvent existing-object auto-repost', () => {
+  // A Create for an event this instance already knows still runs the
+  // receiving calendar's auto-repost, on both paths: the same-instance cascade
+  // (handleEventCreated pre-creates the EventObjectEntity before the outbox
+  // fans the Create out, so a local-dispatch Create always finds a row) and a
+  // peer's Create delivered to a second local follower, which finds the row
+  // the first follower's delivery wrote. The security boundary — only the
+  // event's own author can trigger a repost of it — is enforced inside
+  // checkAndPerformAutoRepost, covered in auto-repost.integration.test.ts.
   //
-  // Both tests stub checkAndPerformAutoRepost itself, so the auto-repost policy
-  // gate (auto_repost_originals) inside it never runs. That makes the
-  // trustLocalOrigin branch guard the ONLY thing that can determine whether the
-  // method is called — the assertions cannot be satisfied incidentally by a
-  // disabled follow policy, which is the discrimination the prior near-miss
-  // coverage lacked.
+  // These tests stub checkAndPerformAutoRepost itself, so its policy gate
+  // never runs and cannot satisfy the assertions incidentally.
   let service: ProcessInboxService;
   let sandbox: sinon.SinonSandbox = sinon.createSandbox();
 
@@ -1011,9 +1006,7 @@ describe('processCreateEvent existing-object auto-repost trust gate', () => {
     sandbox.restore();
   });
 
-  it('does NOT call checkAndPerformAutoRepost for an existing event without trustLocalOrigin (remote re-delivery)', async () => {
-    // An EventObjectEntity already exists for this ap_id — simulates a remote
-    // Create re-delivering an event this instance already knows about.
+  it('calls checkAndPerformAutoRepost once with isOriginal=true for an existing event delivered by a peer', async () => {
     sandbox.stub(EventObjectEntity, 'findOne').resolves(
       EventObjectEntity.build({
         event_id: 'existing-event-id',
@@ -1030,14 +1023,12 @@ describe('processCreateEvent existing-object auto-repost trust gate', () => {
     });
     const calendar = Calendar.fromObject({ id: TEST_CALENDAR_ID });
 
-    // No options: this is the untrusted (remote / HTTP inbox) path.
+    // No options: the remote (HTTP inbox) path.
     const result = await service.processCreateEvent(calendar, activityMessage);
 
-    expect(result, 'existing event is a genuine duplicate: skip').toBeNull();
-    expect(
-      autoRepostSpy.called,
-      'auto-repost must NOT run for remote re-delivery of a known event',
-    ).toBe(false);
+    expect(result, 'a known event is not ingested again').toBeNull();
+    expect(autoRepostSpy.calledOnce, 'this calendar\'s auto-repost runs for a known event').toBe(true);
+    expect(autoRepostSpy.firstCall.args.slice(1)).toEqual([SOURCE_ACTOR_URL, LOCAL_EVENT_URL, true]);
   });
 
   it('calls checkAndPerformAutoRepost once with isOriginal=true for an existing event with trustLocalOrigin (local dispatch)', async () => {
