@@ -132,3 +132,4 @@ const message = t(key); // User could access any translation string
 - Federated content arrives via ActivityPub — must be treated as untrusted
 - Check any usage of `v-html` in `src/client/` and `src/site/` directories
 - Check any usage of `{{{` in email template files (`.hbs` or `.handlebars`)
+- Plain-text templates are compiled unescaped by `compileTemplate` (by the `.text.hbs` suffix); write `{{value}}` in both templates and never `{{{`. A `.text.hbs` body must never be reused as HTML.
