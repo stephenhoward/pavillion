@@ -19,7 +19,7 @@ A recurring event keeps its local time across daylight-saving changes. Seven rul
 
 **5. The editor shows one zone per event, the base schedule's.** The zone select opens in the base schedule's zone (the browser's zone only when no schedule has a start yet), so editing from a different browser zone does not move the instant. The stored zone is always offered, even when the browser's zone list lacks it (current engines omit `UTC`), so opening and saving an older event never changes its zone. Changing the select keeps the wall-clock digits shown and moves the instants to that time in the new zone.
 
-**6. The wire format carries the zone per schedule.** The schedule's `timezone` is carried on the wire and stored per schedule.
+**6. The wire format carries the zone per schedule.** The schedule's `timezone` is carried on the wire and stored per schedule, but every write path (create, update and the inbound and import paths that replace schedules) passes the schedules through `normalizeScheduleZones` (`src/server/calendar/service/schedule_zones.ts`), which re-expresses each positive schedule in the base schedule's zone at unchanged instants, so a stored event has one zone. It normalizes rather than rejects, so a peer or API client that sends mixed zones is never refused; no occurrence moves and no cancellation stops matching. Exclusion rows stay UTC instants (rule 3).
 
 **7. Cancellations follow an edit to the event's schedules where it is clear which occurrence they now belong to; the rest are removed.** When an event's positive schedules are edited, each single-date cancellation row is settled by `remapCancellations` (`src/server/calendar/service/cancellation_remap.ts`), with each side expanded in its own base schedule's frame (rule 1):
 
