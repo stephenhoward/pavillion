@@ -1036,11 +1036,10 @@ class ProcessInboxService {
     }
 
     // An older local event may have no EventObjectEntity at all, because it
-    // was never given a federation identity; local catch-up still replays its
-    // Create. Resolve it to the local event (creating the row) rather than
-    // copying it as a remote one. DEC-014 rule 2 does not describe this case:
-    // it expects the row to exist. The branch is gated on attribution, and the
-    // wording change to DEC-014 has been proposed to the maintainer.
+    // was never given a federation identity; local dispatch (live fan-out and
+    // catch-up) still carries its Create. Resolve it to the local event
+    // (creating the row) rather than copying it as a remote one, gated on the
+    // row's attribution matching the Create's actor (DEC-014 rule 2).
     if (options.trustLocalOrigin) {
       const localObject = await findOrCreateLocalEventObject(apObjectId, this.calendarInterface);
       if (localObject) {
@@ -2267,7 +2266,7 @@ class ProcessInboxService {
       });
     }
     else {
-      // Re-accept rather than skip (maintainer ruling, 2026-11-22). Accepting
+      // Re-accept rather than skip (DEC-025). Accepting
       // again is idempotent: no second row, no second notification. Answering
       // a repeat Follow with a fresh Accept is the fediverse norm for a follow
       // stuck pending, which is how a follower left by a stale row recovers.
