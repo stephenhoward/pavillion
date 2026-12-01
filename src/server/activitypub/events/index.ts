@@ -342,7 +342,9 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
   }
 
   private async processInboxMessage(e) {
-    let message = await ActivityPubInboxMessageEntity.findByPk(e.id);
+    let message = await ActivityPubInboxMessageEntity.findOne({
+      where: { calendar_id: e.calendar_id, id: e.id },
+    });
 
     if ( ! message ) {
       logger.error('Inbox message not found for processing');
