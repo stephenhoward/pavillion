@@ -4,7 +4,8 @@ import { EventEmitter } from 'events';
 import config from 'config';
 import axios from 'axios';
 import { validateUrlNotPrivate } from '@/server/common/helper/ip-validation';
-import { PUBLIC_KEY_FETCH_TIMEOUT_MS } from '@/server/common/constants';
+import { ACTOR_PROFILE_MAX_BYTES, PUBLIC_KEY_FETCH_TIMEOUT_MS } from '@/server/common/constants';
+import { federationRequestBounds } from '@/server/common/helper/request-bounds';
 
 import { Calendar, DefaultDateRange, DEFAULT_DATE_RANGES, isDefaultDateRange } from '@/common/model/calendar';
 import { Account } from '@/common/model/account';
@@ -677,7 +678,11 @@ class CalendarService {
       throw new Error(`[CALENDAR] Security: Blocked WebFinger request to private address for ${domain}: ${error instanceof Error ? error.message : String(error)}`);
     }
     try {
-      webfingerResponse = await axios.get(webfingerUrl, { timeout: PUBLIC_KEY_FETCH_TIMEOUT_MS, maxRedirects: 0 });
+      webfingerResponse = await axios.get(webfingerUrl, {
+        timeout: PUBLIC_KEY_FETCH_TIMEOUT_MS,
+        maxRedirects: 0,
+        ...federationRequestBounds(ACTOR_PROFILE_MAX_BYTES),
+      });
     }
     catch (error: any) {
       if (error.code === 'ENOTFOUND' || error.code === 'ECONNREFUSED') {
@@ -718,6 +723,7 @@ class CalendarService {
         },
         timeout: PUBLIC_KEY_FETCH_TIMEOUT_MS,
         maxRedirects: 0,
+        ...federationRequestBounds(ACTOR_PROFILE_MAX_BYTES),
       });
     }
     catch (error: any) {

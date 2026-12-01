@@ -8,6 +8,7 @@ import CategoryMappingService from '@/server/calendar/service/category_mapping';
 import { EventCategoryEntity, EventCategoryContentEntity } from '@/server/calendar/entity/event_category';
 import { logError } from '@/server/common/helper/error-logger';
 import { validateUrlNotPrivate } from '@/server/common/helper/ip-validation';
+import { federationRequestBounds } from '@/server/common/helper/request-bounds';
 import { REMOTE_OBJECT_FETCH_TIMEOUT_MS, REMOTE_OBJECT_MAX_BYTES } from '@/server/common/constants';
 
 interface ActorInfo {
@@ -275,8 +276,9 @@ class CategoryMappingRoutes {
    *
    * SSRF protection: the URL is derived from actor.actor_uri (stored field),
    * never from request input; it is checked against private addresses before
-   * the request, redirects are refused, and the response body is capped at
-   * REMOTE_OBJECT_MAX_BYTES. Any failure answers 502.
+   * the request, redirects are refused, the response body is capped at
+   * REMOTE_OBJECT_MAX_BYTES and the request has an overall deadline. Any
+   * failure answers 502.
    */
   private async handleRemoteActor(
     actor: ActorInfo,
@@ -295,9 +297,7 @@ class CategoryMappingRoutes {
       const response = await axios.get(remoteCategoriesUrl, {
         timeout: REMOTE_OBJECT_FETCH_TIMEOUT_MS,
         maxRedirects: 0,
-        // maxContentLength caps the response body; axios maxBodyLength
-        // applies to the request body only.
-        maxContentLength: REMOTE_OBJECT_MAX_BYTES,
+        ...federationRequestBounds(REMOTE_OBJECT_MAX_BYTES),
       });
 
       const result = response.data.map((c: any) => ({
