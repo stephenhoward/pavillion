@@ -215,6 +215,29 @@ describe('Category Management Enhancements - Frontend UI', () => {
       expect(dialogText).toContain('15');
     });
 
+    it('should render the category name inside strong with no literal slot markup', async () => {
+      mockCategoryService.loadCategories.mockResolvedValue([
+        createTestCategory('cat-1', 'Music', 15),
+        createTestCategory('cat-2', 'Sports', 3),
+      ]);
+
+      wrapper = createWrapper();
+
+      await nextTick();
+      await vi.waitFor(() => {
+        return wrapper.vm.state.categories.length > 0;
+      }, { timeout: 1000 });
+
+      await wrapper.findAll('.icon-button--danger')[0].trigger('click');
+      await nextTick();
+
+      const dialog = wrapper.find('.delete-dialog');
+      expect(dialog.text()).not.toMatch(/<\/?\d>/);
+      const strongTexts = dialog.findAll('strong').map(el => el.text());
+      expect(strongTexts).toContain('Music');
+      expect(strongTexts.some(t => t.includes('15'))).toBe(true);
+    });
+
     it('should show radio buttons for remove vs migrate options', async () => {
       const mockCategories = [
         createTestCategory('cat-1', 'Music', 15),

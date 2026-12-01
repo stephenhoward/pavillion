@@ -95,6 +95,15 @@ class ActivityPubMessageEntity extends Model {
 class ActivityPubInboxMessageEntity extends ActivityPubMessageEntity {
 
   /**
+   * The recipient calendar. Part of the primary key with `id` (migration
+   * 0054): one activity delivered to several local calendars is one row per
+   * recipient (DEC-013), so every row lookup must name both columns.
+   */
+  @PrimaryKey
+  @Column({ type: DataType.UUID, allowNull: false })
+  declare calendar_id: string;
+
+  /**
    * Authentication mechanism that admitted this row to the inbox (DEC-013).
    * Open string enum; known values: `'http_signature'` (live inbox POST
    * verified by HTTP Signatures), `'outbox_pull'` (follow-backfill

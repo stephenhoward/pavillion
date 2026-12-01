@@ -58,25 +58,27 @@ describe('inbox event listener', () => {
   it('should process message found in database', async () => {
 
     let processorStub = sandbox.stub(service,'processInboxMessage');
-    let entityStub = sandbox.stub(ActivityPubInboxMessageEntity,'findByPk');
+    let entityStub = sandbox.stub(ActivityPubInboxMessageEntity, 'findOne');
     entityStub.resolves(
       ActivityPubInboxMessageEntity.build({
         calendar_id: 'testid', type: 'Create', message: { object: { id: 'testid' } },
       }),
     );
 
-    await emitAndAwaitDispatch(eventBus, eventHandler, 'inboxMessageAdded', { id: 'testid' });
+    await emitAndAwaitDispatch(eventBus, eventHandler, 'inboxMessageAdded', { calendar_id: 'testcal', id: 'testid' });
 
+    expect(entityStub.firstCall.args[0], 'the row is loaded by its recipient as well as its id')
+      .toEqual({ where: { calendar_id: 'testcal', id: 'testid' } });
     expect(processorStub.calledOnce).toBe(true);
   });
 
   it('should ignore message not found in database', async () => {
 
     let processorStub = sandbox.stub(service,'processInboxMessage');
-    let entityStub = sandbox.stub(ActivityPubInboxMessageEntity,'findByPk');
+    let entityStub = sandbox.stub(ActivityPubInboxMessageEntity, 'findOne');
     entityStub.resolves(undefined);
 
-    await emitAndAwaitDispatch(eventBus, eventHandler, 'inboxMessageAdded', { id: 'testid' });
+    await emitAndAwaitDispatch(eventBus, eventHandler, 'inboxMessageAdded', { calendar_id: 'testcal', id: 'testid' });
 
     expect(processorStub.calledOnce).toBe(false);
   });
@@ -95,8 +97,8 @@ describe('runSerialized', () => {
   const queueBlockedHandler = (): { release: () => void } => {
     let release!: () => void;
     const gate = new Promise<null>((resolve) => { release = () => resolve(null); });
-    sandbox.stub(ActivityPubInboxMessageEntity, 'findByPk').returns(gate as any);
-    eventBus.emit('inboxMessageAdded', { id: 'blocked' });
+    sandbox.stub(ActivityPubInboxMessageEntity, 'findOne').returns(gate as any);
+    eventBus.emit('inboxMessageAdded', { calendar_id: 'testcal', id: 'blocked' });
     return { release };
   };
 
@@ -128,12 +130,12 @@ describe('runSerialized', () => {
     let finishTask!: () => void;
     const task = () => new Promise<void>((resolve) => { finishTask = resolve; });
     const processorStub = sandbox.stub(service, 'processInboxMessage').resolves();
-    sandbox.stub(ActivityPubInboxMessageEntity, 'findByPk').resolves(
+    sandbox.stub(ActivityPubInboxMessageEntity, 'findOne').resolves(
       ActivityPubInboxMessageEntity.build({ calendar_id: 'testid', type: 'Create', message: {} }),
     );
 
     const run = eventHandler.runSerialized(task);
-    eventBus.emit('inboxMessageAdded', { id: 'later' });
+    eventBus.emit('inboxMessageAdded', { calendar_id: 'testcal', id: 'later' });
     await new Promise(resolve => setImmediate(resolve));
     expect(processorStub.called, 'a later handler must wait for the task').toBe(false);
 
@@ -146,13 +148,13 @@ describe('runSerialized', () => {
   it('rejects to the caller and leaves the chain usable for later handlers', async () => {
     const failure = new Error('drain failed');
     const processorStub = sandbox.stub(service, 'processInboxMessage').resolves();
-    sandbox.stub(ActivityPubInboxMessageEntity, 'findByPk').resolves(
+    sandbox.stub(ActivityPubInboxMessageEntity, 'findOne').resolves(
       ActivityPubInboxMessageEntity.build({ calendar_id: 'testid', type: 'Create', message: {} }),
     );
 
     await expect(eventHandler.runSerialized(async () => { throw failure; })).rejects.toBe(failure);
 
-    await emitAndAwaitDispatch(eventBus, eventHandler, 'inboxMessageAdded', { id: 'after' });
+    await emitAndAwaitDispatch(eventBus, eventHandler, 'inboxMessageAdded', { calendar_id: 'testcal', id: 'after' });
     expect(processorStub.calledOnce).toBe(true);
   });
 
@@ -294,7 +296,10 @@ describe('handleEventUpdated guard', () => {
   beforeEach (() => {
     eventBus = new EventEmitter();
     service = new ActivityPubInterface(eventBus);
-    eventHandler = new ActivityPubEventHandlers(service, new CalendarInterface(eventBus), { publishJob: async () => {} } as any);
+    const calendarInterface = new CalendarInterface(eventBus);
+    // The events these cases emit are not stored; report them as existing.
+    sandbox.stub(calendarInterface, 'eventExists').resolves(true);
+    eventHandler = new ActivityPubEventHandlers(service, calendarInterface, { publishJob: async () => {} } as any);
     eventHandler.install(eventBus);
   });
 
@@ -382,7 +387,10 @@ describe('handleEventCreated', () => {
     sandbox = sinon.createSandbox();
     eventBus = new EventEmitter();
     service = new ActivityPubInterface(eventBus);
-    handlers = new ActivityPubEventHandlers(service, new CalendarInterface(eventBus), { publishJob: async () => {} } as any);
+    const calendarInterface = new CalendarInterface(eventBus);
+    // The events these cases emit are not stored; report them as existing.
+    sandbox.stub(calendarInterface, 'eventExists').resolves(true);
+    handlers = new ActivityPubEventHandlers(service, calendarInterface, { publishJob: async () => {} } as any);
     handlers.install(eventBus);
   });
 

@@ -6,21 +6,14 @@
  * signature middleware (`helper/http_signature.ts`) and the follow service
  * (`service/members.ts`) can share one number without a helper importing
  * from a service.
+ *
+ * `ACTOR_PROFILE_MAX_BYTES` is defined in `@/server/common/constants`, because
+ * the calendar domain's remote-editor lookup fetches actor documents too, and
+ * is re-exported here for the ActivityPub callers.
  */
 
-/**
- * Response-body byte cap for fetching an actor profile document. An actor
- * document is a few kilobytes of JSON; 1 MiB is generous for a legitimate
- * peer and stops a hostile one forcing an unbounded read and `JSON.parse`.
- *
- * Applied both on the authenticated, user-initiated follow path and on the
- * pre-authentication key fetch that runs for every signed inbox request
- * before the signature has been verified. The same number as
- * `MAX_PAGE_BYTES` in `service/backfill.ts`, which caps every outbound GET
- * the backfill worker makes; that one describes outbox pages, so it stays
- * its own constant.
- */
-export const ACTOR_PROFILE_MAX_BYTES = 1_048_576;
+export { ACTOR_PROFILE_MAX_BYTES } from '@/server/common/constants';
+import { ACTOR_PROFILE_MAX_BYTES } from '@/server/common/constants';
 
 /**
  * Response-body byte cap for the reply to an activity we POST to a peer's

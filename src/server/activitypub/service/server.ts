@@ -295,9 +295,11 @@ export default class ActivityPubService {
    * Single writer for the `ap_inbox` table, shared by both inbox entry points.
    * This is the ONLY method that constructs an inbox row.
    *
-   * Idempotent on the activity `id` via `findOrCreate` (first writer wins, no
-   * upgrade on conflict): a backfill row and a later live POST of the same
-   * activity collapse to one row regardless of arrival order. The non-optional
+   * Idempotent per recipient on `(calendar_id, id)` via `findOrCreate` (first
+   * writer wins, no upgrade on conflict): a backfill row and a later live POST
+   * of the same activity to the same calendar collapse to one row regardless
+   * of arrival order, while each local calendar the activity reaches gets its
+   * own row and its own dispatch. The non-optional
    * `auth` keeps the DEC-013 invariant — "authenticated by some recorded
    * mechanism" — enforced in one place.
    *
@@ -314,8 +316,8 @@ export default class ActivityPubService {
    * `messageTime` and decide whether to emit `inboxMessageAdded`.
    *
    * @param input Resolved row fields including auth context.
-   * @returns `{ created }` — true when this call inserted the row, false when a
-   *   row with the same id already existed.
+   * @returns `{ created }` — true when this call inserted the row, false when
+   *   this calendar already had a row with the same id.
    * @throws ActivityIdOriginMismatchError when the id is not on the verified
    *   origin; no row is written.
    */
@@ -337,7 +339,7 @@ export default class ActivityPubService {
     }
 
     const [, created] = await ActivityPubInboxMessageEntity.findOrCreate({
-      where: { id: input.id },
+      where: { calendar_id: input.calendarId, id: input.id },
       defaults: {
         id: input.id,
         calendar_id: input.calendarId,
@@ -414,7 +416,7 @@ export default class ActivityPubService {
    *
    * @param input Resolved row fields including auth context.
    * @returns `{ created }` — true when a new row was inserted, false on an
-   *   idempotent no-op against an existing activity id.
+   *   idempotent no-op against this calendar's existing row for the id.
    */
   async enqueueInboxRow(input: InboxRowInput): Promise<{ created: boolean }> {
     return this.writeInboxRow(input);

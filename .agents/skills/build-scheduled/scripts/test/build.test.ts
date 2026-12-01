@@ -533,6 +533,26 @@ describe('parseSpecState', () => {
 // =============================================================================
 
 describe('selectRoot', () => {
+  it('skips a root with an open blocks dependency, naming the blocker, and picks the blocker', () => {
+    const s = selectRoot([
+      ready('pv-aaa', '2026-11-01T00:00:00Z', { dependencies: [{ depends_on_id: 'pv-bbb', type: 'blocks' }] }),
+      ready('pv-bbb', '2026-11-05T00:00:00Z'),
+    ]);
+    expect(s).toMatchObject({ root: 'pv-bbb', kind: 'ready' });
+    expect(s.skipped).toContainEqual({ id: 'pv-aaa', reason: expect.stringContaining('pv-bbb') });
+  });
+
+  it('does not skip a root whose blocks dependency is closed or is not a blocks edge', () => {
+    const s = selectRoot([
+      ready('pv-aaa', '2026-11-01T00:00:00Z', {
+        dependencies: [{ id: 'pv-ccc', dependency_type: 'blocks' }, { depends_on_id: 'pv-bbb', type: 'related' }],
+      }),
+      ready('pv-bbb', '2026-11-05T00:00:00Z'),
+      bead({ id: 'pv-ccc', status: 'closed' }),
+    ]);
+    expect(s).toMatchObject({ root: 'pv-aaa' });
+  });
+
   it('takes the earliest spec:ready root by updated_at and names the source', () => {
     const s = selectRoot([ready('pv-bbb', '2026-11-06T14:00:00Z'), ready('pv-aaa', '2026-11-07T00:00:00Z')]);
     expect(s).toMatchObject({ root: 'pv-bbb', kind: 'ready', source: 'updated_at' });

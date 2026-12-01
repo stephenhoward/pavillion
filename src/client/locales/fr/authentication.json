@@ -16,7 +16,7 @@
     "info_panel": {
       "welcome": "Bienvenue sur",
       "default_description": "Les événements de votre communauté, tous au même endroit. Parcourez ce qui se passe sans compte, ou connectez-vous pour partager les vôtres.",
-      "powered_by": "Propulsé par <1>Pavillion</1>, une plateforme ouverte d'événements communautaires.",
+      "powered_by": "Propulsé par {link}, une plateforme ouverte d'événements communautaires.",
       "learn_more": "En savoir plus sur Pavillion"
     }
   },

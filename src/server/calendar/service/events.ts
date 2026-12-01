@@ -170,7 +170,7 @@ export type EventOriginatorContext = {
 
 /**
  * Settles the zone of an edited schedule row (DEC-023 rule 1: recurrence
- * expands in the schedule's own zone).
+ * expands in the base schedule's zone).
  *
  * A payload that carries a valid IANA zone sets it. One that carries none (a
  * bare offset ISO string with no `timezone`) must not rewrite the stored
@@ -508,6 +508,20 @@ class EventService {
     ]);
 
     return ownedCount > 0 || repostCount > 0 || sharedCalendarIds.includes(calendarId);
+  }
+
+  /**
+   * Whether an event row exists, by primary key, without loading its content,
+   * schedules, media or series.
+   *
+   * @param eventId - the event to check
+   * @returns true when the event exists
+   */
+  async eventExists(eventId: string): Promise<boolean> {
+    const event = await EventEntity.findByPk(eventId, {
+      attributes: ['id'],
+    });
+    return event !== null;
   }
 
   /**

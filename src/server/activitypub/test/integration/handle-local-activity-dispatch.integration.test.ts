@@ -611,11 +611,10 @@ describe('ProcessInboxService.handleLocalActivityDispatch (integration)', () => 
       expect((await inboxRow(testCalendar.id, announce.id!))!.processed_status).toBe('ok');
     });
 
-    // ap_inbox is keyed on the activity id alone, so the second recipient's
-    // row collides on the primary key and its dispatch throws (the same gap
-    // inbox-dispatch-every-local-recipient.integration.test.ts records for
-    // the HTTP path). Un-skip when the ap_inbox composite-key change lands.
-    it.skip('runs each of two local recipients once when the activity is dispatched to both twice', async () => {
+    // ap_inbox is keyed on (calendar_id, id): each recipient has its own row,
+    // so neither recipient's dispatch collides with the other's, and a repeat
+    // dispatch to either is a no-op.
+    it('runs each of two local recipients once when the activity is dispatched to both twice', async () => {
       const { actorUri, eventApId } = await createSourceWithEvent('source-two-recipients');
       const secondCalendar = new Calendar(uuidv4(), 'second-recipient');
       await CalendarEntity.create({
