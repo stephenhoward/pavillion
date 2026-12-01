@@ -7,6 +7,7 @@
  */
 
 import logger from '@/server/common/helper/logger';
+import { safeErrorMessage } from '@/server/common/helper/log-serializers';
 
 /**
  * Logs an error with context information for debugging.
@@ -16,7 +17,7 @@ import logger from '@/server/common/helper/logger';
  */
 export function logError(error: unknown, context: string): void {
   if (error instanceof Error) {
-    logger.error({ err: error, context }, error.message);
+    logger.error({ err: error, context }, safeErrorMessage(error));
   }
   else {
     logger.error({ error, context }, 'Non-Error object thrown');

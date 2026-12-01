@@ -109,3 +109,4 @@ logger.info({ username: account.username, action: 'delete_event' }, 'User action
 - Current known PII in logs: `email` field logged in `src/server/accounts/api/v1/applications.ts` for duplicate application detection
 - IP addresses used in moderation (`ip-utils.ts`) but hashed before storage -- logging of raw IPs should follow the same principle
 - Rate limit middleware in `src/server/common/middleware/rate-limit-by-ip.ts` accesses `req.ip` for enforcement
+- The shared logger's `err`/`error` serializer (`src/server/common/helper/log-serializers.ts`) strips SQL text, bind parameters and driver detail from database errors, so `{ err }` is safe to log for them; `logError` also keeps their raw message out of the log line
