@@ -170,7 +170,7 @@ export type EventOriginatorContext = {
 
 /**
  * Settles the zone of an edited schedule row (DEC-023 rule 1: recurrence
- * expands in the schedule's own zone).
+ * expands in the base schedule's zone).
  *
  * A payload that carries a valid IANA zone sets it. One that carries none (a
  * bare offset ISO string with no `timezone`) must not rewrite the stored
