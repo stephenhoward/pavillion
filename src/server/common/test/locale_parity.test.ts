@@ -25,6 +25,9 @@ describe.each([
   'calendar_export',
   'password_reset_email',
   'email_change_confirmation_email',
+  'funding_plan_payment_failed_email',
+  'funding_plan_suspended_email',
+  'funding_plan_cancelled_email',
 ])('%s locale parity', (ns) => {
   const en = load('en', ns);
 

@@ -11,8 +11,9 @@ import { fundingPlanPath } from '@/server/common/helper/settings-links';
  * Base for the dunning emails sent to a funding plan's owner when the plan's
  * lifecycle changes (payment failed, suspended, cancelled).
  *
- * The template data contract is deliberately narrow: a plan name, a
- * high-level status, and the action link. Subclasses are constructed from the
+ * The template data contract is deliberately narrow: a plan name, the
+ * instance's display name (public instance configuration, not payment
+ * state), a high-level status, and the action link. Subclasses are constructed from the
  * billing cycle alone — never from the FundingPlan — so the amount, currency,
  * provider customer and subscription ids, and any provider decline detail
  * cannot reach the Handlebars context, however a template is later edited.
@@ -23,6 +24,7 @@ import { fundingPlanPath } from '@/server/common/helper/settings-links';
 export abstract class FundingPlanNoticeEmail extends EmailMessage {
   recipientEmail: string;
   billingCycle: BillingCycle;
+  instanceName: string;
 
   constructor(
     namespace: string,
@@ -30,10 +32,12 @@ export abstract class FundingPlanNoticeEmail extends EmailMessage {
     htmlTemplate: TemplateDelegate<any>,
     recipientEmail: string,
     billingCycle: BillingCycle,
+    instanceName: string,
   ) {
     super(namespace, textTemplate, htmlTemplate);
     this.recipientEmail = recipientEmail;
     this.billingCycle = billingCycle;
+    this.instanceName = instanceName;
   }
 
   /**
@@ -48,6 +52,7 @@ export abstract class FundingPlanNoticeEmail extends EmailMessage {
     const templateData = {
       language,
       planName: this.planName(language),
+      instanceName: this.instanceName,
       actionUrl: publicUrl(fundingPlanPath()),
       ...this.statusData(),
     };

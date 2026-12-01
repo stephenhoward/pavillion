@@ -7,6 +7,7 @@ import { FundingPlan } from '@/common/model/funding-plan';
 import FundingDomain from '@/server/funding';
 import type AccountsInterface from '@/server/accounts/interface';
 import type EmailInterface from '@/server/email/interface';
+import type ConfigurationInterface from '@/server/configuration/interface';
 import { MailData } from '@/server/common/email/types';
 import { initI18Next } from '@/server/common/test/lib/i18next';
 import { dispatchAndAwait } from '@/server/common/test/helpers/emit-and-settle';
@@ -72,6 +73,21 @@ describe('FundingDomain dunning email wiring', () => {
     expect(sentEmails).toHaveLength(1);
     expect(sentEmails[0].emailAddress).toBe('owner@example.com');
     expect(warnStub).not.toHaveBeenCalled();
+    domain.shutdown();
+  });
+
+  it('signs the email with the site title once the configuration interface arrives', async () => {
+    const domain = new FundingDomain(eventBus, emailInterface);
+    domain.initialize(express());
+    domain.setAccountsInterface(accountsInterface);
+    domain.setConfigurationInterface({
+      getAllSettings: async () => ({ siteTitle: 'Riverside Events' }),
+    } as unknown as ConfigurationInterface);
+
+    await dispatchAndAwait(eventBus, 'funding:plan:suspended', { fundingPlan: suspendedPlan() });
+
+    expect(sentEmails).toHaveLength(1);
+    expect(sentEmails[0].textMessage).toContain('Thank you,\nRiverside Events\n');
     domain.shutdown();
   });
 

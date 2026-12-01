@@ -27,8 +27,7 @@ Namespace matches email name. Include `subject` key:
   "greeting": "Hello,",
   "instructions": "We received a request to reset your password...",
   "button": "Reset Password",
-  "signature": "Thank you,",
-  "team_name": "The Pavillion Team"
+  "signature": "Thank you,"
 }
 ```
 
@@ -43,7 +42,7 @@ Use `{{t 'key'}}` helper for translations:
 
 <a href="{{resetUrl}}?code={{token}}">{{t 'button'}}</a>
 
-<p>{{t 'signature'}}<br>{{t 'team_name'}}</p>
+<p>{{t 'signature'}}<br>{{instanceName}}</p>
 ```
 
 ## EmailMessage Base Class

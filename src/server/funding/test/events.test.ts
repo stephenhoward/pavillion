@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import i18next from 'i18next';
+import config from 'config';
 import { EventEmitter } from 'events';
 
 import { Account } from '@/common/model/account';
@@ -21,7 +22,11 @@ initI18Next();
 
 beforeAll(async () => {
   await i18next.loadLanguages(['en', 'es']);
-  await i18next.loadNamespaces('funding_plan_suspended_email');
+  await i18next.loadNamespaces([
+    'funding_plan_suspended_email',
+    'funding_plan_payment_failed_email',
+    'funding_plan_cancelled_email',
+  ]);
 });
 
 const OWNER_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -119,6 +124,56 @@ describe('FundingEventHandlers dunning emails', () => {
     expect(sentEmails).toHaveLength(3);
     for (const email of sentEmails) {
       const content = `${email.subject}\n${email.textMessage}\n${email.htmlMessage}`;
+      expect(content).not.toContain('SECRET');
+      expect(content).not.toContain('12.35');
+      expect(content).not.toContain('1234500');
+      expect(content).not.toContain(OWNER_ID);
+    }
+  });
+
+  describe('sign-off', () => {
+    const domain = config.get<string>('domain');
+    // The whole sign-off line: the domain also appears in the plan name and link.
+    const signedWith = (email: MailData, name: string) => {
+      expect(email.textMessage).toContain(`Thank you,\n${name}\n`);
+      expect(email.htmlMessage).toMatch(new RegExp(`<p>Thank you,<br>\\s*${name.replace(/\./g, '\\.')}</p>`));
+    };
+
+    it('is the site title when a configuration interface is set', async () => {
+      handlers.setConfigurationInterface({ getAllSettings: async () => ({ siteTitle: 'Riverside Events' }) } as any);
+
+      await dispatchAndAwait(eventBus, 'funding:plan:suspended', { fundingPlan: planOwnedBy(OWNER_ID) });
+
+      signedWith(sentEmails[0], 'Riverside Events');
+      expect(sentEmails[0].textMessage).not.toContain('Pavillion Team');
+    });
+
+    it('is the instance domain when no configuration interface is set', async () => {
+      await dispatchAndAwait(eventBus, 'funding:plan:suspended', { fundingPlan: planOwnedBy(OWNER_ID) });
+
+      expect(sentEmails).toHaveLength(1);
+      signedWith(sentEmails[0], domain);
+    });
+
+    it('is the instance domain when the site title is empty', async () => {
+      handlers.setConfigurationInterface({ getAllSettings: async () => ({ siteTitle: '' }) } as any);
+
+      await dispatchAndAwait(eventBus, 'funding:plan:suspended', { fundingPlan: planOwnedBy(OWNER_ID) });
+
+      signedWith(sentEmails[0], domain);
+    });
+  });
+
+  it('never puts provider payment details into the email when a site title is configured', async () => {
+    handlers.setConfigurationInterface({ getAllSettings: async () => ({ siteTitle: 'Riverside Events' }) } as any);
+    for (const event of ['funding:plan:payment_failed', 'funding:plan:suspended', 'funding:plan:cancelled']) {
+      await dispatchAndAwait(eventBus, event, { fundingPlan: planOwnedBy(OWNER_ID), immediate: true });
+    }
+
+    expect(sentEmails).toHaveLength(3);
+    for (const email of sentEmails) {
+      const content = `${email.subject}\n${email.textMessage}\n${email.htmlMessage}`;
+      expect(content).toContain('Riverside Events');
       expect(content).not.toContain('SECRET');
       expect(content).not.toContain('12.35');
       expect(content).not.toContain('1234500');

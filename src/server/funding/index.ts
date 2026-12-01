@@ -43,12 +43,14 @@ export default class FundingDomain {
 
   /**
    * Injects ConfigurationInterface into the funding service so the provider
-   * product name can follow the instance title.
+   * product name can follow the instance title, and into the event handlers
+   * so the dunning emails sign off with the instance display name.
    *
    * @param configurationInterface - The ConfigurationInterface from the configuration domain
    */
   setConfigurationInterface(configurationInterface: ConfigurationInterface): void {
     this.interface.setConfigurationInterface(configurationInterface);
+    this.eventHandlers.setConfigurationInterface(configurationInterface);
   }
 
   /**

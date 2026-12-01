@@ -15,8 +15,8 @@ const htmlTemplate = compileTemplate('src/server/funding', 'funding_plan_cancell
 export default class PlanCancelledEmail extends FundingPlanNoticeEmail {
   atPeriodEnd: boolean;
 
-  constructor(recipientEmail: string, billingCycle: BillingCycle, atPeriodEnd: boolean) {
-    super('funding_plan_cancelled_email', textTemplate, htmlTemplate, recipientEmail, billingCycle);
+  constructor(recipientEmail: string, billingCycle: BillingCycle, atPeriodEnd: boolean, instanceName: string) {
+    super('funding_plan_cancelled_email', textTemplate, htmlTemplate, recipientEmail, billingCycle, instanceName);
     this.atPeriodEnd = atPeriodEnd;
   }
 
