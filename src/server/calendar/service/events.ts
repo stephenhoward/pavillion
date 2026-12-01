@@ -511,6 +511,20 @@ class EventService {
   }
 
   /**
+   * Whether an event row exists, by primary key, without loading its content,
+   * schedules, media or series.
+   *
+   * @param eventId - the event to check
+   * @returns true when the event exists
+   */
+  async eventExists(eventId: string): Promise<boolean> {
+    const event = await EventEntity.findByPk(eventId, {
+      attributes: ['id'],
+    });
+    return event !== null;
+  }
+
+  /**
    * Resolve the repostStatus lookup for a calendar's reposted/shared events.
    *
    * Consults both repost sources for the calendar and builds a unified map

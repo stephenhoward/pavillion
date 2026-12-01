@@ -67,6 +67,7 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
   private userActorService: UserActorService;
   private calendarActorService: CalendarActorService;
   private housekeepingInterface: HousekeepingInterface;
+  private calendarInterface: CalendarInterface;
 
   /**
    * @param housekeepingInterface Cross-domain handle used to publish
@@ -79,6 +80,7 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
     housekeepingInterface: HousekeepingInterface,
   ) {
     this.service = service;
+    this.calendarInterface = calendarInterface;
     this.userActorService = new UserActorService(calendarInterface);
     this.calendarActorService = new CalendarActorService(calendarInterface);
     this.housekeepingInterface = housekeepingInterface;
@@ -192,15 +194,38 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
   }
 
   /**
+   * Whether the event a queued Create or Update handler is about to federate
+   * has been deleted since it was emitted. On PostgreSQL the handler can wait
+   * behind {@link MAX_CONCURRENT_EVENT_HANDLERS} for the length of a backlog,
+   * so the payload's snapshot can outlive the event.
+   *
+   * The check and the outbox writes that follow are not atomic: a delete
+   * committed between them still lets one Create or Update through, the same
+   * window as before the limiter existed.
+   */
+  private async eventIsGone(eventId: string): Promise<boolean> {
+    if (await this.calendarInterface.eventExists(eventId)) {
+      return false;
+    }
+    logger.debug({ eventId }, '[ActivityPub] Event deleted before its lifecycle handler ran; not federating');
+    return true;
+  }
+
+  /**
    * Dispatch an outbound Create(Event) for a locally-created event.
    * Returns early when payload.calendar is null/undefined, which indicates
    * the event originated from a remote instance (incoming AP Create routed
    * via EventService.addRemoteEvent). Without this guard, processing a
    * remote create would trigger an outbound Create back to federation,
-   * creating a loop. Mirrors the handleEventUpdated guard.
+   * creating a loop. Mirrors the handleEventUpdated guard. Also returns
+   * without writing when the event was deleted before this handler ran
+   * (see {@link eventIsGone}).
    */
   private async handleEventCreated(payload: ActivityPubEventCreatedPayload): Promise<void> {
     if (!payload.calendar) {
+      return;
+    }
+    if (await this.eventIsGone(payload.event.id)) {
       return;
     }
 
@@ -268,10 +293,15 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
    * Returns early when payload.calendar is null/undefined, which indicates
    * the event update originated from a remote instance (incoming AP Update).
    * Without this guard, processing a remote update would trigger an outbound
-   * Update back to federation, creating an infinite loop.
+   * Update back to federation, creating an infinite loop. Also returns
+   * without writing when the event was deleted before this handler ran
+   * (see {@link eventIsGone}).
    */
   private async handleEventUpdated(payload: ActivityPubEventUpdatedPayload): Promise<void> {
     if (!payload.calendar) {
+      return;
+    }
+    if (await this.eventIsGone(payload.event.id)) {
       return;
     }
 
