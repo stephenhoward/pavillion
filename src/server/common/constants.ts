@@ -71,6 +71,20 @@ export const REMOTE_OBJECT_FETCH_TIMEOUT_MS = 5000;
 export const REMOTE_OBJECT_MAX_BYTES = 1_048_576;
 
 /**
+ * Response-body byte cap for fetching an actor profile document. An actor
+ * document is a few kilobytes of JSON; 1 MiB is generous for a legitimate
+ * peer and stops a hostile one forcing an unbounded read and `JSON.parse`.
+ *
+ * Applied on the authenticated, user-initiated follow path, on the
+ * remote-editor lookup, and on the pre-authentication key fetch that runs for
+ * every signed inbox request before the signature has been verified. The same
+ * number as `MAX_PAGE_BYTES` in `activitypub/service/backfill.ts`, which caps
+ * every outbound GET the backfill worker makes; that one describes outbox
+ * pages, so it stays its own constant.
+ */
+export const ACTOR_PROFILE_MAX_BYTES = 1_048_576;
+
+/**
  * Maximum age for request Date header to prevent replay attacks (in milliseconds).
  *
  * 5 minutes tolerates clock skew between federated instances while still

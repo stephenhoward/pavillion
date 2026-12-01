@@ -3,6 +3,7 @@ import { logError } from '@/server/common/helper/error-logger';
 import { REMOTE_OBJECT_FETCH_TIMEOUT_MS, REMOTE_OBJECT_MAX_BYTES } from '@/server/common/constants';
 import { resolvePublicAddress } from '@/server/common/helper/ip-validation';
 import { createPinnedHttpsAgent } from '@/server/common/helper/pinned-agent';
+import { federationRequestBounds } from '@/server/common/helper/request-bounds';
 import { createLogger } from '@/server/common/helper/logger';
 import { Calendar } from '@/common/model/calendar';
 import CalendarActorService from '@/server/activitypub/service/calendar_actor';
@@ -209,10 +210,9 @@ export async function fetchRemoteObject(
       // SECURITY: connect to the address validated above rather than letting
       // the transport resolve the hostname a second time (DNS rebinding).
       httpsAgent: createPinnedHttpsAgent(pinnedIp, REMOTE_OBJECT_FETCH_TIMEOUT_MS),
-      // axios's `maxBodyLength` guards request bodies (irrelevant for GETs)
-      // while `maxContentLength` guards response bodies; we set the latter
-      // here. Documented for future maintainers who confuse the two.
-      maxContentLength: options?.maxContentLength ?? REMOTE_OBJECT_MAX_BYTES,
+      // Caps the response body (the caller's override, else the default)
+      // and bounds the request's total time on every call.
+      ...federationRequestBounds(options?.maxContentLength ?? REMOTE_OBJECT_MAX_BYTES),
     };
 
     const response = await axios.get(uri, axiosConfig);
