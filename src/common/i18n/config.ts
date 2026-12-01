@@ -63,7 +63,8 @@ export function buildFallbackLng(): FallbackLngObjList {
  *   their output, so i18next's default escaping double-encodes characters like `/`
  *   into `&#x2F;` that then render as literal entities. Disabling it is the standard
  *   i18next-with-Vue/Handlebars configuration; the project never feeds t() output to
- *   v-html or `{{{ }}}` raw blocks.
+ *   v-html. HTML email templates rely on Handlebars escaping, and plain-text email
+ *   templates are compiled with `noEscape`.
  *
  * App-specific settings (passed via `options` and merged in):
  * - `backend`   — backend plugin configuration (e.g. file path for server, HTTP for browser)

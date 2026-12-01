@@ -191,7 +191,14 @@ describe('EmailMessage', () => {
       )).toBe(true);
 
       expect(handlebarsCompileStub.calledWith('Template content')).toBe(true);
+      expect(handlebarsCompileStub.calledWith('Template content', sinon.match({ noEscape: true }))).toBe(false);
       expect(typeof result).toBe('function');
+    });
+
+    it('should compile .text.hbs templates unescaped', () => {
+      compileTemplate('/test/project', 'email_template.text.hbs');
+
+      expect(handlebarsCompileStub.calledWith('Template content', sinon.match({ noEscape: true }))).toBe(true);
     });
   });
 });

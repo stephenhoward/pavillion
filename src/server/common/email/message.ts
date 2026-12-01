@@ -8,6 +8,11 @@ import { MailData } from '@/server/common/email/types';
 /**
  * Compiles a Handlebars template from a file.
  *
+ * Plain-text templates (`.text.hbs`) are compiled with `noEscape`: text/plain
+ * has no markup, so HTML-escaping would only turn "l'espace" into "l&#x27;espace".
+ * HTML templates keep Handlebars' default escaping. `{{{ }}}` is never used in
+ * either; write `{{value}}` in both.
+ *
  * @param projectPath - Base path to the project/domain directory
  * @param templateFile - Name of the template file within the templates directory
  * @returns Compiled Handlebars template function
@@ -18,7 +23,9 @@ export const compileTemplate = (projectPath: string, templateFile: string): Temp
     'utf8',
   );
 
-  return handlebars.compile(templateSource);
+  const isPlainText = templateFile.endsWith('.text.hbs');
+
+  return handlebars.compile(templateSource, isPlainText ? { noEscape: true } : undefined);
 };
 
 /**
