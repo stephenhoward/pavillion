@@ -368,6 +368,11 @@ export default class CalendarInterface {
     return this.eventService.getEventById(eventId, displayCalendarId);
   }
 
+  /** Proxy — see EventService.eventExists for semantics. */
+  async eventExists(eventId: string): Promise<boolean> {
+    return this.eventService.eventExists(eventId);
+  }
+
   /** Proxy — see EventService.isEventVisibleOnCalendar for semantics. */
   async isEventVisibleOnCalendar(eventId: string, calendarId: string): Promise<boolean> {
     return this.eventService.isEventVisibleOnCalendar(eventId, calendarId);

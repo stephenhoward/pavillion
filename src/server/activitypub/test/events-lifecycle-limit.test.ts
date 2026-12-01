@@ -33,6 +33,8 @@ import ActivityPubInterface from '@/server/activitypub/interface';
 import CalendarInterface from '@/server/calendar/interface';
 import { ActivityPubInboxMessageEntity, ActivityPubOutboxMessageEntity } from '@/server/activitypub/entity/activitypub';
 import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
+import { EventObject } from '@/server/activitypub/model/object/event';
+import { NoteObject } from '@/server/activitypub/model/object/note';
 import { Calendar } from '@/common/model/calendar';
 import { CalendarEvent } from '@/common/model/events';
 
@@ -54,6 +56,10 @@ describe('event-lifecycle handler concurrency', () => {
   let handlers: ActivityPubEventHandlers;
   let actorUrlStub: sinon.SinonStub;
   let addToOutboxStub: sinon.SinonStub;
+  let calendarInterface: CalendarInterface;
+  let eventExistsStub: sinon.SinonStub;
+  /** Event ids the calendar store reports missing, as if deleted after emit. */
+  let deletedEventIds: Set<string>;
   /** One release function per lifecycle handler blocked in `actorUrl`, in start order. */
   let gates: Array<() => void>;
 
@@ -61,7 +67,7 @@ describe('event-lifecycle handler concurrency', () => {
   const buildHandlers = (dialect: 'postgres' | 'sqlite'): void => {
     const getStub = sandbox.stub(config, 'get').callThrough();
     getStub.withArgs('database.dialect').returns(dialect);
-    handlers = new ActivityPubEventHandlers(service, new CalendarInterface(eventBus), { publishJob: async () => {} } as any);
+    handlers = new ActivityPubEventHandlers(service, calendarInterface, { publishJob: async () => {} } as any);
     getStub.restore();
     handlers.install(eventBus);
   };
@@ -81,6 +87,11 @@ describe('event-lifecycle handler concurrency', () => {
     gates = [];
     eventBus = new EventEmitter();
     service = new ActivityPubInterface(eventBus);
+    calendarInterface = new CalendarInterface(eventBus);
+    deletedEventIds = new Set();
+    eventExistsStub = sandbox.stub(calendarInterface, 'eventExists').callsFake(
+      async (eventId: string) => !deletedEventIds.has(eventId),
+    );
 
     // Every lifecycle handler with a calendar awaits actorUrl first, so a
     // call to it marks a handler as started and its gate holds it in flight.
@@ -119,6 +130,62 @@ describe('event-lifecycle handler concurrency', () => {
       // Each handler writes a paired Event and Note activity.
       expect(addToOutboxStub.callCount, 'every handler completed').toBe(40);
       expect(handlers.pendingDispatchCount).toBe(0);
+    });
+  });
+
+  describe.each(['eventCreated', 'eventUpdated'] as const)('on PostgreSQL, a queued %s', (eventName) => {
+    beforeEach(() => buildHandlers('postgres'));
+
+    /** Saturate the limiter, then queue one more handler for `queued`. */
+    const queueBehindSaturatedLimiter = async (queued: ReturnType<typeof lifecyclePayload>): Promise<void> => {
+      for (let i = 0; i < BOUND; i++) {
+        eventBus.emit(eventName, lifecyclePayload(i));
+      }
+      eventBus.emit(eventName, queued);
+      await flush();
+      expect(actorUrlStub.callCount, 'limiter saturated').toBe(BOUND);
+      expect(handlers.pendingDispatchCount, 'the extra handler is queued').toBe(1);
+    };
+
+    /** Types of the objects written to the outbox for `payload`'s event, in write order. */
+    const outboxObjectTypesFor = (payload: ReturnType<typeof lifecyclePayload>): string[] => {
+      const ids = [EventObject.eventUrl(payload.calendar, payload.event), NoteObject.noteUrl(payload.calendar, payload.event)];
+      return addToOutboxStub.getCalls()
+        .map(call => call.args[1].object)
+        .filter(object => ids.includes(object.id))
+        .map(object => object.type);
+    };
+
+    it('writes nothing when its event was deleted before its slot freed', async () => {
+      const queued = lifecyclePayload(BOUND);
+      await queueBehindSaturatedLimiter(queued);
+
+      // The owner deletes the event while its handler waits in the queue.
+      deletedEventIds.add(queued.event.id);
+      await releaseAll();
+
+      expect(eventExistsStub.calledWith(queued.event.id), 'existence was checked when the slot freed').toBe(true);
+      expect(addToOutboxStub.callCount, 'only the four in-flight handlers wrote their paired activities').toBe(BOUND * 2);
+      expect(outboxObjectTypesFor(queued), 'nothing federated for the deleted event').toEqual([]);
+    });
+
+    it('writes the paired Event and Note activities when its event still exists', async () => {
+      const queued = lifecyclePayload(BOUND);
+      await queueBehindSaturatedLimiter(queued);
+
+      await releaseAll();
+
+      expect(outboxObjectTypesFor(queued)).toEqual(['Event', 'Note']);
+      expect(addToOutboxStub.callCount).toBe((BOUND + 1) * 2);
+    });
+
+    it('writes nothing when its calendar is null', async () => {
+      await queueBehindSaturatedLimiter({ ...lifecyclePayload(BOUND), calendar: null as any });
+
+      await releaseAll();
+
+      expect(addToOutboxStub.callCount, 'only the four in-flight handlers wrote').toBe(BOUND * 2);
+      expect(actorUrlStub.callCount, 'the null-calendar handler never resolved an actor').toBe(BOUND);
     });
   });
 
