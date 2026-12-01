@@ -5,6 +5,8 @@ import { guardEventHandler } from '@/server/common/helper/guard-event-handler';
 import { FundingPlan } from '@/common/model/funding-plan';
 import type AccountsInterface from '@/server/accounts/interface';
 import type EmailInterface from '@/server/email/interface';
+import type ConfigurationInterface from '@/server/configuration/interface';
+import { resolveInstanceName } from '@/server/common/helper/instance-name';
 import { FundingPlanNoticeEmail } from '@/server/funding/model/funding_plan_notice_email';
 import PaymentFailedEmail from '@/server/funding/model/payment_failed_email';
 import PlanSuspendedEmail from '@/server/funding/model/plan_suspended_email';
@@ -33,6 +35,7 @@ type FundingPlanCancelledPayload = FundingPlanPayload & { immediate: boolean };
 export default class FundingEventHandlers implements DomainEventHandlers {
   private readonly emailInterface?: EmailInterface;
   private accountsInterface?: AccountsInterface;
+  private configurationInterface?: Pick<ConfigurationInterface, 'getAllSettings'>;
 
   /**
    * @param emailInterface - Sends the dunning emails; without it they are skipped
@@ -50,6 +53,17 @@ export default class FundingEventHandlers implements DomainEventHandlers {
    */
   setAccountsInterface(accountsInterface: AccountsInterface): void {
     this.accountsInterface = accountsInterface;
+  }
+
+  /**
+   * Injects ConfigurationInterface, used to resolve the instance display name
+   * the dunning emails sign off with. Optional: without it the emails are
+   * signed with the instance domain.
+   *
+   * @param configurationInterface - The ConfigurationInterface from the configuration domain
+   */
+  setConfigurationInterface(configurationInterface: Pick<ConfigurationInterface, 'getAllSettings'>): void {
+    this.configurationInterface = configurationInterface;
   }
 
   install(eventBus: EventEmitter): void {
@@ -74,17 +88,17 @@ export default class FundingEventHandlers implements DomainEventHandlers {
 
     eventBus.on('funding:plan:payment_failed', guard(async (data: FundingPlanPayload) => {
       await this.notifyPlanOwner(data.fundingPlan, 'payment_failed',
-        (email) => new PaymentFailedEmail(email, data.fundingPlan.billingCycle));
+        (email, instanceName) => new PaymentFailedEmail(email, data.fundingPlan.billingCycle, instanceName));
     }));
 
     eventBus.on('funding:plan:suspended', guard(async (data: FundingPlanPayload) => {
       await this.notifyPlanOwner(data.fundingPlan, 'suspended',
-        (email) => new PlanSuspendedEmail(email, data.fundingPlan.billingCycle));
+        (email, instanceName) => new PlanSuspendedEmail(email, data.fundingPlan.billingCycle, instanceName));
     }));
 
     eventBus.on('funding:plan:cancelled', guard(async (data: FundingPlanCancelledPayload) => {
       await this.notifyPlanOwner(data.fundingPlan, 'cancelled',
-        (email) => new PlanCancelledEmail(email, data.fundingPlan.billingCycle, !data.immediate));
+        (email, instanceName) => new PlanCancelledEmail(email, data.fundingPlan.billingCycle, !data.immediate, instanceName));
     }));
   }
 
@@ -97,12 +111,12 @@ export default class FundingEventHandlers implements DomainEventHandlers {
    *
    * @param plan - The plan whose lifecycle changed
    * @param notice - Which notice this is, for the log line
-   * @param build - Builds the email for the owner's address
+   * @param build - Builds the email for the owner's address and the instance display name
    */
   private async notifyPlanOwner(
     plan: FundingPlan,
     notice: string,
-    build: (recipientEmail: string) => FundingPlanNoticeEmail,
+    build: (recipientEmail: string, instanceName: string) => FundingPlanNoticeEmail,
   ): Promise<void> {
     if (!this.emailInterface || !this.accountsInterface) {
       logger.warn({ id: plan.id, notice }, 'Funding plan notice not sent: email or accounts interface unavailable');
@@ -115,7 +129,8 @@ export default class FundingEventHandlers implements DomainEventHandlers {
       return;
     }
 
-    const message = build(owner.email).buildMessage(owner.language || 'en');
+    const instanceName = await resolveInstanceName(this.configurationInterface);
+    const message = build(owner.email, instanceName).buildMessage(owner.language || 'en');
     await this.emailInterface.sendEmail(message);
 
     logger.info({ id: plan.id, notice }, 'Funding plan notice sent to plan owner');

@@ -10,7 +10,7 @@ const htmlTemplate = compileTemplate('src/server/funding', 'funding_plan_payment
  * plan is now past due, with a link to update their payment details.
  */
 export default class PaymentFailedEmail extends FundingPlanNoticeEmail {
-  constructor(recipientEmail: string, billingCycle: BillingCycle) {
-    super('funding_plan_payment_failed_email', textTemplate, htmlTemplate, recipientEmail, billingCycle);
+  constructor(recipientEmail: string, billingCycle: BillingCycle, instanceName: string) {
+    super('funding_plan_payment_failed_email', textTemplate, htmlTemplate, recipientEmail, billingCycle, instanceName);
   }
 }

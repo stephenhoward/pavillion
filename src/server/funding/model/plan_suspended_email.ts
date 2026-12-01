@@ -10,7 +10,7 @@ const htmlTemplate = compileTemplate('src/server/funding', 'funding_plan_suspend
  * grace period ran out unpaid, with a link to reactivate it.
  */
 export default class PlanSuspendedEmail extends FundingPlanNoticeEmail {
-  constructor(recipientEmail: string, billingCycle: BillingCycle) {
-    super('funding_plan_suspended_email', textTemplate, htmlTemplate, recipientEmail, billingCycle);
+  constructor(recipientEmail: string, billingCycle: BillingCycle, instanceName: string) {
+    super('funding_plan_suspended_email', textTemplate, htmlTemplate, recipientEmail, billingCycle, instanceName);
   }
 }

@@ -3,8 +3,8 @@
   Email clients do not resolve CSS custom properties, so email templates are the
   documented exception to the --pav-* token rule: colours are literal, reused
   from the existing email palette (brand blue #4A90E2 / #357ABD, neutral
-  #f8f9fa, accent #4A90E2). Context data is limited to planName, actionUrl
-  and the high-level status flags; never add amounts or provider details.
+  #f8f9fa, accent #4A90E2). Context data is limited to planName, actionUrl,
+  instanceName and the high-level status flags; never add amounts or provider details.
 --}}
 <html>
 <head>
@@ -90,7 +90,7 @@
             {{actionUrl}}</p>
 
             <p>{{t 'signature'}}<br>
-            {{t 'team_name'}}</p>
+            {{instanceName}}</p>
         </div>
 
         <div class="footer">
