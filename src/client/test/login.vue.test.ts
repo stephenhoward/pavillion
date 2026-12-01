@@ -56,6 +56,14 @@ const findForgotLink = (wrapper: Awaited<ReturnType<typeof mountLoginView>>['wra
   wrapper.findAll('a').find(a => a.attributes('href')?.includes('/forgot'));
 
 describe('Login Route View', () => {
+  it('renders the powered-by Pavillion text as a link with no literal slot markup', async () => {
+    const { wrapper } = await mountLoginView();
+    const link = wrapper.find('a[href="https://pavillion.social"]');
+    expect(link.exists()).toBe(true);
+    expect(link.text()).toContain('Pavillion');
+    expect(wrapper.text()).not.toMatch(/<\/?\d>/);
+  });
+
   const sandbox = sinon.createSandbox();
   afterEach(() => sandbox.restore());
 

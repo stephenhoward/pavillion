@@ -113,12 +113,12 @@
     >
       <div class="delete-dialog">
         <p class="dialog-description">
-          <TranslationComponent :translation="t('delete_confirm_question', { name: categoryName(state.categoryToDelete) })">
-            <template #1><strong>{{ categoryName(state.categoryToDelete) }}</strong></template>
+          <TranslationComponent :translation="t('delete_confirm_question')">
+            <template #name><strong>{{ categoryName(state.categoryToDelete) }}</strong></template>
           </TranslationComponent>
           <span v-if="(state.categoryToDelete.eventCount || 0) > 0">
-            <TranslationComponent :translation="t('delete_confirm_assigned', { name: t('event_count', { count: state.categoryToDelete.eventCount }) })">
-              <template #1><strong>{{ t('event_count', { count: state.categoryToDelete.eventCount }) }}</strong></template>
+            <TranslationComponent :translation="t('delete_confirm_assigned')">
+              <template #name><strong>{{ t('event_count', { count: state.categoryToDelete.eventCount }) }}</strong></template>
             </TranslationComponent>
           </span>
         </p>
