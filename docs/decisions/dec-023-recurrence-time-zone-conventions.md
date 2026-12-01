@@ -17,7 +17,7 @@ A recurring event keeps its local time across daylight-saving changes. Seven rul
 
 **4. List and calendar views show the viewer's zone.** Occurrences are rendered in the zone of whoever is looking. This is an interim convention; showing an event's own zone, labelled, is tracked separately.
 
-**5. The editor shows the schedule's own zone.** The zone select is initialized from the loaded schedule, so editing from a different browser zone does not move the instant.
+**5. The editor shows one zone per event, the base schedule's.** The zone select opens in the base schedule's zone (the browser's zone only when no schedule has a start yet), so editing from a different browser zone does not move the instant. The stored zone is always offered, even when the browser's zone list lacks it (current engines omit `UTC`), so opening and saving an older event never changes its zone. Changing the select keeps the wall-clock digits shown and moves the instants to that time in the new zone.
 
 **6. The wire format carries the zone per schedule.** The schedule's `timezone` is carried on the wire and stored per schedule.
 
