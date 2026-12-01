@@ -644,7 +644,7 @@ class SyncService {
     target: { importSourceId: string; calendarId: string },
     opts: Pick<ProcessIcsOptions, 'dedupScope' | 'maxEvents' | 'account'>,
   ): Promise<PreparedIcs> {
-    const { importSourceId, calendarId } = target;
+    const { calendarId } = target;
 
     // --- Parse phase (step 5) --------------------------------------------
     let parsed: CalendarResponse;
