@@ -90,7 +90,7 @@ function onLoginSuccess() {
 
       <p>
         <i18next :translation="t('info_panel.powered_by')">
-          <template #1>
+          <template #link>
             <a href="https://pavillion.social"
                target="_blank"
                rel="noopener noreferrer">Pavillion</a>
