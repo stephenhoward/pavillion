@@ -73,11 +73,14 @@ const i18nResources = {
 describe('AddCalendarModal — mapping step', () => {
   let pinia: ReturnType<typeof createPinia>;
   let sandbox: sinon.SinonSandbox;
+  let getCategoryMappings: sinon.SinonStub;
 
   beforeEach(async () => {
     pinia = createPinia();
     setActivePinia(pinia);
     sandbox = sinon.createSandbox();
+    // A first follow has no saved mappings.
+    getCategoryMappings = sandbox.stub(FeedService.prototype, 'getCategoryMappings').resolves([]);
 
     // Reset mocks
     mockFollowCalendar.mockReset();
@@ -234,6 +237,52 @@ describe('AddCalendarModal — mapping step', () => {
     expect(setCategoryMappingsSpy.firstCall.args[0]).toBe('cal-123');
     expect(setCategoryMappingsSpy.firstCall.args[1]).toBe('actor@remote.com');
     expect(wrapper.emitted('close')).toBeTruthy();
+  });
+
+  describe('refollowing a calendar with saved mappings', () => {
+    const savedMappings = [
+      { sourceCategoryId: 'src-1', sourceCategoryName: 'Music', localCategoryId: 'loc-1' },
+    ];
+
+    async function followIntoMappingStep() {
+      mockFollowCalendar.mockResolvedValue('actor@remote.com');
+      sandbox.stub(FeedService.prototype, 'getSourceCategories').resolves([
+        { id: 'src-1', name: 'Music' },
+        { id: 'src-2', name: 'Sports' },
+      ]);
+      sandbox.stub(FeedService.prototype, 'getCalendarCategories').resolves([
+        { id: 'loc-1', name: 'Arts' },
+      ]);
+      getCategoryMappings.resolves(savedMappings);
+
+      const wrapper = mountModal();
+      wrapper.vm.preview = { name: 'Test', domain: 'remote.com', actorUrl: 'https://remote.com/u/test' };
+      await wrapper.vm.$nextTick();
+      await wrapper.vm.handleFollow();
+      await wrapper.vm.$nextTick();
+      return wrapper;
+    }
+
+    it('opens the mapping step with the saved mappings selected', async () => {
+      const wrapper = await followIntoMappingStep();
+
+      expect(getCategoryMappings.calledOnceWith('cal-123', 'actor@remote.com')).toBe(true);
+      const [musicSelect, sportsSelect] = wrapper.findAll('.mapping-step select');
+      expect((musicSelect.element as HTMLSelectElement).value).toBe('loc-1');
+      expect((sportsSelect.element as HTMLSelectElement).value).toBe('');
+    });
+
+    it('leaves the saved mappings unchanged when the step is saved as shown', async () => {
+      const setCategoryMappings = sandbox.stub(FeedService.prototype, 'setCategoryMappings').resolves(savedMappings);
+      const wrapper = await followIntoMappingStep();
+
+      const saveButton = wrapper.findAll('button').find((b) => b.text() === 'Save mappings');
+      await saveButton!.trigger('click');
+      await flushPromises();
+
+      expect(setCategoryMappings.calledOnce).toBe(true);
+      expect(setCategoryMappings.firstCall.args[2]).toEqual(savedMappings);
+    });
   });
 
   it('closes dialog when follow returns no calendarActorId', async () => {
