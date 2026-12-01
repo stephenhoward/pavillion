@@ -22,19 +22,21 @@ A panel slides in titled **Recurrence**.
 
 **Every [N] weeks/months/days/years.** Most events are "every 1" of the chosen unit — that's just *weekly*, *monthly*, etc. The number is there for the cases that aren't: "every 2 weeks" for biweekly, "every 3 months" for quarterly.
 
-**On.** For *Weekly* recurrence, a row of weekday pills — Sunday through Saturday. Click the days the event happens. (For a class that meets twice a week, click both days.) For *Monthly* recurrence, a grid of positional days — *1st Sunday*, *1st Monday*, all the way through *5th Saturday* — so you can pick "the 3rd Wednesday of the month" rather than a fixed calendar date. (If you want a fixed calendar date — "the 15th of every month" — leave this grid alone; the schedule's start date already sets the day.)
+**On.** For *Weekly* recurrence, a row of weekday pills — Sunday through Saturday. The first time you choose *Weekly*, the weekday of the schedule's start date is already ticked, so a Tuesday start comes with Tuesday selected. Click other days to add them, or untick one to remove it. (For a class that meets twice a week, click both days.) For *Monthly* recurrence, a grid of positional days — *1st Sunday*, *1st Monday*, all the way through *5th Saturday* — so you can pick "the 3rd Wednesday of the month" rather than a fixed calendar date. (If you want a fixed calendar date — "the 15th of every month" — leave this grid alone; the schedule's start date already sets the day.)
 
 **Ends.** Three options:
 - **never** — the event repeats indefinitely.
 - **after [N] occurrences** — a finite count. Right for an eight-week course or a six-session series.
 - **on [date]** — a specific end date. Right for a program that runs through the end of a season.
 
+If the rule you've set would produce fewer than two dates — an end after 1 occurrence, say, or an end date that falls before the second date — the panel shows *This rule makes fewer than two occurrences, so the event will not repeat.* It's a heads-up only; <Btn>Done</Btn> stays available. Adjust the rule, or leave **Repeats** at *Never* if you meant a one-off.
+
 Click <Btn>Done</Btn> to close the panel. Back in the editor, the schedule now shows a plain-language summary: *Every Tuesday*, *Monthly*, *Yearly*. If something doesn't look right, the <Btn>Edit recurrence</Btn> button next to the summary reopens the panel.
 
 Save the event. Pavillion fills in the repeating dates from the schedule — you don't enter each one.
 
 ::: tip <Lightbulb /> A note on the start date.
-The schedule's **Date** field — the one outside the recurrence panel — is the *first* occurrence, not just a "starting from" reference. A weekly schedule with a start date of Tuesday January 7th will repeat on January 7th, 14th, 21st, and so on. If your start date is on a Tuesday but you've only checked Monday in the recurrence panel, the first occurrence won't be until the *following* Monday, January 13th — the Tuesday is skipped. It's easier to keep the start date and the weekday selection consistent.
+The schedule's **Date** field — the one outside the recurrence panel — is the *first* occurrence, not just a "starting from" reference. A weekly schedule with a start date of Tuesday January 7th will repeat on January 7th, 14th, 21st, and so on. Pavillion ticks the start date's weekday for you when you first choose *Weekly*, so the two start out consistent. If you later untick that day and check only Monday, the first occurrence won't be until the *following* Monday, January 13th — the Tuesday is skipped.
 :::
 
 ## Add a one-off exception
@@ -53,7 +55,7 @@ Multiple schedules are also the way to express "the same meeting at two differen
 
 For a recurring event, the editor shows a <Btn>Manage cancellations</Btn> button below the schedule blocks. Click it to expand a **Cancellations** panel — a horizontal row of cards for the upcoming dates, each showing date and time. Later dates live further along the row; <Btn>Show more</Btn> appends the next batch, and <Btn>Jump to month</Btn> lets you skip ahead to a specific month.
 
-To cancel one occurrence, find its card and click <Btn>Cancel</Btn>. A **Cancel this date?** confirmation opens, with one decision to consider — a **Hide from public** toggle:
+To cancel one occurrence, find its card and click <Btn>Cancel</Btn>. A confirmation titled with the date (**Cancel {date}?**, with the occurrence's date filled in) opens, with one decision to consider — a **Hide from public** toggle:
 
 - **Off (the default): show as cancelled.** The occurrence stays on the calendar. Visitors and any calendar reposting from yours still see it, but it's marked **Cancelled**. This is the right choice for an event that *was* announced and that people might be planning to attend — this lets them know the meeting they had on their calendar isn't happening.
 - **On: hide from public.** The occurrence is removed from the public page and from any calendar reposting from yours. This is the right choice for occurrences that haven't been visible long enough for anyone to be planning around them — for example, a brand-new recurring event where you want to skip an upcoming holiday week before the public page has had time to surface the schedule.
@@ -86,6 +88,6 @@ A short list of the most common stumbles.
 
 **Changing the start time of an already-published recurring event.** If your Tuesday meeting was 7pm and you change the schedule's time to 8pm, *every* future occurrence shifts to 8pm — including ones that were already on the public page. A visitor who added an occurrence to their own calendar app saved a copy of that one date, and it keeps the old time until they download it again. For a one-time time change, use a one-off exception schedule and cancel the original. For a permanent time change, accept that anyone who saved the old time has a stale entry, and announce the change visibly somewhere visitors will see it.
 
-**Picking a weekday that doesn't include the start date.** A weekly schedule that starts on a Tuesday but only checks Monday in the recurrence panel will skip the first Tuesday entirely — the first occurrence won't be until the following Monday. Either set the start date to a Monday, or add Tuesday to the weekday selection if you want the first Tuesday to count.
+**Unticking the start date's weekday.** Choosing *Weekly* pre-ticks the start date's weekday, but if you untick it and check only Monday, a schedule that starts on a Tuesday skips that first Tuesday entirely — the first occurrence won't be until the following Monday. Either set the start date to a Monday, or keep Tuesday ticked if you want the first Tuesday to count.
 
 **"Show as cancelled" on an event nobody was attending yet.** If you skip an occurrence on a brand-new recurring event before anyone's seen the public page, the **Cancelled** badge is just noise. Use **Hide from public** instead so the occurrence quietly drops out.
