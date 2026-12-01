@@ -226,12 +226,12 @@ describe('event-lifecycle handler concurrency', () => {
       expect(handlers.pendingDispatchCount).toBe(3);
 
       const outboxLookup = sandbox.stub(ActivityPubOutboxMessageEntity, 'findByPk').resolves(null);
-      const inboxLookup = sandbox.stub(ActivityPubInboxMessageEntity, 'findByPk').resolves(null);
+      const inboxLookup = sandbox.stub(ActivityPubInboxMessageEntity, 'findOne').resolves(null);
       const createActor = sandbox.stub((handlers as any).calendarActorService, 'createActor').resolves();
       const task = sandbox.stub().resolves();
 
       eventBus.emit('outboxMessageAdded', { id: 'outbox-row' });
-      eventBus.emit('inboxMessageAdded', { id: 'inbox-row' });
+      eventBus.emit('inboxMessageAdded', { calendar_id: 'testcal', id: 'inbox-row' });
       eventBus.emit('calendar.created', { calendarId: 'new-calendar', urlName: 'new_calendar', domain: 'local.example' });
       const run = handlers.runSerialized(task);
       await flush();

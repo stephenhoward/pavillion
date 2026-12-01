@@ -363,11 +363,10 @@ describe('Same-instance follow brings in existing events', () => {
     expect(await FollowerCalendarEntity.count({ where: { calendar_id: organizer.id } })).toBe(1);
   });
 
-  // ap_inbox is keyed on the activity id alone, so a second local follower's
-  // copy of an activity the first follower already received collides with
-  // the first follower's row and is never dispatched, live or caught up.
-  // Un-skip when the ap_inbox composite-key change lands.
-  it.skip('catches up a second local follower of the same calendar', async () => {
+  // ap_inbox is keyed on (calendar_id, id), so a second local follower's copy
+  // of an activity the first follower already received gets its own row and
+  // is caught up.
+  it('catches up a second local follower of the same calendar', async () => {
     await follow(true);
     curator = await calendarInterface.createCalendar(curatorAccount, `localfollowcurator${testCount}b`);
 

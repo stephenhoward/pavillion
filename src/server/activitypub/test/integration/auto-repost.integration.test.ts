@@ -11,7 +11,8 @@
  * 4. No auto-repost for person actor Creates
  * 5. Self-origin loop prevention
  * 6. Duplicate prevention
- * 7. attributed_to mismatch rejection
+ * 7. Auto-reposting a followed calendar's repost of a third-party event
+ * 8. attributed_to mismatch rejection for a known event
  */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
@@ -562,6 +563,33 @@ describe('Auto-Repost Integration Tests', () => {
       });
 
       expect(sharedEvent).not.toBeNull();
+    });
+  });
+
+  describe('Test 8: a Create naming a known event by another author', () => {
+    it('should not auto-repost an event the sending actor did not author', async () => {
+      // A known event reached through the existing-object branch of
+      // processCreateEvent, which skips ingest and goes straight to the
+      // auto-repost guards. A followed peer re-sending a Create that names
+      // someone else's event must not make this calendar repost it.
+      const senderActorUri = 'https://remote.example.com/calendars/sender8';
+      const authorActorUri = 'https://other.example.com/calendars/author8';
+      await createFollowingRelationship(calendarA.id, senderActorUri, true, false);
+
+      const eventApId = 'https://other.example.com/events/event8';
+      const eventId = uuidv4();
+      await EventObjectEntity.create({ event_id: eventId, ap_id: eventApId, attributed_to: authorActorUri });
+
+      const createActivity = new CreateActivity(senderActorUri, {
+        id: eventApId,
+        type: 'Event',
+        attributedTo: senderActorUri,
+        name: 'Claimed Event',
+      });
+
+      await inboxService['processCreateEvent'](calendarA, createActivity);
+
+      expect(await SharedEventEntity.count({ where: { event_id: eventId, calendar_id: calendarA.id } })).toBe(0);
     });
   });
 });

@@ -153,8 +153,8 @@ describe('ActivityPubDomain inbox drain', () => {
     // Hold an inboxMessageAdded handler on the serialized dispatch chain.
     let release!: () => void;
     const gate = new Promise<null>((resolve) => { release = () => resolve(null); });
-    sandbox.stub(ActivityPubInboxMessageEntity, 'findByPk').returns(gate as any);
-    eventBus.emit('inboxMessageAdded', { id: 'in-flight' });
+    sandbox.stub(ActivityPubInboxMessageEntity, 'findOne').returns(gate as any);
+    eventBus.emit('inboxMessageAdded', { calendar_id: 'testcal', id: 'in-flight' });
 
     await vi.advanceTimersByTimeAsync(INBOX_DRAIN_INTERVAL_MS);
     expect(drainStub.callCount, 'the tick waits for the handler').toBe(1);
