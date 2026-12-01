@@ -75,11 +75,12 @@ substring. Tests: `npx vitest run --config .agents/tools/vitest.config.ts`.
 
 ## Order of work
 
-Each run takes the **approved pass** (no cap), the **revise pass**, then the
-**drafting pass**. The last two share a cap of **2** roots per run; revised
-roots run first, so the drafting pass takes `2 − revised-this-run`, which
-counts every revise-pass root selected, refused or *skipped (taken mid-run)*
-included. The rest are *not taken (cap)*.
+Each run takes the **approved pass** (no cap), the **revise pass** (cap
+**2** roots per run), then the **drafting pass** (cap **3** roots per run).
+Each cap is the pass's own: revisions never reduce the drafting pass's three.
+A pass counts every root it selects against its cap, refused or
+*skipped (taken mid-run)* included. The rest are *not taken (revise cap)* or
+*not taken (drafting cap)*.
 
 ## Write discipline
 

@@ -5,6 +5,9 @@ Every scheduled run ends by writing `reports/spec-plan/<YYYY-MM-DD>.md`
 file exists. `reports/` is gitignored — verify with `git check-ignore`, and
 add the pattern if missing. This replaces the attended command's Step Final.
 
+Each pass gets its own heading; a capped pass's heading shows its own cap
+and nothing else ("Revise pass (cap 2)", "Drafting pass (cap 3)").
+
 Contents, from the *Report lines* section of each pass file:
 
 - each root touched: id, title, pass, resulting label, advisor verdict lines,
@@ -17,7 +20,8 @@ Contents, from the *Report lines* section of each pass file:
   gate bound blocked it, with what never completed
 - the roots *skipped (taken mid-run)*, *skipped (needs-human)*, or skipped by
   the approved pass for also carrying `spec:revise`; and those
-  **not taken (cap)**, with priority and title
+  **not taken (revise cap)** or **not taken (drafting cap)**, with priority
+  and title
 
 The report is local and gitignored, so bead IDs are allowed there — they
 remain forbidden in branches, commits, and PRs.
