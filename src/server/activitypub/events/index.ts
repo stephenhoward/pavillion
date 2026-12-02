@@ -32,7 +32,7 @@ import {
 } from '@/server/activitypub/service/backfill';
 import { Account } from '@/common/model/account';
 import { logError } from '@/server/common/helper/error-logger';
-import { guardEventHandler } from '@/server/common/helper/guard-event-handler';
+import { guardEventHandler, type HandlerOutcome } from '@/server/common/helper/guard-event-handler';
 import { Calendar } from '@/common/model/calendar';
 import { createLogger } from '@/server/common/helper/logger';
 
@@ -118,22 +118,36 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
   }
 
   /**
-   * Adapt a domain-event handler for installation on the (never-awaited) bus.
+   * Adapt a domain-event handler for installation on the bus.
    *
    * On every dialect the handler runs through the shared
    * {@link guardEventHandler} so a failed background dispatch is logged rather
    * than surfacing as a process-killing unhandled rejection. On SQLite each
    * invocation joins {@link dispatchQueue} so no two handler transactions
    * overlap; on PostgreSQL invocations run concurrently.
+   *
+   * The listener returns this invocation's own {@link HandlerOutcome} and
+   * never rejects. `emit` discards it; `invokeListeners` awaits it to count
+   * failures for the operation that emitted the event. On SQLite that is the
+   * handler's own link in {@link dispatchQueue}, never the queue tail, so a
+   * handler queued later cannot change the outcome reported for this one.
+   *
+   * Nothing running inside any limiter slot — a link in {@link dispatchQueue}
+   * or a {@link lifecycleLimit} slot — may await another listener's promise:
+   * that listener may be queued behind the slot doing the waiting, and the two
+   * would deadlock. Only `invokeListeners` awaits listener promises, and it
+   * runs outside any slot.
    */
-  private serialize<T>(handler: (payload: T) => Promise<void>): (payload: T) => void {
+  private serialize<T>(handler: (payload: T) => Promise<void> | void): (payload: T) => Promise<HandlerOutcome> {
     const run = guardEventHandler(handler, '[ActivityPub] Domain-event handler failed');
 
     if (!this.serializeDispatch) {
-      return (payload: T): void => { void run(payload); };
+      return run;
     }
-    return (payload: T): void => {
-      this.dispatchQueue = this.dispatchQueue.then(async () => { await run(payload); });
+    return (payload: T): Promise<HandlerOutcome> => {
+      const link = this.dispatchQueue.then(() => run(payload));
+      this.dispatchQueue = link.then(() => {});
+      return link;
     };
   }
 
@@ -142,20 +156,23 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
    * exactly {@link serialize}. On PostgreSQL the guarded handler runs through
    * {@link lifecycleLimit}, so at most {@link MAX_CONCURRENT_EVENT_HANDLERS}
    * are in flight; the rest queue in emission order. The guard always
-   * resolves, so a failing handler frees its slot.
+   * resolves, so a failing handler frees its slot. The listener returns the
+   * limiter's promise for this invocation, which resolves the handler's
+   * {@link HandlerOutcome}; the no-await rule in {@link serialize} applies.
    */
-  private serializeLifecycle<T>(handler: (payload: T) => Promise<void>): (payload: T) => void {
+  private serializeLifecycle<T>(handler: (payload: T) => Promise<void>): (payload: T) => Promise<HandlerOutcome> {
     if (this.serializeDispatch) {
       return this.serialize(handler);
     }
     const run = guardEventHandler(handler, '[ActivityPub] Domain-event handler failed');
 
-    return (payload: T): void => {
-      void this.lifecycleLimit(() => run(payload));
+    return (payload: T): Promise<HandlerOutcome> => {
+      const outcome = this.lifecycleLimit(() => run(payload));
       const pendingCount = this.lifecycleLimit.pendingCount;
       if (pendingCount === EVENT_HANDLER_BACKLOG_WARN) {
         logger.warn({ pendingCount }, '[ActivityPub] Event-lifecycle handler backlog reached warning threshold');
       }
+      return outcome;
     };
   }
 
