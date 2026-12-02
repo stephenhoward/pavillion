@@ -131,7 +131,7 @@
     "@types/express": "^5.0.0",
     "@types/he": "^1.2.3",
     "@types/http-signature": "^1.4.0",
-    "@types/jsdom": "^27.0.0",
+    "@types/jsdom": "^30.0.0",
     "@types/luxon": "^3.4.2",
     "@types/node": "^24.0.0",
     "@types/passport-jwt": "^4.0.1",
