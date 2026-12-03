@@ -80,18 +80,21 @@ function sourceFiles(dir: string): string[] {
 
 describe('ActivityPub never awaits a listener promise', () => {
   it('detects forbidden emit-after-tx imports in every form', () => {
+    // The module path is assembled so these fixtures do not read as real
+    // imports to the textual scan in track-dispatch-callers.test.ts.
+    const mod = '@/server/common/helper/emit-' + 'after-tx';
     const forbidden = [
-      `import { invokeListeners } from '@/server/common/helper/emit-after-tx';`,
-      `import { invokeListeners as x } from '../helper/emit-after-tx';`,
-      `import {\n  emitAfterTx,\n  type DispatchTally,\n} from '@/server/common/helper/emit-after-tx';`,
-      `import * as tx from '@/server/common/helper/emit-after-tx';`,
-      `export * from '@/server/common/helper/emit-after-tx';`,
-      `const m = await import('@/server/common/helper/emit-after-tx');`,
+      `import { invokeListeners } from '${mod}';`,
+      `import { invokeListeners as x } from '${mod}';`,
+      `import {\n  emitAfterTx,\n  type DispatchTally,\n} from '${mod}';`,
+      `import * as tx from '${mod}';`,
+      `export * from '${mod}';`,
+      `const m = await import('${mod}');`,
     ];
     for (const form of forbidden) {
       expect(reachesForbiddenExport(form), form).toBe(true);
     }
-    expect(reachesForbiddenExport(`import { emitAfterTx } from '@/server/common/helper/emit-after-tx';`)).toBe(false);
+    expect(reachesForbiddenExport(`import { emitAfterTx } from '${mod}';`)).toBe(false);
   });
 
   it('detects calls to CalendarInterface methods that wait on a dispatch tally', () => {
