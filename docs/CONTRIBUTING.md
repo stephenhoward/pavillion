@@ -201,4 +201,5 @@ All contributions should maintain or improve accessibility:
 - Ensure screen reader compatibility
 - Support keyboard navigation
 - Maintain color contrast requirements
+- Meet WCAG 2.2 AA target size (SC 2.5.8, 24x24 CSS px). `button`, `[role="button"]` and `select` default to a 44px minimum; a control that is compact on purpose opts out with the `compact-target` mixin (`src/client/assets/style/mixins/_targets.scss`), which lowers the minimum to 24px
 - Test multilingual support
