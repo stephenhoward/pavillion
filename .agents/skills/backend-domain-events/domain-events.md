@@ -52,7 +52,7 @@ One caller keeps the event and also waits on its listeners: the ICS import, whic
 
 A tallied emission also has different failure semantics, not just a count. It dispatches through `invokeListeners`, which runs every listener and turns a synchronous throw into a logged, counted failure. `eventBus.emit` stops at the first synchronous throw and the throw escapes.
 
-Nothing running inside a limiter slot (the slots ActivityPub's `serialize()` and `serializeLifecycle()` hand out, or a link in its SQLite `dispatchQueue`) may await another listener's promise, since that can deadlock the slot. Only `invokeListeners` awaits listener promises, and it runs outside any slot.
+Nothing running inside a limiter slot (the slots ActivityPub's `serialize()` and `serializeLifecycle()` hand out, or a link in its SQLite `dispatchQueue`) may await another listener's promise, since that can deadlock the slot. Only `invokeListeners` awaits listener promises, and it runs outside any slot. `src/server/test/activitypub-listener-await.test.ts` enforces this.
 
 An interface call is not used instead because the emitter would have to know federation exists to call it, which is the coupling [DEC-003](../../../docs/decisions/dec-003-domain-driven-architecture.md) prevents. The event keeps the emitter ignorant of its listeners; the count reveals only that some did not complete.
 
