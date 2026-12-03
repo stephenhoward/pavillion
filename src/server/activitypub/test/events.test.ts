@@ -15,18 +15,18 @@ import { Calendar } from '@/common/model/calendar';
 import { CalendarEvent, CalendarEventContent } from '@/common/model/events';
 import { EventLocation, EventLocationContent, EventLocationSpace, EventLocationSpaceContent } from '@/common/model/location';
 import { setupActivityPubSchema, teardownActivityPubSchema } from '@/server/common/test/helpers/database';
+import type { HandlerOutcome } from '@/server/common/helper/guard-event-handler';
 
 /**
  * Emit `event` on the bus, then await the handlers' serialized dispatch chain.
  *
- * `ActivityPubEventHandlers.serialize` installs void-returning listeners that
- * chain each handler onto the private `dispatchQueue` (SQLite serialized
- * dispatch — the dialect tests run under), so the shared `dispatchAndAwait`
- * helper cannot reach the handler promises through the bus. Awaiting the
- * queue tail after the emit settles the full handler chain (errors are caught
- * inside `serialize`), which is deterministic for positive and negative
- * assertions alike — replacing the fixed 100ms sleeps that read stale state
- * on contended runners.
+ * `ActivityPubEventHandlers.serialize` chains each handler onto the private
+ * `dispatchQueue` (SQLite serialized dispatch — the dialect tests run under).
+ * `emit` discards the listener's promise, so awaiting the queue tail after the
+ * emit is what settles the full handler chain (errors are caught inside
+ * `serialize`), which is deterministic for positive and negative assertions
+ * alike — replacing the fixed 100ms sleeps that read stale state on
+ * contended runners.
  */
 async function emitAndAwaitDispatch(
   eventBus: EventEmitter,
@@ -167,6 +167,106 @@ describe('runSerialized', () => {
 
     expect(task.calledOnce).toBe(true);
     release();
+  });
+});
+
+describe('installed listener outcome', () => {
+  let service: ActivityPubInterface;
+  let eventBus: EventEmitter;
+  let sandbox: sinon.SinonSandbox = sinon.createSandbox();
+
+  const inboxRow = () => ActivityPubInboxMessageEntity.build({ calendar_id: 'testid', type: 'Create', message: {} });
+
+  /** Install handlers on a fresh bus, as on SQLite (serialized) or PostgreSQL. */
+  const install = (dialect: 'sqlite' | 'postgres'): ActivityPubEventHandlers => {
+    const handlers = new ActivityPubEventHandlers(service, new CalendarInterface(eventBus), { publishJob: async () => {} } as any);
+    (handlers as any)['serializeDispatch'] = dialect === 'sqlite';
+    handlers.install(eventBus);
+    return handlers;
+  };
+
+  /** The listener installed for `event`, called as `invokeListeners` calls it. */
+  const listenerFor = (event: string) => {
+    const [listener] = eventBus.listeners(event);
+    return (payload: unknown): Promise<HandlerOutcome> => listener.call(eventBus, payload);
+  };
+
+  beforeEach(() => {
+    eventBus = new EventEmitter();
+    service = new ActivityPubInterface(eventBus);
+  });
+
+  afterEach(() => {
+    sandbox.restore();
+  });
+
+  it('on SQLite, a failing handler resolves failed and the next queued handler still runs', async () => {
+    install('sqlite');
+    const processorStub = sandbox.stub(service, 'processInboxMessage').resolves();
+    const findOne = sandbox.stub(ActivityPubInboxMessageEntity, 'findOne');
+    findOne.onFirstCall().rejects(new Error('inbox read failed'));
+    findOne.onSecondCall().resolves(inboxRow());
+    const listener = listenerFor('inboxMessageAdded');
+
+    const first = listener({ calendar_id: 'testcal', id: 'fails' });
+    const second = listener({ calendar_id: 'testcal', id: 'runs' });
+
+    expect(await first).toBe('failed');
+    expect(await second).toBe('completed');
+    expect(processorStub.calledOnce, 'the handler queued after the failure ran').toBe(true);
+  });
+
+  it('on SQLite, resolves each handler\'s own outcome, not that of handlers queued after it', async () => {
+    install('sqlite');
+    let release!: () => void;
+    const gate = new Promise<null>((resolve) => { release = () => resolve(null); });
+    const findOne = sandbox.stub(ActivityPubInboxMessageEntity, 'findOne');
+    findOne.onFirstCall().rejects(new Error('inbox read failed'));
+    findOne.onSecondCall().returns(gate as any);
+    const listener = listenerFor('inboxMessageAdded');
+
+    const first = listener({ calendar_id: 'testcal', id: 'fails' });
+    const second = listener({ calendar_id: 'testcal', id: 'blocked' });
+    let secondSettled = false;
+    void second.then(() => { secondSettled = true; });
+
+    expect(await first).toBe('failed');
+    expect(secondSettled, 'the first outcome must not wait for the later handler').toBe(false);
+
+    release();
+    expect(await second).toBe('completed');
+  });
+
+  it('on PostgreSQL, resolves the outcome of an unbounded handler', async () => {
+    install('postgres');
+    sandbox.stub(service, 'processInboxMessage').resolves();
+    const findOne = sandbox.stub(ActivityPubInboxMessageEntity, 'findOne');
+    findOne.onFirstCall().rejects(new Error('inbox read failed'));
+    findOne.onSecondCall().resolves(inboxRow());
+    const listener = listenerFor('inboxMessageAdded');
+
+    expect(await listener({ calendar_id: 'testcal', id: 'fails' })).toBe('failed');
+    expect(await listener({ calendar_id: 'testcal', id: 'runs' })).toBe('completed');
+  });
+
+  it('on PostgreSQL, resolves the outcome of a lifecycle handler run through the limiter', async () => {
+    install('postgres');
+    const actorUrl = sandbox.stub(service, 'actorUrl');
+    actorUrl.onFirstCall().rejects(new Error('actor lookup failed'));
+    actorUrl.onSecondCall().resolves('https://local.example/calendars/outcome_test');
+    const addToOutbox = sandbox.stub(service, 'addToOutbox').resolves();
+    const listener = listenerFor('eventDeleted');
+    const payload = (id: string) => ({
+      calendar: Calendar.fromObject({ id: 'outcome-calendar', urlName: 'outcome_test' }),
+      event: CalendarEvent.fromObject({ id }),
+    });
+
+    const first = listener(payload('fails'));
+    const second = listener(payload('runs'));
+
+    expect(await first).toBe('failed');
+    expect(await second).toBe('completed');
+    expect(addToOutbox.callCount, 'the second handler wrote its paired Deletes').toBe(2);
   });
 });
 
