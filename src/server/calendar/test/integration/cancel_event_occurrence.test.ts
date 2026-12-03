@@ -3,11 +3,13 @@ import { EventEmitter } from 'events';
 import request from 'supertest';
 import { DateTime } from 'luxon';
 import { Op } from 'sequelize';
+import { v4 as uuidv4 } from 'uuid';
 
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 import { waitFor } from '@/server/common/test/helpers/emit-and-settle';
 import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
 import { EventInstanceEntity } from '@/server/calendar/entity/event_instance';
+import { EventScheduleEntity } from '@/server/calendar/entity/event';
 import AccountService from '@/server/accounts/service/account';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
@@ -719,19 +721,28 @@ describe('Cancel / Restore Event Occurrence API (date-based)', () => {
       expect(response.status).toBe(204);
     }
 
-    /** Every occurrence that is not active, as UTC instants with their state. */
-    async function notActive(eventId: string): Promise<Array<{ start: string; state: string }>> {
+    /** Every occurrence, as UTC instants with their state. */
+    async function occurrences(eventId: string): Promise<Array<{ start: string; state: string }>> {
       const response = await request(env.app)
         .get(`/api/v1/events/${eventId}/upcoming-occurrences`)
         .query({ after: AFTER, limit: 50 })
         .set('Authorization', `Bearer ${ownerToken}`);
       expect(response.status).toBe(200);
       return response.body.occurrences
-        .filter((o: { state: string }) => o.state !== 'active')
         .map((o: { start: string; state: string }) => ({ start: DateTime.fromISO(o.start, { zone: 'utc' }).toISO(), state: o.state }));
     }
 
-    async function putSchedule(eventId: string, start: DateTime): Promise<void> {
+    /** Every occurrence that is not active, as UTC instants with their state. */
+    async function notActive(eventId: string): Promise<Array<{ start: string; state: string }>> {
+      return (await occurrences(eventId)).filter(o => o.state !== 'active');
+    }
+
+    /** The starts of every active occurrence, as UTC instants. */
+    async function active(eventId: string): Promise<string[]> {
+      return (await occurrences(eventId)).filter(o => o.state === 'active').map(o => o.start);
+    }
+
+    async function putSchedule(eventId: string, start: DateTime, durationHours = 1): Promise<void> {
       const current = await request(env.app)
         .get(`/api/v1/events/${eventId}`)
         .set('Authorization', `Bearer ${ownerToken}`);
@@ -745,7 +756,7 @@ describe('Cancel / Restore Event Occurrence API (date-based)', () => {
             id: positive.id,
             start: start.toISO(),
             end: start.plus({ weeks: 12 }).toISO(),
-            eventEndTime: start.plus({ hours: 1 }).toISO(),
+            eventEndTime: start.plus({ hours: durationHours }).toISO(),
             timezone: start.zoneName,
             frequency: 'weekly',
             interval: 1,
@@ -783,6 +794,104 @@ describe('Cancel / Restore Event Occurrence API (date-based)', () => {
         { start: '2040-10-16T02:00:00.000Z', state: 'cancelled-shown' },
         // 19:00 PST is 03:00Z: the row moves with its occurrence.
         { start: '2040-11-13T03:00:00.000Z', state: 'cancelled-shown' },
+      ]);
+    });
+
+    it('keeps every cancellation on its occurrence when a stored-UTC series changes only its end time', async () => {
+      // Tuesdays at 02:00 UTC from 2040-10-02 through 2040-12-25.
+      const eventId = await createWeekly(DateTime.fromISO('2040-10-02T02:00:00', { zone: 'UTC' }));
+      await cancelOccurrence(eventId, '2040-10-16T02:00:00.000Z', false);
+      await cancelOccurrence(eventId, '2040-10-30T02:00:00.000Z', true);
+      await cancelOccurrence(eventId, '2040-11-13T02:00:00.000Z', true);
+      await cancelOccurrence(eventId, '2040-11-27T02:00:00.000Z', false);
+      // A hidden recurring cancellation: every other Tuesday from 2040-10-09,
+      // four times, two on each side of the clock change. The owner API only
+      // writes single-date rows, so it is inserted directly, stored as UTC.
+      const recurringExclusionId = uuidv4();
+      await EventScheduleEntity.create({
+        id: recurringExclusionId,
+        event_id: eventId,
+        timezone: 'UTC',
+        start_date: new Date('2040-10-09T02:00:00.000Z'),
+        end_date: null,
+        event_end_time: null,
+        frequency: 'weekly',
+        interval: 2,
+        count: 4,
+        by_day: '',
+        is_exclusion: true,
+        hide_from_public: true,
+      });
+      const cancelled = [
+        // The recurring row lists at its own start; its other three dates
+        // (10-23, 11-06, 11-20) are simply absent.
+        { start: '2040-10-09T02:00:00.000Z', state: 'hidden' },
+        { start: '2040-10-16T02:00:00.000Z', state: 'cancelled-shown' },
+        { start: '2040-10-30T02:00:00.000Z', state: 'hidden' },
+        { start: '2040-11-13T02:00:00.000Z', state: 'hidden' },
+        { start: '2040-11-27T02:00:00.000Z', state: 'cancelled-shown' },
+      ];
+      const stillActive = [
+        '2040-10-02T02:00:00.000Z',
+        '2040-12-04T02:00:00.000Z',
+        '2040-12-11T02:00:00.000Z',
+        '2040-12-18T02:00:00.000Z',
+        '2040-12-25T02:00:00.000Z',
+      ];
+      expect(await notActive(eventId)).toEqual(cancelled);
+      expect(await active(eventId)).toEqual(stillActive);
+
+      await putSchedule(eventId, DateTime.fromISO('2040-10-02T02:00:00', { zone: 'UTC' }), 2);
+
+      const saved = await request(env.app)
+        .get(`/api/v1/events/${eventId}`)
+        .set('Authorization', `Bearer ${ownerToken}`);
+      const positive = saved.body.schedules.find((s: { isException?: boolean }) => s.isException !== true);
+      expect(positive.timezone).toBe('UTC');
+      expect(DateTime.fromISO(positive.eventEndTime, { zone: 'utc' }).toISO()).toBe('2040-10-02T04:00:00.000Z');
+
+      expect(await notActive(eventId)).toEqual(cancelled);
+      expect(await active(eventId)).toEqual(stillActive);
+      const recurringExclusion = await EventScheduleEntity.findByPk(recurringExclusionId);
+      expect(recurringExclusion?.start_date.toISOString()).toBe('2040-10-09T02:00:00.000Z');
+      expect(recurringExclusion?.interval).toBe(2);
+      expect(recurringExclusion?.count).toBe(4);
+    });
+
+    it('moves every single-date cancellation to its occurrence\'s new instant when the zone changes from Los Angeles to New York', async () => {
+      // Mondays at 10:00 Los Angeles from 2040-10-01 through 2040-12-24.
+      const eventId = await createWeekly(DateTime.fromISO('2040-10-01T10:00:00', { zone: LA }));
+      await cancelOccurrence(eventId, '2040-10-08T17:00:00.000Z', false); // 10:00 PDT
+      await cancelOccurrence(eventId, '2040-10-22T17:00:00.000Z', true); // 10:00 PDT
+      await cancelOccurrence(eventId, '2040-11-12T18:00:00.000Z', true); // 10:00 PST
+      await cancelOccurrence(eventId, '2040-11-26T18:00:00.000Z', false); // 10:00 PST
+
+      // Same wall-clock digits in New York: every instant moves three hours earlier.
+      await putSchedule(eventId, DateTime.fromISO('2040-10-01T10:00:00', { zone: 'America/New_York' }));
+
+      const saved = await request(env.app)
+        .get(`/api/v1/events/${eventId}`)
+        .set('Authorization', `Bearer ${ownerToken}`);
+      const positive = saved.body.schedules.find((s: { isException?: boolean }) => s.isException !== true);
+      expect(positive.timezone).toBe('America/New_York');
+
+      expect(await notActive(eventId)).toEqual([
+        { start: '2040-10-08T14:00:00.000Z', state: 'cancelled-shown' }, // 10:00 EDT
+        { start: '2040-10-22T14:00:00.000Z', state: 'hidden' }, // 10:00 EDT
+        { start: '2040-11-12T15:00:00.000Z', state: 'hidden' }, // 10:00 EST
+        { start: '2040-11-26T15:00:00.000Z', state: 'cancelled-shown' }, // 10:00 EST
+      ]);
+      // No cancelled Monday comes back as active at its new instant.
+      expect(await active(eventId)).toEqual([
+        '2040-10-01T14:00:00.000Z',
+        '2040-10-15T14:00:00.000Z',
+        '2040-10-29T14:00:00.000Z',
+        '2040-11-05T15:00:00.000Z',
+        '2040-11-19T15:00:00.000Z',
+        '2040-12-03T15:00:00.000Z',
+        '2040-12-10T15:00:00.000Z',
+        '2040-12-17T15:00:00.000Z',
+        '2040-12-24T15:00:00.000Z',
       ]);
     });
 
