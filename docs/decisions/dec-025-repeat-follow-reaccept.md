@@ -9,7 +9,7 @@
 
 A `Follow` from an actor already recorded as a follower of the calendar gets one fresh `Accept`, for every peer, local and remote. No second follower row is written and no second notification is emitted. The inbound Follow means one thing on this path whatever state the calendar holds.
 
-The re-accept is bounded by the inbound limiters already in place (`rateLimit.activitypub.actor`, per verified peer origin, and `rateLimit.activitypub.calendar`); no per-pair cap is added. On the local path the follow API limiter (`rateLimit.calendarFollow`) bounds it. A same-instance follower's catch-up runs on each Accept (see [DEC-024](dec-024-outbox-contract.md) rule 3) and brings in only activities never delivered to that follower (rule 8).
+The re-accept is bounded by the inbound limiters already in place (`rateLimit.activitypub.actor`, per verified peer origin, and `rateLimit.activitypub.calendar`); no per-pair cap is added. On the local path the follow API limiter (`rateLimit.calendarFollow`) bounds it. A same-instance follower's catch-up runs on each Accept (see [DEC-024](dec-024-outbox-contract.md) rule 3) and brings in only activities never delivered to that follower (rule 8) when repeat Accepts are handled one after another; concurrent Accepts can overlap their catch-ups and deliver an activity twice.
 
 ## Context
 
