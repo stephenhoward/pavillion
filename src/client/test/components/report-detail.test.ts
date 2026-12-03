@@ -7,6 +7,15 @@ import ReportDetail from '@/client/components/moderation/report-detail.vue';
 import { useModerationStore } from '@/client/stores/moderation-store';
 import { Report, ReportCategory, ReportStatus } from '@/common/model/report';
 
+// Mock translation function
+vi.mock('i18next-vue', () => {
+  return {
+    useTranslation: () => ({
+      t: (key: string) => key,
+    }),
+  };
+});
+
 /**
  * Test suite for report-detail.vue component
  * Tests the forward report functionality and pattern warning badges
@@ -22,15 +31,6 @@ describe('ReportDetail', () => {
     pinia = createPinia();
     setActivePinia(pinia);
     store = useModerationStore();
-
-    // Mock translation function
-    vi.mock('i18next-vue', () => {
-      return {
-        useTranslation: () => ({
-          t: (key: string) => key,
-        }),
-      };
-    });
   });
 
   afterEach(() => {

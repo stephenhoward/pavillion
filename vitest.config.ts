@@ -31,9 +31,12 @@ const sharedAliases = {
 export default defineConfig({
   plugins: [vue()],
   test: {
-    // Shared by every project below: vitest 4 refuses to run projects with
+    // Shared by every project below: vitest refuses to run projects with
     // differing maxWorkers unless they are given distinct group orders.
     maxWorkers: 4,
+    // Inline projects extend this config (vitest 5), inheriting the root
+    // `plugins` and `resolve.alias`; redeclaring `vue()` in a project would
+    // run the SFC compiler twice.
     // Project layout:
     //  - default: vmThreads pool for the bulk of unit tests (Sequelize
     //    isolation, low RPC overhead).
@@ -52,8 +55,6 @@ export default defineConfig({
     //    file here when it mocks dns.
     projects: [
       {
-        plugins: [vue()],
-        resolve: { alias: sharedAliases },
         test: {
           name: 'default',
           environment: 'happy-dom',
@@ -126,8 +127,6 @@ export default defineConfig({
         },
       },
       {
-        plugins: [vue()],
-        resolve: { alias: sharedAliases },
         test: {
           name: 'dns-mock-isolated',
           environment: 'node',
@@ -142,8 +141,6 @@ export default defineConfig({
         },
       },
       {
-        plugins: [vue()],
-        resolve: { alias: sharedAliases },
         test: {
           name: 'dompurify-isolated',
           environment: 'node',
@@ -181,8 +178,6 @@ export default defineConfig({
         },
       },
       {
-        plugins: [vue()],
-        resolve: { alias: sharedAliases },
         test: {
           name: 'dompurify-isolated-frontend',
           environment: 'happy-dom',
