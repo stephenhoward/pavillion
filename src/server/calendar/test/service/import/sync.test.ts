@@ -1478,6 +1478,38 @@ describe('SyncService', () => {
         expect(settledSpy.calledOnceWithExactly(dispatchSettleMs())).toBe(true);
       });
 
+      it('records the run before waiting on dispatch', async () => {
+        const src = makeSourceEntity();
+        const svc = makeProcessService([makeVEvent({ uid: 'dispatch-order@example.test' })]);
+        emitOnCreate();
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => { release = resolve; });
+        bus.on('eventCreated', async () => { await gate; });
+        const createStub = ImportRunEntity.create as sinon.SinonStub;
+
+        let done = false;
+        const pending = svc.processIcsBuffer(
+          Buffer.from('BEGIN:VCALENDAR'),
+          src,
+          { dedupScope: 'source', account, startedAt: new Date('2026-04-22T10:00:00Z') },
+        ).then((r) => { done = true; return r; });
+
+        for (let i = 0; i < 100 && !settledSpy.called; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        expect(settledSpy.called).toBe(true);
+        expect(createStub.calledOnce).toBe(true);
+        expect(createStub.calledBefore(settledSpy)).toBe(true);
+        expect(done).toBe(false);
+
+        release();
+        const result = await pending;
+
+        expect(result.outcome).toBe('success');
+        expect(result.eventsDispatchIncomplete).toBe(0);
+        expect((ImportRunEntity.findAll as sinon.SinonStub).called).toBe(true);
+      });
+
       it('waits for the listeners to settle before returning', async () => {
         const src = makeSourceEntity();
         const svc = makeProcessService([makeVEvent({ uid: 'dispatch-wait@example.test' })]);

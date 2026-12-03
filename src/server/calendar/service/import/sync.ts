@@ -933,22 +933,26 @@ class SyncService {
 
     const finalOutcome: ImportRunOutcome = parseErrorCount > 0 ? 'parse_error' : 'success';
 
-    // A transaction this run opened has committed by now, so wait for its
-    // listeners. A caller-supplied one has not, and may yet roll back: its
-    // owner awaits the tally after its own commit.
-    const dispatchIncomplete = tx
-      ? 0
-      : await settleImportDispatch(tally, { importSourceId, calendarId: source.calendar_id });
-
     const result = await this.recordRun({
       sourceId: importSourceId,
       startedAt,
       outcome: finalOutcome,
       counts,
       skippedSyncManagedDetails,
-      dispatchIncomplete,
       errorMessage: firstErrorMessage,
     });
+
+    // A transaction this run opened has committed by now, so wait for its
+    // listeners. A caller-supplied one has not, and may yet roll back: its
+    // owner awaits the tally after its own commit. The run row is written
+    // first so a process exit during the wait cannot leave committed events
+    // without one; the count is not persisted, only returned.
+    if (!tx) {
+      result.eventsDispatchIncomplete = await settleImportDispatch(
+        tally,
+        { importSourceId, calendarId: source.calendar_id },
+      );
+    }
 
     await this.purgeOldRuns(importSourceId);
 
