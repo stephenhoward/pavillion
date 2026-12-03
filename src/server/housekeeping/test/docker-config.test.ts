@@ -60,6 +60,73 @@ function extractStage(dockerfile: string, stageName: string): string {
     : after;
 }
 
+/**
+ * Splits a Dockerfile stage into logical instructions: comment lines dropped,
+ * backslash continuations joined onto one line.
+ */
+function stageInstructions(stage: string): string[] {
+  const instructions: string[] = [];
+  let current = '';
+  for (const line of stage.split('\n')) {
+    if (current === '' && (line.trim() === '' || line.trim().startsWith('#'))) {
+      continue;
+    }
+    if (line.endsWith('\\')) {
+      current += `${line.slice(0, -1)} `;
+      continue;
+    }
+    instructions.push(`${current}${line}`.trim());
+    current = '';
+  }
+  if (current !== '') {
+    instructions.push(current.trim());
+  }
+  return instructions;
+}
+
+/**
+ * Guards that must sit in the same RUN as the Perl purge, so they cannot be
+ * cached apart from it. Each needle is distinguishing text from the Dockerfile.
+ */
+const PURGE_GUARDS: Record<string, string> = {
+  'client-record guard': 'dpkg-query -W postgresql-client-17',
+  'package guard': 'Perl packages remain after the purge',
+  'filesystem guard (disk)': 'remains on disk after the purge',
+  'filesystem guard (PATH)': 'command -v perl',
+  'bare-name smoke check': "for b in pg_dump pg_restore psql",
+  'smoke check major version': "grep -q ' 17\\.'",
+};
+
+/**
+ * Returns what is wrong with the production stage's Perl purge: it must be the
+ * last RUN before `USER pavillion` and still carry every guard. An empty list
+ * means the purge is intact.
+ */
+function perlPurgeProblems(productionStage: string): string[] {
+  const instructions = stageInstructions(productionStage);
+  const userIndex = instructions.findIndex((i) => /^USER\s+pavillion\b/i.test(i));
+  if (userIndex === -1) {
+    return ['no USER pavillion instruction'];
+  }
+
+  const runsBeforeUser = instructions.slice(0, userIndex).filter((i) => /^RUN\s/i.test(i));
+  const purgeRuns = runsBeforeUser.filter((i) => i.includes('--force-remove-essential'));
+  if (purgeRuns.length !== 1) {
+    return [`expected exactly one RUN with --force-remove-essential, found ${purgeRuns.length}`];
+  }
+
+  const problems: string[] = [];
+  if (runsBeforeUser[runsBeforeUser.length - 1] !== purgeRuns[0]) {
+    problems.push('the Perl purge RUN is not the last RUN before USER pavillion');
+  }
+  for (const [name, needle] of Object.entries(PURGE_GUARDS)) {
+    if (!purgeRuns[0].includes(needle)) {
+      problems.push(`the Perl purge RUN lost its ${name}`);
+    }
+  }
+  return problems;
+}
+
 describe('Docker Configuration', () => {
   describe('docker-compose.yml', () => {
     it('should include both app and worker services', () => {
@@ -492,6 +559,36 @@ describe('Docker Configuration', () => {
       expect(productionStage).toMatch(/^COPY\s+bin\/pavillion\s+\.\/bin\/pavillion\s*$/m);
       expect(productionStage).toMatch(/^COPY\s.*\s\.\/src\s*$/m);
       expect(productionStage).toMatch(/^COPY\s.*\s\.\/config\s*$/m);
+    });
+
+    // The image workflow runs only on main and releases, so no PR run executes
+    // the purge's build-time guards. Pin their presence and the purge's
+    // position statically.
+    describe('Perl purge', () => {
+      const productionStage = () => extractStage(readFileSync('Dockerfile', 'utf-8'), 'production');
+
+      it('should be the last RUN before USER pavillion and keep every guard', () => {
+        expect(perlPurgeProblems(productionStage())).toEqual([]);
+      });
+
+      it('should flag a RUN added after the purge', () => {
+        const mutated = productionStage().replace(
+          /^USER pavillion/m,
+          'RUN touch /late-root-step\n\nUSER pavillion',
+        );
+
+        expect(perlPurgeProblems(mutated)).toEqual([
+          'the Perl purge RUN is not the last RUN before USER pavillion',
+        ]);
+      });
+
+      it.each(Object.entries(PURGE_GUARDS))('should flag a purge RUN that lost its %s', (name, needle) => {
+        const stage = productionStage();
+        expect(stage).toContain(needle);
+        const mutated = stage.split(needle).join('true');
+
+        expect(perlPurgeProblems(mutated)).toContain(`the Perl purge RUN lost its ${name}`);
+      });
     });
   });
 
