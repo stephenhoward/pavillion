@@ -173,7 +173,13 @@ If an upgrade fails:
    The command asks you to confirm, and can end with `Failed to restore
    backup` and exit code 1 even when your data comes back. See
    [Rolling back a running instance](/guides/instance-administrators/backups#rolling-back-a-running-instance)
-   for what you will see and how to check the result.
+   for what you will see. Do not restart the app, and ignore that section's
+   advice to restart it: the upgraded image would run its migrations and
+   migrate the restored database forward again. Go straight to step 2, and
+   check the result after step 3 starts the older version.
+
+   The restore does not remove objects the upgrade's migrations created.
+   The older version will run beside them.
 
    The restore runs in the worker, which starts only after the app is
    healthy. If the upgraded version never gets that far, this step is not
