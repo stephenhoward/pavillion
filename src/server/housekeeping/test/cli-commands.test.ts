@@ -142,6 +142,7 @@ describe('CLI Commands (HousekeepingInterface)', () => {
         count: 5,
         freeSpace: 50000000000,
         totalSpace: 100000000000,
+        usedPercent: 50,
         freeSpacePercent: 50,
       };
 

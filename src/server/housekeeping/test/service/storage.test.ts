@@ -14,6 +14,10 @@ vi.mock('fs', async (importOriginal) => {
 });
 vi.mock('@/server/housekeeping/entity/backup');
 
+function mockStatfs(s: { blocks: number; bfree: number; bavail: number; bsize: number }) {
+  vi.spyOn(fs.promises, 'statfs').mockResolvedValue(s as any);
+}
+
 describe('StorageService', () => {
   let service: StorageService;
 
@@ -162,12 +166,7 @@ describe('StorageService', () => {
 
       vi.mocked(BackupEntity.findAll).mockResolvedValue(mockBackups as any);
 
-      // Mock filesystem stats
-      vi.mocked(fs.statfsSync).mockReturnValue({
-        blocks: 1000000, // Total blocks
-        bfree: 500000,   // Free blocks
-        bsize: 4096,     // Block size (4KB)
-      } as any);
+      mockStatfs({ blocks: 1000000, bfree: 500000, bavail: 500000, bsize: 4096 });
 
       const stats = await service.getStorageStats();
 
@@ -179,11 +178,7 @@ describe('StorageService', () => {
 
     it('should handle empty backup list', async () => {
       vi.mocked(BackupEntity.findAll).mockResolvedValue([]);
-      vi.mocked(fs.statfsSync).mockReturnValue({
-        blocks: 1000000,
-        bfree: 500000,
-        bsize: 4096,
-      } as any);
+      mockStatfs({ blocks: 1000000, bfree: 500000, bavail: 500000, bsize: 4096 });
 
       const stats = await service.getStorageStats();
 
@@ -194,15 +189,24 @@ describe('StorageService', () => {
 
     it('should calculate free space percentage correctly', async () => {
       vi.mocked(BackupEntity.findAll).mockResolvedValue([]);
-      vi.mocked(fs.statfsSync).mockReturnValue({
-        blocks: 100,   // Total blocks
-        bfree: 20,     // Free blocks (20% free)
-        bsize: 1024,
-      } as any);
+      mockStatfs({ blocks: 100, bfree: 20, bavail: 20, bsize: 1024 });
 
       const stats = await service.getStorageStats();
 
       expect(stats.freeSpacePercent).toBeCloseTo(20, 1);
+      expect(stats.usedPercent).toBeCloseTo(80, 1);
+    });
+
+    it('should report df percentage and bavail free space when blocks are reserved', async () => {
+      vi.mocked(BackupEntity.findAll).mockResolvedValue([]);
+      // ext4-style: 1000 blocks, 100 reserved for root. df: used 500, avail 400 -> 500/900 = 55.6%
+      mockStatfs({ blocks: 1000, bfree: 500, bavail: 400, bsize: 1024 });
+
+      const stats = await service.getStorageStats();
+
+      expect(stats.usedPercent).toBeCloseTo(55.55, 1);
+      expect(stats.freeSpace).toBe(400 * 1024);
+      expect(stats.totalSpace).toBe(1000 * 1024);
     });
   });
 });

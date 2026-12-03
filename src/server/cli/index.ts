@@ -192,11 +192,13 @@ async function handleBackupStatus() {
     console.log(`  Total size: ${formatBytes(stats.totalSize)}`);
     console.log(`  Free space: ${formatBytes(stats.freeSpace)} (${stats.freeSpacePercent.toFixed(1)}%)`);
 
-    const usedPercent = 100 - stats.freeSpacePercent;
-    if (usedPercent > 90) {
+    const usedPercent = stats.usedPercent;
+    const warningThreshold = config.get<number>('housekeeping.monitoring.disk.warning_threshold');
+    const criticalThreshold = config.get<number>('housekeeping.monitoring.disk.critical_threshold');
+    if (usedPercent >= criticalThreshold) {
       console.log(chalk.red(`  ⚠️  WARNING: Disk usage at ${usedPercent.toFixed(1)}%`));
     }
-    else if (usedPercent > 80) {
+    else if (usedPercent >= warningThreshold) {
       console.log(chalk.yellow(`  ⚠️  NOTICE: Disk usage at ${usedPercent.toFixed(1)}%`));
     }
 
