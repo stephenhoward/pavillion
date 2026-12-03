@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import pino from 'pino';
 import { Writable } from 'node:stream';
+import { DatabaseError as PgDatabaseError } from 'pg';
 import { DatabaseError, UniqueConstraintError, ValidationErrorItem } from 'sequelize';
 import {
   serializeError,
@@ -46,6 +47,29 @@ function dataError(): DatabaseError {
     `invalid input syntax for type uuid: "${SENTINEL}"`,
   ) as any);
 }
+
+function pgError(): Error {
+  return Object.assign(
+    new PgDatabaseError('duplicate key value violates unique constraint "job_pkey"', 10, 'error'),
+    {
+      severity: 'ERROR',
+      code: '23505',
+      detail: `Key (email)=(${SENTINEL}) already exists.`,
+      where: `WHERE_MARK ${SENTINEL}`,
+      internalQuery: 'INTERNAL_QUERY_MARK',
+      constraint: 'job_pkey',
+      table: 'job',
+      schema: 'pgboss',
+    },
+  );
+}
+
+function pgBossEmitted(): Record<string, any> {
+  const e = pgError();
+  return { ...e, message: e.message, stack: e.stack };
+}
+
+const MARKERS = [SENTINEL, 'WHERE_MARK', 'INTERNAL_QUERY_MARK'];
 
 describe('log serializers', () => {
   it('strips values from a unique violation but keeps diagnostics', () => {
@@ -108,5 +132,54 @@ describe('log serializers', () => {
 
   it('is wired into the shared logger', () => {
     expect((logger as any)[pino.symbols.serializersSym].err).toBe(serializeError);
+  });
+
+  describe('raw pg driver errors', () => {
+    it('detects pg errors and pg-boss emitted plain objects', () => {
+      expect(isDatabaseError(pgError())).toBe(true);
+      expect(isDatabaseError(pgBossEmitted())).toBe(true);
+    });
+
+    it('does not classify system or non-SQLSTATE errors as database errors', () => {
+      expect(isDatabaseError(Object.assign(new Error('x'), { code: 'EPIPE', errno: -32, syscall: 'write' }))).toBe(false);
+      expect(isDatabaseError(Object.assign(new Error('x'), { code: 'ECONNREFUSED' }))).toBe(false);
+      expect(isDatabaseError(Object.assign(new Error('x'), { severity: 'ERROR', code: 'card_declined' }))).toBe(false);
+    });
+
+    for (const [label, make] of [['pg error', pgError], ['pg-boss emitted object', pgBossEmitted]] as const) {
+      it(`scrubs a ${label} but keeps diagnostics`, () => {
+        const out = serializeError(make()) as Record<string, any>;
+        const json = JSON.stringify(out);
+        for (const marker of MARKERS) {
+          expect(json).not.toContain(marker);
+        }
+        for (const key of ['detail', 'where', 'internalQuery', 'severity']) {
+          expect(out).not.toHaveProperty(key);
+        }
+        expect(out.code).toBe('23505');
+        expect(out.constraint).toBe('job_pkey');
+        expect(out.table).toBe('job');
+        expect(out.schema).toBe('pgboss');
+        expect(out.message).toContain('23505');
+        expect(out.stack).toMatch(/\n\s+at /);
+      });
+    }
+
+    it('keeps the message of a schema-class pg error', () => {
+      const err = Object.assign(pgError(), { code: '42P01', message: 'relation "pgboss.job" does not exist' });
+      expect(safeErrorMessage(err)).toBe('relation "pgboss.job" does not exist');
+    });
+
+    it('emits no markers end to end', () => {
+      const lines: string[] = [];
+      const stream = new Writable({ write(chunk, _e, cb) { lines.push(chunk.toString()); cb(); } });
+      const log = pino({ serializers: logSerializers }, stream);
+      log.error({ err: pgError() }, 'x');
+      log.error({ error: pgBossEmitted() }, 'x');
+      const out = lines.join('');
+      for (const marker of MARKERS) {
+        expect(out).not.toContain(marker);
+      }
+    });
   });
 });

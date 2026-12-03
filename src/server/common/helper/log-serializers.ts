@@ -19,6 +19,15 @@ function isErrorLike(value: unknown): value is ErrorLike {
   return typeof value === 'object' && value !== null && typeof (value as any).message === 'string';
 }
 
+// A raw pg driver error (or pg-boss's plain-object re-emit of one) has no
+// Sequelize wrapper, so it is recognised by shape: a string severity plus a
+// five-character SQLSTATE. Node system errors (EPIPE, EPERM) carry no severity.
+function isRawPgError(err: ErrorLike): boolean {
+  return typeof err.severity === 'string'
+    && typeof err.code === 'string'
+    && /^[0-9A-Z]{5}$/.test(err.code);
+}
+
 export function isDatabaseError(err: unknown): boolean {
   if (!isErrorLike(err)) {
     return false;
@@ -26,11 +35,12 @@ export function isDatabaseError(err: unknown): boolean {
   return err instanceof BaseError
     || (typeof err.name === 'string' && err.name.startsWith('Sequelize'))
     || Object.prototype.hasOwnProperty.call(err, 'sql')
-    || Object.prototype.hasOwnProperty.call(err, 'parameters');
+    || Object.prototype.hasOwnProperty.call(err, 'parameters')
+    || isRawPgError(err);
 }
 
 function driverString(err: ErrorLike, key: string): string | undefined {
-  const value = err.original?.[key] ?? err.parent?.[key] ?? (key === 'code' || key === 'table' ? err[key] : undefined);
+  const value = err.original?.[key] ?? err.parent?.[key] ?? err[key];
   return typeof value === 'string' ? value : undefined;
 }
 

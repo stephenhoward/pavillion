@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { DatabaseError } from 'sequelize';
+import { DatabaseError as PgDatabaseError } from 'pg';
+import { serializeError } from '@/server/common/helper/log-serializers';
 import logger from '@/server/common/helper/logger';
 import { logError, getSafeErrorMessage, isKnownError } from '@/server/common/helper/error-logger';
 
@@ -31,6 +33,31 @@ describe('Error Logging Utilities', () => {
       const driver = Object.assign(new Error('invalid input syntax for type uuid: "leak@example.com"'), { code: '22P02' });
       logError(new DatabaseError(driver as any), 'ctx');
       expect(String(spy.mock.calls[0][1])).not.toContain('leak@example.com');
+      spy.mockRestore();
+    });
+
+    it('does not put raw pg driver values in the log line', () => {
+      const spy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+      const pgErr = Object.assign(
+        new PgDatabaseError('invalid input syntax for type uuid: "leak@example.com"', 10, 'error'),
+        { severity: 'ERROR', code: '22P02', detail: 'Key (email)=(leak@example.com) is bad.' },
+      );
+      logError(pgErr, 'ctx');
+      expect(String(spy.mock.calls[0][1])).not.toContain('leak@example.com');
+      expect(String(spy.mock.calls[0][1])).toContain('22P02');
+      spy.mockRestore();
+    });
+
+    it('scrubs a plain spread pg-boss error object', () => {
+      const spy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+      const pgErr = Object.assign(
+        new PgDatabaseError('duplicate key', 10, 'error'),
+        { severity: 'ERROR', code: '23505', detail: 'Key (email)=(leak@example.com) already exists.' },
+      );
+      const plain = { ...pgErr, message: pgErr.message, stack: pgErr.stack };
+      logError(plain, 'ctx');
+      expect(spy.mock.calls[0][1]).toBe('Non-Error object thrown');
+      expect(JSON.stringify(serializeError((spy.mock.calls[0][0] as any).error))).not.toContain('leak@example.com');
       spy.mockRestore();
     });
 
