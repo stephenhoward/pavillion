@@ -2422,19 +2422,31 @@ describe('ProcessInboxService - processShareEvent SSRF Protection', () => {
 
   afterEach(async () => {
     sandbox.restore();
+    vi.restoreAllMocks();
     await teardownActivityPubSchema();
   });
 
   /**
-   * Helper: assert that an Announce is blocked by SSRF protection inside fetchRemoteObject.
-   * The real fetchRemoteObject is used here (not stubbed), so validateUrlNotPrivate() runs.
-   * For http:// URLs, it rejects immediately before any network contact.
+   * Helper: assert that an Announce with an http:// object id never yields a stored event.
+   * Non-localhost http:// ids are rejected by the protocol guard in processShareEvent
+   * (validateActorUriProtocol) before any fetch. http://127.0.0.1 is allowed through that
+   * guard in test/development, so it reaches the real fetchRemoteObject (spied, calling
+   * through), whose resolvePublicAddress SSRF check must refuse it and return null.
    */
-  async function assertBlockedViaFetch(actor: string, objectId: string): Promise<void> {
+  async function assertBlockedViaFetch(actor: string, objectId: string, reachesFetch = false): Promise<void> {
+    const fetchSpy = vi.spyOn(remoteFetch, 'fetchRemoteObject');
     const activity = new AnnounceActivity(actor, objectId);
     // processShareEvent should complete without throwing — SSRF protection blocks the fetch
     // and the function logs a warning and returns early without creating a SharedEventEntity.
     await inboxService.processShareEvent(testCalendar, activity);
+
+    if (reachesFetch) {
+      expect(fetchSpy).toHaveBeenCalledExactlyOnceWith(objectId);
+      await expect(fetchSpy.mock.results[0].value).resolves.toBeNull();
+    }
+    else {
+      expect(fetchSpy).not.toHaveBeenCalled();
+    }
   }
 
   it('should block Announce whose object.id is a private IPv4 (10.x.x.x)', async () => {
@@ -2446,7 +2458,7 @@ describe('ProcessInboxService - processShareEvent SSRF Protection', () => {
   });
 
   it('should block Announce whose object.id is the loopback address (127.0.0.1)', async () => {
-    await assertBlockedViaFetch(LEGITIMATE_ACTOR, 'http://127.0.0.1/events/789');
+    await assertBlockedViaFetch(LEGITIMATE_ACTOR, 'http://127.0.0.1/events/789', true);
   });
 
   it('should block Announce whose object.id is the AWS metadata endpoint', async () => {
@@ -2469,7 +2481,7 @@ describe('ProcessInboxService - processShareEvent SSRF Protection', () => {
     const bobActor = 'https://beta.example/calendars/bob';
 
     const findOneStub = sandbox.stub(EventObjectEntity, 'findOne').resolves({ event_id: uuidv4() } as any);
-    sandbox.stub(remoteFetch, 'fetchRemoteObject').resolves(null);
+    vi.spyOn(remoteFetch, 'fetchRemoteObject').mockResolvedValue(null);
 
     const activity = new AnnounceActivity(bobActor, aliceEventUrl);
     await inboxService.processShareEvent(testCalendar, activity);
@@ -2483,7 +2495,7 @@ describe('ProcessInboxService - processShareEvent SSRF Protection', () => {
     const publicEventUrl = 'https://legitimate.example/events/public-event-99';
 
     const findOneStub = sandbox.stub(EventObjectEntity, 'findOne').resolves({ event_id: uuidv4() } as any);
-    sandbox.stub(remoteFetch, 'fetchRemoteObject').resolves(null);
+    vi.spyOn(remoteFetch, 'fetchRemoteObject').mockResolvedValue(null);
 
     const activity = new AnnounceActivity(LEGITIMATE_ACTOR, publicEventUrl);
     await inboxService.processShareEvent(testCalendar, activity);
@@ -2491,17 +2503,19 @@ describe('ProcessInboxService - processShareEvent SSRF Protection', () => {
     expect(findOneStub.calledOnce).toBe(true);
   });
 
-  it('should emit announce_fetch_failed warning for an http:// Announce (non-HTTPS)', async () => {
-    // validateUrlNotPrivate() inside fetchRemoteObject rejects non-HTTPS URLs.
-    // processShareEvent logs announce_fetch_failed when fetchRemoteObject returns null.
+  it('should reject an http:// Announce (non-HTTPS) before fetching', async () => {
+    // processShareEvent's protocol guard rejects non-HTTPS object ids before any fetch.
     const httpObjectUrl = 'http://legitimate.example/events/insecure';
 
     sandbox.stub(EventObjectEntity, 'findOne').resolves(null);
-    sandbox.stub(remoteFetch, 'fetchRemoteObject').resolves(null);
+    // vi.spyOn, not sandbox.stub: a sinon stub on the module namespace does not
+    // replace the binding inbox.ts calls, so the real fetch ran.
+    const fetchStub = vi.spyOn(remoteFetch, 'fetchRemoteObject').mockResolvedValue(null);
 
     const activity = new AnnounceActivity(LEGITIMATE_ACTOR, httpObjectUrl);
     // Should complete without throwing — fetch fails and function returns early
     await inboxService.processShareEvent(testCalendar, activity);
+    expect(fetchStub).not.toHaveBeenCalled();
   });
 
   it('should block Announce when same-domain actor DNS-resolves to a private IP', async () => {
@@ -2519,7 +2533,9 @@ describe('ProcessInboxService - processShareEvent SSRF Protection', () => {
 
     // Stub fetchRemoteObject to return null — simulates SSRF protection blocking
     // the fetch because the hostname resolves to a private IP (10.0.0.5).
-    sandbox.stub(remoteFetch, 'fetchRemoteObject').resolves(null);
+    // vi.spyOn, not sandbox.stub: a sinon stub on the module namespace does not
+    // replace the binding inbox.ts calls, so the real fetch ran.
+    const fetchStub = vi.spyOn(remoteFetch, 'fetchRemoteObject').mockResolvedValue(null);
 
     // Event has not been seen before — triggers the fetchRemoteObject path
     sandbox.stub(EventObjectEntity, 'findOne').resolves(null);
@@ -2529,6 +2545,9 @@ describe('ProcessInboxService - processShareEvent SSRF Protection', () => {
 
     const activity = new AnnounceActivity(actorUrl, objectId);
     await inboxService.processShareEvent(testCalendar, activity);
+
+    // The stub, not the real fetch, handled the request
+    expect(fetchStub).toHaveBeenCalledExactlyOnceWith(objectId);
 
     // addRemoteEvent must NOT have been called — SSRF protection blocked the fetch
     expect(addRemoteEventSpy.called).toBe(false);
