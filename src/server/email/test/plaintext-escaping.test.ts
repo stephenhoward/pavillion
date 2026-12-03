@@ -55,7 +55,7 @@ describe('plain-text email escaping', () => {
 
   it.each(LANGUAGES)('keeps a hostile value literal in text and escaped in HTML (%s)', (language) => {
     const hostile = 'Fall & Co <Events>\'s';
-    const message = new DiskWarningEmail(85, 80, hostile, '1 GB', 'admin@example.test').buildMessage(language);
+    const message = new DiskWarningEmail(85, 80, 90, hostile, '1 GB', 'admin@example.test').buildMessage(language);
 
     expect(message.textMessage).toContain(hostile);
     expect(message.htmlMessage).toContain('Fall &amp; Co &lt;Events&gt;&#x27;s');

@@ -79,7 +79,7 @@ describe('email subjects with placeholders', () => {
   });
 
   it('disk warning subject carries the usage percentage', () => {
-    const email = new DiskWarningEmail(85.25, 80, '85G', '100G', 'admin@example.com');
+    const email = new DiskWarningEmail(85.25, 80, 90, '85G', '100G', 'admin@example.com');
 
     expect(email.buildMessage('en').subject).toBe('⚠️ Disk Space Warning: 85.3% used');
   });
