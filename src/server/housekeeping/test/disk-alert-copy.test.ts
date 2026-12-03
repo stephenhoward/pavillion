@@ -1,8 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';
 import path from 'path';
+import { initI18Next } from '@/server/common/test/lib/i18next';
+import DiskWarningEmail from '@/server/housekeeping/model/disk-warning-email';
 import { DISK_ALERT_GUIDE_URL } from '@/server/housekeeping/model/disk-alert-guide-url';
 import { DiskAlertLocale, LIKELIHOOD_WORDS, findLikelihoodWord } from '@/server/housekeeping/test/disk-alert-wording';
+
+initI18Next();
 
 const ROOT = path.resolve();
 const LOCALES: DiskAlertLocale[] = ['en', 'es', 'fr'];
@@ -71,6 +75,15 @@ describe('disk alert copy', () => {
     const source = fs.readFileSync(path.join(ROOT, 'src/server/housekeeping/templates', template), 'utf8');
 
     expect(source).not.toContain('{{{');
+  });
+
+  it.each(LOCALES)('the warning email names the configured critical threshold in %s', (locale) => {
+    const message = new DiskWarningEmail(85, 80, 95, '85 GB', '100 GB', 'admin@example.test').buildMessage(locale);
+
+    for (const body of [message.textMessage, message.htmlMessage]) {
+      expect(body).toContain('95%');
+      expect(body).not.toContain('90%');
+    }
   });
 
   it('links the same guide section bin/deploy.sh points at', () => {

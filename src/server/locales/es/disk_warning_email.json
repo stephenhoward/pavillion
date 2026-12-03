@@ -8,7 +8,7 @@
   "first_step": "Primero, averigua qué ocupa el espacio: en el servidor, ejecuta docker system df y df -h (o pide a quien administre el servidor que los ejecute). Si muestran que las imágenes de contenedor ocupan la mayor parte del espacio, ejecutar bin/deploy.sh actualiza a la versión configurada y después retira las imágenes antiguas de la aplicación. Si fijas PAVILLION_IMAGE_TAG, o el disco está demasiado lleno para descargar una imagen nueva, consulta la guía.",
   "guide_link_text": "Guía: cuando llega la alerta de disco",
   "action_expand_storage": "Si lo que llena el disco son datos que necesitas conservar, amplía el almacenamiento del servidor.",
-  "footer_note": "Esta alerta se activó porque el uso del disco superó el {{threshold}}%. Recibirás una alerta crítica cuando el uso alcance el 90%.",
+  "footer_note": "Esta alerta se activó porque el uso del disco superó el {{threshold}}%. Recibirás una alerta crítica cuando el uso alcance el {{criticalThreshold}}%.",
   "signature": "Sistema de mantenimiento de Pavillion",
   "footer_text": "Esta es una alerta automática. El espacio en disco se supervisa cada hora."
 }

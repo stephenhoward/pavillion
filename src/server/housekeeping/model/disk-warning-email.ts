@@ -14,6 +14,7 @@ const htmlTemplate = compileTemplate('src/server/housekeeping', 'disk-warning.ht
 export default class DiskWarningEmail extends EmailMessage {
   usagePercent: string;
   threshold: number;
+  criticalThreshold: number;
   usedSpace: string;
   totalSpace: string;
   recipientEmail: string;
@@ -21,6 +22,7 @@ export default class DiskWarningEmail extends EmailMessage {
   constructor(
     usagePercent: number,
     threshold: number,
+    criticalThreshold: number,
     usedSpace: string,
     totalSpace: string,
     recipientEmail: string,
@@ -28,6 +30,7 @@ export default class DiskWarningEmail extends EmailMessage {
     super('disk_warning_email', textTemplate, htmlTemplate);
     this.usagePercent = usagePercent.toFixed(1);
     this.threshold = threshold;
+    this.criticalThreshold = criticalThreshold;
     this.usedSpace = usedSpace;
     this.totalSpace = totalSpace;
     this.recipientEmail = recipientEmail;
@@ -37,6 +40,7 @@ export default class DiskWarningEmail extends EmailMessage {
     const templateData = {
       usagePercent: this.usagePercent,
       threshold: this.threshold,
+      criticalThreshold: this.criticalThreshold,
       usedSpace: this.usedSpace,
       totalSpace: this.totalSpace,
       guideUrl: DISK_ALERT_GUIDE_URL,

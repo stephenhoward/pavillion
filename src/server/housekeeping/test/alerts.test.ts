@@ -40,6 +40,7 @@ vi.mock('@/server/housekeeping/model/disk-warning-email', () => ({
     constructor(
       usagePercent: number,
       threshold: number,
+      criticalThreshold: number,
       usedSpace: string,
       totalSpace: string,
       private recipientEmail: string,
@@ -155,7 +156,7 @@ describe('AlertsService', () => {
 
   describe('sendDiskWarning', () => {
     it('sends one message to each administrator and returns how many were reached', async () => {
-      const reached = await service.sendDiskWarning(85.3, 80, '85 GB', '100 GB');
+      const reached = await service.sendDiskWarning(85.3, 80, 90, '85 GB', '100 GB');
 
       expect(reached).toBe(3);
       expect(getAdminsStub.calledOnce).toBe(true);
@@ -169,7 +170,7 @@ describe('AlertsService', () => {
     it('counts only the administrators actually reached', async () => {
       sendEmailStub.onSecondCall().rejects(new Error('SMTP rejected'));
 
-      expect(await service.sendDiskWarning(85.3, 80)).toBe(2);
+      expect(await service.sendDiskWarning(85.3, 80, 90)).toBe(2);
       expect(sendEmailStub.callCount).toBe(3);
       expect(logCalls.filter(([level]) => level === 'warn').map(call => call[1])).toContainEqual(
         { alertLevel: 'warning', failed: 1, attempted: 3 },
@@ -179,13 +180,13 @@ describe('AlertsService', () => {
     it('returns 0 without throwing when every send fails', async () => {
       sendEmailStub.rejects(new Error('SMTP not configured'));
 
-      expect(await service.sendDiskWarning(85.3, 80)).toBe(0);
+      expect(await service.sendDiskWarning(85.3, 80, 90)).toBe(0);
     });
 
     it('returns 0 and sends nothing when there are no administrators', async () => {
       getAdminsStub.resolves([]);
 
-      expect(await service.sendDiskWarning(85.3, 80)).toBe(0);
+      expect(await service.sendDiskWarning(85.3, 80, 90)).toBe(0);
       expect(sendEmailStub.callCount).toBe(0);
     });
   });
@@ -365,7 +366,7 @@ describe('AlertsService', () => {
     it('a per-recipient template render error is logged by name and code only', async () => {
       renderFailure.error = leakyError('ERENDER');
 
-      await service.sendDiskWarning(85, 80);
+      await service.sendDiskWarning(85, 80, 90);
 
       expectCleanLogs();
       const warnings = logCalls.filter(([level]) => level === 'warn');

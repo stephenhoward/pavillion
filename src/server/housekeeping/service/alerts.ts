@@ -141,7 +141,7 @@ export default class AlertsService {
     const totalSpace = this.diskMonitorService.formatBytes(usage.totalBytes);
     const reached = alertLevel === 'critical'
       ? await this.sendDiskCritical(usage.percentageUsed, threshold, usedSpace, totalSpace)
-      : await this.sendDiskWarning(usage.percentageUsed, threshold, usedSpace, totalSpace);
+      : await this.sendDiskWarning(usage.percentageUsed, threshold, thresholds.critical, usedSpace, totalSpace);
 
     if (reached > 0) {
       await this.recordDiskAlertState(alertLevel, now);
@@ -157,6 +157,7 @@ export default class AlertsService {
    *
    * @param usagePercent - Current disk usage percentage
    * @param threshold - Warning threshold that was exceeded
+   * @param criticalThreshold - Configured critical threshold, named in the email's footer
    * @param usedSpace - Formatted used space string (e.g., "47.2 GB")
    * @param totalSpace - Formatted total space string (e.g., "100.0 GB")
    * @returns How many administrators the alert reached
@@ -164,12 +165,14 @@ export default class AlertsService {
   async sendDiskWarning(
     usagePercent: number,
     threshold: number,
+    criticalThreshold: number,
     usedSpace?: string,
     totalSpace?: string,
   ): Promise<number> {
     return this.sendDiskAlert('warning', usagePercent, (admin) => new DiskWarningEmail(
       usagePercent,
       threshold,
+      criticalThreshold,
       usedSpace || `${usagePercent.toFixed(1)}%`,
       totalSpace || '100%',
       admin.email,
