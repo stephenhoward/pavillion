@@ -29,9 +29,10 @@ describe('CLI to Worker Execution Integration', () => {
     // Mock filesystem
     vi.mocked(fs.existsSync).mockReturnValue(true);
     vi.mocked(fs.statSync).mockReturnValue({ size: 5000 } as any);
-    vi.mocked(fs.statfsSync).mockReturnValue({
+    vi.mocked(fs.promises.statfs).mockResolvedValue({
       blocks: 1000000,
       bfree: 500000,
+      bavail: 500000,
       bsize: 4096,
     } as any);
 

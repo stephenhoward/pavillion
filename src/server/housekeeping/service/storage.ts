@@ -3,6 +3,7 @@ import config from 'config';
 import { BackupEntity } from '@/server/housekeeping/entity/backup';
 import { logError } from '@/server/common/helper/error-logger';
 import { createLogger } from '@/server/common/helper/logger';
+import DiskMonitorService from '@/server/housekeeping/service/disk-monitor';
 
 const logger = createLogger('housekeeping');
 
@@ -12,9 +13,10 @@ const logger = createLogger('housekeeping');
 export interface StorageStats {
   totalSize: number;      // Total size of all backups in bytes
   count: number;          // Number of backups
-  freeSpace: number;      // Free space on volume in bytes
+  freeSpace: number;      // Bytes available to unprivileged users (bavail), as df's Avail
   totalSpace: number;     // Total space on volume in bytes
-  freeSpacePercent: number; // Free space as percentage
+  usedPercent: number;    // Used percentage as df reports it: used / (used + avail)
+  freeSpacePercent: number; // 100 - usedPercent
 }
 
 /**
@@ -88,19 +90,20 @@ export default class StorageService {
       const totalSize = backups.reduce((sum, backup) => sum + Number(backup.size_bytes), 0);
       const count = backups.length;
 
-      // Get filesystem stats for the backup path
-      const stats = fs.statfsSync(this.backupPath);
+      // Same figures the disk alert and admin status panel report
+      const usage = await new DiskMonitorService().checkDiskUsage(this.backupPath);
 
-      // Calculate space in bytes
-      const totalSpace = stats.blocks * stats.bsize;
-      const freeSpace = stats.bfree * stats.bsize;
-      const freeSpacePercent = (freeSpace / totalSpace) * 100;
+      const totalSpace = Number(usage.totalBytes);
+      const freeSpace = Number(usage.freeBytes);
+      const usedPercent = usage.percentageUsed;
+      const freeSpacePercent = 100 - usedPercent;
 
       return {
         totalSize,
         count,
         freeSpace,
         totalSpace,
+        usedPercent,
         freeSpacePercent,
       };
     }
