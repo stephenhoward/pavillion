@@ -136,7 +136,13 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
    * or a {@link lifecycleLimit} slot — may await another listener's promise:
    * that listener may be queued behind the slot doing the waiting, and the two
    * would deadlock. Only `invokeListeners` awaits listener promises, and it
-   * runs outside any slot.
+   * runs outside any slot. `src/server/test/activitypub-listener-await.test.ts`
+   * enforces this.
+   *
+   * `lifecycleLimit.clearQueue()` drops queued invocations without settling
+   * them, so each cleared listener promise stays pending forever and anything
+   * awaiting it (a tallied emission) only resolves at the tally deadline. It is
+   * therefore test-only and must not be called from production code.
    */
   private serialize<T>(handler: (payload: T) => Promise<void> | void): (payload: T) => Promise<HandlerOutcome> {
     const run = guardEventHandler(handler, '[ActivityPub] Domain-event handler failed');
