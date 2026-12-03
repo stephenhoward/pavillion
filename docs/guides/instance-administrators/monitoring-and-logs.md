@@ -226,7 +226,7 @@ Whichever route you choose, glance at your proxy's access log for that path now 
 
 ## Outbound federation delivery
 
-Every event a calendar publishes, edits, deletes or reposts is written to the `ap_outbox` table first, then delivered to the calendar's followers. Each row records how that went in its `processed_status` column:
+Every event a calendar publishes, edits, deletes or reposts is written to the `ap_outbox` table first, then delivered to the calendar's followers. (On PostgreSQL there's one step before that for events; see below.) Each row records how that went in its `processed_status` column:
 
 | Status | What it means |
 |---|---|
@@ -238,6 +238,11 @@ Every event a calendar publishes, edits, deletes or reposts is written to the `a
 | empty | Not delivered yet. |
 
 If the app restarts while it's delivering, the rows it hadn't finished stay empty. When the app starts again it delivers them, and it checks again every minute for any it missed, leaving anything written in the last 15 minutes to normal delivery. A follower can occasionally receive the same activity twice after a restart; that's expected.
+
+**Event publishing can queue ahead of the outbox.** On PostgreSQL, publishing, editing and deleting an event pass through a short queue that lets four of them write their outbox rows at a time, so a bulk import can't use up the database connection pool. During a large import, events wait in that queue before they reach `ap_outbox`. Two warnings tell you about it:
+
+- `[ActivityPub] Event-lifecycle handler backlog reached warning threshold` is logged once when 1000 events are waiting, with the count as `pendingCount`. Nothing is lost; publishing is falling behind the import and will catch up. A backlog that stays above 1000 doesn't repeat the line.
+- `Queued ActivityPub event-lifecycle handlers dropped at shutdown` is logged when the app shuts down with events still waiting, with the count as `pendingCount`. Those events have no `ap_outbox` row yet, so the catch-up above can't deliver them after the restart, and followers won't hear about them. Avoid restarting while a large import is still publishing.
 
 Each row marked `error:` writes a log line naming the activity and the calendar, and each catch-up pass logs a summary (`Outbox drain finished`) with how many rows it delivered, failed and skipped.
 

@@ -6,6 +6,8 @@ database:
   # (max 5, acquire 60000): the pool is shared by the entire application, so a
   # handful of requests stuck in a transaction would otherwise starve logins,
   # public calendar renders and federation inbox delivery.
+  # On PostgreSQL, MAX_CONCURRENT_EVENT_HANDLERS (src/server/activitypub/events/index.ts)
+  # caps event-lifecycle handlers and must stay well below max.
   pool:
     max: 10          # Maximum connections in the pool
     min: 0           # No warm connections held open when idle
