@@ -1,5 +1,7 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import sinon from 'sinon';
+import axios from 'axios';
+import config from 'config';
 import { EventEmitter } from 'events';
 import { Op } from 'sequelize';
 import type { VEvent, DateWithTimeZone } from 'node-ical';
@@ -16,14 +18,26 @@ import SyncService, {
   IMPORT_RUN_RETENTION,
   SYNC_PER_SOURCE_HOURLY_LIMIT,
   SyncRateLimiter,
+  dispatchSettleMs,
 } from '@/server/calendar/service/import/sync';
 import {
   ImportSourceNotFoundError,
   ImportSourceVerifyRateLimitError,
 } from '@/common/exceptions/import';
 import AccountService from '@/server/accounts/service/account';
+import AccountsInterface from '@/server/accounts/interface';
 import ConfigurationInterface from '@/server/configuration/interface';
+import EmailInterface from '@/server/email/interface';
 import SetupInterface from '@/server/setup/interface';
+// Test-only cross-domain imports: the dispatch cases below install the real
+// ActivityPub handlers so the count covers the listeners production runs.
+import ActivityPubInterface from '@/server/activitypub/interface';
+import ActivityPubEventHandlers from '@/server/activitypub/events';
+import CalendarActorService from '@/server/activitypub/service/calendar_actor';
+import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
+import type { ActivityPubActivity } from '@/server/activitypub/model/base';
+import { DispatchTally } from '@/server/common/helper/emit-after-tx';
+import logger from '@/server/common/helper/logger';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 
 /**
@@ -116,10 +130,11 @@ describe('SyncService integration', () => {
     contentHash?: string | null;
     etag?: string | null;
     verificationExpiresAt?: Date;
+    calendarId?: string;
   } = {}): Promise<ImportSourceEntity> {
     const now = new Date();
     const source = ImportSourceEntity.build({
-      calendar_id: testCalendar.id,
+      calendar_id: opts.calendarId ?? testCalendar.id,
       url: opts.url ?? 'https://feeds.example.test/events.ics',
       enabled: true,
       // A verified source always has a verification method on it in
@@ -588,6 +603,255 @@ describe('SyncService integration', () => {
         order: [['started_at', 'DESC']],
       });
       expect(rows.length).toBeLessThanOrEqual(IMPORT_RUN_RETENTION);
+    });
+  });
+
+  // --------------------------------------------------------------------------
+  // eventsDispatchIncomplete with the real ActivityPub handlers installed
+  // --------------------------------------------------------------------------
+
+  describe('eventsDispatchIncomplete with the real ActivityPub handlers', () => {
+    /** Settle bound for the case that needs the wait to expire. */
+    const SHORT_BOUND_MS = 200;
+
+    // A bus, interfaces and calendar of their own, so the real handlers never
+    // see the stubbed-ActivityPub wiring the cases above use.
+    let apBus: EventEmitter;
+    let apCalendarInterface: CalendarInterface;
+    let apInterface: ActivityPubInterface;
+    let apCalendar: Calendar;
+    let sandbox: sinon.SinonSandbox;
+    let beginSpy: sinon.SinonSpy;
+    let settledSpy: sinon.SinonSpy;
+    let warnSpy: sinon.SinonSpy;
+
+    beforeAll(async () => {
+      apBus = new EventEmitter();
+      const configurationInterface = new ConfigurationInterface();
+      const accountsInterface = new AccountsInterface(
+        apBus, configurationInterface, new SetupInterface(), new EmailInterface(),
+      );
+      apCalendarInterface = new CalendarInterface(apBus, accountsInterface, configurationInterface);
+      apInterface = new ActivityPubInterface(apBus, apCalendarInterface, accountsInterface);
+      apCalendarInterface.setActivityPubInterface(apInterface);
+
+      apCalendar = await apCalendarInterface.createCalendar(testAccount, 'dispatchsynccal');
+
+      new ActivityPubEventHandlers(
+        apInterface, apCalendarInterface, { publishJob: async () => {} } as never,
+      ).install(apBus);
+    });
+
+    afterAll(() => {
+      apBus.removeAllListeners();
+    });
+
+    beforeEach(() => {
+      sandbox = sinon.createSandbox();
+      // No followers, so nothing is delivered; stub signing and the network
+      // so a stray delivery can never reach out.
+      sandbox.stub(CalendarActorService.prototype, 'signActivity').resolves({
+        keyId: 'mock#main-key',
+        signature: 'mock-signature',
+        algorithm: 'rsa-sha256',
+        headers: '(request-target) host date digest',
+        date: new Date().toUTCString(),
+      } as never);
+      sandbox.stub(axios, 'post').resolves({ status: 202, data: {} } as never);
+      sandbox.stub(axios, 'get').rejects(new Error('Stubbed: no network in test'));
+
+      beginSpy = sandbox.spy(DispatchTally.prototype, 'begin');
+      settledSpy = sandbox.spy(DispatchTally.prototype, 'settled');
+      warnSpy = sandbox.spy(logger, 'warn');
+    });
+
+    afterEach(() => {
+      sandbox.restore();
+    });
+
+    /** A VCALENDAR file carrying one VEVENT per uid. */
+    function icsFile(uids: string[]): Buffer {
+      const vevents = uids.map((uid) =>
+        'BEGIN:VEVENT\r\n'
+        + `UID:${uid}\r\n`
+        + 'DTSTAMP:20260422T100000Z\r\n'
+        + 'DTSTART:20260422T100000Z\r\n'
+        + 'DTEND:20260422T110000Z\r\n'
+        + `SUMMARY:Dispatch ${uid}\r\n`
+        + 'END:VEVENT\r\n',
+      ).join('');
+      return Buffer.from(
+        'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//pavillion//test//EN\r\n'
+        + vevents
+        + 'END:VCALENDAR\r\n',
+      );
+    }
+
+    /** A URL source on the handler-wired calendar and a sync service whose feed carries one VEVENT per uid. */
+    async function urlSyncFor(uids: string[], url: string): Promise<{ source: ImportSourceEntity; sync: SyncService }> {
+      const source = await createVerifiedSource({ url, calendarId: apCalendar.id });
+      const fetcher = sinon.createStubInstance(Fetcher);
+      fetcher.fetch.resolves({
+        outcome: 'ok',
+        httpStatus: 200,
+        body: Buffer.from('BEGIN:VCALENDAR'),
+        contentHash: `HASH-${url}`,
+        etag: undefined,
+        bytesReceived: 1,
+      });
+      const feed = Object.fromEntries(uids.map((uid) => [uid, makeVEvent({ uid, summary: `Dispatch ${uid}` })]));
+      const sync = apCalendarInterface.createSyncService({
+        fetcher: fetcher as unknown as Fetcher,
+        rateLimiter: new SyncRateLimiter(),
+        parseICS: () => feed as never,
+      });
+      return { source, sync };
+    }
+
+    /**
+     * Fails the first Create(Event) the handlers write to the outbox, so one
+     * event's handler fails and every other write goes through.
+     */
+    function failFirstEventCreate(): void {
+      const realAddToOutbox = apInterface.addToOutbox.bind(apInterface);
+      let failed = false;
+      sandbox.stub(apInterface, 'addToOutbox').callsFake(async (calendar: Calendar, message: ActivityPubActivity) => {
+        const objectType = (message.object as { type?: string } | undefined)?.type;
+        if (!failed && message.type === 'Create' && objectType === 'Event') {
+          failed = true;
+          throw new Error('simulated outbox write failure');
+        }
+        return realAddToOutbox(calendar, message);
+      });
+    }
+
+    /** The context of every `ics.sync.dispatch_incomplete` warning logged. */
+    function dispatchIncompleteWarnings(): unknown[] {
+      return warnSpy.getCalls()
+        .filter((call) => call.args[1] === 'ics.sync.dispatch_incomplete')
+        .map((call) => call.args[0]);
+    }
+
+    it('file import counts the event whose outbox write failed', async () => {
+      failFirstEventCreate();
+
+      const { source, run } = await apCalendarInterface.createImportSourceFromFile(
+        testAccount, apCalendar.id, icsFile(['file-fail-a@example.test', 'file-fail-b@example.test']), 'fail.ics',
+      );
+
+      expect(run.eventsCreated).toBe(2);
+      expect(run.eventsDispatchIncomplete).toBe(1);
+      expect(dispatchIncompleteWarnings()).toStrictEqual([
+        { importSourceId: source.id, calendarId: apCalendar.id, eventsDispatchIncomplete: 1 },
+      ]);
+    });
+
+    it('URL sync counts the event whose outbox write failed', async () => {
+      failFirstEventCreate();
+      const { source, sync } = await urlSyncFor(
+        ['url-fail-a@example.test', 'url-fail-b@example.test'],
+        'https://feeds.example.test/dispatch-fail.ics',
+      );
+
+      const result = await sync.syncSource({ account: testAccount, importSourceId: source.id });
+
+      expect(result.outcome).toBe('success');
+      expect(result.eventsCreated).toBe(2);
+      expect(result.eventsDispatchIncomplete).toBe(1);
+      expect(dispatchIncompleteWarnings()).toStrictEqual([
+        { importSourceId: source.id, calendarId: apCalendar.id, eventsDispatchIncomplete: 1 },
+      ]);
+    });
+
+    it('a clean two-event import returns 0 after both handlers finished, one emission per event', async () => {
+      const { source, run } = await apCalendarInterface.createImportSourceFromFile(
+        testAccount, apCalendar.id, icsFile(['clean-a@example.test', 'clean-b@example.test']), 'clean.ics',
+      );
+
+      expect(run.eventsCreated).toBe(2);
+      expect(run.eventsDispatchIncomplete).toBe(0);
+      expect(beginSpy.callCount).toBe(2);
+      expect(dispatchIncompleteWarnings()).toHaveLength(0);
+
+      // The import returned only after its listeners settled, so both events'
+      // ActivityPub objects already exist — no polling.
+      const origins = await EventImportOriginEntity.findAll({ where: { import_source_id: source.id } });
+      expect(origins).toHaveLength(2);
+      expect(await EventObjectEntity.count({ where: { event_id: origins.map((o) => o.event_id) } })).toBe(2);
+    });
+
+    it('returns at the bound with the unsettled emission counted while its handler still runs', async () => {
+      // dispatchSettleMs reads the pool acquire timeout and adds 15 seconds;
+      // stubbing that read is the seam for a short bound.
+      const defaultBound = dispatchSettleMs();
+      const realGet = config.get.bind(config);
+      sandbox.stub(config, 'get').callsFake((key: string) => (
+        key === 'database.pool.acquire' ? SHORT_BOUND_MS - 15_000 : realGet(key)
+      ));
+      const { source, sync } = await urlSyncFor(
+        ['url-hang@example.test'],
+        'https://feeds.example.test/dispatch-hang.ics',
+      );
+
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      let handlerFinished = false;
+      const neverResolving = async (): Promise<void> => {
+        await gate;
+        handlerFinished = true;
+      };
+      apBus.on('eventCreated', neverResolving);
+
+      try {
+        const startedAt = Date.now();
+        const result = await sync.syncSource({ account: testAccount, importSourceId: source.id });
+        const elapsed = Date.now() - startedAt;
+
+        expect(result.eventsCreated).toBe(1);
+        expect(result.eventsDispatchIncomplete).toBe(1);
+        expect(settledSpy.calledOnceWithExactly(SHORT_BOUND_MS)).toBe(true);
+        expect(elapsed).toBeGreaterThanOrEqual(SHORT_BOUND_MS);
+        expect(elapsed).toBeLessThan(defaultBound);
+        expect(handlerFinished).toBe(false);
+      }
+      finally {
+        apBus.off('eventCreated', neverResolving);
+        release();
+      }
+    });
+
+    it('a rolled-back run does not wait and no handler runs', async () => {
+      const { source, sync } = await urlSyncFor(
+        ['url-rollback-a@example.test', 'url-rollback-b@example.test'],
+        'https://feeds.example.test/dispatch-rollback.ics',
+      );
+      const eventService = (apCalendarInterface as unknown as {
+        eventService: import('@/server/calendar/service/events').default;
+      }).eventService;
+      const createStub = sandbox.stub(eventService, 'createEvent').callThrough();
+      createStub.onCall(1).rejects(new Error('simulated mid-run write failure'));
+
+      let handlerCalls = 0;
+      const countCalls = (): void => { handlerCalls++; };
+      apBus.on('eventCreated', countCalls);
+
+      try {
+        const result = await sync.syncSource({ account: testAccount, importSourceId: source.id });
+        // afterCommit never fires on rollback; let any stray setImmediate run.
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(result.outcome).toBe('parse_error');
+        expect(result.eventsCreated).toBe(0);
+        // The first event's emission was tallied before the rollback ...
+        expect(beginSpy.callCount).toBe(1);
+        // ... but the run never waited on it, and nothing was dispatched.
+        expect(settledSpy.called).toBe(false);
+        expect(handlerCalls).toBe(0);
+        expect(result.eventsDispatchIncomplete).toBe(0);
+      }
+      finally {
+        apBus.off('eventCreated', countCalls);
+      }
     });
   });
 });
