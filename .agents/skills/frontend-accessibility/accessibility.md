@@ -9,6 +9,20 @@
 - **Logical Heading Structure**: Use heading levels (h1-h6) in proper order to create a clear document outline
 - **Focus Management**: Manage focus appropriately in dynamic content, modals, and single-page applications
 
+## Target Size
+
+The project bar is WCAG 2.2 AA, SC 2.5.8 Target Size (Minimum): pointer targets of at least 24x24 CSS px. WCAG 2.1 AA has no target-size criterion, so do not read the bar as 2.1.
+
+- **Default floor**: `src/client/assets/style/base/_accessibility.scss` sets `min-block-size` and `min-inline-size` to `var(--pav-touch-target-min)` (44px, the SC 2.5.5 AAA size, kept as a protective default) on `button`, `[role="button"]` and `select`. Checkbox and radio are not floored; a `label` that directly wraps one carries the minimum instead. Links are not floored.
+- **Compact opt-out**: a control that is compact on purpose includes the `compact-target` mixin (`src/client/assets/style/mixins/_targets.scss`), which lowers the minimum to `var(--pav-touch-target-compact)` (24px). It also gives a standalone link a 24px target.
+- **Why a mixin**: the floor is a `min-*` declaration, which `width`/`height` cannot override at any specificity. Setting a smaller size on a button has no effect; opt out explicitly so the choice is visible in review.
+
+```scss
+.icon-button {
+  @include compact-target;
+}
+```
+
 ## Screen Reader Only Content
 
 Use the `sr-only` mixin for content that should be read by screen readers but hidden visually.
