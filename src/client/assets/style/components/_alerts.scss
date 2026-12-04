@@ -3,6 +3,8 @@
  * Notification components for user feedback
  */
 
+@use '../tokens/breakpoint-mixins' as *;
+
 .alert {
   /* Base alert styles */
   padding: var(--pav-space-4);
@@ -302,22 +304,37 @@
   animation: toastFadeOut 0.2s ease-in forwards;
 }
 
-/* Responsive adjustments */
-@media (width <= 640px) {
+/*
+ * Below md, toasts stack at the bottom, above the shell's bottom navigation
+ * and the safe-area inset, so they do not cover the page title they report
+ * on. The offset matches the bulk-actions bar in _event-management.scss.
+ * Stacking runs in DOM order (column), so the newest toast sits nearest the
+ * bottom and visual order matches reading and Tab order.
+ */
+@include pav-media-down(md) {
   .toast {
-    min-width: calc(100vw - var(--pav-space-8));
-    max-width: calc(100vw - var(--pav-space-8));
+    min-width: 0;
+    max-width: none;
+    inline-size: 100%;
+    animation: toastSlideInUp 0.3s ease-out;
   }
-  
-  .toast-container {
-    left: var(--pav-space-4) !important;
-    right: var(--pav-space-4) !important;
-    transform: none !important;
-    
-    &--top-center,
-    &--bottom-center {
-      align-items: center;
-    }
+
+  /* Re-declared so the slide-in above does not replace the exit fade */
+  .toast--exiting {
+    animation: toastFadeOut 0.2s ease-in forwards;
+  }
+
+  .toast-container--top-right,
+  .toast-container--top-left,
+  .toast-container--top-center,
+  .toast-container--bottom-right,
+  .toast-container--bottom-left,
+  .toast-container--bottom-center {
+    top: auto;
+    bottom: calc(var(--pav-shell-bottom-nav-height) + var(--pav-shell-safe-area-bottom) + var(--pav-space-4));
+    inset-inline: var(--pav-space-4);
+    transform: none;
+    flex-direction: column;
   }
 }
 

@@ -11,6 +11,9 @@ import { startTestServer, TestEnvironment } from './helpers/test-server';
  * nothing. These cases check that a server error and a client-side
  * validation failure are each revealed below the header and focused.
  *
+ * The save confirmation toast used to sit at the top and cover the calendar
+ * page's title; below md it now stacks above the bottom navigation.
+ *
  * Runs in the Chromium project and, through its testMatch entry, the WebKit
  * (iPhone 13) project.
  */
@@ -120,5 +123,36 @@ test.describe('Event editor at phone width', () => {
     await expect(titleInput).toBeFocused();
     await expect.poll(() => topBelowHeader(page, titleInput)).toBeGreaterThanOrEqual(0);
     await expect(titleInput).toBeInViewport({ ratio: 1 });
+  });
+
+  test('shows the save confirmation toast clear of the page title and bottom navigation', async ({ page }) => {
+    await openFilledEditor(page, env.baseURL);
+
+    await page.locator('button.btn-save').click();
+    await page.waitForURL(/\/calendar\/[^/]+$/);
+
+    const toast = page.locator('.toast-container [role="status"]');
+    const title = page.locator('.calendar-header h1');
+    const bottomNav = page.locator('nav.bottom-nav');
+    await expect(toast).toBeVisible();
+    await expect(title).toBeVisible();
+    await expect(bottomNav).toBeVisible();
+
+    // Measure once the toast's own entry animation has settled, while it is
+    // still up (a new event's confirmation stays for 15 seconds).
+    const overlaps = await page.evaluate(async () => {
+      const toastEl = document.querySelector('.toast-container [role="status"]')!;
+      await Promise.all(toastEl.getAnimations().map(animation => animation.finished));
+
+      const intersects = (a: DOMRect, b: DOMRect) =>
+        a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      const toastBox = toastEl.getBoundingClientRect();
+      return {
+        title: intersects(toastBox, document.querySelector('.calendar-header h1')!.getBoundingClientRect()),
+        bottomNav: intersects(toastBox, document.querySelector('nav.bottom-nav')!.getBoundingClientRect()),
+      };
+    });
+
+    expect(overlaps).toEqual({ title: false, bottomNav: false });
   });
 });
