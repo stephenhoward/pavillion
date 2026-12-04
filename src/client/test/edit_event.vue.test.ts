@@ -14,6 +14,7 @@ import { CalendarEvent } from '@/common/model/events';
 import { mountComponent } from '@/client/test/lib/vue';
 import EditEvent from '@/client/components/logged_in/calendar/edit_event.vue';
 import CalendarService from '@/client/service/calendar';
+import EventService from '@/client/service/event';
 import ModelService from '@/client/service/models';
 
 // Mock useCalendarStore
@@ -378,6 +379,44 @@ describe('Save validation focus', () => {
     const dateInput = wrapper.find('.schedule-list input[type="date"]');
     expect(dateInput.exists()).toBe(true);
     expect(document.activeElement).toBe(dateInput.element);
+  });
+
+  it('moves focus to the error box when the server rejects a save, each time it fails', async () => {
+    const calendar = new Calendar('testId', 'testName');
+    calendar.addContent({ language: 'en', name: 'Test Calendar', description: '' });
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    const { wrapper } = await mountedEditorOnRoute('/event', [calendar], {}, {
+      stubs: { EventRecurrenceView: false },
+      attachTo: host,
+    });
+    currentWrapper = wrapper;
+
+    sinon.stub(EventService.prototype, 'saveEvent').rejects(
+      Object.assign(new Error('fail'), {
+        response: { status: 500, data: { error: 'Server error' } },
+      }),
+    );
+
+    await wrapper.find('#event-name-en').setValue('Server rejects this');
+    await wrapper.find('.schedule-grid input[type="date"]').setValue('2030-06-01');
+    await wrapper.find('.schedule-grid input[type="time"]').setValue('18:00');
+
+    for (const attempt of [1, 2]) {
+      await wrapper.find('form').trigger('submit');
+      await flushPromises();
+      await nextTick();
+
+      const errorBox = wrapper.find('.error[role="alert"]');
+      expect(errorBox.exists(), `error box on attempt ${attempt}`).toBe(true);
+      expect(errorBox.attributes('tabindex')).toBe('-1');
+      expect(errorBox.attributes('aria-atomic')).toBe('true');
+      expect(document.activeElement, `focus on attempt ${attempt}`).toBe(errorBox.element);
+
+      (document.activeElement as HTMLElement).blur();
+    }
   });
 });
 
