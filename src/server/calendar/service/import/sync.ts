@@ -51,6 +51,11 @@ import { Op, type Transaction } from 'sequelize';
 const nodeRequire = createRequire(import.meta.url);
 
 import { Account } from '@/common/model/account';
+import {
+  MediaFileTooLargeError,
+  MediaInvalidTypeError,
+  MediaStorageError,
+} from '@/common/exceptions/media';
 import { CalendarEvent } from '@/common/model/events';
 import {
   ImportSourceFetchError,
@@ -68,7 +73,7 @@ import { ImportSourceEntity } from '@/server/calendar/entity/import_source';
 import { ImportRunEntity, type ImportRunOutcome } from '@/server/calendar/entity/import_run';
 import type CalendarService from '@/server/calendar/service/calendar';
 import EventService from '@/server/calendar/service/events';
-import { Fetcher, type FetcherResult } from '@/server/calendar/service/import/fetcher';
+import { Fetcher, createImageFetchPolicy, type FetcherResult } from '@/server/calendar/service/import/fetcher';
 import { verificationAllowsSync } from '@/common/model/import_source';
 import { mapVEvent, type MapperOutput } from '@/server/calendar/service/import/mapper';
 import db from '@/server/common/entity/db';
@@ -94,6 +99,34 @@ export { SyncRateLimiter, SYNC_PER_SOURCE_HOURLY_LIMIT };
 
 /** Retention cap for ImportRun rows per source. */
 export const IMPORT_RUN_RETENTION = 50;
+
+/** Most distinct image URLs one run attempts to fetch. */
+export const MAX_IMAGES_PER_RUN = 200;
+
+/** Most image bytes one run receives before it stops fetching (256 MiB). */
+export const MAX_IMAGE_BYTES_PER_RUN = 256 * 1024 * 1024;
+
+/**
+ * Why an image was not imported. A closed set: it is the only description of
+ * a failure that reaches the logs, so no error text, URL or header value does.
+ */
+export type ImageImportFailureReason =
+  | 'ssrf_blocked'
+  | 'fetch_error'
+  | 'disallowed_content_type'
+  | 'too_large'
+  | 'invalid_type'
+  | 'storage_error';
+
+/** Per-run image phase counts. */
+export interface ImageCounts {
+  /** Distinct image URLs stored through Media. */
+  imported: number;
+  /** Distinct image URLs whose fetch or storage failed. */
+  failed: number;
+  /** Distinct image URLs not attempted because a per-run budget ran out. */
+  skippedBudget: number;
+}
 
 /**
  * How long an import waits, after its transaction commits, for the listeners
@@ -214,6 +247,12 @@ export interface SyncResult {
    * when the caller owns the transaction (that caller fills it after commit).
    */
   eventsDispatchIncomplete: number;
+  /**
+   * Image phase counts. `recordRun` always populates this (zeros when the run
+   * fetched no images, or failed or rolled back before any was attached);
+   * optional so the field is additive for existing `SyncResult` literals.
+   */
+  images?: ImageCounts;
   /** Sanitized error message. Only populated on non-success outcomes. */
   errorMessage: string | null;
 }
@@ -321,6 +360,13 @@ export interface PreparedItem {
   duplicateOriginsSkipped: number;
 }
 
+/** Items with the keys derived from them, as one decision pass produces them. */
+interface DecidedItems {
+  items: PreparedItem[];
+  seenKeys: Set<string>;
+  existingKeys: string[];
+}
+
 /**
  * Result of {@link SyncService.prepareIcs}.
  *
@@ -338,6 +384,10 @@ export type PreparedIcs =
     existingKeys: string[];
     parseErrorCount: number;
     firstErrorMessage: string | null;
+    /** Stored media id for each image URL fetched in the prepare phase. */
+    mediaIdByImageUrl: Map<string, string>;
+    /** Image phase counts for the run. */
+    images: ImageCounts;
   };
 
 // ---------------------------------------------------------------------------
@@ -586,14 +636,15 @@ class SyncService {
    *
    * @param buffer Raw ICS bytes (utf8-decoded before parsing).
    * @param target Identity of the source (existing or about to be created).
-   * @param opts Dedup scope and the optional VEVENT ceiling.
+   * @param opts Dedup scope, the optional VEVENT ceiling, and the acting
+   *   account that image uploads are stored as.
    */
   async prepareIcs(
     buffer: Buffer,
     target: { importSourceId: string; calendarId: string },
-    opts: Pick<ProcessIcsOptions, 'dedupScope' | 'maxEvents'>,
+    opts: Pick<ProcessIcsOptions, 'dedupScope' | 'maxEvents' | 'account'>,
   ): Promise<PreparedIcs> {
-    const { importSourceId, calendarId } = target;
+    const { calendarId } = target;
 
     // --- Parse phase (step 5) --------------------------------------------
     let parsed: CalendarResponse;
@@ -633,109 +684,169 @@ class SyncService {
     // recognized IANA zone.
     const calendarFallbackTimezone = parsed.vcalendar?.['WR-TIMEZONE'];
 
-    // Collect existing origin rows (with eager-joined event) keyed on the
-    // dedup tuple. The join is resolved via EventImportOriginEntity's
-    // @BelongsTo on the child side; EventEntity deliberately has no
-    // reciprocal @HasOne (parent stays unaware — see epic DESIGN).
-    //
-    // Scope selects the breadth of the dedup map:
-    //  - 'source'   → rows owned by this source only (URL-sync model).
-    //  - 'calendar' → every origin row on the calendar, joined through
-    //                 import_source.calendar_id and tagged (via the
-    //                 eager-joined ImportSourceEntity) with the owning
-    //                 source's type + url so the match rules can branch on
-    //                 who owns each event (file upload refresh model).
-    //
-    // The read runs outside the write transaction and takes no locks, so two
-    // imports of the same source can interleave between this read and the
-    // write phase, each deciding against origin rows the other is about to
-    // change. Nothing serialises them: SyncRateLimiter is a per-process
-    // sliding window, not a lock, and file uploads bypass it. The race
-    // predates the prepare/write split (the read took no locks inside the
-    // transaction either) and is accepted for now. Anything that makes the
-    // prepare phase slower, such as fetching over the network here, widens
-    // the window and must revisit this.
-    const existingByKey = new Map<string, EventImportOriginEntity>();
-    // Origin rows passed over per key because two non-uploading sources collided.
-    const duplicateOriginsByKey = new Map<string, number>();
-    try {
-      if (opts.dedupScope === 'calendar') {
-        const existing = await EventImportOriginEntity.findAll({
-          include: [
-            { model: EventEntity, required: false },
-            {
-              model: ImportSourceEntity,
-              required: true,
-              where: { calendar_id: calendarId },
-            },
-          ],
-        });
-        for (const origin of existing) {
-          const key = dedupKey(origin.external_uid, origin.external_recurrence_id);
-          const current = existingByKey.get(key);
-          if (!current) {
-            existingByKey.set(key, origin);
-            continue;
-          }
-          // Two origin rows on the calendar share this (uid, recurrence) — the
-          // DB allows it (the unique index is per-source). Prefer the row
-          // already owned by the uploading source. Re-pointing that row to
-          // itself is a no-op, so this sidesteps the
-          // (import_source_id, external_uid, recurrence) unique-index
-          // collision that would fire if we instead re-pointed a foreign
-          // source's row into a slot the uploading source already occupies.
-          if (origin.import_source_id === importSourceId
-            && current.import_source_id !== importSourceId) {
-            existingByKey.set(key, origin);
-            duplicateOriginsByKey.delete(key);
-          }
-          else if (origin.import_source_id !== importSourceId
-            && current.import_source_id !== importSourceId) {
-            // Two foreign sources: keep the earliest-created row so the
-            // winner does not depend on database row order.
-            duplicateOriginsByKey.set(key, (duplicateOriginsByKey.get(key) ?? 0) + 1);
-            if (isEarlierOrigin(origin, current)) {
-              existingByKey.set(key, origin);
-            }
-          }
-        }
-      }
-      else {
-        const existing = await EventImportOriginEntity.findAll({
-          where: { import_source_id: importSourceId },
-          include: [{ model: EventEntity, required: false }],
-        });
-        for (const origin of existing) {
-          existingByKey.set(dedupKey(origin.external_uid, origin.external_recurrence_id), origin);
-        }
-      }
-    }
-    catch (error) {
-      return { kind: 'failed', error };
-    }
-
-    const items: PreparedItem[] = [];
-    const seenKeys = new Set<string>();
+    // Map every VEVENT first: mapping is pure, and the image phase needs the
+    // mapped events before it can decide what to fetch.
+    const mappedEvents: MapperOutput[] = [];
     let parseErrorCount = 0;
     let firstErrorMessage: string | null = null;
 
     for (const vevent of vevents) {
-      let mapped: MapperOutput;
       try {
-        mapped = mapVEvent({
+        mappedEvents.push(mapVEvent({
           vevent,
           calendarPrimaryLanguage: primaryLanguage,
           calendarFallbackTimezone,
-        });
+        }));
       }
       catch (err) {
         parseErrorCount++;
         if (!firstErrorMessage) {
           firstErrorMessage = this.sanitizedErrorMessage(err);
         }
-        continue;
       }
+    }
 
+    // The origin read runs outside the write transaction and takes no locks,
+    // so two imports of the same source can interleave between this read and
+    // the write phase, each deciding against origin rows the other is about to
+    // change. Nothing serialises them: SyncRateLimiter is a per-process
+    // sliding window, not a lock, and file uploads bypass it. The race
+    // predates the prepare/write split and is accepted at the size it had.
+    //
+    // Image fetches stretch the time between a read and the write phase from
+    // milliseconds to minutes, so when at least one fetch was attempted the
+    // origins are read and the dispatch re-decided once more, after the image
+    // phase, and the second result is the one the write phase follows. Runs
+    // with no image candidates, or no MediaInterface, read once. An event
+    // whose decision flips to create or update between the two reads is
+    // written without an image; a fetched image whose event flips away is left
+    // unattached. Both are accepted.
+    let decided: DecidedItems;
+    try {
+      decided = this.decideItems(mappedEvents, await this.loadExistingOrigins(target, opts.dedupScope), opts.dedupScope);
+    }
+    catch (error) {
+      return { kind: 'failed', error };
+    }
+
+    const imagePhase = await this.fetchImages(decided.items, target, opts.account);
+    if (imagePhase.attempted) {
+      try {
+        decided = this.decideItems(mappedEvents, await this.loadExistingOrigins(target, opts.dedupScope), opts.dedupScope);
+      }
+      catch (error) {
+        return { kind: 'failed', error };
+      }
+    }
+
+    return {
+      kind: 'ready',
+      items: decided.items,
+      seenKeys: decided.seenKeys,
+      existingKeys: decided.existingKeys,
+      parseErrorCount,
+      firstErrorMessage,
+      mediaIdByImageUrl: imagePhase.mediaIdByImageUrl,
+      images: imagePhase.images,
+    };
+  }
+
+  /**
+   * Load the existing origin rows (with eager-joined event) keyed on the dedup
+   * tuple. The join is resolved via EventImportOriginEntity's @BelongsTo on the
+   * child side; EventEntity deliberately has no reciprocal @HasOne (parent
+   * stays unaware — see epic DESIGN).
+   *
+   * Scope selects the breadth of the dedup map:
+   *  - 'source'   → rows owned by this source only (URL-sync model).
+   *  - 'calendar' → every origin row on the calendar, joined through
+   *                 import_source.calendar_id and tagged (via the
+   *                 eager-joined ImportSourceEntity) with the owning
+   *                 source's type + url so the match rules can branch on
+   *                 who owns each event (file upload refresh model).
+   */
+  private async loadExistingOrigins(
+    target: { importSourceId: string; calendarId: string },
+    dedupScope: ProcessIcsOptions['dedupScope'],
+  ): Promise<{
+    existingByKey: Map<string, EventImportOriginEntity>;
+    duplicateOriginsByKey: Map<string, number>;
+  }> {
+    const { importSourceId, calendarId } = target;
+    const existingByKey = new Map<string, EventImportOriginEntity>();
+    // Origin rows passed over per key because two non-uploading sources collided.
+    const duplicateOriginsByKey = new Map<string, number>();
+
+    if (dedupScope === 'calendar') {
+      const existing = await EventImportOriginEntity.findAll({
+        include: [
+          { model: EventEntity, required: false },
+          {
+            model: ImportSourceEntity,
+            required: true,
+            where: { calendar_id: calendarId },
+          },
+        ],
+      });
+      for (const origin of existing) {
+        const key = dedupKey(origin.external_uid, origin.external_recurrence_id);
+        const current = existingByKey.get(key);
+        if (!current) {
+          existingByKey.set(key, origin);
+          continue;
+        }
+        // Two origin rows on the calendar share this (uid, recurrence) — the
+        // DB allows it (the unique index is per-source). Prefer the row
+        // already owned by the uploading source. Re-pointing that row to
+        // itself is a no-op, so this sidesteps the
+        // (import_source_id, external_uid, recurrence) unique-index
+        // collision that would fire if we instead re-pointed a foreign
+        // source's row into a slot the uploading source already occupies.
+        if (origin.import_source_id === importSourceId
+          && current.import_source_id !== importSourceId) {
+          existingByKey.set(key, origin);
+          duplicateOriginsByKey.delete(key);
+        }
+        else if (origin.import_source_id !== importSourceId
+          && current.import_source_id !== importSourceId) {
+          // Two foreign sources: keep the earliest-created row so the
+          // winner does not depend on database row order.
+          duplicateOriginsByKey.set(key, (duplicateOriginsByKey.get(key) ?? 0) + 1);
+          if (isEarlierOrigin(origin, current)) {
+            existingByKey.set(key, origin);
+          }
+        }
+      }
+    }
+    else {
+      const existing = await EventImportOriginEntity.findAll({
+        where: { import_source_id: importSourceId },
+        include: [{ model: EventEntity, required: false }],
+      });
+      for (const origin of existing) {
+        existingByKey.set(dedupKey(origin.external_uid, origin.external_recurrence_id), origin);
+      }
+    }
+
+    return { existingByKey, duplicateOriginsByKey };
+  }
+
+  /** Match each mapped event to its origin row and decide its dispatch. */
+  private decideItems(
+    mappedEvents: MapperOutput[],
+    loaded: {
+      existingByKey: Map<string, EventImportOriginEntity>;
+      duplicateOriginsByKey: Map<string, number>;
+    },
+    dedupScope: ProcessIcsOptions['dedupScope'],
+  ): DecidedItems {
+    const { existingByKey } = loaded;
+    // Consumed per key below; copied so a second decision pass starts clean.
+    const duplicateOriginsByKey = new Map(loaded.duplicateOriginsByKey);
+    const items: PreparedItem[] = [];
+    const seenKeys = new Set<string>();
+
+    for (const mapped of mappedEvents) {
       const key = dedupKey(mapped.external_uid, mapped.external_recurrence_id ?? null);
       seenKeys.add(key);
 
@@ -745,19 +856,99 @@ class SyncService {
       items.push({
         mapped,
         existingOrigin,
-        decision: decideDispatch(mapped, existingOrigin, opts.dedupScope),
+        decision: decideDispatch(mapped, existingOrigin, dedupScope),
         duplicateOriginsSkipped: passedOver,
       });
     }
 
-    return {
-      kind: 'ready',
-      items,
-      seenKeys,
-      existingKeys: [...existingByKey.keys()],
-      parseErrorCount,
-      firstErrorMessage,
-    };
+    return { items, seenKeys, existingKeys: [...existingByKey.keys()] };
+  }
+
+  /**
+   * Image phase: fetch and store the cover image of every event about to be
+   * created or updated, so the write phase can attach it. Runs with no
+   * transaction open.
+   *
+   * Candidates are the distinct `image_url` values of `create` and `update`
+   * items, in item order; each is fetched at most once per run, sequentially.
+   * Two per-run budgets bound the work ({@link MAX_IMAGES_PER_RUN} attempts,
+   * {@link MAX_IMAGE_BYTES_PER_RUN} bytes received); URLs left when one is
+   * spent are counted as skipped, not failed. Every failure is non-fatal and
+   * logs only the source id, the image host and a closed-set reason: never the
+   * error, which can embed the URL, and never the URL's path or query, which
+   * may carry a signed token.
+   */
+  private async fetchImages(
+    items: PreparedItem[],
+    target: { importSourceId: string; calendarId: string },
+    account: Account,
+  ): Promise<{ mediaIdByImageUrl: Map<string, string>; images: ImageCounts; attempted: boolean }> {
+    const { importSourceId, calendarId } = target;
+    const mediaIdByImageUrl = new Map<string, string>();
+    const images: ImageCounts = { imported: 0, failed: 0, skippedBudget: 0 };
+
+    const candidates = new Set<string>();
+    for (const { mapped, decision } of items) {
+      if (mapped.image_url && (decision === 'create' || decision === 'update')) {
+        candidates.add(mapped.image_url);
+      }
+    }
+    if (candidates.size === 0) {
+      return { mediaIdByImageUrl, images, attempted: false };
+    }
+
+    const mediaInterface = this.mediaInterface;
+    if (!mediaInterface) {
+      logger.warn({ importSourceId }, 'ics.image.skipped_no_media_interface');
+      return { mediaIdByImageUrl, images, attempted: false };
+    }
+
+    const constraints = mediaInterface.getUploadConstraints();
+    const policy = createImageFetchPolicy(constraints);
+    let attempted = 0;
+    let bytesReceived = 0;
+
+    for (const url of candidates) {
+      if (attempted >= MAX_IMAGES_PER_RUN || bytesReceived >= MAX_IMAGE_BYTES_PER_RUN) {
+        images.skippedBudget = candidates.size - attempted;
+        logger.warn(
+          { importSourceId, skippedBudget: images.skippedBudget },
+          'ics.image.budget_exhausted',
+        );
+        break;
+      }
+      attempted++;
+
+      try {
+        const result = await this.fetcher.fetch({ url, importSourceId }, policy);
+        if (result.outcome !== 'ok') {
+          throw new ImportSourceFetchError({ reason: 'unexpected_outcome' });
+        }
+        bytesReceived += result.bytesReceived;
+        const extension = constraints.extensionByMimeType[result.contentType];
+        if (!extension) {
+          throw new MediaInvalidTypeError();
+        }
+        const media = await mediaInterface.uploadFile(
+          account,
+          calendarId,
+          result.body,
+          `import-image${extension}`,
+          result.contentType,
+        );
+        mediaIdByImageUrl.set(url, media.id);
+        images.imported++;
+      }
+      catch (err) {
+        images.failed++;
+        logger.warn(
+          { importSourceId, host: new URL(url).hostname, reason: imageFailureReason(err) },
+          'ics.image.result',
+        );
+      }
+    }
+
+    return { mediaIdByImageUrl, images, attempted: attempted > 0 };
   }
 
   /**
@@ -818,6 +1009,8 @@ class SyncService {
         throw prepared.error;
       }
       const ready = prepared;
+      const mediaIdFor = (mapped: MapperOutput): string | undefined =>
+        mapped.image_url ? ready.mediaIdByImageUrl.get(mapped.image_url) : undefined;
 
       tally = await this.runTransactional(tx, async (txn) => {
         // Count the domain events this transaction's writes emit, so the run
@@ -836,7 +1029,7 @@ class SyncService {
           try {
             switch (decision) {
               case 'create':
-                await this.createEvent(actingAccount, source, mapped, txn);
+                await this.createEvent(actingAccount, source, mapped, txn, mediaIdFor(mapped));
                 counts.created++;
                 break;
               case 'preserved_local_edit':
@@ -850,7 +1043,7 @@ class SyncService {
                 counts.unchanged++;
                 break;
               case 'update':
-                await this.updateEvent(actingAccount, existingOrigin!.event_id, source, mapped, txn);
+                await this.updateEvent(actingAccount, existingOrigin!.event_id, source, mapped, txn, mediaIdFor(mapped));
                 counts.updated++;
                 break;
               case 'skipped_sync_managed':
@@ -939,6 +1132,7 @@ class SyncService {
       outcome: finalOutcome,
       counts,
       skippedSyncManagedDetails,
+      images: prepared.images,
       errorMessage: firstErrorMessage,
     });
 
@@ -1050,8 +1244,9 @@ class SyncService {
     source: ImportSourceEntity,
     mapped: MapperOutput,
     tx?: Transaction,
+    mediaId?: string,
   ): Promise<CalendarEvent> {
-    const params = buildEventParamsForCreate(source, mapped);
+    const params = buildEventParamsForCreate(source, mapped, mediaId);
     const event = await this.eventService.createEvent(account, params, { source: 'import' }, tx);
     // Stamp the origin-provenance row on the sibling table. EventService does
     // not know about EventImportOriginEntity (origin metadata lives outside
@@ -1073,8 +1268,9 @@ class SyncService {
     source: ImportSourceEntity,
     mapped: MapperOutput,
     tx?: Transaction,
+    mediaId?: string,
   ): Promise<CalendarEvent> {
-    const params = buildEventParamsForUpdate(source, mapped);
+    const params = buildEventParamsForUpdate(source, mapped, mediaId);
     const event = await this.eventService.updateEvent(account, eventId, params, { source: 'import' }, tx);
     // Refresh origin row on update too. source_last_modified, source_last_seen_at
     // and x_props may have changed on the feed side; import_source_id /
@@ -1219,8 +1415,11 @@ class SyncService {
     skippedSyncManagedDetails?: Array<{ externalUid: string; sourceUrl: string | null }>;
     // Omitted on every path that committed nothing, which therefore reports 0.
     dispatchIncomplete?: number;
+    // Omitted on every path that attached no image, which therefore reports zeros.
+    images?: ImageCounts;
     errorMessage: string | null;
   }): Promise<SyncResult> {
+    const images = input.images ?? { imported: 0, failed: 0, skippedBudget: 0 };
     const row = await ImportRunEntity.create({
       import_source_id: input.sourceId,
       started_at: input.startedAt,
@@ -1239,6 +1438,7 @@ class SyncService {
         runId: row.id,
         outcome: input.outcome,
         counts: input.counts,
+        images,
       },
       'ics.sync.run',
     );
@@ -1257,6 +1457,7 @@ class SyncService {
       duplicateOriginsSkipped: input.counts.duplicateOriginsSkipped ?? 0,
       skippedSyncManagedDetails: input.skippedSyncManagedDetails ?? [],
       eventsDispatchIncomplete: input.dispatchIncomplete ?? 0,
+      images,
       errorMessage: input.errorMessage,
     };
   }
@@ -1295,6 +1496,27 @@ class SyncService {
  */
 export function dedupKey(externalUid: string | null | undefined, recurrenceId: string | null | undefined): string {
   return `${externalUid ?? ''}::${recurrenceId ?? ''}`;
+}
+
+/**
+ * Map a caught image fetch or storage error to the closed set of reasons that
+ * may be logged. Reads only the error's class and the `reason` a fetch error
+ * carries; never its message.
+ */
+function imageFailureReason(err: unknown): ImageImportFailureReason {
+  if (err instanceof ImportSourceSsrfBlockedError) return 'ssrf_blocked';
+  if (err instanceof ImportSourceFetchError) {
+    const reason = err.details?.reason;
+    if (reason === 'disallowed_content_type' || reason === 'rejected_content_type') {
+      return 'disallowed_content_type';
+    }
+    if (reason === 'body_too_large') return 'too_large';
+    return 'fetch_error';
+  }
+  if (err instanceof MediaFileTooLargeError) return 'too_large';
+  if (err instanceof MediaInvalidTypeError) return 'invalid_type';
+  if (err instanceof MediaStorageError) return 'storage_error';
+  return 'fetch_error';
 }
 
 /**

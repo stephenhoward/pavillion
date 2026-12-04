@@ -1,5 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import sinon from 'sinon';
+import { EventEmitter } from 'events';
 
 import { Account } from '@/common/model/account';
 import {
@@ -9,12 +10,22 @@ import {
 import { ImportSourceEntity } from '@/server/calendar/entity/import_source';
 import type SyncService from '@/server/calendar/service/import/sync';
 import type { SyncResult } from '@/server/calendar/service/import/sync';
+import CalendarInterface from '@/server/calendar/interface';
+import MediaInterface from '@/server/media/interface';
 import {
+  buildImportSyncDeps,
   runImportSync,
   type AccountResolver,
   type CalendarOwnerResolver,
   type ImportSyncCliDeps,
 } from '@/server/calendar/cli/import-sync';
+
+// buildImportSyncDeps loads these interfaces for the account resolver only;
+// their module graphs reach isomorphic-dompurify, which the default pool cannot
+// evaluate, and nothing here exercises them.
+vi.mock('@/server/accounts/interface', () => ({ default: class {} }));
+vi.mock('@/server/configuration/interface', () => ({ default: class {} }));
+vi.mock('@/server/setup/interface', () => ({ default: class {} }));
 
 /**
  * Unit tests for the ICS sync CLI adapter (pv-1qcp.2.5).
@@ -301,5 +312,37 @@ describe('runImportSync (CLI adapter)', () => {
     expect(res.exitCode).toBe(1);
     expect(stderrLines.some(l => l.includes('calendar owner account not found'))).toBe(true);
     expect((syncService.syncSource as sinon.SinonStub).called).toBe(false);
+  });
+});
+
+describe('buildImportSyncDeps', () => {
+  let sandbox: sinon.SinonSandbox;
+
+  beforeEach(() => {
+    sandbox = sinon.createSandbox();
+  });
+
+  afterEach(() => {
+    sandbox.restore();
+  });
+
+  it('gives the interface a MediaInterface before it creates the sync service', async () => {
+    const setMedia = sandbox.spy(CalendarInterface.prototype, 'setMediaInterface');
+    const createSync = sandbox.spy(CalendarInterface.prototype, 'createSyncService');
+
+    await buildImportSyncDeps(new EventEmitter());
+
+    expect(setMedia.calledOnce).toBe(true);
+    expect(setMedia.firstCall.args[0]).toBeInstanceOf(MediaInterface);
+    expect(createSync.calledOnce).toBe(true);
+    expect(setMedia.calledBefore(createSync)).toBe(true);
+  });
+
+  it('installs the Media event handlers so uploaded images get approved', async () => {
+    const eventBus = new EventEmitter();
+
+    await buildImportSyncDeps(eventBus);
+
+    expect(eventBus.listenerCount('mediaAttachedToEvent')).toBe(1);
   });
 });

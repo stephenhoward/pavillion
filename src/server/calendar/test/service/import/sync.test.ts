@@ -1,5 +1,11 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { EventEmitter } from 'events';
+
+const { warnMock } = vi.hoisted(() => ({ warnMock: vi.fn() }));
+vi.mock('@/server/common/helper/logger', () => ({
+  default: { info: vi.fn(), error: vi.fn(), warn: warnMock, debug: vi.fn() },
+  createLogger: () => ({ info: vi.fn(), error: vi.fn(), warn: warnMock, debug: vi.fn() }),
+}));
 import sinon from 'sinon';
 import { DateTime } from 'luxon';
 import config from 'config';
@@ -22,8 +28,12 @@ import { ImportSourceEntity } from '@/server/calendar/entity/import_source';
 import CalendarService from '@/server/calendar/service/calendar';
 import EventService from '@/server/calendar/service/events';
 import { mapVEvent } from '@/server/calendar/service/import/mapper';
-import { Fetcher } from '@/server/calendar/service/import/fetcher';
+import { Fetcher, type FetchPolicy } from '@/server/calendar/service/import/fetcher';
+import type MediaInterface from '@/server/media/interface';
+import { MediaFileTooLargeError, MediaInvalidTypeError, MediaStorageError } from '@/common/exceptions/media';
 import SyncService, {
+  MAX_IMAGES_PER_RUN,
+  MAX_IMAGE_BYTES_PER_RUN,
   SYNC_PER_SOURCE_HOURLY_LIMIT,
   SyncRateLimiter,
   buildEventParamsForCreate,
@@ -1246,7 +1256,7 @@ describe('SyncService', () => {
       const prepared = await svc.prepareIcs(
         Buffer.from('BEGIN:VCALENDAR'),
         { importSourceId: 'src-1', calendarId: 'cal-1' },
-        { dedupScope: 'source' },
+        { dedupScope: 'source', account },
       );
 
       expect(prepared.kind).toBe('ready');
@@ -1955,6 +1965,416 @@ describe('SyncService', () => {
         expect(result.outcome).toBe('success');
         expect(result.eventsCreated).toBe(1);
         expect(result.eventsDisappeared).toBe(0);
+      });
+    });
+  });
+
+  // --------------------------------------------------------------------------
+  // Image phase
+  // --------------------------------------------------------------------------
+
+  describe('image phase', () => {
+    const IMAGE_A = 'https://img.example.test/a.png?token=SECRET';
+    const BUFFER = Buffer.from('BEGIN:VCALENDAR');
+
+    let uploadFile: sinon.SinonStub;
+    let mediaInterface: MediaInterface;
+
+    function imageEvent(uid: string, url: string | null): VEvent {
+      return makeVEvent({ uid, ...(url ? { image: url } : {}) } as Partial<VEvent>);
+    }
+
+    function okImage(overrides: Record<string, unknown> = {}) {
+      return {
+        outcome: 'ok' as const,
+        httpStatus: 200,
+        body: Buffer.from('png-bytes'),
+        contentHash: 'h',
+        bytesReceived: 9,
+        contentType: 'image/png',
+        ...overrides,
+      };
+    }
+
+    function makeImageService(
+      vevents: VEvent[],
+      options: { origins?: EventImportOriginEntity[]; withMedia?: boolean } = {},
+    ): SyncService {
+      sandbox.stub(EventImportOriginEntity, 'findAll').resolves(
+        (options.origins ?? []) as unknown as EventImportOriginEntity[],
+      );
+      return new SyncService({
+        eventService: eventService as unknown as EventService,
+        calendarService: calendarService as unknown as CalendarService,
+        fetcher: fetcher as unknown as Fetcher,
+        rateLimiter,
+        mediaInterface: options.withMedia === false ? undefined : mediaInterface,
+        parseICS: () => {
+          const out: Record<string, VEvent> = {};
+          vevents.forEach((v, i) => { out[`v-${i}`] = v; });
+          return out as never;
+        },
+      });
+    }
+
+    function run(svc: SyncService, dedupScope: 'source' | 'calendar' = 'source') {
+      return svc.processIcsBuffer(
+        BUFFER,
+        makeSourceEntity(),
+        { dedupScope, account, startedAt: new Date('2026-04-22T10:00:00Z') },
+      );
+    }
+
+    function fileOwnedOrigin(uid: string): EventImportOriginEntity {
+      return makeOriginEntity({
+        external_uid: uid,
+        event_id: `evt-${uid}`,
+        source_fingerprint: 'stale',
+        importSource: { source_type: 'file' },
+      } as Partial<EventImportOriginEntity>);
+    }
+
+    function failureLogs() {
+      return warnMock.mock.calls.filter(c => c[1] === 'ics.image.result');
+    }
+
+    beforeEach(() => {
+      warnMock.mockClear();
+      uploadFile = sandbox.stub().resolves({ id: 'media-1' });
+      mediaInterface = {
+        getUploadConstraints: () => ({
+          allowedTypes: ['image/png', 'image/jpeg'],
+          maxFileSize: 1_000_000,
+          extensionByMimeType: { 'image/png': '.png', 'image/jpeg': '.jpg' },
+        }),
+        uploadFile,
+      } as unknown as MediaInterface;
+      eventService.createEvent.callsFake(async () => ({ id: 'evt-new' } as never));
+      eventService.updateEvent.callsFake(async () => ({ id: 'evt-old' } as never));
+      fetcher.fetch.resolves(okImage());
+    });
+
+    it('stores the image and creates the event with the returned media id', async () => {
+      const svc = makeImageService([imageEvent('img-1@example.test', IMAGE_A)]);
+
+      const result = await run(svc);
+
+      expect(result.outcome).toBe('success');
+      expect(result.images).toEqual({ imported: 1, failed: 0, skippedBudget: 0 });
+      expect(uploadFile.calledOnce).toBe(true);
+      const [acct, calendarId, body, filename, mimeType] = uploadFile.firstCall.args;
+      expect(acct).toBe(account);
+      expect(calendarId).toBe('cccccccc-cccc-cccc-cccc-cccccccccccc');
+      expect(body).toEqual(Buffer.from('png-bytes'));
+      expect(filename).toBe('import-image.png');
+      expect(mimeType).toBe('image/png');
+      expect(eventService.createEvent.firstCall.args[0]).toBe(account);
+      expect(eventService.createEvent.firstCall.args[1]).toMatchObject({ mediaId: 'media-1' });
+    });
+
+    it('fetches with the image policy built from Media constraints', async () => {
+      const svc = makeImageService([imageEvent('img-1@example.test', IMAGE_A)]);
+
+      await run(svc);
+
+      const policy = fetcher.fetch.firstCall.args[1] as FetchPolicy;
+      expect([...policy.allowedContentTypes].sort()).toEqual(['image/jpeg', 'image/png']);
+      expect(policy.maxBodyBytes).toBe(1_000_000);
+      expect(fetcher.fetch.firstCall.args[0]).toMatchObject({ importSourceId: 'ssssssss-ssss-ssss-ssss-ssssssssssss' });
+    });
+
+    it('fetches a URL shared by several events once', async () => {
+      const svc = makeImageService([
+        imageEvent('img-1@example.test', IMAGE_A),
+        imageEvent('img-2@example.test', IMAGE_A),
+      ]);
+
+      const result = await run(svc);
+
+      expect(fetcher.fetch.callCount).toBe(1);
+      expect(result.images?.imported).toBe(1);
+      for (const call of eventService.createEvent.getCalls()) {
+        expect(call.args[1]).toMatchObject({ mediaId: 'media-1' });
+      }
+    });
+
+    it('replaces media on update when the feed carries an image, and leaves it alone otherwise', async () => {
+      const svc = makeImageService(
+        [imageEvent('with@example.test', IMAGE_A), imageEvent('without@example.test', null)],
+        { origins: [fileOwnedOrigin('with@example.test'), fileOwnedOrigin('without@example.test')] },
+      );
+
+      const result = await run(svc, 'calendar');
+
+      expect(result.eventsUpdated).toBe(2);
+      const [withImage, withoutImage] = eventService.updateEvent.getCalls();
+      expect(withImage.args[2]).toMatchObject({ mediaId: 'media-1' });
+      expect(withoutImage.args[2]).not.toHaveProperty('mediaId');
+    });
+
+    it('fetches nothing for touch, locally edited and unchanged dispatches', async () => {
+      const touched = makeOriginEntity({ external_uid: 'touch@example.test', source_last_modified: new Date('2030-01-01') });
+      const edited = makeOriginEntity({ external_uid: 'edited@example.test', locally_edited: true });
+      const svc = makeImageService(
+        [imageEvent('touch@example.test', IMAGE_A), imageEvent('edited@example.test', IMAGE_A)],
+        { origins: [touched, edited] },
+      );
+
+      const result = await run(svc);
+
+      expect(fetcher.fetch.called).toBe(false);
+      expect(uploadFile.called).toBe(false);
+      expect(result.images).toEqual({ imported: 0, failed: 0, skippedBudget: 0 });
+    });
+
+    it('fetches nothing for a calendar-scope unchanged match', async () => {
+      const vevent = imageEvent('same@example.test', IMAGE_A);
+      const mapped = mapVEvent({ vevent, calendarPrimaryLanguage: 'en' });
+      const origin = makeOriginEntity({
+        external_uid: 'same@example.test',
+        source_fingerprint: importFingerprint(mapped),
+        importSource: { source_type: 'file' },
+      } as Partial<EventImportOriginEntity>);
+      const svc = makeImageService([vevent], { origins: [origin] });
+
+      const result = await run(svc, 'calendar');
+
+      expect(result.eventsUnchanged).toBe(1);
+      expect(fetcher.fetch.called).toBe(false);
+    });
+
+    it('never has two image requests in flight at once', async () => {
+      let inFlight = 0;
+      let maxInFlight = 0;
+      fetcher.fetch.callsFake((async () => {
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        inFlight--;
+        return okImage();
+      }) as never);
+      const svc = makeImageService([
+        imageEvent('a@example.test', 'https://img.example.test/1.png'),
+        imageEvent('b@example.test', 'https://img.example.test/2.png'),
+        imageEvent('c@example.test', 'https://img.example.test/3.png'),
+      ]);
+
+      await run(svc);
+
+      expect(fetcher.fetch.callCount).toBe(3);
+      expect(maxInFlight).toBe(1);
+    });
+
+    it('opens no transaction until every image has been fetched', async () => {
+      const log: string[] = [];
+      (db.transaction as sinon.SinonStub).callsFake(async (fn: (tx: unknown) => unknown) => {
+        log.push('tx');
+        return fn({ LEVEL: 'test' });
+      });
+      fetcher.fetch.callsFake((async () => { log.push('fetch'); return okImage(); }) as never);
+      uploadFile.callsFake(async () => { log.push('upload'); return { id: 'media-1' }; });
+      const svc = makeImageService([
+        imageEvent('a@example.test', 'https://img.example.test/1.png'),
+        imageEvent('b@example.test', 'https://img.example.test/2.png'),
+      ]);
+
+      await run(svc);
+
+      expect(log).toEqual(['fetch', 'upload', 'fetch', 'upload', 'tx']);
+    });
+
+    describe('budgets', () => {
+      it(`stops after ${MAX_IMAGES_PER_RUN} distinct URLs and counts the rest as skipped, not failed`, async () => {
+        const vevents = Array.from({ length: MAX_IMAGES_PER_RUN + 1 }, (_, i) =>
+          imageEvent(`e${i}@example.test`, `https://img.example.test/${i}.png`));
+        const svc = makeImageService(vevents);
+
+        const result = await run(svc);
+
+        expect(fetcher.fetch.callCount).toBe(MAX_IMAGES_PER_RUN);
+        expect(result.images).toEqual({ imported: MAX_IMAGES_PER_RUN, failed: 0, skippedBudget: 1 });
+        expect(result.outcome).toBe('success');
+        const budgetLogs = warnMock.mock.calls.filter(c => c[1] === 'ics.image.budget_exhausted');
+        expect(budgetLogs).toHaveLength(1);
+        expect(budgetLogs[0][0]).toEqual({
+          importSourceId: 'ssssssss-ssss-ssss-ssss-ssssssssssss',
+          skippedBudget: 1,
+        });
+      });
+
+      it('counts failed attempts against the URL budget', async () => {
+        fetcher.fetch.rejects(new ImportSourceFetchError({ reason: 'http_error' }));
+        const vevents = Array.from({ length: MAX_IMAGES_PER_RUN + 2 }, (_, i) =>
+          imageEvent(`e${i}@example.test`, `https://img.example.test/${i}.png`));
+        const svc = makeImageService(vevents);
+
+        const result = await run(svc);
+
+        expect(fetcher.fetch.callCount).toBe(MAX_IMAGES_PER_RUN);
+        expect(result.images).toEqual({ imported: 0, failed: MAX_IMAGES_PER_RUN, skippedBudget: 2 });
+      });
+
+      it('stops fetching once the byte budget is spent', async () => {
+        fetcher.fetch.callsFake((async () => okImage({ bytesReceived: MAX_IMAGE_BYTES_PER_RUN })) as never);
+        const svc = makeImageService([
+          imageEvent('a@example.test', 'https://img.example.test/1.png'),
+          imageEvent('b@example.test', 'https://img.example.test/2.png'),
+          imageEvent('c@example.test', 'https://img.example.test/3.png'),
+        ]);
+
+        const result = await run(svc);
+
+        expect(fetcher.fetch.callCount).toBe(1);
+        expect(result.images).toEqual({ imported: 1, failed: 0, skippedBudget: 2 });
+        expect(warnMock.mock.calls.filter(c => c[1] === 'ics.image.budget_exhausted')).toHaveLength(1);
+      });
+    });
+
+    describe('failures', () => {
+      const cases: Array<[string, () => Error | null, string, Record<string, unknown>?]> = [
+        ['ssrf block', () => new ImportSourceSsrfBlockedError({ reason: 'private_ip_resolved' }), 'ssrf_blocked'],
+        ['disallowed content type', () => new ImportSourceFetchError({ reason: 'disallowed_content_type' }), 'disallowed_content_type'],
+        ['rejected content type', () => new ImportSourceFetchError({ reason: 'rejected_content_type' }), 'disallowed_content_type'],
+        ['oversized body', () => new ImportSourceFetchError({ reason: 'body_too_large' }), 'too_large'],
+        ['http error', () => new ImportSourceFetchError({ reason: 'http_error' }), 'fetch_error'],
+        ['unrecognised error', () => new Error('boom https://img.example.test/a.png?token=SECRET'), 'fetch_error'],
+      ];
+
+      it.each(cases)('reports %s as %s without writing an image', async (_label, makeErr, reason) => {
+        fetcher.fetch.rejects(makeErr());
+        const svc = makeImageService([imageEvent('img-1@example.test', IMAGE_A)]);
+
+        const result = await run(svc);
+
+        expect(result.outcome).toBe('success');
+        expect(result.eventsCreated).toBe(1);
+        expect(result.images).toEqual({ imported: 0, failed: 1, skippedBudget: 0 });
+        expect(eventService.createEvent.firstCall.args[1]).not.toHaveProperty('mediaId');
+        expect(failureLogs()).toHaveLength(1);
+        expect(failureLogs()[0][0]).toEqual({
+          importSourceId: 'ssssssss-ssss-ssss-ssss-ssssssssssss',
+          host: 'img.example.test',
+          reason,
+        });
+      });
+
+      const storageCases: Array<[string, () => Error, string]> = [
+        ['file too large', () => new MediaFileTooLargeError(), 'too_large'],
+        ['invalid media type', () => new MediaInvalidTypeError(), 'invalid_type'],
+        ['storage error', () => new MediaStorageError(), 'storage_error'],
+        ['permission error', () => new Error('EACCES'), 'fetch_error'],
+      ];
+
+      it.each(storageCases)('reports an upload %s as %s', async (_label, makeErr, reason) => {
+        uploadFile.rejects(makeErr());
+        const svc = makeImageService([imageEvent('img-1@example.test', IMAGE_A)]);
+
+        const result = await run(svc);
+
+        expect(result.outcome).toBe('success');
+        expect(result.images?.failed).toBe(1);
+        expect(failureLogs()[0][0]).toMatchObject({ reason });
+      });
+
+      it('reports a mime type with no extension entry as invalid_type, without uploading', async () => {
+        fetcher.fetch.resolves(okImage({ contentType: 'image/heic' }));
+        const svc = makeImageService([imageEvent('img-1@example.test', IMAGE_A)]);
+
+        const result = await run(svc);
+
+        expect(uploadFile.called).toBe(false);
+        expect(result.images?.failed).toBe(1);
+        expect(failureLogs()[0][0]).toMatchObject({ reason: 'invalid_type' });
+      });
+
+      it('treats a not-modified result as a fetch error', async () => {
+        fetcher.fetch.resolves({ outcome: 'not_modified', httpStatus: 304 } as never);
+        const svc = makeImageService([imageEvent('img-1@example.test', IMAGE_A)]);
+
+        const result = await run(svc);
+
+        expect(result.images?.failed).toBe(1);
+        expect(failureLogs()[0][0]).toMatchObject({ reason: 'fetch_error' });
+      });
+
+      it('never logs an error, a message, or any part of the URL beyond its host', async () => {
+        fetcher.fetch.rejects(new Error('boom https://img.example.test/a.png?token=SECRET'));
+        const svc = makeImageService([imageEvent('img-1@example.test', IMAGE_A)]);
+
+        await run(svc);
+
+        const serialised = JSON.stringify(warnMock.mock.calls);
+        expect(serialised).not.toContain('SECRET');
+        expect(serialised).not.toContain('a.png');
+        expect(serialised).not.toContain('boom');
+        for (const call of warnMock.mock.calls) {
+          expect(call[0]).not.toHaveProperty('err');
+        }
+      });
+
+      it('fetches a failing URL once even when several events share it', async () => {
+        fetcher.fetch.rejects(new ImportSourceFetchError({ reason: 'http_error' }));
+        const svc = makeImageService([
+          imageEvent('a@example.test', IMAGE_A),
+          imageEvent('b@example.test', IMAGE_A),
+        ]);
+
+        const result = await run(svc);
+
+        expect(fetcher.fetch.callCount).toBe(1);
+        expect(result.images?.failed).toBe(1);
+        expect(result.eventsCreated).toBe(2);
+      });
+    });
+
+    it('skips the phase with one warning when no MediaInterface is set', async () => {
+      const svc = makeImageService([imageEvent('img-1@example.test', IMAGE_A)], { withMedia: false });
+
+      const result = await run(svc);
+
+      expect(result.outcome).toBe('success');
+      expect(result.eventsCreated).toBe(1);
+      expect(fetcher.fetch.called).toBe(false);
+      expect(result.images).toEqual({ imported: 0, failed: 0, skippedBudget: 0 });
+      const logs = warnMock.mock.calls.filter(c => c[1] === 'ics.image.skipped_no_media_interface');
+      expect(logs).toHaveLength(1);
+      expect(logs[0][0]).toEqual({ importSourceId: 'ssssssss-ssss-ssss-ssss-ssssssssssss' });
+    });
+
+    it('does not warn about a missing MediaInterface when no event carries an image', async () => {
+      const svc = makeImageService([imageEvent('img-1@example.test', null)], { withMedia: false });
+
+      await run(svc);
+
+      expect(warnMock).not.toHaveBeenCalled();
+    });
+
+    describe('origin re-read', () => {
+      it('reads origins once when no image is fetched', async () => {
+        const svc = makeImageService([imageEvent('img-1@example.test', null)]);
+
+        await run(svc);
+
+        expect((EventImportOriginEntity.findAll as sinon.SinonStub).callCount).toBe(1);
+      });
+
+      it('re-decides dispatch after the image phase and follows the second read', async () => {
+        const svc = makeImageService([imageEvent('race@example.test', IMAGE_A)]);
+        // Another run created this event while the image was being fetched.
+        (EventImportOriginEntity.findAll as sinon.SinonStub)
+          .onFirstCall().resolves([])
+          .onSecondCall().resolves([makeOriginEntity({
+            external_uid: 'race@example.test',
+            source_last_modified: new Date('2030-01-01'),
+          })]);
+
+        const result = await run(svc);
+
+        expect((EventImportOriginEntity.findAll as sinon.SinonStub).callCount).toBe(2);
+        expect(fetcher.fetch.calledOnce).toBe(true);
+        expect(eventService.createEvent.called).toBe(false);
+        expect(result.eventsCreated).toBe(0);
+        expect(result.outcome).toBe('success');
       });
     });
   });

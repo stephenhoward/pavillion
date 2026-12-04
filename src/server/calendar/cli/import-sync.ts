@@ -223,11 +223,13 @@ export async function buildImportSyncDeps(
     { default: AccountsInterface },
     { default: ConfigurationInterface },
     { default: SetupInterface },
+    { default: MediaDomain },
   ] = await Promise.all([
     import('@/server/calendar/interface'),
     import('@/server/accounts/interface'),
     import('@/server/configuration/interface'),
     import('@/server/setup/interface'),
+    import('@/server/media'),
   ]);
 
   const calendarInterface = new CalendarInterface(eventBus);
@@ -235,10 +237,19 @@ export async function buildImportSyncDeps(
   const setupInterface = new SetupInterface();
   const accountsInterface = new AccountsInterface(eventBus, configurationInterface, setupInterface);
 
+  // Mirror the web process (server.ts): build the Media domain on this bus,
+  // install its event handlers and inject its interface before the sync
+  // service is created. uploadFile stores media as pending; only the
+  // mediaAttachedToEvent listener approves it, so the handlers are required,
+  // not just the interface. No HTTP routes are installed.
+  const mediaDomain = new MediaDomain(eventBus, calendarInterface);
+  mediaDomain.installEventHandlers();
+  calendarInterface.setMediaInterface(mediaDomain.interface);
+
   // Use the interface's public factory so the sync pipeline is wired with
-  // the same EventService and CalendarService the HTTP path uses. This keeps
-  // event-bus emissions (media reconciliation, instance refresh, federation)
-  // consistent and avoids piercing the interface's private fields.
+  // the same EventService, CalendarService and MediaInterface the HTTP path
+  // uses. This keeps event-bus emissions (media reconciliation, instance
+  // refresh, federation) consistent and avoids piercing private fields.
   const syncService = calendarInterface.createSyncService();
 
   const calendarOwnerResolver: CalendarOwnerResolver = {
