@@ -663,7 +663,7 @@ form {
 <template>
   <div class="event-editor-page">
     <!-- Page Header with Back Button and Actions -->
-    <header class="page-header">
+    <header ref="pageHeader" class="page-header">
       <button type="button"
               class="back-button"
               @click="handleBackClick"
@@ -719,7 +719,9 @@ form {
         <div v-if="editorState.err"
              ref="errorContainer"
              class="error"
-             role="alert">
+             role="alert"
+             aria-atomic="true"
+             tabindex="-1">
           <button
             class="error-dismiss"
             type="button"
@@ -1193,6 +1195,28 @@ import { useLocationManagement } from '@/client/composables/useLocationManagemen
 import { useUnsavedChanges } from '@/client/composables/useUnsavedChanges';
 import { useLanguageManagement } from '@/client/composables/useLanguageManagement';
 
+// Space left between the sticky page header and a revealed element: the
+// page's 1rem rhythm.
+const REVEAL_GAP_PX = 16;
+
+/**
+ * Scroll the document so the element's top sits REVEAL_GAP_PX below the
+ * sticky header's bottom edge, then focus it without a second scroll. A
+ * native focus() or scrollIntoView() aligns to the viewport top and leaves
+ * the element under the header, which wraps to two lines on phones.
+ *
+ * @param {HTMLElement} el - The element to reveal and focus
+ * @param {HTMLElement|null} header - The sticky header to clear, if rendered
+ */
+function revealBelowHeader(el, header) {
+  const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+  window.scrollBy({
+    top: el.getBoundingClientRect().top - (header?.getBoundingClientRect().bottom ?? 0) - REVEAL_GAP_PX,
+    behavior,
+  });
+  el.focus({ preventScroll: true });
+}
+
 // Props for edit mode (eventId passed from route)
 const props = defineProps({
   eventId: {
@@ -1295,8 +1319,9 @@ const {
   },
 });
 
-// Error container ref for scrolling
+// Error container and sticky header refs for revealing errors
 const errorContainer = ref(null);
+const pageHeader = ref(null);
 
 // Modal refs
 const locationPickerRef = ref(null);
@@ -1657,15 +1682,20 @@ const handleSaveEvent = async () => {
     const target = firstInvalid?.querySelector('[aria-invalid="true"]')
       ?? firstInvalid?.querySelector('input, select, textarea')
       ?? firstInvalid;
-    target?.focus();
+    if (target) {
+      revealBelowHeader(target, pageHeader.value);
+    }
   }
 };
 
-// Watch for error changes and scroll into view
+// Reveal and focus each new error below the sticky header. saveEvent clears
+// the error before every attempt, so a repeated failure fires this again.
 watch(() => editorState.err, async (newError) => {
   if (newError) {
     await nextTick();
-    errorContainer.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (errorContainer.value) {
+      revealBelowHeader(errorContainer.value, pageHeader.value);
+    }
   }
 }, { deep: true });
 
