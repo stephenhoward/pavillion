@@ -1,14 +1,7 @@
 import { DateTime } from 'luxon';
 import { CalendarEvent } from '@/common/model/events';
 import CalendarEventInstance from '@/common/model/event_instance';
-import { escapeIcsText, foldLine, formatLocation } from '@/common/utils/ics-text';
-
-/**
- * Formats a Luxon DateTime as an ICS datetime string (YYYYMMDDTHHMMSSZ).
- */
-function formatIcsDate(dt: DateTime): string {
-  return dt.toUTC().toFormat("yyyyMMdd'T'HHmmss'Z'");
-}
+import { escapeIcsText, foldLine, formatIcsUtc, formatLocation } from '@/common/utils/ics-text';
 
 /**
  * Generates an ICS file string for a calendar event.
@@ -41,13 +34,13 @@ function generateIcs(
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
     'BEGIN:VEVENT',
-    `UID:${escapeIcsText(event.id)}-${formatIcsDate(dtstart)}@${escapeIcsText(hostname)}`,
-    `DTSTAMP:${formatIcsDate(DateTime.now())}`,
-    `DTSTART:${formatIcsDate(dtstart)}`,
+    `UID:${escapeIcsText(event.id)}-${formatIcsUtc(dtstart)}@${escapeIcsText(hostname)}`,
+    `DTSTAMP:${formatIcsUtc(DateTime.now())}`,
+    `DTSTART:${formatIcsUtc(dtstart)}`,
   ];
 
   if (dtend) {
-    lines.push(`DTEND:${formatIcsDate(dtend)}`);
+    lines.push(`DTEND:${formatIcsUtc(dtend)}`);
   }
 
   lines.push(foldLine(`SUMMARY:${escapeIcsText(eventName)}`));

@@ -53,7 +53,7 @@ const ReportsStub = routeStub('ReportsStub', ['calendarId'], () => {
   }
 });
 const ImportStub = routeStub('ImportStub', ['calendarId', 'instanceHost']);
-const ExportStub = routeStub('ExportStub', ['calendarId', 'calendarUrlName']);
+const ExportStub = routeStub('ExportStub', ['calendarId']);
 const WidgetStub = routeStub('WidgetStub', ['calendarId', 'calendarUrlName', 'isOwner']);
 
 /** The calendar subtree with the real route names and the real index guards. */
@@ -226,7 +226,6 @@ describe('CalendarManagementRoot', () => {
 
       const exportLeaf = wrapper.findComponent(ExportStub);
       expect(exportLeaf.props('calendarId')).toBe('cal-uuid-1');
-      expect(exportLeaf.props('calendarUrlName')).toBe('my-calendar');
     });
 
     it.each([

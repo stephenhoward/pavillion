@@ -10,7 +10,7 @@ import {
 } from '@/common/model/events';
 import type { TranslatedContentModel, TranslatedModel } from '@/common/model/model';
 import { eventPath } from '@/common/routing/public-paths';
-import { escapeIcsText, foldLine, formatLocation } from '@/common/utils/ics-text';
+import { escapeIcsText, foldLine, formatIcsUtc, formatLocation } from '@/common/utils/ics-text';
 import { hasUnreachableByDayOrdinal, parseByDayEntry } from '@/common/utils/recurrence-by-day';
 import {
   expandScheduleOccurrences,
@@ -143,12 +143,8 @@ class ZoneYears {
   }
 }
 
-function formatUtc(dt: DateTime): string {
-  return dt.toUTC().toFormat("yyyyMMdd'T'HHmmss'Z'");
-}
-
 function formatInstant(date: Date): string {
-  return formatUtc(DateTime.fromJSDate(date, { zone: UTC }));
+  return formatIcsUtc(DateTime.fromJSDate(date, { zone: UTC }));
 }
 
 /**
@@ -162,7 +158,7 @@ function dateTimeLine(name: string, values: DateTime[], zoneYears: ZoneYears): s
   }
   const zoneName = values[0].zoneName ?? UTC;
   if (zoneName === UTC) {
-    return `${name}:${values.map(formatUtc).join(',')}`;
+    return `${name}:${values.map(formatIcsUtc).join(',')}`;
   }
   for (const value of values) {
     zoneYears.note(zoneName, value.year);
@@ -236,7 +232,7 @@ function recurrenceRule(schedule: CalendarEventSchedule): string {
     parts.push(`COUNT=${schedule.count}`);
   }
   else if (schedule.endDate) {
-    parts.push(`UNTIL=${formatUtc(schedule.endDate)}`);
+    parts.push(`UNTIL=${formatIcsUtc(schedule.endDate)}`);
   }
   const weekdays = (schedule.byDay ?? [])
     .map(entry => parseByDayEntry(entry))
