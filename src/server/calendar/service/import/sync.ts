@@ -1413,8 +1413,6 @@ class SyncService {
       duplicateOriginsSkipped?: number;
     };
     skippedSyncManagedDetails?: Array<{ externalUid: string; sourceUrl: string | null }>;
-    // Omitted on every path that committed nothing, which therefore reports 0.
-    dispatchIncomplete?: number;
     // Omitted on every path that attached no image, which therefore reports zeros.
     images?: ImageCounts;
     errorMessage: string | null;
@@ -1456,7 +1454,7 @@ class SyncService {
       eventsUnchanged: input.counts.unchanged ?? 0,
       duplicateOriginsSkipped: input.counts.duplicateOriginsSkipped ?? 0,
       skippedSyncManagedDetails: input.skippedSyncManagedDetails ?? [],
-      eventsDispatchIncomplete: input.dispatchIncomplete ?? 0,
+      eventsDispatchIncomplete: 0,
       images,
       errorMessage: input.errorMessage,
     };
