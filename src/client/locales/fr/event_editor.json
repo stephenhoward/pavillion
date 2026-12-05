@@ -5,6 +5,7 @@
     "image_label": "Image",
     "create_event_title": "Créer un événement",
     "create_button": "Créer l'événement",
+    "location_create_error": "Échec de la création du lieu. Veuillez réessayer.",
     "update_button": "Mettre à jour l'événement",
     "close_button": "Fermer",
     "back_button": "Retour",

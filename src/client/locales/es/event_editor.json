@@ -5,6 +5,7 @@
     "image_label": "Imagen",
     "create_event_title": "Crear evento",
     "create_button": "Crear evento",
+    "location_create_error": "Error al crear la ubicación. Por favor, inténtalo de nuevo.",
     "update_button": "Actualizar evento",
     "close_button": "Cerrar",
     "back_button": "Volver",
