@@ -39,6 +39,10 @@ import { CalendarEditorPermissionError } from '@/common/exceptions/editor';
 // what findReservedUrlNameCollisions returns without importing the service.
 export type { ReservedUrlNameCollision } from '../service/calendar';
 
+// Re-exported so other domains (the public event page's meta tags) can name
+// what listUpcomingOccurrences returns without importing the service.
+export type { UpcomingOccurrence, UpcomingOccurrencesResult, UpcomingOccurrenceState } from '../service/event_instance';
+
 export interface CalendarWithRole {
   calendar: Calendar;
   role: 'owner' | 'editor';
