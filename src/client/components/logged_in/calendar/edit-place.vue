@@ -421,7 +421,7 @@ form {
 <template>
   <div class="place-editor-page">
     <!-- Page Header with Back Button and Actions -->
-    <header class="page-header">
+    <header ref="pageHeader" class="page-header">
       <button type="button"
               class="back-button"
               @click="handleBack"
@@ -720,7 +720,7 @@ form {
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onBeforeMount, watch, nextTick } from 'vue';
+import { ref, reactive, computed, onBeforeMount, watch, nextTick, provide } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useTranslation } from 'i18next-vue';
 import i18next from 'i18next';
@@ -734,6 +734,7 @@ import PillButton from '@/client/components/common/pill-button.vue';
 import SpacesEditor from '@/client/components/logged_in/calendar/SpacesEditor.vue';
 import LocationService from '@/client/service/location';
 import CalendarService from '@/client/service/calendar';
+import { revealBelowHeader, STICKY_HEADER_KEY } from '@/client/composables/revealBelowHeader';
 import { useToast } from '@/client/composables/useToast';
 import { useLanguageManagement } from '@/client/composables/useLanguageManagement';
 import { cloneLocationForBuffer } from '@/client/composables/location-helpers';
@@ -940,6 +941,8 @@ function stageSpaceRemoval() {
 
 // Error container ref for focus management
 const errorContainer = ref<HTMLElement | null>(null);
+const pageHeader = ref<HTMLElement | null>(null);
+provide(STICKY_HEADER_KEY, pageHeader);
 
 // Form data for basic fields
 const formData = reactive({
@@ -981,8 +984,7 @@ const accessibilityLangTabs = ref<InstanceType<typeof LanguageTabSelector> | nul
 watch(() => state.error, async (newError) => {
   if (newError) {
     await nextTick();
-    errorContainer.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    errorContainer.value?.focus();
+    if (errorContainer.value) revealBelowHeader(errorContainer.value, pageHeader.value);
   }
 });
 

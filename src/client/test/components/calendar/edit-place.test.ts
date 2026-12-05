@@ -519,6 +519,26 @@ describe('EditPlaceView', () => {
       expect(focusedElements.length).toBeGreaterThan(0);
       focusSpy.mockRestore();
     });
+
+    it('should reveal the error below the sticky header instead of scrollIntoView', async () => {
+      const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus');
+      const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {});
+      const scrollIntoView = vi.fn();
+      HTMLElement.prototype.scrollIntoView = scrollIntoView;
+      const wrapper = await createWrapper();
+
+      await wrapper.find('form').trigger('submit');
+      await flushPromises();
+
+      const error = wrapper.find('[role="alert"]');
+      expect(scrollBy).toHaveBeenCalled();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      const idx = focusSpy.mock.instances.findIndex((el) => el === error.element);
+      expect(idx).toBeGreaterThan(-1);
+      expect(focusSpy.mock.calls[idx][0]).toEqual({ preventScroll: true });
+      focusSpy.mockRestore();
+      scrollBy.mockRestore();
+    });
   });
 
   describe('Loading state', () => {

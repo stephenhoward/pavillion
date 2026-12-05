@@ -1195,27 +1195,7 @@ import { useLocationManagement } from '@/client/composables/useLocationManagemen
 import { useUnsavedChanges } from '@/client/composables/useUnsavedChanges';
 import { useLanguageManagement } from '@/client/composables/useLanguageManagement';
 
-// Space left between the sticky page header and a revealed element: the
-// page's 1rem rhythm.
-const REVEAL_GAP_PX = 16;
-
-/**
- * Scroll the document so the element's top sits REVEAL_GAP_PX below the
- * sticky header's bottom edge, then focus it without a second scroll. A
- * native focus() or scrollIntoView() aligns to the viewport top and leaves
- * the element under the header, which wraps to two lines on phones.
- *
- * @param {HTMLElement} el - The element to reveal and focus
- * @param {HTMLElement|null} header - The sticky header to clear, if rendered
- */
-function revealBelowHeader(el, header) {
-  const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
-  window.scrollBy({
-    top: el.getBoundingClientRect().top - (header?.getBoundingClientRect().bottom ?? 0) - REVEAL_GAP_PX,
-    behavior,
-  });
-  el.focus({ preventScroll: true });
-}
+import { revealBelowHeader } from '@/client/composables/revealBelowHeader';
 
 // Props for edit mode (eventId passed from route)
 const props = defineProps({

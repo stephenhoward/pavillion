@@ -14,13 +14,14 @@
  *
  * Validation rule: at least one language must have a non-empty name.
  */
-import { ref, reactive, computed, onBeforeMount, watch, nextTick } from 'vue';
+import { ref, reactive, computed, onBeforeMount, watch, nextTick, inject } from 'vue';
 import { useTranslation } from 'i18next-vue';
 import i18next from 'i18next';
 import LanguageTabSelector from '@/client/components/common/language-tab-selector.vue';
 import languagePicker from '@/client/components/common/language-picker.vue';
 import { DEFAULT_LANGUAGE_CODE } from '@/common/i18n/languages';
 import { EventLocationSpace, EventLocationSpaceContent } from '@/common/model/location';
+import { revealBelowHeader, STICKY_HEADER_KEY } from '@/client/composables/revealBelowHeader';
 import { useLanguageManagement } from '@/client/composables/useLanguageManagement';
 import { languageDisplayName } from '@/common/i18n/language-names';
 
@@ -50,6 +51,7 @@ const state = reactive({
 
 // Error container ref for focus management on validation/save failure.
 const errorContainer = ref<HTMLElement | null>(null);
+const stickyHeader = inject(STICKY_HEADER_KEY, null);
 
 // Per-language form data, keyed by language code.
 const nameByLang = reactive<Record<string, string>>({});
@@ -81,8 +83,13 @@ const langTabs = ref<InstanceType<typeof LanguageTabSelector> | null>(null);
 watch(() => state.error, async (newError) => {
   if (newError) {
     await nextTick();
-    errorContainer.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    errorContainer.value?.focus();
+    if (errorContainer.value && stickyHeader?.value) {
+      revealBelowHeader(errorContainer.value, stickyHeader.value);
+    }
+    else {
+      errorContainer.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      errorContainer.value?.focus();
+    }
   }
 });
 
