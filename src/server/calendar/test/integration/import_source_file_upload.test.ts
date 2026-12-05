@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { EventEmitter } from 'events';
 import type { Transaction } from 'sequelize';
@@ -7,12 +8,16 @@ import { Calendar } from '@/common/model/calendar';
 import { EventEntity } from '@/server/calendar/entity/event';
 import { EventImportOriginEntity } from '@/server/calendar/entity/event_import_origin';
 import { ImportSourceEntity } from '@/server/calendar/entity/import_source';
+import { MediaEntity } from '@/server/media/entity/media';
+import { Fetcher } from '@/server/calendar/service/import/fetcher';
 import CalendarInterface from '@/server/calendar/interface';
 import { ImportSourceFileInternalError, ImportSourceParseError } from '@/common/exceptions/import';
 import db from '@/server/common/entity/db';
 import AccountService from '@/server/accounts/service/account';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
+// Test-only cross-domain import: the image case wires the real Media domain.
+import MediaDomain from '@/server/media';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 
 /**
@@ -241,6 +246,96 @@ describe('ImportSource file upload integration', () => {
       const bEventAfter = await EventEntity.findByPk(bEventId);
       expect(bEventAfter).not.toBeNull();
       expect(bEventAfter!.calendar_id).toBe(calendarB.id);
+    });
+  });
+
+  // --------------------------------------------------------------------------
+  // Imported images enter the media pipeline
+  // --------------------------------------------------------------------------
+
+  describe('image import', () => {
+    const IMAGE_URL = 'https://images.example.test/upload-poster.png';
+
+    // A real 1x1 PNG: uploadFile sniffs magic bytes, so a stub buffer is rejected.
+    const png = Buffer.from([
+      0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+      0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+      0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+      0x08, 0x02, 0x00, 0x00, 0x00,
+      0x90, 0x77, 0x53, 0xDE,
+      0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54,
+      0x08, 0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00,
+      0x01, 0x01, 0x01, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44,
+      0xAE, 0x42, 0x60, 0x82,
+    ]);
+    const pngSha256 = createHash('sha256').update(png).digest('hex');
+
+    beforeAll(() => {
+      // Mirror the web process: uploadFile stores media as pending and only the
+      // mediaAttachedToEvent listener approves it, so the handlers are required.
+      const mediaDomain = new MediaDomain(eventBus, calendarInterface);
+      mediaDomain.installEventHandlers();
+      calendarInterface.setMediaInterface(mediaDomain.interface);
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('fetches the image before the upload transaction opens and attaches it to the event', async () => {
+      // The upload makes no feed fetch, so the only fetch is the image's.
+      const fetchSpy = vi.spyOn(Fetcher.prototype, 'fetch').mockResolvedValue({
+        outcome: 'ok',
+        httpStatus: 200,
+        body: png,
+        contentHash: pngSha256,
+        bytesReceived: png.length,
+        contentType: 'image/png',
+      });
+      // The source-row insert is the first statement of the upload transaction.
+      const createSpy = vi.spyOn(ImportSourceEntity, 'create');
+
+      const attached: Array<{ mediaId: string; eventId: string }> = [];
+      const onAttached = (e: { mediaId: string; eventId: string }): void => { attached.push(e); };
+      eventBus.on('mediaAttachedToEvent', onAttached);
+
+      const ics = Buffer.from(
+        'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//pavillion//test//EN\r\n'
+        + 'BEGIN:VEVENT\r\n'
+        + 'UID:upload-image@example.test\r\n'
+        + 'DTSTAMP:20260422T100000Z\r\n'
+        + 'DTSTART:20260422T100000Z\r\n'
+        + 'DTEND:20260422T110000Z\r\n'
+        + 'SUMMARY:With Image\r\n'
+        + `IMAGE;VALUE=URI:${IMAGE_URL}\r\n`
+        + 'END:VEVENT\r\nEND:VCALENDAR\r\n',
+      );
+
+      try {
+        const { source, run } = await calendarInterface.createImportSourceFromFile(
+          account, calendarA.id, ics, 'with-image.ics',
+        );
+
+        expect(run.eventsCreated).toBe(1);
+        expect(run.images).toStrictEqual({ imported: 1, failed: 0, skippedBudget: 0 });
+
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(createSpy).toHaveBeenCalledTimes(1);
+        expect(fetchSpy.mock.invocationCallOrder[0]).toBeLessThan(createSpy.mock.invocationCallOrder[0]);
+
+        const mediaRows = await MediaEntity.findAll({ where: { calendar_id: calendarA.id } });
+        expect(mediaRows).toHaveLength(1);
+        expect(mediaRows[0].sha256).toBe(pngSha256);
+
+        const origin = await EventImportOriginEntity.findOne({ where: { import_source_id: source.id } });
+        const event = await EventEntity.findByPk(origin!.event_id);
+        expect(event!.media_id).toBe(mediaRows[0].id);
+        expect(attached).toStrictEqual([{ mediaId: mediaRows[0].id, eventId: event!.id }]);
+      }
+      finally {
+        eventBus.off('mediaAttachedToEvent', onAttached);
+      }
     });
   });
 });

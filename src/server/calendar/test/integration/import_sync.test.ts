@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { createHash } from 'crypto';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import sinon from 'sinon';
 import axios from 'axios';
 import config from 'config';
@@ -12,6 +13,7 @@ import { EventEntity } from '@/server/calendar/entity/event';
 import { EventImportOriginEntity } from '@/server/calendar/entity/event_import_origin';
 import { ImportRunEntity } from '@/server/calendar/entity/import_run';
 import { ImportSourceEntity } from '@/server/calendar/entity/import_source';
+import { MediaEntity } from '@/server/media/entity/media';
 import CalendarInterface from '@/server/calendar/interface';
 import { Fetcher } from '@/server/calendar/service/import/fetcher';
 import SyncService, {
@@ -36,6 +38,8 @@ import ActivityPubEventHandlers from '@/server/activitypub/events';
 import CalendarActorService from '@/server/activitypub/service/calendar_actor';
 import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
 import type { ActivityPubActivity } from '@/server/activitypub/model/base';
+// Test-only cross-domain import: the image cases wire the real Media domain.
+import MediaDomain from '@/server/media';
 import { DispatchTally } from '@/server/common/helper/emit-after-tx';
 import logger from '@/server/common/helper/logger';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
@@ -851,6 +855,120 @@ describe('SyncService integration', () => {
       }
       finally {
         apBus.off('eventCreated', countCalls);
+      }
+    });
+  });
+
+  // --------------------------------------------------------------------------
+  // Imported images enter the media pipeline
+  // --------------------------------------------------------------------------
+
+  describe('image import', () => {
+    const IMAGE_URL = 'https://images.example.test/poster.png';
+    const FEED_URL = 'https://feeds.example.test/image-feed.ics';
+
+    // A real 1x1 PNG: uploadFile sniffs magic bytes, so a stub buffer is rejected.
+    const png = Buffer.from([
+      0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+      0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+      0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+      0x08, 0x02, 0x00, 0x00, 0x00,
+      0x90, 0x77, 0x53, 0xDE,
+      0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54,
+      0x08, 0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00,
+      0x01, 0x01, 0x01, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44,
+      0xAE, 0x42, 0x60, 0x82,
+    ]);
+    const pngSha256 = createHash('sha256').update(png).digest('hex');
+
+    let mediaDomain: MediaDomain;
+    let imageCalendar: Calendar;
+
+    beforeAll(async () => {
+      // Mirror the web process: uploadFile stores media as pending and only the
+      // mediaAttachedToEvent listener approves it, so the handlers are required.
+      mediaDomain = new MediaDomain(eventBus, calendarInterface);
+      mediaDomain.installEventHandlers();
+      calendarInterface.setMediaInterface(mediaDomain.interface);
+      imageCalendar = await calendarInterface.createCalendar(testAccount, 'imagesynccal');
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('stores the image, attaches it to the event, and a re-sync reuses the same media row', async () => {
+      const source = await createVerifiedSource({ url: FEED_URL, calendarId: imageCalendar.id });
+      const feedResult = (contentHash: string) => ({
+        outcome: 'ok' as const,
+        httpStatus: 200,
+        body: Buffer.from('BEGIN:VCALENDAR'),
+        contentHash,
+        etag: undefined,
+        bytesReceived: 1,
+        contentType: 'text/calendar',
+      });
+      const imageResult = {
+        outcome: 'ok' as const,
+        httpStatus: 200,
+        body: png,
+        contentHash: pngSha256,
+        bytesReceived: png.length,
+        contentType: 'image/png',
+      };
+      let feedHash = 'HASH-IMG-1';
+      fetcherStub.fetch.callsFake((async (input: { url: string }) =>
+        input.url === IMAGE_URL ? imageResult : feedResult(feedHash)) as never);
+
+      let lastModified = makeDtz('2026-04-01T10:00:00Z');
+      parseICSFake = () => ({
+        a: makeVEvent({ uid: 'image-a@example.test', image: IMAGE_URL, lastmodified: lastModified } as Partial<VEvent>),
+      });
+
+      const attached: Array<{ mediaId: string; eventId: string }> = [];
+      const onAttached = (e: { mediaId: string; eventId: string }): void => { attached.push(e); };
+      eventBus.on('mediaAttachedToEvent', onAttached);
+      const uploadSpy = vi.spyOn(mediaDomain.interface, 'uploadFile');
+      const syncWithMedia = () => calendarInterface.createSyncService({
+        fetcher: fetcherStub as unknown as Fetcher,
+        rateLimiter,
+        parseICS: (body: string) => parseICSFake(body) as never,
+      });
+
+      try {
+        // First run: create.
+        const first = await syncWithMedia().syncSource({ account: testAccount, importSourceId: source.id });
+        expect(first.eventsCreated).toBe(1);
+        expect(first.images).toStrictEqual({ imported: 1, failed: 0, skippedBudget: 0 });
+
+        const mediaRows = await MediaEntity.findAll({ where: { calendar_id: imageCalendar.id } });
+        expect(mediaRows).toHaveLength(1);
+        expect(mediaRows[0].sha256).toBe(pngSha256);
+
+        const origin = await EventImportOriginEntity.findOne({ where: { import_source_id: source.id } });
+        const event = await EventEntity.findByPk(origin!.event_id);
+        expect(event!.media_id).toBe(mediaRows[0].id);
+        expect(attached).toStrictEqual([{ mediaId: mediaRows[0].id, eventId: event!.id }]);
+
+        // Second run: newer LAST-MODIFIED, same image URL -> update, re-fetch, dedupe.
+        feedHash = 'HASH-IMG-2';
+        lastModified = makeDtz('2026-04-02T10:00:00Z');
+        const second = await syncWithMedia().syncSource({ account: testAccount, importSourceId: source.id });
+        expect(second.eventsUpdated).toBe(1);
+        expect(second.images).toStrictEqual({ imported: 1, failed: 0, skippedBudget: 0 });
+
+        const imageFetches = fetcherStub.fetch.getCalls()
+          .filter((call) => (call.args[0] as { url: string }).url === IMAGE_URL);
+        expect(imageFetches).toHaveLength(2);
+        expect(uploadSpy).toHaveBeenCalledTimes(2);
+
+        expect(await MediaEntity.count({ where: { calendar_id: imageCalendar.id } })).toBe(1);
+        const refreshed = await EventEntity.findByPk(event!.id);
+        expect(refreshed!.media_id).toBe(mediaRows[0].id);
+      }
+      finally {
+        eventBus.off('mediaAttachedToEvent', onAttached);
       }
     });
   });
