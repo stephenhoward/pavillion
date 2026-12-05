@@ -434,8 +434,10 @@ function resolveField<T extends TranslatedContentModel>(
  *
  * Wrapped in a 2-second timeout and try/catch -- returns null on any failure
  * so that pages degrade gracefully to no meta tags rather than erroring. The
- * occurrence lookup behind the date runs inside that timeout, but a lookup
- * that throws only drops the date, not the meta tags.
+ * timeout bounds asynchronous waits only: its timer cannot preempt synchronous
+ * work, so the occurrence lookup's recurrence walk is bounded by the calendar
+ * domain, not by this race. A lookup that throws only drops the date, not the
+ * meta tags.
  *
  * @param publicInterface - Holder containing the public calendar interface
  * @param params - Parsed event page parameters from parseEventPageParams

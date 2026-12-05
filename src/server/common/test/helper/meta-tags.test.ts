@@ -590,6 +590,47 @@ describe('MetaTags Helper', () => {
         expect(result!.description).not.toContain('Invalid');
       });
 
+      it.each([
+        ['has no schedules', (_event: CalendarEvent) => {}],
+        ['has a schedule with no start', (event: CalendarEvent) => {
+          event.schedules.push(new CalendarEventSchedule('schedule-1'));
+        }],
+      ])('gives no prefix when the event %s', async (_label, setUp) => {
+        const iface = createMockInterface();
+        const event = createMockEvent();
+        setUp(event);
+
+        const result = await buildUndated(event, iface);
+
+        expect(result!.description).toBe('A great event');
+        expect((iface.current!.listUpcomingOccurrences as sinon.SinonStub).called).toBe(false);
+      });
+
+      it('formats the date in the default language when the resolved language is not enabled', async () => {
+        // 'de' is not an enabled language, but resolveContentLocale falls back
+        // to it as the only row with content.
+        const event = createMockEvent({ locale: 'de', name: 'Werkstatt', description: 'Offene Türen' });
+        addSchedule(event, '2025-11-26T23:00:00Z', NEW_YORK);
+
+        const result = await buildUndated(event, createMockInterface(), 'de');
+
+        expect(result!.description).toMatch(
+          new RegExp(`^${datePattern('Wednesday, November 26', '6:00 PM', 'EST')} · Offene Türen$`),
+        );
+      });
+
+      it('formats the date in the default language when no content locale resolves', async () => {
+        const event = new CalendarEvent('event-uuid-1', 'cal-uuid-1');
+        addSchedule(event, '2025-11-26T23:00:00Z', NEW_YORK);
+
+        const result = await buildUndated(event, createMockInterface(), 'fr');
+
+        expect(result!.title).toBe('');
+        expect(result!.description).toMatch(
+          new RegExp(`^${datePattern('Wednesday, November 26', '6:00 PM', 'EST')}$`),
+        );
+      });
+
       it('keeps the meta tags without a prefix when the occurrence lookup fails', async () => {
         const iface = createMockInterface();
         const event = createMockEvent();
