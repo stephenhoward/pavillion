@@ -606,8 +606,10 @@ Restart the app afterward. The exception is rolling back a failed upgrade: don't
 Before it asks you to confirm, the command reads the dump's list of applied migrations, as the [restore drill](#the-backup-and-the-code-disagree-about-the-version) does, and compares it with the migrations this version of Pavillion ships:
 
 - **The dump is newer than this version.** It refuses and lists the migrations this version doesn't have. Restoring would leave a database the code can't run. Install the version that made the dump, by setting `PAVILLION_IMAGE_TAG` in `.env`, restore, then upgrade.
-- **The dump is older than this version.** It says how many migrations the dump is behind and goes on to the confirmation. The app applies them when it starts in step 6, as it does on any upgrade.
-- **The file isn't a Pavillion dump**, or has no migration record. It refuses, and nothing is touched.
+- **The dump is older than this version.** It says how many migrations the dump is behind and goes on to the confirmation. The app applies them when it starts in step 6, as it does on any upgrade. The drill flags the same gap because it asks whether your newest backup matches the code you're running, while a restore from an old dump is a normal upgrade path.
+- **The file has no migration record.** It refuses, and nothing is touched.
+
+The check confirms a version, not that the dump is genuine. It reads only the dump's own list of applied migrations, and a file can carry that list and still hold anything: the restore runs every statement in it. Only restore a dump you trust. If the server may have been compromised, follow [Restoring after a suspected compromise](#restoring-after-a-suspected-compromise) to pick a dump from before it, and run the drill first.
 
 Do this at least once, on a spare machine, before you need it.
 

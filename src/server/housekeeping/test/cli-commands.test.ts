@@ -25,6 +25,7 @@ import {
   parseDumpMigrations,
   pgRestoreInvocation,
   resolveRestoreConnection,
+  restoreFailureText,
   restoreUsageError,
 } from '@/server/cli/restore';
 
@@ -474,6 +475,39 @@ describe('CLI Commands (HousekeepingInterface)', () => {
       expect(result.stderr).not.toContain('interactive terminal');
       expect(result.stdout).not.toContain('Database connected');
     }, 60000);
+  });
+
+  describe('restoreFailureText', () => {
+    it('should strip control characters from pg_restore stderr', () => {
+      const error = Object.assign(new Error('Command failed: pg_restore'), {
+        stderr: 'pg_restore: error: relation "\u001b[2Jevil\u0007" does not exist\nsecond line',
+      });
+      const text = restoreFailureText(error);
+      expect(text).toContain('relation "[2Jevil" does not exist');
+      expect(text).toContain('second line');
+      expect(text).not.toContain('\u001b');
+      expect(text).not.toContain('\u0007');
+    });
+
+    it('should not repeat stderr already in the message', () => {
+      const error = Object.assign(new Error('Command failed\nboom'), { stderr: 'boom' });
+      expect(restoreFailureText(error)).toBe('Command failed\nboom');
+    });
+
+    it('should carry no row data from a database error', () => {
+      const error = Object.assign(new Error('connection refused'), {
+        sql: 'INSERT INTO account (email) VALUES ($1)',
+        parameters: ['alice@example.com', '$2b$10$hash'],
+      });
+      const text = restoreFailureText(error);
+      expect(text).toBe('connection refused');
+      expect(text).not.toContain('alice@example.com');
+      expect(text).not.toContain('INSERT');
+    });
+
+    it('should stringify a non-Error throw', () => {
+      expect(restoreFailureText('plain\u0000')).toBe('plain');
+    });
   });
 
   describe('backup restore usage', () => {
