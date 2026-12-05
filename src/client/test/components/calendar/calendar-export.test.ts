@@ -209,7 +209,7 @@ describe('Calendar export page', () => {
       await flushPromises();
 
       expect(downloadIcs).not.toHaveBeenCalled();
-      expect(statusRegion(wrapper).text()).toContain('no events of its own');
+      expect(statusRegion(wrapper).text()).toContain('no events with dates to export');
     });
 
     it('ignores a second press while a download is running, without disabling the button', async () => {

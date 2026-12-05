@@ -18,7 +18,7 @@ Open **Settings → Calendar → Export**, and check which calendar you're expor
 
 Only the calendar's owner sees **Export**. Your editors can add and change events, but they can't download the calendar.
 
-Choose a language if the page asks for one, then click <Btn>Download</Btn>. The file is saved to your downloads. If your calendar has no events of its own yet, no file is saved, and the page says *This calendar has no events of its own yet, so there is nothing to download.*
+Choose a language if the page asks for one, then click <Btn>Download</Btn>. The file is saved to your downloads. If your calendar has no events with dates to export, no file is saved, and the page says *This calendar has no events with dates to export, so there is nothing to download.* That covers a calendar with no events of its own yet, events that have no date set, and one-time events hidden from the public.
 
 ## What the file holds, and what it leaves out
 
