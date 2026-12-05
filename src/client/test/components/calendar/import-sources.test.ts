@@ -232,6 +232,7 @@ describe('ImportSourcesSection', () => {
       eventsSkippedSyncManaged: 0,
       eventsPreservedLocalEdits: 0,
       eventsDispatchIncomplete: 0,
+      imagesImported: 0,
       errorMessage: null,
       ...overrides,
     });
@@ -269,6 +270,19 @@ describe('ImportSourcesSection', () => {
 
     it('omits the dispatch-incomplete clause from the file-import toast when the count is zero', async () => {
       const message = await uploadAndReadToast({ eventsDispatchIncomplete: 0 });
+      expect(message).toBe('Import complete: 3 added, 1 updated.');
+    });
+
+    it.each([
+      [1, '1 image was imported.'],
+      [3, '3 images were imported.'],
+    ])('puts the images clause first in the file-import toast at a count of %i', async (count, clause) => {
+      const message = await uploadAndReadToast({ imagesImported: count, eventsDispatchIncomplete: 1 });
+      expect(message).toBe(`Import complete: 3 added, 1 updated. ${clause} 1 event may not have finished processing. If it is missing for your followers, contact your instance administrator.`);
+    });
+
+    it('omits the images clause from the file-import toast when the count is zero', async () => {
+      const message = await uploadAndReadToast({ imagesImported: 0 });
       expect(message).toBe('Import complete: 3 added, 1 updated.');
     });
 
@@ -813,7 +827,7 @@ describe('ImportSourcesSection', () => {
     });
 
     /** Runs a manual sync whose summary carries `eventsDispatchIncomplete`; returns the success toast text. */
-    const syncAndReadToast = async (eventsDispatchIncomplete: number): Promise<string> => {
+    const syncAndReadToast = async (eventsDispatchIncomplete: number, imagesImported = 0): Promise<string> => {
       const s1 = buildSource('id-1', 'https://example.com/a.ics');
       s1.verificationState = 'verified';
       s1.canSync = true;
@@ -833,6 +847,7 @@ describe('ImportSourcesSection', () => {
         eventsPreservedLocalEdits: 0,
         eventsUnchanged: 0,
         eventsDispatchIncomplete,
+        imagesImported,
         errorMessage: null,
       });
       getSourceMock.mockResolvedValue(s1);
@@ -858,6 +873,19 @@ describe('ImportSourcesSection', () => {
 
     it('omits the dispatch-incomplete clause from the sync toast when the count is zero', async () => {
       const message = await syncAndReadToast(0);
+      expect(message).toBe('Sync complete: 4 added, 0 updated.');
+    });
+
+    it.each([
+      [1, '1 image was imported.'],
+      [3, '3 images were imported.'],
+    ])('puts the images clause first in the sync toast at a count of %i', async (count, clause) => {
+      const message = await syncAndReadToast(0, count);
+      expect(message).toBe(`Sync complete: 4 added, 0 updated. ${clause}`);
+    });
+
+    it('omits the images clause from the sync toast when the count is zero', async () => {
+      const message = await syncAndReadToast(0, 0);
       expect(message).toBe('Sync complete: 4 added, 0 updated.');
     });
 

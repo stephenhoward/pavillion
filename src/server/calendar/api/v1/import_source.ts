@@ -686,6 +686,7 @@ function toImportRunSummary(
     eventsPreservedLocalEdits: result.eventsPreservedLocalEdits ?? 0,
     eventsUnchanged: result.eventsUnchanged ?? 0,
     eventsDispatchIncomplete: result.eventsDispatchIncomplete,
+    imagesImported: result.images?.imported ?? 0,
     errorMessage: result.errorMessage,
   };
 }

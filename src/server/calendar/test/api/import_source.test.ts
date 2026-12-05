@@ -394,10 +394,32 @@ describe('ImportSourceRoutes', () => {
         'eventsUpdated',
         'finishedAt',
         'id',
+        'imagesImported',
         'importSourceId',
         'outcome',
         'startedAt',
       ]);
+    });
+
+    it.each([
+      ['forwards only the imported count from the image tally', { imported: 2, failed: 1, skippedBudget: 1 }, 2],
+      ['reports zero when the run carries no image tally', undefined, 0],
+    ])('%s as imagesImported', async (_name, images, expected) => {
+      const stub = mockInterface.createImportSourceFromFile as sinon.SinonStub;
+      stub.resolves({ source: makeFileSource(), run: { ...makeRun(), images } });
+
+      registerFileRoute();
+
+      const response = await request(testApp(router))
+        .post('/handler')
+        .attach('file', Buffer.from(VALID_ICS), {
+          filename: 'calendar.ics',
+          contentType: 'text/calendar',
+        });
+
+      expect(response.status).toBe(201);
+      expect(response.body.run.imagesImported).toBe(expected);
+      expect(response.body.run).not.toHaveProperty('images');
     });
 
     it('accepts an octet-stream MIME when the filename ends in .ics', async () => {
