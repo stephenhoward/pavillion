@@ -10,7 +10,10 @@
  * presentation concerns across domain boundaries.
  */
 
+import { DateTime } from 'luxon';
+
 import PublicCalendarInterface from '@/server/public/interface/index';
+import { CalendarEvent, CalendarEventSchedule } from '@/common/model/events';
 import { TranslatedModel, TranslatedContentModel } from '@/common/model/model';
 import { DEFAULT_LANGUAGE_CODE, getDefaultEnabledLanguageCodes } from '@/common/i18n/languages';
 import { stripLocalePrefix } from '@/common/i18n/locale-url';
@@ -190,24 +193,157 @@ function stripHtmlTags(text: string): string {
   return text.replace(/<[^>]*>/g, '');
 }
 
+/** Character budget for the whole description, date prefix included. */
+const DESCRIPTION_BUDGET = 200;
+const ELLIPSIS = '…';
+const DATE_SEPARATOR = ' · ';
+/** How many upcoming occurrences an undated recurring event's lookup reads. */
+const UPCOMING_LOOKUP_LIMIT = 10;
+const DATE_PREFIX_FORMAT: Intl.DateTimeFormatOptions = {
+  weekday: 'long',
+  month: 'long',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  timeZoneName: 'short',
+};
+
 /**
- * Sanitizes a description string for use in meta tags.
- *
- * Process: decode HTML entities -> strip HTML tags -> trim whitespace ->
- * truncate to 200 characters with ellipsis.
+ * Reduces a raw description to plain text: decode entities, strip tags,
+ * collapse whitespace, trim. The result is unescaped -- the template escapes
+ * it at output -- so later truncation can never split an entity.
  *
  * @param raw - The raw description string (may contain HTML)
- * @returns Sanitized plain-text description
+ * @returns Plain-text description
  */
-function sanitizeDescription(raw: string): string {
+function toPlainText(raw: string): string {
   const decoded = decodeHtmlEntities(raw);
   const stripped = stripHtmlTags(decoded);
-  const trimmed = stripped.trim();
+  return stripped.replace(/\s+/g, ' ').trim();
+}
 
-  if (trimmed.length <= 200) {
-    return trimmed;
+/**
+ * Cuts plain text to `budget` characters at a word boundary, ending in an
+ * ellipsis that counts toward the budget. A token that cannot fit whole (a
+ * bare long URL, say) is dropped rather than split, so the result may be ''.
+ *
+ * Expects whitespace already collapsed to single spaces by toPlainText.
+ */
+function truncateAtWord(text: string, budget: number): string {
+  if (text.length <= budget) {
+    return text;
   }
-  return trimmed.slice(0, 200) + '...';
+  const room = budget - ELLIPSIS.length;
+  if (room <= 0) {
+    return '';
+  }
+  // Look one character past the room: a space there means the last word
+  // ends exactly at the limit and is kept whole.
+  const lastSpace = text.slice(0, room + 1).lastIndexOf(' ');
+  if (lastSpace <= 0) {
+    return '';
+  }
+  return text.slice(0, lastSpace) + ELLIPSIS;
+}
+
+/**
+ * Composes the description from an optional date prefix and plain text,
+ * within DESCRIPTION_BUDGET. The prefix is never cut; only the text is.
+ */
+function composeDescription(datePrefix: string | null, text: string): string {
+  if (!datePrefix) {
+    return truncateAtWord(text, DESCRIPTION_BUDGET);
+  }
+  const head = datePrefix + DATE_SEPARATOR;
+  const body = truncateAtWord(text, DESCRIPTION_BUDGET - head.length);
+  return body ? head + body : datePrefix;
+}
+
+/**
+ * Formats an instant in the given zone and language, labelled with the zone's
+ * short name. Returns null rather than "Invalid DateTime" when the zone or the
+ * instant does not yield a valid date.
+ */
+function formatDatePrefix(start: DateTime, zone: string, language: string): string | null {
+  const localized = start.setZone(zone).setLocale(language);
+  if (!localized.isValid) {
+    return null;
+  }
+  return localized.toLocaleString(DATE_PREFIX_FORMAT);
+}
+
+/**
+ * Picks the instant a link preview states for an event.
+ *
+ * - An occurrence page states its own occurrence.
+ * - An undated recurring event states the first 'active' entry among its next
+ *   UPCOMING_LOOKUP_LIMIT occurrences. Hidden and shown cancellations are
+ *   skipped without trace, and a window with no active entry states nothing,
+ *   so a preview never reveals a hidden date (DEC-023). A failed lookup is
+ *   caught here so the rest of the meta tags survive it.
+ * - An undated one-off states its start, unless a cancellation row (hidden or
+ *   shown) sits on that start.
+ */
+async function resolvePreviewStart(
+  iface: PublicCalendarInterface,
+  event: CalendarEvent,
+  base: CalendarEventSchedule,
+  instanceStart: DateTime | null,
+): Promise<DateTime | null> {
+  if (instanceStart) {
+    return instanceStart;
+  }
+
+  // Derived from schedules: CalendarEvent.isRecurring is filled only by the
+  // public API projection, never by getEventById.
+  const schedules = event.schedules ?? [];
+  const isRecurring = schedules.some(s => !s.isExclusion && s.frequency);
+  if (isRecurring) {
+    try {
+      const result = await iface.listUpcomingOccurrences(event, DateTime.utc(), UPCOMING_LOOKUP_LIMIT);
+      return result.occurrences.find(o => o.state === 'active')?.start ?? null;
+    }
+    catch (err) {
+      logger.warn({ err, eventId: event.id }, 'Failed to look up the next occurrence for meta tags');
+      return null;
+    }
+  }
+
+  const baseStart = base.startDate!;
+  const cancelled = schedules.some(s =>
+    s.isExclusion && s.startDate && s.startDate.toMillis() === baseStart.toMillis(),
+  );
+  return cancelled ? null : baseStart;
+}
+
+/**
+ * Builds the date prefix for a link preview: the previewed instant in the
+ * base schedule's zone (a crawler has no viewer zone, so DEC-023's
+ * viewer-zone rule cannot apply, and the process zone is never used), in the
+ * resolved supported language. Null when there is no date to state, no valid
+ * zone, or no valid formatted date.
+ */
+async function buildDatePrefix(
+  iface: PublicCalendarInterface,
+  event: CalendarEvent,
+  instanceStart: DateTime | null,
+  resolvedLocale: string | null,
+): Promise<string | null> {
+  const base = event.baseSchedule();
+  const zone = base?.startDate?.zoneName;
+  if (!base || !zone) {
+    return null;
+  }
+
+  const start = await resolvePreviewStart(iface, event, base, instanceStart);
+  if (!start) {
+    return null;
+  }
+
+  const language = resolvedLocale && getDefaultEnabledLanguageCodes().includes(resolvedLocale)
+    ? resolvedLocale
+    : DEFAULT_LANGUAGE_CODE;
+  return formatDatePrefix(start, zone, language);
 }
 
 /**
@@ -292,11 +428,14 @@ function resolveField<T extends TranslatedContentModel>(
  * Builds OpenGraph/Twitter Card meta tag data for a public event page.
  *
  * Fetches the calendar and event (or event instance) via the public interface,
- * resolves the best locale for content, sanitizes the description, resolves
- * the image URL, and constructs the canonical URL.
+ * resolves the best locale for content, builds the description (the event's
+ * date and zone label, then its plain text, cut at a word within 200
+ * characters), resolves the image URL, and constructs the canonical URL.
  *
  * Wrapped in a 2-second timeout and try/catch -- returns null on any failure
- * so that pages degrade gracefully to no meta tags rather than erroring.
+ * so that pages degrade gracefully to no meta tags rather than erroring. The
+ * occurrence lookup behind the date runs inside that timeout, but a lookup
+ * that throws only drops the date, not the meta tags.
  *
  * @param publicInterface - Holder containing the public calendar interface
  * @param params - Parsed event page parameters from parseEventPageParams
@@ -351,7 +490,8 @@ async function buildMetaTagsInternal(
   }
 
   // Fetch event or instance
-  let event;
+  let event: CalendarEvent;
+  let instanceStart: DateTime | null = null;
   if (params.instanceStartTime) {
     const startTime = parseInstanceSlug(params.instanceStartTime);
     if (!startTime) {
@@ -365,12 +505,14 @@ async function buildMetaTagsInternal(
       return null;
     }
     event = instance.event;
+    instanceStart = instance.start;
   }
   else {
-    event = await iface.getEventById(params.eventId);
-    if (!event) {
+    const found = await iface.getEventById(params.eventId);
+    if (!found) {
       return null;
     }
+    event = found;
   }
 
   // Resolve content locale
@@ -390,8 +532,10 @@ async function buildMetaTagsInternal(
     description = eventContent.description || '';
   }
 
-  // Sanitize description
-  const sanitizedDescription = sanitizeDescription(description);
+  // Compose the description: the date prefix, then the plain text, cut to
+  // the budget. The template escapes the result at output.
+  const datePrefix = await buildDatePrefix(iface, event, instanceStart, resolvedLocale);
+  const composedDescription = composeDescription(datePrefix, toPlainText(description));
 
   // Resolve site name from calendar content
   let siteName = '';
@@ -429,7 +573,7 @@ async function buildMetaTagsInternal(
 
   return {
     title,
-    description: sanitizedDescription,
+    description: composedDescription,
     image,
     ...(imageAlt ? { imageAlt } : {}),
     url,
