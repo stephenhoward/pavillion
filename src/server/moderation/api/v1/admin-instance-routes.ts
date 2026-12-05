@@ -111,6 +111,14 @@ export default class AdminInstanceRoutes {
         return;
       }
 
+      if (error.name === 'InvalidDomainError') {
+        res.status(400).json({
+          error: error.message,
+          errorName: error.name,
+        });
+        return;
+      }
+
       logError(error, 'Failed to block instance');
       res.status(500).json({
         error: 'Failed to block instance',

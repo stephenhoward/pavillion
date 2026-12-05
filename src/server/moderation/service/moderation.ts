@@ -23,6 +23,7 @@ import {
   ReportNotVerifiedError,
   EmailRateLimitError,
   InstanceAlreadyBlockedError,
+  InvalidDomainError,
   ReporterBlockedError,
 } from '@/server/moderation/exceptions';
 import CalendarInterface from '@/server/calendar/interface';
@@ -30,6 +31,13 @@ import AccountsInterface from '@/server/accounts/interface';
 import ConfigurationInterface from '@/server/configuration/interface';
 import ActivityPubInterface from '@/server/activitypub/interface';
 import { validateActorUriProtocol } from '@/server/common/helper/uri-validation';
+import {
+  instanceBlockLookupHosts,
+  instanceDomainKey,
+  instanceHostFromOrigin,
+  instanceRegistrableDomain,
+  normalizeInstanceHost,
+} from '@/server/common/helper/instance-host';
 import { MODERATION_BUS_EVENTS } from '@/server/moderation/events/types';
 import EmailBlockingService from '@/server/moderation/service/email-blocking';
 import { PatternDetectionService } from '@/server/moderation/service/pattern-detection';
@@ -1778,26 +1786,46 @@ class ModerationService {
 
   /**
    * Blocks an instance from federating with this instance.
-   * Creates a BlockedInstanceEntity record and returns the domain model.
    *
-   * @param domain - Domain name to block
+   * Stores the registrable domain of the entered host (per the Public Suffix
+   * List, private section included), not the host itself, so blocking
+   * `a1.evil.example` blocks `evil.example` and every host below it, while
+   * `alice.github.io` stays apart from `bob.github.io`. The returned model
+   * carries the stored domain.
+   *
+   * @param domain - Domain name to block, as the admin entered it
    * @param reason - Reason for blocking
    * @param adminAccountId - Admin account ID who initiated the block
    * @returns The created BlockedInstance domain model
-   * @throws InstanceAlreadyBlockedError if the domain is already blocked
+   * @throws InvalidDomainError if the domain has an empty label, has no
+   *   registrable domain (a bare public suffix such as `co.uk` or
+   *   `github.io`), or shares this instance's own registrable domain
+   * @throws InstanceAlreadyBlockedError if the domain is already covered by
+   *   a block, including a legacy row on a parent domain
    */
   async blockInstance(domain: string, reason: string, adminAccountId: string): Promise<BlockedInstance> {
-    // Check if already blocked
-    const existing = await BlockedInstanceEntity.findOne({
-      where: { domain },
-    });
+    const host = normalizeInstanceHost(domain);
 
-    if (existing) {
+    if (host.split('.').some((label) => label === '')) {
+      throw new InvalidDomainError('Domain must not contain an empty label');
+    }
+
+    if (instanceRegistrableDomain(host) === null) {
+      throw new InvalidDomainError('Domain must not be a public suffix');
+    }
+
+    const key = instanceDomainKey(host);
+    const ownHost = instanceHostFromOrigin(`https://${config.get<string>('domain')}`);
+    if (key === instanceDomainKey(ownHost)) {
+      throw new InvalidDomainError('Domain must not be this instance\'s own domain');
+    }
+
+    if (await this.isInstanceBlocked(key)) {
       throw new InstanceAlreadyBlockedError();
     }
 
     const blockedInstance = new BlockedInstance();
-    blockedInstance.domain = domain;
+    blockedInstance.domain = key;
     blockedInstance.reason = reason;
     blockedInstance.blockedAt = new Date();
     blockedInstance.blockedBy = adminAccountId;
@@ -1812,7 +1840,11 @@ class ModerationService {
    * Unblocks an instance, allowing it to federate again.
    * Silent if the domain was not blocked (idempotent operation).
    *
-   * @param domain - Domain name to unblock
+   * Removes the row named `domain` exactly; it is not reduced to a
+   * registrable domain, so a legacy row stored under a subdomain stays
+   * removable by its own name.
+   *
+   * @param domain - Stored domain of the block to remove
    */
   async unblockInstance(domain: string): Promise<void> {
     await BlockedInstanceEntity.destroy({
@@ -1834,14 +1866,22 @@ class ModerationService {
   }
 
   /**
-   * Checks if an instance is blocked.
+   * Checks if an instance is blocked: true when the host or any parent
+   * domain down to its ICANN registrable domain has a block row. Stopping at
+   * the ICANN boundary keeps legacy rows on a private-section suffix (such as
+   * `github.io`) matching their tenants.
    *
-   * @param domain - Domain name to check
-   * @returns True if the domain is blocked
+   * @param host - Hostname of the instance to check
+   * @returns True if the host is covered by a block
    */
-  async isInstanceBlocked(domain: string): Promise<boolean> {
+  async isInstanceBlocked(host: string): Promise<boolean> {
+    const candidates = instanceBlockLookupHosts(host);
+    if (candidates.length === 0) {
+      return false;
+    }
+
     const entity = await BlockedInstanceEntity.findOne({
-      where: { domain },
+      where: { domain: { [Op.in]: candidates } },
     });
 
     return entity !== null;

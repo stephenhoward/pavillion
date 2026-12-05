@@ -9,6 +9,7 @@ import { BlockedInstance } from '@/common/model/blocked_instance';
 import ExpressHelper from '@/server/common/helper/express';
 import AdminInstanceRoutes from '@/server/moderation/api/v1/admin-instance-routes';
 import ModerationInterface from '@/server/moderation/interface';
+import { InvalidDomainError } from '@/server/moderation/exceptions';
 import CalendarInterface from '@/server/calendar/interface';
 import AccountsInterface from '@/server/accounts/interface';
 import EmailInterface from '@/server/email/interface';
@@ -234,6 +235,24 @@ describe('Admin Instance Blocking API', () => {
 
         expect(response.status).toBe(400);
         expect(response.body.errorName).toBe('InvalidDomainError');
+      });
+
+      it('should return 400 with InvalidDomainError when the service refuses the domain', async () => {
+        sandbox.stub(moderationInterface, 'blockInstance')
+          .rejects(new InvalidDomainError('Domain must not be a public suffix'));
+
+        const app = createAppWithAuth();
+
+        const response = await request(app)
+          .post('/api/v1/admin/moderation/block-instance')
+          .send({
+            domain: 'github.io',
+            reason: 'Policy violation',
+          });
+
+        expect(response.status).toBe(400);
+        expect(response.body.errorName).toBe('InvalidDomainError');
+        expect(response.body.error).toBe('Domain must not be a public suffix');
       });
 
       it('should return 201 when domain is a valid simple domain', async () => {
