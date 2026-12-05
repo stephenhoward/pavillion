@@ -5,6 +5,7 @@
     "image_label": "Image",
     "create_event_title": "Create Event",
     "create_button": "Create Event",
+    "location_create_error": "Failed to create location. Please try again.",
     "update_button": "Update Event",
     "close_button": "Close",
     "back_button": "Go back",

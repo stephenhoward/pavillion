@@ -1593,7 +1593,7 @@ const handleLocationCreated = async (locationData) => {
       // in the composable; surface a generic toast only for non-validation failures.
       if (!(error instanceof ValidationError)) {
         console.error('Error creating location:', error);
-        editorState.err = 'Failed to create location';
+        editorState.err = t('location_create_error');
       }
     }
   }
