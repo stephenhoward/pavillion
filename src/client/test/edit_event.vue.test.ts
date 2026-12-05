@@ -796,6 +796,35 @@ describe('Location Integration', () => {
       expect(reopenedPlace?.spaces.map(s => s.id)).toEqual(['new-place-1-space-1']);
     });
 
+    it('shows the translated location-create error when creation fails unexpectedly', async () => {
+      const calendar = new Calendar('testCalendarId', 'testName');
+      calendar.addContent({ language: 'en', name: 'Test Calendar', description: '' });
+
+      locationServiceMocks.createLocation.mockRejectedValueOnce(new Error('network down'));
+      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      const { wrapper } = await mountedEditorOnRoute('/event', [calendar]);
+      currentWrapper = wrapper;
+
+      const locationCard = wrapper.findComponent({ name: 'LocationDisplayCard' });
+      await locationCard.vm.$emit('add-location');
+      await nextTick();
+      await flushPromises();
+      await wrapper.findComponent({ name: 'LocationPickerModal' }).vm.$emit('create-new');
+      await nextTick();
+      await flushPromises();
+      await wrapper.findComponent({ name: 'CreateLocationForm' }).vm.$emit('create-location', { name: 'X' });
+      await nextTick();
+      await flushPromises();
+
+      const errorBox = wrapper.find('.error');
+      expect(errorBox.exists()).toBe(true);
+      // Resolved through event_editor.editor.location_create_error, not a literal.
+      expect(errorBox.text()).toContain('Failed to create location. Please try again.');
+      expect(errorBox.text()).not.toContain('location_create_error');
+      consoleSpy.mockRestore();
+    });
+
     it('creating a place with zero spaces does NOT re-open the picker and shows the new place on the event', async () => {
       const calendar = new Calendar('testCalendarId', 'testName');
       calendar.addContent({ language: 'en', name: 'Test Calendar', description: '' });
