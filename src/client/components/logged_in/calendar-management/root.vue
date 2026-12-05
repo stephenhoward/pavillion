@@ -98,11 +98,10 @@ const leafProps = (name: unknown): Record<string, unknown> => {
     case 'calendar_editors':
     case 'calendar_reports':
     case 'calendar_report_detail':
+    case 'calendar_export':
       return { calendarId };
     case 'calendar_import':
       return { calendarId, instanceHost: instanceHost.value };
-    case 'calendar_export':
-      return { calendarId, calendarUrlName: current.calendar.urlName };
     case 'calendar_widget':
       return { calendarId, calendarUrlName: current.calendar.urlName, isOwner: current.isOwner };
     default:

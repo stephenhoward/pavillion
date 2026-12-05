@@ -8,8 +8,8 @@
  *   the interface language when listed, otherwise the first entry, and is not
  *   rendered for a one-language list. `lang` is sent on every download.
  * - The download is fetched with the bearer token and saved as a blob: a plain
- *   link would carry no token. The filename follows the server's rule,
- *   `<url-name>-<lang>.ics`. A count of 0 saves nothing and says so.
+ *   link would carry no token. The filename is the one the server names in
+ *   Content-Disposition. A count of 0 saves nothing and says so.
  * - The outcome and any error go to two live regions under the button that are
  *   always mounted, so screen readers announce text swapped into them. The
  *   button is never disabled: a running download is guarded in script.
@@ -25,7 +25,6 @@ import PillButton from '@/client/components/common/pill-button.vue';
 
 const props = defineProps<{
   calendarId: string;
-  calendarUrlName: string;
 }>();
 
 const { t, i18next } = useTranslation('calendars', { keyPrefix: 'export' });
@@ -74,12 +73,11 @@ async function download(): Promise<void> {
   errorText.value = '';
   const lang = selectedLanguage.value;
   try {
-    const { ics, eventCount } = await calendarService.exportCalendar(props.calendarId, lang);
+    const { ics, eventCount, filename } = await calendarService.exportCalendar(props.calendarId, lang);
     if (eventCount === 0) {
       statusText.value = t('empty');
       return;
     }
-    const filename = `${props.calendarUrlName}-${lang}.ics`;
     downloadIcs(ics, filename);
     statusText.value = t('download_started', { filename });
   }

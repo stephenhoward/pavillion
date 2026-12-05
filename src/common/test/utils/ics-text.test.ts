@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 
 import { EventLocation } from '@/common/model/location';
-import { escapeIcsText, foldLine, formatLocation } from '@/common/utils/ics-text';
+import { DateTime } from 'luxon';
+import { escapeIcsText, foldLine, formatIcsUtc, formatLocation } from '@/common/utils/ics-text';
 
 const octets = (text: string) => new TextEncoder().encode(text).length;
 
@@ -90,5 +91,13 @@ describe('formatLocation', () => {
   it('omits the parts a location does not have', () => {
     expect(formatLocation(new EventLocation('loc-2', 'The Park'))).toBe('The Park');
     expect(formatLocation(new EventLocation('loc-3', '', '5 Elm St', 'Dover'))).toBe('5 Elm St, Dover');
+  });
+});
+
+describe('formatIcsUtc', () => {
+  it('formats a zoned DateTime as a UTC iCalendar date-time', () => {
+    const dt = DateTime.fromObject({ year: 2026, month: 3, day: 4, hour: 9, minute: 5, second: 7 }, { zone: 'America/New_York' });
+
+    expect(formatIcsUtc(dt)).toBe('20260304T140507Z');
   });
 });

@@ -26,6 +26,34 @@ import {
   InsufficientCalendarPermissionsError,
 } from '@/common/exceptions/calendar';
 
+/**
+ * Reads the saved filename from a Content-Disposition header value, preferring
+ * the RFC 5987 `filename*` form. Returns null unless the name is a bare
+ * `*.ics` file name (no path separator or control character), since it feeds
+ * a download link.
+ */
+function filenameFromDisposition(header: unknown): string | null {
+  if (typeof header !== 'string') {
+    return null;
+  }
+  let name: string | null = null;
+  const extended = /filename\*\s*=\s*UTF-8''([^;\s]+)/i.exec(header);
+  if (extended) {
+    try {
+      name = decodeURIComponent(extended[1]);
+    }
+    catch {
+      name = null;
+    }
+  }
+  if (name === null) {
+    const quoted = /(?:^|[;\s])filename\s*=\s*"([^"]*)"/i.exec(header);
+    name = quoted ? quoted[1] : null;
+  }
+  // eslint-disable-next-line no-control-regex
+  return name !== null && /^[^\\/\x00-\x1f]+\.ics$/.test(name) ? name : null;
+}
+
 const errorMap = {
   UrlNameAlreadyExistsError,
   InvalidUrlNameError,
@@ -511,16 +539,18 @@ export default class CalendarService {
    *
    * @param calendarId - The ID of the calendar
    * @param lang - The language to export in; one of getExportLanguages' codes
-   * @returns The file's text, and the number of events in it (null when the
-   *   server did not say)
+   * @returns The file's text, the number of events in it (null when the
+   *   server did not say), and the filename the server named in
+   *   Content-Disposition (`calendar-<lang>.ics` when absent or unusable)
    */
-  async exportCalendar(calendarId: string, lang: string): Promise<{ ics: string; eventCount: number | null }> {
+  async exportCalendar(calendarId: string, lang: string): Promise<{ ics: string; eventCount: number | null; filename: string }> {
     const encodedId = validateAndEncodeId(calendarId, 'Calendar ID');
     try {
       const response = await axios.get(`/api/v1/calendars/${encodedId}/export`, { params: { lang } });
       const header = response.headers?.['x-pavillion-event-count'];
       const count = typeof header === 'string' && /^\d+$/.test(header.trim()) ? Number(header) : null;
-      return { ics: String(response.data), eventCount: count };
+      const filename = filenameFromDisposition(response.headers?.['content-disposition']) ?? `calendar-${lang}.ics`;
+      return { ics: String(response.data), eventCount: count, filename };
     }
     catch (error: unknown) {
       handleApiError(error, errorMap);
