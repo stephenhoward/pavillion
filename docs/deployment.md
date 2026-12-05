@@ -285,7 +285,7 @@ chmod 600 secrets/*.txt
 | `BACKUP_S3_*` | No | - | Off-host copy of each database backup, read by the worker only and separate from `S3_*`. See [Configuration](./configuration.md#off-host-backup-copy) and [Copy backups off the server](./backups.md#copy-backups-off-the-server) |
 | `DOMAIN` | No | `localhost` | Public domain name (required for standalone mode) |
 | `COMPOSE_PROFILES` | No | - | Set to `standalone` to enable built-in Caddy proxy |
-| `PAVILLION_IMAGE_TAG` | No | `latest` | Tag of the `ghcr.io/stephenhoward/pavillion` image to deploy. Set to `main` on staging to track unreleased builds, or pin to a specific version (e.g., `v1.2.3`) for reproducible production deploys. |
+| `PAVILLION_IMAGE_TAG` | No | `latest` | Tag of the `ghcr.io/stephenhoward/pavillion` image to deploy. Set to `main` on staging to track unreleased builds, or pin to a specific version (e.g., `0.12.0`) for reproducible production deploys. Image tags carry no `v`; the `v` belongs to the release name. |
 | `SMTP_HOST` | No | - | SMTP server hostname |
 | `SMTP_PORT` | No | `587` | SMTP server port |
 | `SMTP_USER` | No | - | SMTP authentication username |

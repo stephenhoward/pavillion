@@ -201,7 +201,8 @@ If an upgrade fails:
    ```
 
    To use an older version, name it instead, for example
-   `PAVILLION_IMAGE_TAG=v1.1.0`.
+   `PAVILLION_IMAGE_TAG=0.12.0`. Image tags carry no `v`; the `v` belongs
+   to the release name.
 
    Leave `docker-compose.yml` as it is: `bin/deploy.sh` refuses to run
    when the repository has local changes. The variable is described in
