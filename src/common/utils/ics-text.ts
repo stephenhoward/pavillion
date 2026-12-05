@@ -5,7 +5,15 @@
  * may import this module where it may not import `ics-generator.ts`.
  */
 
+import type { DateTime } from 'luxon';
 import type { EventLocation } from '@/common/model/location';
+
+/**
+ * Formats an instant as an iCalendar UTC date-time (`YYYYMMDDTHHMMSSZ`).
+ */
+export function formatIcsUtc(dt: DateTime): string {
+  return dt.toUTC().toFormat("yyyyMMdd'T'HHmmss'Z'");
+}
 
 /**
  * Escapes text for ICS field values per RFC 5545.

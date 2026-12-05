@@ -875,7 +875,7 @@ describe('exportCalendar', () => {
     const result = await service.exportCalendar('cal1', 'es');
 
     expect(axiosGet).toHaveBeenCalledWith('/api/v1/calendars/cal1/export', { params: { lang: 'es' } });
-    expect(result).toEqual({ ics: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n', eventCount: 3 });
+    expect(result).toEqual({ ics: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n', eventCount: 3, filename: 'calendar-es.ics' });
   });
 
   it('should report a zero event count as 0', async () => {
@@ -896,6 +896,34 @@ describe('exportCalendar', () => {
     const result = await service.exportCalendar('cal1', 'en');
 
     expect(result.eventCount).toBeNull();
+  });
+
+  it.each([
+    ['quoted filename', 'attachment; filename="my-cal-fr.ics"', 'my-cal-fr.ics'],
+    ['filename* over filename', 'attachment; filename="my-cal-fr.ics"; filename*=UTF-8\'\'caf%C3%A9-fr.ics', 'café-fr.ics'],
+  ])('should take the saved name from Content-Disposition: %s', async (_label, disposition, expected) => {
+    vi.mocked(axios.get).mockResolvedValue({ data: 'BEGIN:VCALENDAR', headers: { 'content-disposition': disposition } });
+
+    const result = await service.exportCalendar('cal1', 'fr');
+
+    expect(result.filename).toBe(expected);
+  });
+
+  it.each([
+    ['header missing', undefined],
+    ['malformed pct-encoding', "attachment; filename*=UTF-8''%E0%A4%A.ics"],
+    ['a path separator', 'attachment; filename="../evil.ics"'],
+    ['a backslash', 'attachment; filename="a\\b.ics"'],
+    ['not .ics', 'attachment; filename="calendar.txt"'],
+  ])('should fall back to calendar-<lang>.ics when the name is unusable: %s', async (_label, disposition) => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: 'BEGIN:VCALENDAR',
+      headers: disposition === undefined ? {} : { 'content-disposition': disposition },
+    });
+
+    const result = await service.exportCalendar('cal1', 'de');
+
+    expect(result.filename).toBe('calendar-de.ics');
   });
 
   it.each([

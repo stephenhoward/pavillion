@@ -20,7 +20,6 @@ const routes: RouteRecordRaw[] = [
 ];
 
 const CALENDAR_ID = 'cal-1';
-const URL_NAME = 'test_calendar';
 
 /** A list promise the test resolves or rejects when it chooses. */
 function deferredList() {
@@ -36,7 +35,7 @@ function deferredList() {
 function mountExport() {
   const router: Router = createRouter({ history: createMemoryHistory(), routes });
   return mountComponent(CalendarExport, router, {
-    props: { calendarId: CALENDAR_ID, calendarUrlName: URL_NAME },
+    props: { calendarId: CALENDAR_ID },
   });
 }
 
@@ -162,7 +161,7 @@ describe('Calendar export page', () => {
 
     it('is not rendered for a one-language list, and Download still sends that language', async () => {
       const exportCalendar = vi.spyOn(CalendarService.prototype, 'exportCalendar')
-        .mockResolvedValue({ ics: 'BEGIN:VCALENDAR', eventCount: 2 });
+        .mockResolvedValue({ ics: 'BEGIN:VCALENDAR', eventCount: 2, filename: 'test_calendar-es.ics' });
       const wrapper = await mountWithList(['es'], 'en');
 
       expect(picker(wrapper).exists()).toBe(false);
@@ -176,9 +175,9 @@ describe('Calendar export page', () => {
   });
 
   describe('downloading', () => {
-    it('saves <url-name>-<lang>.ics in the chosen language and announces it', async () => {
+    it('saves the filename the service returns and announces it', async () => {
       const exportCalendar = vi.spyOn(CalendarService.prototype, 'exportCalendar')
-        .mockResolvedValue({ ics: 'BEGIN:VCALENDAR', eventCount: 4 });
+        .mockResolvedValue({ ics: 'BEGIN:VCALENDAR', eventCount: 4, filename: 'test_calendar-fr.ics' });
       const wrapper = await mountWithList(['en', 'es', 'fr']);
 
       await picker(wrapper).setValue('fr');
@@ -192,7 +191,7 @@ describe('Calendar export page', () => {
     });
 
     it('saves when the server does not report a count', async () => {
-      vi.spyOn(CalendarService.prototype, 'exportCalendar').mockResolvedValue({ ics: 'BEGIN:VCALENDAR', eventCount: null });
+      vi.spyOn(CalendarService.prototype, 'exportCalendar').mockResolvedValue({ ics: 'BEGIN:VCALENDAR', eventCount: null, filename: 'test_calendar-en.ics' });
       const wrapper = await mountWithList(['en']);
 
       await downloadButton(wrapper)[0].trigger('click');
@@ -202,7 +201,7 @@ describe('Calendar export page', () => {
     });
 
     it('says the calendar has no events and saves nothing when the count is 0', async () => {
-      vi.spyOn(CalendarService.prototype, 'exportCalendar').mockResolvedValue({ ics: 'BEGIN:VCALENDAR', eventCount: 0 });
+      vi.spyOn(CalendarService.prototype, 'exportCalendar').mockResolvedValue({ ics: 'BEGIN:VCALENDAR', eventCount: 0, filename: 'test_calendar-en.ics' });
       const wrapper = await mountWithList(['en']);
 
       await downloadButton(wrapper)[0].trigger('click');
@@ -213,7 +212,7 @@ describe('Calendar export page', () => {
     });
 
     it('ignores a second press while a download is running, without disabling the button', async () => {
-      let finish!: (value: { ics: string; eventCount: number }) => void;
+      let finish!: (value: { ics: string; eventCount: number; filename: string }) => void;
       const exportCalendar = vi.spyOn(CalendarService.prototype, 'exportCalendar')
         .mockReturnValue(new Promise((resolve) => { finish = resolve; }));
       const wrapper = await mountWithList(['en']);
@@ -224,7 +223,7 @@ describe('Calendar export page', () => {
       expect(wrapper.find('button').attributes('disabled')).toBeUndefined();
       await wrapper.find('button').trigger('click');
 
-      finish({ ics: 'BEGIN:VCALENDAR', eventCount: 1 });
+      finish({ ics: 'BEGIN:VCALENDAR', eventCount: 1, filename: 'test_calendar-en.ics' });
       await flushPromises();
 
       expect(exportCalendar).toHaveBeenCalledTimes(1);
@@ -254,7 +253,7 @@ describe('Calendar export page', () => {
     it('clears an earlier error when a new download starts', async () => {
       const exportCalendar = vi.spyOn(CalendarService.prototype, 'exportCalendar')
         .mockRejectedValueOnce(new UnknownError())
-        .mockResolvedValueOnce({ ics: 'BEGIN:VCALENDAR', eventCount: 1 });
+        .mockResolvedValueOnce({ ics: 'BEGIN:VCALENDAR', eventCount: 1, filename: 'test_calendar-en.ics' });
       const wrapper = await mountWithList(['en']);
 
       await downloadButton(wrapper)[0].trigger('click');
