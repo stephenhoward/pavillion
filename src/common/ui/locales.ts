@@ -9,9 +9,9 @@
  * test/locales.test.ts fails until every language in AVAILABLE_LANGUAGES has
  * a bundle with the same keys as English.
  */
-import en from './calendar-views/locales/en/ui.json';
-import es from './calendar-views/locales/es/ui.json';
-import fr from './calendar-views/locales/fr/ui.json';
+import en from './locales/en/ui.json';
+import es from './locales/es/ui.json';
+import fr from './locales/fr/ui.json';
 
 export const uiResources = {
   en: { ui: en },
