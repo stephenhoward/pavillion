@@ -147,9 +147,11 @@ async function activate() {
   if (pending.value) return;
   pending.value = true;
   lastActivated.value = { by: self };
-  clearStatus();
   try {
     if (canShare) {
+      // A copy resets the region itself (announce); a share announces nothing,
+      // so it clears a message left by an earlier fallback copy here.
+      clearStatus();
       try {
         await navigator.share({ title: props.title, url: props.url });
       }

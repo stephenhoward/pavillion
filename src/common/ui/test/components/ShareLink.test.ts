@@ -137,6 +137,19 @@ describe('ShareLink', () => {
       expect(wrapper.find('button').text()).toBe('Share');
     });
 
+    it('reports the failure and the url when the fallback copy is rejected too', async () => {
+      stubShare(vi.fn().mockRejectedValue(domError('NotAllowedError')));
+      stubClipboard(vi.fn().mockRejectedValue(domError('NotAllowedError')));
+      const wrapper = mountShareLink();
+
+      await wrapper.find('button').trigger('click');
+      await flushPromises();
+
+      expect(status(wrapper).text()).toContain('Couldn\'t copy the link:');
+      expect(status(wrapper).text()).not.toContain('Link copied');
+      expect(status(wrapper).find('bdi').text()).toBe(URL);
+    });
+
     it('ignores a second activation while a share is pending', async () => {
       let finish: () => void = () => {};
       const share = stubShare(vi.fn().mockReturnValue(new Promise<void>((resolve) => {
@@ -233,7 +246,13 @@ describe('ShareLink', () => {
     });
 
     it('clears the status and sets it again on the next tick for a second copy', async () => {
-      stubClipboard(vi.fn().mockResolvedValue(undefined));
+      let finishSecondWrite: () => void = () => {};
+      const writeText = vi.fn()
+        .mockResolvedValueOnce(undefined)
+        .mockReturnValueOnce(new Promise<void>((resolve) => {
+          finishSecondWrite = resolve;
+        }));
+      stubClipboard(writeText);
       const wrapper = mountShareLink();
       await wrapper.find('button').trigger('click');
       await flushPromises();
@@ -244,6 +263,12 @@ describe('ShareLink', () => {
       observer.observe(region, { childList: true, characterData: true, subtree: true });
 
       await wrapper.find('button').trigger('click');
+      await flushPromises();
+      // The reset belongs to the announcement, not to the click.
+      expect(region.textContent).toBe('Link copied');
+      expect(seen).toEqual([]);
+
+      finishSecondWrite();
       await flushPromises();
       observer.disconnect();
 
@@ -259,6 +284,41 @@ describe('ShareLink', () => {
       await wrapper.find('button').trigger('blur');
 
       expect(status(wrapper).text()).toBe('');
+    });
+
+    it('keeps a compact copy failure when the button loses focus', async () => {
+      stubClipboard(vi.fn().mockRejectedValue(domError('NotAllowedError')));
+      const wrapper = mountShareLink({ compact: true });
+
+      await wrapper.find('button').trigger('click');
+      await flushPromises();
+      await wrapper.find('button').trigger('blur');
+
+      expect(status(wrapper).text()).toContain('Couldn\'t copy the link:');
+      expect(status(wrapper).find('bdi').text()).toBe(URL);
+    });
+
+    it('renders markup in the url and title as text', async () => {
+      const hostileUrl = 'https://x.example/<img src=x onerror=alert(1)>';
+      const hostileTitle = '<b>x</b>';
+
+      stubClipboard(vi.fn().mockRejectedValue(domError('NotAllowedError')));
+      const failed = mountShareLink({ compact: true, url: hostileUrl, title: hostileTitle });
+      await failed.find('button').trigger('click');
+      await flushPromises();
+
+      const bdi = status(failed).find('bdi');
+      expect(bdi.text()).toBe(hostileUrl);
+      expect(bdi.find('img').exists()).toBe(false);
+      expect(failed.find('button').attributes('aria-label')).toBe('Copy link to <b>x</b>');
+
+      stubClipboard(vi.fn().mockResolvedValue(undefined));
+      const copied = mountShareLink({ compact: true, url: hostileUrl, title: hostileTitle });
+      await copied.find('button').trigger('click');
+      await flushPromises();
+
+      expect(status(copied).text()).toBe('Link to <b>x</b> copied');
+      expect(status(copied).find('b').exists()).toBe(false);
     });
 
     it('clears a compact confirmation when another share control is activated', async () => {
