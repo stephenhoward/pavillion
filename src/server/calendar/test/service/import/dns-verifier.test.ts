@@ -437,6 +437,8 @@ describe('DnsVerifier', () => {
       ['https://example.co.uk/cal.ics', true],  // proper registrable domain → accept past PSL
       ['https://example.com/cal.ics', true],    // proper registrable domain → accept past PSL
       ['https://events.example.com/cal.ics', true], // subdomain → accept
+      ['https://github.io/cal.ics', false],      // private-section suffix itself → reject
+      ['https://alice.github.io/cal.ics', true], // tenant host below a private suffix → accept
     ];
 
     for (const [url, shouldPassPsl] of pslCases) {
