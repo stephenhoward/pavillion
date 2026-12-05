@@ -209,7 +209,7 @@ interface NormalizedUpdateEntry {
 
 /**
  * Normalizes an update payload's schedules to one zone after the merge
- * (DEC-023 rule 1): entries that name a stored row first take its start, zone and
+ * (DEC-023 rule 6): entries that name a stored row first take its start, zone and
  * exclusion flag for any the payload omitted ({@link withStoredStartAndZone}),
  * so a partial update cannot pick a different base, or keep a different
  * zone, than the stored result. Entries naming no stored row are left for
@@ -825,7 +825,7 @@ class EventService {
     // Bounds-check media transform values before any persistence.
     validateMediaTransform(eventParams);
 
-    // One zone per event (DEC-023 rule 1), before anything reads the schedules, so
+    // One zone per event (DEC-023 rule 6), before anything reads the schedules, so
     // the remote-calendar delegation below sends one zone too.
     if (eventParams.schedules) {
       eventParams.schedules = normalizeScheduleZones(eventParams.schedules);
@@ -1550,7 +1550,7 @@ class EventService {
     const oldPositives = existingPositives.map(s => s.toModel());
     const newPositives: CalendarEventSchedule[] = [];
 
-    // One zone per event (DEC-023 rule 1), chosen after the merge with the stored
+    // One zone per event (DEC-023 rule 6), chosen after the merge with the stored
     // rows so a partial entry cannot store a second zone. Instants do not
     // change, so the remap below sees the same occurrences either way.
     for (const { schedule, mergedZone } of normalizeUpdateSchedules(incomingPositiveSchedules, existingPositives)) {
@@ -1702,7 +1702,7 @@ class EventService {
       eventParams.content = foldContentLanguages(eventParams.content);
     }
 
-    // One zone per event (DEC-023 rule 1): a peer may send schedules in several.
+    // One zone per event (DEC-023 rule 6): a peer may send schedules in several.
     if (eventParams.schedules) {
       eventParams.schedules = normalizeScheduleZones(eventParams.schedules);
     }
@@ -1863,7 +1863,7 @@ class EventService {
       let existingSchedules = await EventScheduleEntity.findAll({ where: { event_id: eventParams.id } });
       let existingScheduleIds = existingSchedules.map(s => s.id);
 
-      // One zone per event (DEC-023 rule 1), chosen after the merge with the stored
+      // One zone per event (DEC-023 rule 6), chosen after the merge with the stored
       // rows, as on the owner update path.
       for (const { schedule, mergedZone } of normalizeUpdateSchedules(eventParams.schedules, existingSchedules)) {
         if (schedule.id) {
