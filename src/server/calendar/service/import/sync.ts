@@ -152,11 +152,11 @@ const MAX_DISPATCH_SETTLE_MS = 5 * 60_000;
 export function dispatchSettleMs(): number {
   // Coerce: an environment-mapped value arrives as a string, and `'30000' + n`
   // would concatenate into a delay setTimeout clamps to 1 ms.
+  // A negative value is kept, floored at zero: the integration tests shorten
+  // the bound through this read.
   const configured = Number(config.get<unknown>('database.pool.acquire'));
-  const acquire = Number.isFinite(configured) && configured >= 0
-    ? configured
-    : DEFAULT_POOL_ACQUIRE_MS;
-  return Math.min(acquire + 15_000, MAX_DISPATCH_SETTLE_MS);
+  const acquire = Number.isFinite(configured) ? configured : DEFAULT_POOL_ACQUIRE_MS;
+  return Math.min(Math.max(acquire + 15_000, 0), MAX_DISPATCH_SETTLE_MS);
 }
 
 /**

@@ -1481,13 +1481,21 @@ describe('SyncService', () => {
           expect(dispatchSettleMs()).toBe(45_000);
         });
 
-        it.each([['NaN', NaN], ['Infinity', Infinity], ['non-numeric string', 'abc'], ['undefined', undefined], ['negative', -5]])(
+        it.each([['NaN', NaN], ['Infinity', Infinity], ['non-numeric string', 'abc'], ['undefined', undefined]])(
           'falls back to the default acquire timeout for %s',
           (_label, value) => {
             stubAcquire(value);
             expect(dispatchSettleMs()).toBe(DEFAULT_ACQUIRE_MS + 15_000);
           },
         );
+
+        it('lets a negative acquire shorten the bound, never below zero', () => {
+          stubAcquire(-14_800);
+          expect(dispatchSettleMs()).toBe(200);
+          sandbox.restore();
+          stubAcquire(-60_000);
+          expect(dispatchSettleMs()).toBe(0);
+        });
 
         it('caps the bound below the setTimeout maximum', () => {
           stubAcquire(2 ** 31);
