@@ -334,7 +334,7 @@
     "download_button": "Descargar",
     "downloading": "Preparando el archivo…",
     "download_started": "La descarga de {{filename}} ha comenzado.",
-    "empty": "Este calendario aún no tiene eventos propios, así que no hay nada que descargar.",
+    "empty": "Este calendario no tiene eventos con fechas para exportar, así que no hay nada que descargar.",
     "error_loading": "No se pudieron cargar las opciones de exportación. Recarga la página para intentarlo de nuevo.",
     "error_permission": "Solo la persona propietaria del calendario puede exportarlo.",
     "error_not_found": "No se encontró este calendario.",

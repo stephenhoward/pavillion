@@ -334,7 +334,7 @@
     "download_button": "Download",
     "downloading": "Preparing the file…",
     "download_started": "Your download of {{filename}} has started.",
-    "empty": "This calendar has no events of its own yet, so there is nothing to download.",
+    "empty": "This calendar has no events with dates to export, so there is nothing to download.",
     "error_loading": "The export options could not be loaded. Reload the page to try again.",
     "error_permission": "Only the calendar's owner can export it.",
     "error_not_found": "This calendar could not be found.",
