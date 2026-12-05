@@ -71,6 +71,8 @@ export type ImportRunSummary = {
    * any peer. A count only; always present on the wire.
    */
   eventsDispatchIncomplete: number;
+  /** Images imported by this run. Always present on the wire (0 when none). */
+  imagesImported: number;
   errorMessage: string | null;
 };
 
