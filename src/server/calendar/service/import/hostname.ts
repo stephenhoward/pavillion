@@ -14,11 +14,17 @@ export function hostnameFromUrl(rawUrl: string): string | null {
   }
 }
 
+// Consult the list's private section (github.io, blogspot.com, ...) as well
+// as the ICANN section, which tldts ignores by default.
+const PSL_OPTIONS = { allowPrivateDomains: true };
+
 /**
  * PSL guard: a hostname must sit strictly below its public suffix on the
  * Public Suffix List. Returns true when the hostname is safe (a registrable
  * domain or a label below one), false when the hostname equals or sits at
- * the public suffix (e.g. `co.uk`, `github.io`, bare `com`).
+ * the public suffix (e.g. `co.uk`, `github.io`, bare `com`). Both the ICANN
+ * and private sections of the list apply, so a tenant host below a private
+ * suffix (`alice.github.io`) passes while the bare suffix (`github.io`) fails.
  *
  * Used by both DNS-TXT and rel-me verification to reject shared-tenancy
  * hosts where ownership semantics would be ambiguous: a DNS challenge
@@ -29,7 +35,7 @@ export function hostnameFromUrl(rawUrl: string): string | null {
 export function passesPslCheck(hostname: string): boolean {
   // parseTld returns the public-suffix breakdown, or a null hostname when
   // the input is not a valid host.
-  const parsed = parseTld(hostname);
+  const parsed = parseTld(hostname, PSL_OPTIONS);
   if (!parsed || !parsed.hostname) {
     return false;
   }
@@ -39,7 +45,7 @@ export function passesPslCheck(hostname: string): boolean {
     return false;
   }
   // Belt-and-suspenders: ensure hostname != public suffix itself.
-  const suffix = getPublicSuffix(hostname);
+  const suffix = getPublicSuffix(hostname, PSL_OPTIONS);
   if (suffix && suffix === hostname) {
     return false;
   }
