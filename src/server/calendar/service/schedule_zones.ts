@@ -2,7 +2,7 @@ import { DateTime } from 'luxon';
 import { CalendarEvent, CalendarEventSchedule } from '@/common/model/events';
 
 /**
- * One time zone per event: the base schedule's (DEC-023 rule 1).
+ * One time zone per event: the base schedule's (DEC-023 rule 6).
  *
  * Expansion already steps every schedule in the base schedule's zone, so a
  * positive schedule stored in another zone is re-expressed in it rather than

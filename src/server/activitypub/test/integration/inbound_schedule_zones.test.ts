@@ -14,10 +14,11 @@ import { EventObject } from '@/server/activitypub/model/object/event';
 
 /**
  * Inbound ActivityPub events whose `pavillion:schedules` carry more than one
- * zone are stored in one zone, the base schedule's (DEC-023 rule 1), at the
+ * zone are stored in one zone, the base schedule's (DEC-023 rule 6), at the
  * instants the peer sent. Exclusion rows are UTC instants and stay as sent.
  *
- * Path exercised, as the inbox drives it for Create(Event) and Update(Event):
+ * Path exercised, as the inbox drives a calendar-actor Create(Event) (no
+ * calendarId on the stored event) and Update(Event):
  *
  *   AP Event payload
  *     -- EventObject.parseInboundEvent(apObject, { actorUri }) --> eventParams
@@ -64,7 +65,7 @@ describe('Inbound mixed-zone schedules are stored in the base zone (integration)
   });
 
   /** Base schedule: weekly from 2030-04-01 09:00 New York (13:00Z), four times. */
-  function baseSchedule(id?: string): Record<string, any> {
+  function weeklyNewYorkSchedule(id?: string): Record<string, any> {
     return {
       ...(id ? { id } : {}),
       start: '2030-04-01T09:00:00-04:00',
@@ -138,7 +139,7 @@ describe('Inbound mixed-zone schedules are stored in the base zone (integration)
     await calendarInterface.addRemoteEvent(receiverCalendar, {
       ...parsed,
       id: storedEventId,
-      calendarId: receiverCalendar.id,
+      calendarId: null,
     });
     return storedEventId;
   }
@@ -153,7 +154,7 @@ describe('Inbound mixed-zone schedules are stored in the base zone (integration)
     const eventId = await createRemote('mixed-create', [
       berlinSchedule('2030-04-20T18:00:00+02:00', '2030-04-20T20:00:00+02:00'),
       exclusionRow(),
-      baseSchedule(),
+      weeklyNewYorkSchedule(),
     ]);
 
     const stored = await calendarInterface.getEventById(eventId);
@@ -174,11 +175,11 @@ describe('Inbound mixed-zone schedules are stored in the base zone (integration)
   });
 
   it('stores an Update(Event) whose schedules carry no ids in the base zone at unchanged instants', async () => {
-    const eventId = await createRemote('mixed-update-no-ids', [baseSchedule()]);
+    const eventId = await createRemote('mixed-update-no-ids', [weeklyNewYorkSchedule()]);
 
     // Schedules without ids replace the stored rows outright.
     const stored = await updateRemote(eventId, 'mixed-update-no-ids', [
-      baseSchedule(),
+      weeklyNewYorkSchedule(),
       berlinSchedule('2030-04-27T11:30:00+02:00', '2030-04-27T12:30:00+02:00'),
       exclusionRow(),
     ]);
@@ -196,7 +197,7 @@ describe('Inbound mixed-zone schedules are stored in the base zone (integration)
 
   it('stores an Update(Event) that names stored schedule ids in the base zone at unchanged instants', async () => {
     const eventId = await createRemote('mixed-update-ids', [
-      baseSchedule(),
+      weeklyNewYorkSchedule(),
       berlinSchedule('2030-04-20T18:00:00+02:00', '2030-04-20T20:00:00+02:00'),
     ]);
     const created = await calendarInterface.getEventById(eventId);
@@ -207,7 +208,7 @@ describe('Inbound mixed-zone schedules are stored in the base zone (integration)
     // does. A calendar-actor Update carrying the peer's own schedule ids
     // throws "Schedule not found for event" (pv-jids), out of scope here.
     const stored = await updateRemote(eventId, 'mixed-update-ids', [
-      baseSchedule(baseId),
+      weeklyNewYorkSchedule(baseId),
       berlinSchedule('2030-04-21T08:00:00+02:00', '2030-04-21T09:00:00+02:00', otherId),
       exclusionRow(),
     ]);
