@@ -1465,6 +1465,41 @@ describe('SyncService', () => {
         expect(dispatchSettleMs()).toBe(config.get<number>('database.pool.acquire') + 15_000);
       });
 
+      describe('with an unusual configured acquire timeout', () => {
+        const SETTLE_CAP_MS = 5 * 60_000;
+        const DEFAULT_ACQUIRE_MS = 30_000;
+
+        function stubAcquire(value: unknown): void {
+          const realGet = config.get.bind(config);
+          sandbox.stub(config, 'get').callsFake(((key: string) => (
+            key === 'database.pool.acquire' ? value : realGet(key)
+          )) as never);
+        }
+
+        it('coerces a numeric string instead of concatenating it', () => {
+          stubAcquire('30000');
+          expect(dispatchSettleMs()).toBe(45_000);
+        });
+
+        it.each([['NaN', NaN], ['Infinity', Infinity], ['non-numeric string', 'abc'], ['undefined', undefined], ['negative', -5]])(
+          'falls back to the default acquire timeout for %s',
+          (_label, value) => {
+            stubAcquire(value);
+            expect(dispatchSettleMs()).toBe(DEFAULT_ACQUIRE_MS + 15_000);
+          },
+        );
+
+        it('caps the bound below the setTimeout maximum', () => {
+          stubAcquire(2 ** 31);
+          expect(dispatchSettleMs()).toBe(SETTLE_CAP_MS);
+        });
+
+        it('leaves a value just under the cap unchanged', () => {
+          stubAcquire(SETTLE_CAP_MS - 15_000);
+          expect(dispatchSettleMs()).toBe(SETTLE_CAP_MS);
+        });
+      });
+
       it('counts emissions whose listener failed after its own transaction commits', async () => {
         const src = makeSourceEntity();
         const svc = makeProcessService([

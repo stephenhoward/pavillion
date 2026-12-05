@@ -128,6 +128,16 @@ export interface ImageCounts {
   skippedBudget: number;
 }
 
+/** Fallback when the configured acquire timeout is unusable; matches config/default.yaml. */
+const DEFAULT_POOL_ACQUIRE_MS = 30_000;
+
+/**
+ * Ceiling on the settle wait. Five minutes is far beyond any sane pool acquire
+ * timeout plus listener work, and sits well below setTimeout's 2^31-1 ms limit,
+ * past which Node clamps the timer to 1 ms.
+ */
+const MAX_DISPATCH_SETTLE_MS = 5 * 60_000;
+
 /**
  * How long an import waits, after its transaction commits, for the listeners
  * of the domain events it emitted.
@@ -140,7 +150,13 @@ export interface ImageCounts {
  * @returns Milliseconds to wait before reporting unsettled emissions
  */
 export function dispatchSettleMs(): number {
-  return config.get<number>('database.pool.acquire') + 15_000;
+  // Coerce: an environment-mapped value arrives as a string, and `'30000' + n`
+  // would concatenate into a delay setTimeout clamps to 1 ms.
+  const configured = Number(config.get<unknown>('database.pool.acquire'));
+  const acquire = Number.isFinite(configured) && configured >= 0
+    ? configured
+    : DEFAULT_POOL_ACQUIRE_MS;
+  return Math.min(acquire + 15_000, MAX_DISPATCH_SETTLE_MS);
 }
 
 /**
