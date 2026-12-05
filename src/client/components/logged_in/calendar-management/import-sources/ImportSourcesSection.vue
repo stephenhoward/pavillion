@@ -255,11 +255,14 @@ const createUrlSource = async (url: string) => {
  * differ only in their leading sentence.
  *
  * @param summary - The finished run's wire summary
- * @returns Zero to three localized clauses
+ * @returns Zero to four localized clauses
  */
 const buildRunClauses = (summary: ImportRunSummary): string[] => {
   const clauses: string[] = [];
 
+  if (summary.imagesImported > 0) {
+    clauses.push(t('sync_images_imported', { count: summary.imagesImported }));
+  }
   if (summary.eventsSkippedSyncManaged > 0) {
     clauses.push(
       t('sync_skipped_sync_managed', { skipped: summary.eventsSkippedSyncManaged }),

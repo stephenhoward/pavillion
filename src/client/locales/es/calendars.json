@@ -320,6 +320,8 @@
     "sync_success_no_changes": "Sincronización completa: sin cambios.",
     "sync_skipped_sync_managed": "Los eventos que ya provienen de una importación de feed de este calendario se dejaron como están ({{skipped}}).",
     "sync_preserved_local_edits": "Los eventos que modificaste en Pavillion no fueron sobrescritos por esta importación ({{preserved}}).",
+    "sync_images_imported_one": "Se importó 1 imagen.",
+    "sync_images_imported_other": "Se importaron {{count}} imágenes.",
     "sync_dispatch_incomplete_one": "Es posible que 1 evento no haya terminado de procesarse. Si no aparece para tus seguidores, contacta con la administración de tu instancia.",
     "sync_dispatch_incomplete_other": "Es posible que {{count}} eventos no hayan terminado de procesarse. Si no aparecen para tus seguidores, contacta con la administración de tu instancia.",
     "import_success": "Importación completa: {{created}} añadidos, {{updated}} actualizados.",
