@@ -1,5 +1,10 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { flushPromises } from '@vue/test-utils';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import { ref } from 'vue';
+import I18NextVue from 'i18next-vue';
+import i18next from 'i18next';
+import { initI18Next } from '@/client/service/locale';
+import { STICKY_HEADER_KEY } from '@/client/composables/revealBelowHeader';
 import { createMemoryHistory, createRouter, Router } from 'vue-router';
 import { createPinia, setActivePinia, Pinia } from 'pinia';
 import { mountComponent } from '@/client/test/lib/vue';
@@ -119,6 +124,58 @@ describe('EditSpaceView', () => {
       expect(wrapper.emitted('save')).toBeFalsy();
       const error = wrapper.find('[role="alert"]');
       expect(error.exists()).toBe(true);
+    });
+
+    describe('error reveal', () => {
+      const submitInvalid = async (withHeader: boolean) => {
+        const router: Router = createRouter({
+          history: createMemoryHistory(),
+          routes: [{ path: '/', component: {} }],
+        });
+        await router.push('/');
+        await router.isReady();
+        initI18Next();
+        const wrapper = mount(EditSpaceView, {
+          global: {
+            plugins: [router, [I18NextVue, { i18next }], createPinia()],
+            provide: withHeader ? { [STICKY_HEADER_KEY as symbol]: ref(document.createElement('header')) } : {},
+          },
+        });
+        await flushPromises();
+        await wrapper.find('form').trigger('submit');
+        await flushPromises();
+        return wrapper;
+      };
+
+      it('reveals below the provided sticky header and focuses the error', async () => {
+        const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+        const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {});
+        const scrollIntoView = vi.fn();
+        HTMLElement.prototype.scrollIntoView = scrollIntoView;
+
+        const wrapper = await submitInvalid(true);
+
+        expect(scrollBy).toHaveBeenCalled();
+        expect(scrollIntoView).not.toHaveBeenCalled();
+        expect(focus.mock.instances).toContain(wrapper.find('[role="alert"]').element);
+        focus.mockRestore();
+        scrollBy.mockRestore();
+      });
+
+      it('falls back to scrollIntoView and focus without a sticky header', async () => {
+        const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+        const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {});
+        const scrollIntoView = vi.fn();
+        HTMLElement.prototype.scrollIntoView = scrollIntoView;
+
+        const wrapper = await submitInvalid(false);
+
+        expect(scrollIntoView).toHaveBeenCalled();
+        expect(scrollBy).not.toHaveBeenCalled();
+        expect(focus.mock.instances).toContain(wrapper.find('[role="alert"]').element);
+        focus.mockRestore();
+        scrollBy.mockRestore();
+      });
     });
 
     it('treats whitespace-only names as empty for validation', async () => {
