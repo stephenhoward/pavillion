@@ -190,6 +190,25 @@ export function printable(text: string): string {
 }
 
 /**
+ * Formats a restore failure for the terminal.
+ *
+ * Prints the message and any pg_restore stderr, never the error object: stderr
+ * can quote object names from the dump, and a Sequelize error carries .sql and
+ * bound parameters (row data). Each line goes through printable().
+ *
+ * @param error - Whatever the restore's try block threw
+ * @returns The text to print
+ */
+export function restoreFailureText(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const stderr = typeof (error as { stderr?: unknown })?.stderr === 'string'
+    ? (error as { stderr: string }).stderr
+    : '';
+  const text = stderr && !message.includes(stderr) ? `${message}\n${stderr}` : message;
+  return text.split(/\r?\n/).map(printable).join('\n');
+}
+
+/**
  * Decides whether a dump's migration record lets `--file` proceed.
  *
  * Refuses a dump with no record (not a Pavillion dump, or unreadable) and a

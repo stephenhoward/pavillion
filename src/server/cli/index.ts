@@ -24,6 +24,7 @@ import {
   parseDumpMigrations,
   pgRestoreInvocation,
   printable,
+  restoreFailureText,
   resolveRestoreConnection,
   restoreUsageError,
 } from './restore.js';
@@ -271,6 +272,9 @@ async function handleBackupRestore(backupId: string | undefined, file: string | 
 /**
  * Restores the backup a metadata row names, into the database that holds the
  * row. For rolling back a running instance.
+ *
+ * Skips the migration check `--file` runs: the dump is this instance's own, so
+ * a mismatch would mean an unsupported downgrade, not a foreign file.
  */
 async function handleBackupRestoreById(backupId: string) {
   try {
@@ -325,7 +329,7 @@ async function handleBackupRestoreById(backupId: string) {
     console.log('\n' + chalk.yellow('Please restart the application for changes to take effect.'));
   }
   catch (error) {
-    console.error(chalk.red('\n[Restore] Failed to restore backup:'), error);
+    console.error(chalk.red('\n[Restore] Failed to restore backup:'), restoreFailureText(error));
     process.exit(1);
   }
 }
@@ -415,7 +419,7 @@ async function handleBackupRestoreFromFile(file: string) {
     console.log('\n' + chalk.yellow('Start the stack with: docker compose up -d'));
   }
   catch (error) {
-    console.error(chalk.red('\n[Restore] Failed to restore dump:'), error);
+    console.error(chalk.red('\n[Restore] Failed to restore dump:'), restoreFailureText(error));
     process.exit(1);
   }
 }
