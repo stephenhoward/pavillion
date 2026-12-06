@@ -7,6 +7,7 @@ import { flagActorHostUri } from '../helper/flag-actor-host';
 import { ActivityIdOriginMismatchError, isActivityIdOnOrigin } from '../helper/activity-id-origin';
 import { validateActorUriProtocol } from '@/server/common/helper/uri-validation';
 import { looksLikeUuid } from '@/server/common/helper/uuid';
+import { instanceHostFromOrigin, normalizeInstanceHost } from '@/server/common/helper/instance-host';
 import { createLogger } from '@/server/common/helper/logger';
 
 const logger = createLogger('activitypub');
@@ -603,7 +604,7 @@ class ProcessInboxService {
         break;
       case 'Flag':
         {
-          await this.processFlagActivity(calendar, message.message);
+          await this.processFlagActivity(calendar, message.message, message.auth_origin);
         }
         break;
       case 'Undo':
@@ -705,11 +706,18 @@ class ProcessInboxService {
    * sender could push reports about one event through any number of enumerable
    * calendar inboxes and stay under the per-calendar rate limiter each time.
    *
+   * The sending host — the per-event cap key, the stored
+   * `forwarded_from_instance` and the host in this method's logs — comes from
+   * the row's verified origin, never from the self-asserted actor (DEC-013).
+   * See {@link flagSenderHost}.
+   *
    * @param calendar - The calendar receiving the flag
    * @param message - The Flag activity message
+   * @param authOrigin - The ap_inbox row's verified origin (`auth_origin`),
+   *   or null when no remote party authenticated it (local dispatch)
    * @returns Promise<void>
    */
-  async processFlagActivity(calendar: Calendar, message: any): Promise<void> {
+  async processFlagActivity(calendar: Calendar, message: any, authOrigin: string | null): Promise<void> {
     if (!this.moderationInterface) {
       logger.warn('[INBOX] processFlagActivity called but moderationInterface not available');
       return;
@@ -735,11 +743,23 @@ class ProcessInboxService {
     }
     const eventId = eventIdMatch[1];
 
-    // Extract domain from actor URI. Everything logged about a Flag sender is
-    // reduced to this host by flagActorHostUri: the per-actor URI is never
-    // written durably (see the blocked-instance branch in processInboxMessage).
+    // Everything logged about a Flag sender is reduced to this host by
+    // flagActorHostUri: the per-actor URI is never written durably (see the
+    // blocked-instance branch in processInboxMessage).
     const actorUri = message.actor;
-    const domain = this.extractDomainFromActorUri(actorUri);
+    const domain = this.flagSenderHost(authOrigin, actorUri);
+
+    // No verified remote origin and not one of our own actors: nothing vouches
+    // for the sender, so there is no host to charge the report to. A policy
+    // outcome, settled as processed like a misdirected Flag; the log carries
+    // no sender identity at all.
+    if (!domain) {
+      logger.warn(
+        { calendarId: calendar.id, activityId: message.id },
+        '[INBOX] Dropped Flag with no verified sending host',
+      );
+      return;
+    }
 
     // A Flag naming an event this instance cannot resolve is a policy outcome,
     // not a processing failure: it settles the ingest row as ok with a warn-
@@ -844,6 +864,29 @@ class ProcessInboxService {
       logError(error, `[INBOX] Failed to create federation report for event ${eventId}`);
       throw error;
     }
+  }
+
+  /**
+   * Returns the host a Flag is charged to: the normalized host of the row's
+   * verified origin. A row with no verified origin (local dispatch) is
+   * accepted only when its actor names this instance's own host, which is
+   * then returned. Any other case returns '' and the Flag is dropped.
+   *
+   * @param authOrigin - The ap_inbox row's verified origin, or null
+   * @param actorUri - The Flag's self-asserted actor
+   * @returns The sending host, or '' when nothing vouches for one
+   */
+  private flagSenderHost(authOrigin: string | null, actorUri: unknown): string {
+    const verifiedHost = instanceHostFromOrigin(authOrigin);
+    if (verifiedHost) {
+      return verifiedHost;
+    }
+    if (typeof actorUri !== 'string') {
+      return '';
+    }
+    const ownHost = instanceHostFromOrigin(`https://${config.get<string>('domain')}`);
+    const actorHost = normalizeInstanceHost(this.extractDomainFromActorUri(actorUri));
+    return actorHost && actorHost === ownHost ? ownHost : '';
   }
 
   /**

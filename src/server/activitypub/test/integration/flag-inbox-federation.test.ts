@@ -220,7 +220,7 @@ describe('Federation Flag inbox — anonymization + no outbound side effect (int
       published: '2026-05-22T12:00:00Z',
     };
 
-    await inboxService.processFlagActivity(calendar, flagActivity);
+    await inboxService.processFlagActivity(calendar, flagActivity, `https://${REMOTE_HOST}`);
 
     // Exactly one Flag activity row should exist for this event's report.
     const activities = await waitFor(async () => {
@@ -280,7 +280,7 @@ describe('Federation Flag inbox — anonymization + no outbound side effect (int
       published: '2026-05-22T12:05:00Z',
     };
 
-    await inboxService.processFlagActivity(calendar, flagActivity);
+    await inboxService.processFlagActivity(calendar, flagActivity, `https://${REMOTE_HOST}`);
 
     // The notification row should have been written — proves the chain
     // executed end-to-end and the negative outbox check is not meaningless.
