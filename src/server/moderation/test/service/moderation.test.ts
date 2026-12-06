@@ -897,6 +897,9 @@ describe('ModerationService', () => {
      */
     describe('validateRemoteReportFields', () => {
       beforeEach(() => {
+        // findAll answers the per-instance cap; count answers pattern
+        // detection, which runs after the save.
+        sandbox.stub(ReportEntity, 'findAll').resolves([]);
         sandbox.stub(ReportEntity, 'count').resolves(0);
       });
 
@@ -965,20 +968,28 @@ describe('ModerationService', () => {
 
     describe('per-instance report cap', () => {
       /**
-       * Counts against the reports this test has actually filed, so the cap's
-       * behavior can be observed end to end rather than inferred from the
-       * query the service builds.
+       * Answers the cap's query from the reports this test has actually
+       * filed, so the cap's behavior can be observed end to end rather than
+       * inferred from the query the service builds.
+       *
+       * The fake filters by event and window only and returns every sending
+       * host, leaving the "same instance" comparison to the service. Like a
+       * real query, it reads the rows when called and answers a turn of the
+       * event loop later, so concurrent callers can all read before any of
+       * them saves unless the service's lock serializes them.
        */
       beforeEach(() => {
-        sandbox.stub(ReportEntity, 'count').callsFake(async (options: any) => {
-          const { event_id, forwarded_from_instance, created_at } = options.where;
+        sandbox.stub(ReportEntity, 'findAll').callsFake((async (options: any) => {
+          const { event_id, created_at } = options.where;
           const windowStart = created_at[Op.gte] as Date;
-          return filedReports.filter(
-            (r) => r.eventId === event_id
-              && r.instance === forwarded_from_instance
-              && r.createdAt >= windowStart,
-          ).length;
-        });
+          const rows = filedReports
+            .filter((r) => r.eventId === event_id && r.createdAt >= windowStart)
+            .map((r) => ({ forwarded_from_instance: r.instance }));
+          await new Promise((resolve) => setImmediate(resolve));
+          return rows;
+        }) as any);
+        // Pattern detection counts after the save; it does not bear on the cap.
+        sandbox.stub(ReportEntity, 'count').resolves(0);
       });
 
       /** Files `count` reports, asserting each is accepted. */
@@ -1063,6 +1074,45 @@ describe('ModerationService', () => {
         const results = await Promise.allSettled(
           Array.from({ length: attempts }, (_, i) => fedService.receiveRemoteReport(remoteReport({
             forwardedReportId: `https://remote.example/flags/burst-${i}`,
+          }))),
+        );
+
+        expect(filedReports).toHaveLength(MAX_PER_INSTANCE);
+        const rejected = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
+        expect(rejected).toHaveLength(attempts - MAX_PER_INSTANCE);
+        for (const r of rejected) {
+          expect(r.reason).toBeInstanceOf(FederatedReportRateLimitError);
+        }
+      });
+
+      it('shares one budget across subdomains of one registrable domain', async () => {
+        // A peer must not get a fresh budget per subdomain it mints.
+        const siblings = ['a1.remote.example', 'a2.remote.example', 'remote.example'];
+        for (let i = 0; i < MAX_PER_INSTANCE; i++) {
+          await fedService.receiveRemoteReport(remoteReport({
+            forwardedFromInstance: siblings[i % siblings.length],
+            forwardedReportId: `https://remote.example/flags/sibling-${i}`,
+          }));
+        }
+
+        await expect(
+          fedService.receiveRemoteReport(remoteReport({ forwardedFromInstance: 'a3.remote.example' })),
+        ).rejects.toBeInstanceOf(FederatedReportRateLimitError);
+
+        expect(filedReports).toHaveLength(MAX_PER_INSTANCE);
+      });
+
+      it('holds the cap when sibling subdomains report concurrently', async () => {
+        // At unit level on purpose: the integration tier shares one SQLite
+        // connection, which serializes the calls, so a burst there passes
+        // without the lock. Here the fake interleaves, so a lock keyed on the
+        // raw host (one bucket per subdomain) lets the burst overshoot.
+        const siblings = ['a1.remote.example', 'a2.remote.example', 'remote.example'];
+        const attempts = MAX_PER_INSTANCE + 3;
+        const results = await Promise.allSettled(
+          Array.from({ length: attempts }, (_, i) => fedService.receiveRemoteReport(remoteReport({
+            forwardedFromInstance: siblings[i % siblings.length],
+            forwardedReportId: `https://remote.example/flags/sibling-burst-${i}`,
           }))),
         );
 
@@ -2170,7 +2220,9 @@ describe('ModerationService', () => {
         sandbox.stub(ReportEntity, 'fromModel').returns({
           save: sandbox.stub().resolves({ toModel: () => fedReport }),
         } as any);
-        // Under the per-(event, instance) cap enforced by receiveRemoteReport.
+        // Under the per-(event, instance) cap enforced by receiveRemoteReport;
+        // count answers pattern detection after the save.
+        sandbox.stub(ReportEntity, 'findAll').resolves([]);
         sandbox.stub(ReportEntity, 'count').resolves(0);
 
         const emitSpy = sandbox.spy(fedEventBus, 'emit');

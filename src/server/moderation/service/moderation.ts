@@ -37,6 +37,7 @@ import UnverifiedReportCleanupService from '@/server/moderation/service/unverifi
 import { hashIp } from '@/server/moderation/service/ip-utils';
 import { createLogger } from '@/server/common/helper/logger';
 import { withKeyedLock } from '@/server/common/helper/keyed-lock';
+import { instanceDomainKey } from '@/server/common/helper/instance-host';
 
 const logger = createLogger('moderation');
 
@@ -2042,10 +2043,12 @@ class ModerationService {
    * Reports whether a remote instance has hit its cap on federated reports
    * about a single event within the configured window.
    *
-   * Keyed on `(eventId, forwardedFromInstance)` rather than on the delivery
-   * endpoint: the inbox route's per-actor and per-calendar limiters bound how
-   * fast a sender may talk to one inbox, but neither bounds how many reports
-   * accumulate against one target event.
+   * Keyed on `(eventId, instanceDomainKey(forwardedFromInstance))` rather
+   * than on the delivery endpoint: the inbox route's per-actor and
+   * per-calendar limiters bound how fast a sender may talk to one inbox, but
+   * neither bounds how many reports accumulate against one target event.
+   * Keying on the registrable domain, not the raw host, stops a peer from
+   * minting a fresh budget per subdomain.
    *
    * @param eventId - The reported event's UUID
    * @param instance - The reporting instance's host
@@ -2057,16 +2060,26 @@ class ModerationService {
 
     const windowStart = new Date(Date.now() - windowMs);
 
-    const recentCount = await ReportEntity.count({
+    const recentReports = await ReportEntity.findAll({
+      attributes: ['forwarded_from_instance'],
       where: {
         event_id: eventId,
-        forwarded_from_instance: instance,
         reporter_type: 'federation',
         created_at: {
           [Op.gte]: windowStart,
         },
       },
     });
+
+    // The "same instance" comparison runs here, not in SQL, on purpose: the
+    // set is one event's federation reports in one window, so it stays small;
+    // instanceDomainKey is the single definition of "same instance", which
+    // also counts rows stored before hosts were normalized (a trailing dot);
+    // and a SQL LIKE form would need dialect-specific escaping.
+    const key = instanceDomainKey(instance);
+    const recentCount = recentReports.filter(
+      (r) => r.forwarded_from_instance !== null && instanceDomainKey(r.forwarded_from_instance) === key,
+    ).length;
 
     return recentCount >= maxReports;
   }
@@ -2119,9 +2132,11 @@ class ModerationService {
     // inbox handlers dispatch concurrently on PostgreSQL: without it a burst
     // of Flags all read the count before any insert lands. The lock is
     // in-process only — it does not hold across multiple server processes —
-    // and its key must change in lockstep with the count's filter in
-    // hasExceededFederatedReportLimit, or the two stop guarding the same bucket.
-    const createdReport = await withKeyedLock(`${data.eventId}|${data.forwardedFromInstance}`, async () => {
+    // and its key must change in lockstep with the count's comparison in
+    // hasExceededFederatedReportLimit (both use instanceDomainKey), or the
+    // two stop guarding the same bucket.
+    const lockKey = `${data.eventId}|${instanceDomainKey(data.forwardedFromInstance)}`;
+    const createdReport = await withKeyedLock(lockKey, async () => {
       if (await this.hasExceededFederatedReportLimit(data.eventId, data.forwardedFromInstance)) {
         logger.warn(
           { eventId: data.eventId, instance: data.forwardedFromInstance },
