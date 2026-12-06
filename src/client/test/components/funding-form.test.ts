@@ -827,6 +827,41 @@ describe('FundingForm', () => {
       expect(wrapper.find('.error-message').exists()).toBe(true);
     });
 
+    it('treats a completion refused for an existing plan like a refused checkout', async () => {
+      // A duplicate checkout that reached payment is refused at verification:
+      // the account already holds a plan, so the form points there and offers
+      // to add this calendar instead of reporting a retryable failure.
+      const OFFER = { billingCycle: 'monthly', price: 1000000, currency: 'USD', payWhatYouCan: false };
+      mockGetOptions.mockResolvedValue(makeStripeOptions());
+
+      const { mockCheckout, mockStripeInstance, triggerOnComplete } = makeMockStripeWithCallbackCapture();
+      mockLoadStripe.mockResolvedValue(mockStripeInstance);
+
+      mockCreateCheckoutSession.mockResolvedValue({
+        clientSecret: 'cs_test_secret',
+        sessionId: 'cs_test_session',
+      });
+      mockGetCheckoutSessionStatus.mockRejectedValue({
+        response: { status: 409, data: { errorName: 'ActiveFundingPlanExistsError' } },
+      });
+      mockGetAddToPlanOffer.mockResolvedValue(OFFER);
+
+      const wrapper = await mountFundingForm({ calendarId: 'cal-1' });
+      currentWrapper = wrapper;
+
+      await wrapper.find('button.btn--primary').trigger('click');
+      await flushPromises();
+
+      triggerOnComplete();
+      await flushPromises();
+
+      expect(mockCheckout.destroy).toHaveBeenCalledTimes(1);
+      expect(wrapper.find('.result-state').exists()).toBe(false);
+      expect(wrapper.find('.error-message').text()).toContain('already has a funding plan');
+      expect(mockGetAddToPlanOffer).toHaveBeenCalledTimes(1);
+      expect(wrapper.find('.funding-add-to-plan').text()).toContain('$10.00');
+    });
+
     it('emits plan-started when done button clicked after success', async () => {
       mockGetOptions.mockResolvedValue(makeStripeOptions());
 

@@ -9,7 +9,7 @@ import FundingAddToPlan from '@/client/components/account/FundingAddToPlan.vue';
 import { SUPPORTED_PROVIDER_TYPES } from '@/common/model/funding-plan';
 import { loadStripe } from '@/client/service/stripe-loader';
 import type { StripeEmbeddedCheckout } from '@stripe/stripe-js';
-import { verifyCheckoutSession } from '@/client/composables/useCheckoutReturn';
+import { isExistingPlanConflict, verifyCheckoutSession } from '@/client/composables/useCheckoutReturn';
 
 type FormState = 'configure' | 'checkout' | 'result';
 
@@ -211,11 +211,17 @@ async function handleCheckoutComplete(sessionId: string) {
   }
 
   const outcome = await verifyCheckoutSession(fundingService, sessionId);
-  if (outcome) {
-    destroyCheckout();
-    resultStatus.value = outcome;
-    formState.value = 'result';
+  if (!outcome) {
+    return;
   }
+
+  destroyCheckout();
+  if (outcome === 'plan_exists') {
+    await showExistingPlanRefusal();
+    return;
+  }
+  resultStatus.value = outcome;
+  formState.value = 'result';
 }
 
 /**
@@ -305,27 +311,26 @@ async function startStripeCheckout() {
   catch (error) {
     console.error('Failed to start Stripe checkout:', error);
     if (isExistingPlanConflict(error)) {
-      errorMessage.value = t('plan_already_exists_error');
-      addOffer.value = await readAddOffer();
+      await showExistingPlanRefusal();
     }
     else {
       errorMessage.value = t('plan_start_error');
+      formState.value = 'configure';
     }
-    formState.value = 'configure';
     processing.value = false;
   }
 }
 
 /**
- * Whether a checkout was refused because the account already holds a plan.
- *
- * One account, one plan: a plan that is still running — including one winding
- * down to a scheduled cancellation — refuses a second checkout. Retrying cannot
- * change that, so it gets its own message rather than "please try again".
+ * Show a checkout refused because the account already holds a plan, whether
+ * the refusal came when the checkout started or when its completion was
+ * verified: point at the account's funding plan, and offer to add this
+ * calendar to it where the plan can take it.
  */
-function isExistingPlanConflict(error: unknown): boolean {
-  const response = (error as { response?: { status?: number; data?: { errorName?: string } } } | null)?.response;
-  return response?.status === 409 && response.data?.errorName === 'ActiveFundingPlanExistsError';
+async function showExistingPlanRefusal() {
+  errorMessage.value = t('plan_already_exists_error');
+  addOffer.value = await readAddOffer();
+  formState.value = 'configure';
 }
 
 /**

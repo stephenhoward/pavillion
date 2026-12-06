@@ -4,7 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { createMemoryHistory, createRouter, Router } from 'vue-router';
 
 import FundingService from '@/client/service/funding';
-import { useCheckoutReturn, verifyCheckoutSession } from '@/client/composables/useCheckoutReturn';
+import { isExistingPlanConflict, useCheckoutReturn, verifyCheckoutSession } from '@/client/composables/useCheckoutReturn';
 import type { CheckoutOutcome } from '@/client/composables/useCheckoutReturn';
 
 const GENERAL_PATH = '/settings/calendar/town-hall/general';
@@ -142,5 +142,43 @@ describe('verifyCheckoutSession', () => {
     vi.spyOn(service, 'getCheckoutSessionStatus').mockRejectedValue(new Error('network'));
 
     expect(await verifyCheckoutSession(service, 'cs_test_1')).toBe('error');
+  });
+
+  it('reports plan_exists when the lookup is refused because the account already holds a plan', async () => {
+    const service = new FundingService();
+    vi.spyOn(service, 'getCheckoutSessionStatus').mockRejectedValue({
+      response: { status: 409, data: { errorName: 'ActiveFundingPlanExistsError' } },
+    });
+
+    expect(await verifyCheckoutSession(service, 'cs_test_1')).toBe('plan_exists');
+  });
+
+  it.each([
+    ['a 409 with another error name', { response: { status: 409, data: { errorName: 'SomethingElseError' } } }],
+    ['a 500 naming the existing-plan error', { response: { status: 500, data: { errorName: 'ActiveFundingPlanExistsError' } } }],
+  ])('reports an error for %s', async (_label, rejection) => {
+    const service = new FundingService();
+    vi.spyOn(service, 'getCheckoutSessionStatus').mockRejectedValue(rejection);
+
+    expect(await verifyCheckoutSession(service, 'cs_test_1')).toBe('error');
+  });
+});
+
+describe('isExistingPlanConflict', () => {
+  it('recognises a 409 ActiveFundingPlanExistsError', () => {
+    expect(isExistingPlanConflict({
+      response: { status: 409, data: { errorName: 'ActiveFundingPlanExistsError' } },
+    })).toBe(true);
+  });
+
+  it.each([
+    ['a 409 with another error name', { response: { status: 409, data: { errorName: 'SomethingElseError' } } }],
+    ['a 409 with no body', { response: { status: 409 } }],
+    ['another status naming the error', { response: { status: 400, data: { errorName: 'ActiveFundingPlanExistsError' } } }],
+    ['an error with no response', new Error('network')],
+    ['null', null],
+    ['undefined', undefined],
+  ])('rejects %s', (_label, error) => {
+    expect(isExistingPlanConflict(error)).toBe(false);
   });
 });

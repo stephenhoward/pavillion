@@ -4,10 +4,26 @@ import FundingService from '@/client/service/funding';
 import { CHECKOUT_SESSION_ID_PATTERN } from '@/common/model/funding-plan';
 
 /**
- * What a verified checkout session means for the page: the plan started, or it
- * did not. A session that is still open has no outcome yet.
+ * What a verified checkout session means for the page: the plan started, it
+ * did not, or it was refused because the account already holds a plan. A
+ * session that is still open has no outcome yet.
  */
-export type CheckoutOutcome = 'success' | 'error';
+export type CheckoutOutcome = 'success' | 'error' | 'plan_exists';
+
+/**
+ * Whether a request was refused because the account already holds a plan.
+ *
+ * One account, one plan: a plan that is still running — including one winding
+ * down to a scheduled cancellation — refuses a second checkout. Retrying cannot
+ * change that, so it gets its own message rather than "please try again".
+ *
+ * @param {unknown} error - The rejection of a funding request
+ * @returns {boolean} True for a 409 ActiveFundingPlanExistsError
+ */
+export function isExistingPlanConflict(error: unknown): boolean {
+  const response = (error as { response?: { status?: number; data?: { errorName?: string } } } | null)?.response;
+  return response?.status === 409 && response.data?.errorName === 'ActiveFundingPlanExistsError';
+}
 
 /**
  * Ask the server what became of a checkout session.
@@ -20,7 +36,8 @@ export type CheckoutOutcome = 'success' | 'error';
  * @param {FundingService} service - The service to ask
  * @param {string} sessionId - A Stripe Checkout Session id
  * @returns {Promise<CheckoutOutcome | null>} The outcome, or null while the
- *   session is still open. A failed lookup is reported as an error.
+ *   session is still open. A lookup refused because the account already holds
+ *   a plan is reported as plan_exists; any other failed lookup as an error.
  */
 export async function verifyCheckoutSession(
   service: FundingService,
@@ -36,8 +53,8 @@ export async function verifyCheckoutSession(
     }
     return null;
   }
-  catch {
-    return 'error';
+  catch (error) {
+    return isExistingPlanConflict(error) ? 'plan_exists' : 'error';
   }
 }
 
