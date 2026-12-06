@@ -45,7 +45,6 @@ import UnverifiedReportCleanupService from '@/server/moderation/service/unverifi
 import { hashIp } from '@/server/moderation/service/ip-utils';
 import { createLogger } from '@/server/common/helper/logger';
 import { withKeyedLock } from '@/server/common/helper/keyed-lock';
-import { instanceDomainKey } from '@/server/common/helper/instance-host';
 
 const logger = createLogger('moderation');
 
