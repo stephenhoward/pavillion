@@ -49,12 +49,31 @@ vi.mock('@/server/activitypub/helper/rejection-logger', () => ({
   logActivityRejection: vi.fn(),
 }));
 
+// The inbox service's own logger, so the blocked-instance rejection line can be
+// asserted field by field. Every other domain keeps the real logger.
+const { apLogger } = vi.hoisted(() => {
+  const apLogger: Record<string, any> = {
+    info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), trace: vi.fn(), fatal: vi.fn(),
+  };
+  apLogger.child = () => apLogger;
+  return { apLogger };
+});
+vi.mock('@/server/common/helper/logger', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/server/common/helper/logger')>();
+  return {
+    ...actual,
+    createLogger: (domain: string) => domain === 'activitypub' ? apLogger : actual.createLogger(domain),
+  };
+});
+
 // Import after mocks are set up
+import config from 'config';
 import { fetchRemoteObject } from '@/server/activitypub/helper/remote-fetch';
 import { logActivityRejection } from '@/server/activitypub/helper/rejection-logger';
 
 // Private members these tests stub; a rename fails under `tsc` instead of at runtime.
 type InboxInternals = {
+  dispatchByType: ProcessInboxService['dispatchByType'];
   checkAndPerformAutoRepost: ProcessInboxService['checkAndPerformAutoRepost'];
   isAuthorizedRemoteEditor: ProcessInboxService['isAuthorizedRemoteEditor'];
   isPersonActorUri: ProcessInboxService['isPersonActorUri'];
@@ -1389,6 +1408,181 @@ describe('Structured Logging for Activity Rejections', () => {
       isBlockedStub.resolves(false);
       await service.processInboxMessage(buildJoin(REMOTE_ACTOR_URL, 'join-allowed'));
       expect(outboxSaveStub.calledOnce, 'non-blocked Join must produce exactly one Ignore').toBe(true);
+    });
+  });
+
+  describe('Blocked Instance Host Set', () => {
+    // The gate checks the host the row was authenticated from (auth_origin)
+    // and the host the payload claims (actor). A deny-list can only
+    // over-block, so the claim may add a rejection, never remove one.
+    const ORIGIN_HOST = 'origin.example';
+    const ACTOR_HOST = 'claimed.example';
+    const ACTOR_URI = `https://${ACTOR_HOST}/users/alice`;
+    const OWN_HOST = 'pavillion.dev';
+
+    let isBlockedStub: sinon.SinonStub;
+    let dispatchStub: sinon.SinonStub;
+    let updateStub: sinon.SinonStub;
+
+    beforeEach(() => {
+      sandbox.stub(service.calendarInterface, 'getCalendar')
+        .resolves(Calendar.fromObject({ id: TEST_CALENDAR_ID, urlName: TEST_CALENDAR_URL_NAME }));
+      isBlockedStub = sandbox.stub(service.moderationInterface!, 'isInstanceBlocked').resolves(false);
+      dispatchStub = sandbox.stub(inboxInternals(service), 'dispatchByType').resolves();
+      updateStub = sandbox.stub(ActivityPubInboxMessageEntity.prototype, 'update').resolves();
+      apLogger.info.mockClear();
+    });
+
+    /** Builds an inbox row; Ignore skips the follow-relationship filter. */
+    const buildRow = (opts: { authOrigin: string | null; actor?: string; type?: string; extra?: Record<string, unknown> }) =>
+      ActivityPubInboxMessageEntity.build({
+        id: 'https://origin.example/activities/1',
+        calendar_id: TEST_CALENDAR_ID,
+        type: opts.type ?? 'Ignore',
+        auth_origin: opts.authOrigin,
+        message: {
+          '@context': 'https://www.w3.org/ns/activitystreams',
+          id: 'https://origin.example/activities/1',
+          type: opts.type ?? 'Ignore',
+          ...(opts.actor ? { actor: opts.actor } : {}),
+          object: 'https://pavillion.dev/activities/some-join',
+          ...opts.extra,
+        },
+      });
+
+    const settledStatus = () => updateStub.lastCall.args[0].processed_status;
+    const checkedHosts = () => isBlockedStub.getCalls().map((c) => c.args[0]);
+
+    it('rejects a row whose verified origin host is blocked although the actor host is clean', async () => {
+      isBlockedStub.withArgs(ORIGIN_HOST).resolves(true);
+
+      await service.processInboxMessage(buildRow({ authOrigin: `https://${ORIGIN_HOST}`, actor: ACTOR_URI }));
+
+      expect(settledStatus()).toBe('blocked');
+      expect(dispatchStub.called).toBe(false);
+      expect(mockLogActivityRejection.mock.calls[0][0].actor_domain).toBe(ORIGIN_HOST);
+    });
+
+    it('rejects a row whose actor host is blocked although the origin host is clean', async () => {
+      isBlockedStub.withArgs(ACTOR_HOST).resolves(true);
+
+      await service.processInboxMessage(buildRow({ authOrigin: `https://${ORIGIN_HOST}`, actor: ACTOR_URI }));
+
+      expect(settledStatus()).toBe('blocked');
+      expect(dispatchStub.called).toBe(false);
+      expect(mockLogActivityRejection.mock.calls[0][0].actor_domain).toBe(ACTOR_HOST);
+    });
+
+    it('dispatches a row when neither host is blocked', async () => {
+      await service.processInboxMessage(buildRow({ authOrigin: `https://${ORIGIN_HOST}`, actor: ACTOR_URI }));
+
+      expect(checkedHosts().sort()).toEqual([ACTOR_HOST, ORIGIN_HOST].sort());
+      expect(dispatchStub.calledOnce).toBe(true);
+      expect(settledStatus()).toBe('ok');
+    });
+
+    it('checks the actor host alone when the row has no auth_origin', async () => {
+      await service.processInboxMessage(buildRow({ authOrigin: null, actor: ACTOR_URI }));
+
+      expect(checkedHosts()).toEqual([ACTOR_HOST]);
+    });
+
+    it('checks the origin host when the payload has no actor', async () => {
+      isBlockedStub.withArgs(ORIGIN_HOST).resolves(true);
+
+      await service.processInboxMessage(buildRow({ authOrigin: `https://${ORIGIN_HOST}` }));
+
+      expect(checkedHosts()).toEqual([ORIGIN_HOST]);
+      expect(settledStatus()).toBe('blocked');
+    });
+
+    it('checks a host once when origin and actor share it, normalized', async () => {
+      await service.processInboxMessage(buildRow({
+        authOrigin: `https://${ORIGIN_HOST}`,
+        actor: `https://${ORIGIN_HOST.toUpperCase()}./users/alice`,
+      }));
+
+      expect(checkedHosts()).toEqual([ORIGIN_HOST]);
+    });
+
+    it('never asks the block list about this instance\'s own host', async () => {
+      // A local-dispatch row the drain picks up: no auth_origin, local actor.
+      await service.processInboxMessage(buildRow({ authOrigin: null, actor: `https://${OWN_HOST}/calendars/local` }));
+      // A local actor named in a row that arrived from a remote origin.
+      await service.processInboxMessage(buildRow({ authOrigin: `https://${ORIGIN_HOST}`, actor: `https://${OWN_HOST}/calendars/local` }));
+
+      expect(checkedHosts()).toEqual([ORIGIN_HOST]);
+      expect(dispatchStub.calledTwice).toBe(true);
+    });
+
+    it('drops the port of the configured domain when exempting this instance\'s own host', async () => {
+      const realGet = config.get.bind(config);
+      sandbox.stub(config, 'get').callsFake((key: string) => key === 'domain' ? 'localhost:3000' : realGet(key));
+
+      await service.processInboxMessage(buildRow({ authOrigin: 'http://localhost:3000', actor: 'http://localhost:3000/calendars/local' }));
+
+      expect(isBlockedStub.called).toBe(false);
+      expect(dispatchStub.calledOnce).toBe(true);
+    });
+
+    it('rejects a row from a host with an empty label without consulting the block list', async () => {
+      // The block-list walk cannot key such a host, so it fails closed here.
+      await service.processInboxMessage(buildRow({ authOrigin: null, actor: 'https://evil.example../users/alice' }));
+
+      expect(settledStatus()).toBe('blocked');
+      expect(dispatchStub.called).toBe(false);
+    });
+
+    it('logs a blocked row with the matched host and ids, never the body', async () => {
+      isBlockedStub.withArgs(ORIGIN_HOST).resolves(true);
+
+      await service.processInboxMessage(buildRow({
+        authOrigin: `https://${ORIGIN_HOST}`,
+        actor: ACTOR_URI,
+        extra: { content: 'secret body text' },
+      }));
+
+      const context = mockLogActivityRejection.mock.calls[0][0];
+      expect(Object.keys(context).sort()).toEqual([
+        'activity_type', 'actor_domain', 'actor_uri', 'calendar_id', 'calendar_url_name', 'message_id', 'reason', 'rejection_type',
+      ]);
+      expect(context).toMatchObject({
+        rejection_type: 'blocked_instance',
+        activity_type: 'Ignore',
+        actor_domain: ORIGIN_HOST,
+        actor_uri: ACTOR_URI,
+        calendar_id: TEST_CALENDAR_ID,
+        message_id: 'https://origin.example/activities/1',
+      });
+
+      const [fields] = apLogger.info.mock.calls[0];
+      expect(Object.keys(fields).sort()).toEqual(['activityId', 'activityType', 'actorUri', 'calendarId', 'domain']);
+      expect(fields).toMatchObject({
+        domain: ORIGIN_HOST,
+        activityType: 'Ignore',
+        calendarId: TEST_CALENDAR_ID,
+        activityId: 'https://origin.example/activities/1',
+      });
+    });
+
+    it('logs a blocked Flag\'s reporter only as its host', async () => {
+      isBlockedStub.withArgs(ACTOR_HOST).resolves(true);
+
+      await service.processInboxMessage(buildRow({
+        type: 'Flag',
+        authOrigin: `https://${ACTOR_HOST}`,
+        actor: ACTOR_URI,
+        extra: { content: 'report text' },
+      }));
+
+      const context = mockLogActivityRejection.mock.calls[0][0];
+      expect(context.activity_type).toBe('Flag');
+      expect(context.actor_uri).toBe(`https://${ACTOR_HOST}`);
+      expect(context.actor_domain).toBe(ACTOR_HOST);
+
+      const [fields] = apLogger.info.mock.calls[0];
+      expect(fields.actorUri).toBe(`https://${ACTOR_HOST}`);
+      expect(Object.values(fields)).not.toContain(ACTOR_URI);
     });
   });
 

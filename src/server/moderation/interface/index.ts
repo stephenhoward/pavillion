@@ -422,11 +422,19 @@ export default class ModerationInterface {
   /**
    * Blocks an instance from federating with this instance.
    *
-   * @param domain - Domain name to block
+   * Stores the registrable domain of the entered host, not the host itself,
+   * so the returned model's `domain` may differ from the argument: blocking
+   * `a1.evil.example` stores, and blocks, `evil.example` and every host
+   * below it.
+   *
+   * @param domain - Domain name to block, as the admin entered it
    * @param reason - Reason for blocking the instance
    * @param adminAccountId - Admin account UUID performing the block
-   * @returns The created BlockedInstance
-   * @throws InstanceAlreadyBlockedError if domain is already blocked
+   * @returns The created BlockedInstance, carrying the stored domain
+   * @throws InvalidDomainError if the domain has an empty label, is a bare
+   *   public suffix, or shares this instance's own registrable domain
+   * @throws InstanceAlreadyBlockedError if the domain is already covered by
+   *   a block, including a legacy row on a parent domain
    */
   async blockInstance(domain: string, reason: string, adminAccountId: string): Promise<BlockedInstance> {
     return this.moderationService.blockInstance(domain, reason, adminAccountId);
@@ -452,10 +460,12 @@ export default class ModerationInterface {
   }
 
   /**
-   * Checks if an instance is blocked.
+   * Checks if an instance is blocked: true when the host or any parent
+   * domain down to its ICANN registrable domain has a block row, so a block
+   * on `evil.example` covers `a1.evil.example`.
    *
-   * @param domain - Domain name to check
-   * @returns True if the domain is blocked
+   * @param domain - Hostname of the instance to check
+   * @returns True if the host is covered by a block
    */
   async isInstanceBlocked(domain: string): Promise<boolean> {
     return this.moderationService.isInstanceBlocked(domain);

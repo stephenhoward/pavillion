@@ -336,4 +336,27 @@ describe('Inbound Flag over HTTP (integration)', () => {
     const reports = await ReportEntity.findAll({ where: { event_id: eventId } });
     expect(reports, 'a blocked instance cannot file a moderation report').toHaveLength(0);
   });
+
+  it('creates no report for a signed Flag from a subdomain of a blocked parent domain', async () => {
+    // The seeded block row names defederated.example.com; the signing peer
+    // sits one label below it. The block lookup walks the verified origin
+    // host up to its registrable domain, so minting a subdomain does not
+    // step around the block.
+    const subdomainHost = `peer.${BLOCKED_HOST}`;
+    const eventId = await seedEvent('flagged-by-blocked-subdomain');
+    const activity = buildFlag(eventId, {
+      actor: `https://${subdomainHost}/calendars/reporter`,
+      id: `https://${subdomainHost}/flags/${uuidv4()}`,
+    });
+
+    const response = await postFlag(activity);
+    expect(response.status).toBe(200);
+
+    const row = await awaitDispatched(activity.id);
+    expect(row.auth_origin).toBe(`https://${subdomainHost}`);
+    expect(row.processed_status).toBe('blocked');
+
+    const reports = await ReportEntity.findAll({ where: { event_id: eventId } });
+    expect(reports, 'a blocked parent domain\'s subdomain cannot file a moderation report').toHaveLength(0);
+  });
 });
