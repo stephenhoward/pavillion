@@ -72,9 +72,10 @@ async function blockInstance() {
   state.successMessage = '';
 
   try {
-    await moderationStore.blockInstance(state.domain.trim(), state.reason.trim());
+    const blocked = await moderationStore.blockInstance(state.domain.trim(), state.reason.trim());
 
-    state.successMessage = t('block_success', { domain: state.domain.trim() });
+    // Name the domain actually stored: a subdomain blocks its registrable domain.
+    state.successMessage = t('block_success', { domain: blocked.domain });
 
     // Reset form
     state.domain = '';

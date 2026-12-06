@@ -618,13 +618,16 @@ export const useModerationStore = defineStore('moderation', {
      *
      * @param domain - The domain to block
      * @param reason - Reason for blocking
+     * @returns The stored block, whose domain is the registrable domain the
+     *   server blocked, which may differ from the subdomain entered
      */
-    async blockInstance(domain: string, reason: string) {
+    async blockInstance(domain: string, reason: string): Promise<BlockedInstance> {
       this.blockingError = null;
 
       try {
         const blockedInstance = await moderationService.blockInstance(domain, reason);
         this.blockedInstances.push(blockedInstance);
+        return blockedInstance;
       }
       catch (error) {
         this.blockingError = error instanceof Error ? error.message : 'Failed to block instance';

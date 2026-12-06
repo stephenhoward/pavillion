@@ -650,7 +650,7 @@
       "title": "Block New Instance",
       "domain_label": "Instance Domain",
       "domain_placeholder": "example.com",
-      "domain_help": "The domain name of the instance to block",
+      "domain_help": "Blocking a domain also blocks all of its subdomains. If you enter a subdomain, the whole domain it belongs to is blocked.",
       "reason_label": "Reason for Blocking",
       "reason_placeholder": "Repeated policy violations...",
       "reason_help": "Explain why this instance is being blocked",

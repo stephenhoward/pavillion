@@ -19,6 +19,15 @@ vi.mock('i18next-vue', () => ({
   }),
 }));
 
+function blockedRecord(domain: string): BlockedInstance {
+  const record = new BlockedInstance('new-id');
+  record.domain = domain;
+  record.reason = 'Bad behavior';
+  record.blockedAt = new Date();
+  record.blockedBy = 'admin-id';
+  return record;
+}
+
 describe('BlockedInstances', () => {
   let wrapper: VueWrapper;
   let sandbox: sinon.SinonSandbox;
@@ -150,7 +159,7 @@ describe('BlockedInstances', () => {
 
   it('should call blockInstance when form is valid', async () => {
     moderationStore.loadingBlockedInstances = false;
-    const blockInstanceStub = sandbox.stub(moderationStore, 'blockInstance').resolves();
+    const blockInstanceStub = sandbox.stub(moderationStore, 'blockInstance').resolves(blockedRecord('example.com'));
 
     await wrapper.vm.$nextTick();
 
@@ -291,7 +300,7 @@ describe('BlockedInstances', () => {
 
   it('should display success message after blocking an instance', async () => {
     moderationStore.loadingBlockedInstances = false;
-    sandbox.stub(moderationStore, 'blockInstance').resolves();
+    sandbox.stub(moderationStore, 'blockInstance').resolves(blockedRecord('example.com'));
 
     await wrapper.vm.$nextTick();
 
@@ -307,6 +316,23 @@ describe('BlockedInstances', () => {
     await wrapper.vm.$nextTick();
 
     expect(wrapper.find('.message-success').exists()).toBe(true);
+  });
+
+  it('names the domain the server stored, not the subdomain entered, in the success message', async () => {
+    moderationStore.loadingBlockedInstances = false;
+    sandbox.stub(moderationStore, 'blockInstance').resolves(blockedRecord('evil.example'));
+
+    await wrapper.vm.$nextTick();
+
+    await wrapper.find('#domain-input').setValue('a1.evil.example');
+    await wrapper.find('#reason-input').setValue('Bad behavior');
+    await wrapper.find('.block-form').trigger('submit');
+
+    await wrapper.vm.$nextTick();
+
+    const success = wrapper.find('.message-success');
+    expect(success.exists()).toBe(true);
+    expect(success.text()).toBe('blocked_instances.block_success:{"domain":"evil.example"}');
   });
 
   it('should display error message when blocking fails', async () => {
@@ -336,7 +362,7 @@ describe('BlockedInstances', () => {
 
   it('should clear form after successful block', async () => {
     moderationStore.loadingBlockedInstances = false;
-    sandbox.stub(moderationStore, 'blockInstance').resolves();
+    sandbox.stub(moderationStore, 'blockInstance').resolves(blockedRecord('example.com'));
 
     await wrapper.vm.$nextTick();
 
