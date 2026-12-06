@@ -24,7 +24,9 @@
 #       events.example.org; an invalid value exits 1. A domain already
 #       stored wins over it (see "Domain"); on upgrade it is only compared.
 #   --health-timeout=<seconds>
-#       How long to poll /health before declaring failure. Default 120.
+#       How long to poll /health before declaring failure, and, with the
+#       standalone profile active, how long to then wait for the bundled
+#       proxy to serve the domain over https. Default 120.
 #   --help
 #       Print this help and exit 0.
 #
@@ -47,12 +49,17 @@
 #
 # Exit codes:
 #   0  success (including "nothing to do")
-#   1  generic failure, including an invalid --domain or prompted domain
+#   1  generic failure, including an invalid --domain or prompted domain,
+#      or an APP_PORT that is not a port or address:port
 #   2  missing 'stable' secret in non-interactive mode
 #   3  safety check failed (dirty tree, wrong directory,
 #      PAVILLION_IMAGE_TAG=previous, the standalone profile active with no
 #      usable domain, etc.)
 #   4  docker compose up succeeded but /health never returned 200
+#   5  the app is healthy, but with the standalone profile active the
+#      bundled proxy never served https://<domain>/health with a valid
+#      certificate. The stack is left up and nothing is rolled back. Not
+#      checked when the domain is exactly localhost (local development).
 #
 # Application images:
 #   Before pulling, the image the app container runs is noted; if the pull
@@ -60,7 +67,8 @@
 #   <repository>:previous for rollback. After a healthy upgrade, images of
 #   the application repository that no container uses and that are neither
 #   :previous nor the configured tag are removed. Nothing is removed after
-#   a failed pull, a failed start or a failed health check.
+#   a failed pull, a failed start, a failed health check or a failed proxy
+#   check.
 
 set -euo pipefail
 
@@ -81,6 +89,9 @@ HEALTH_TIMEOUT=120
 INSTANCE_DOMAIN=""
 INSTANCE_DOMAIN_SOURCE=""
 DOMAIN_RESOLVED=0
+# UTC start of run_docker, bounding the Caddy log excerpt after a proxy
+# timeout.
+DEPLOY_STARTED_AT=""
 MANIFEST="${REPO_ROOT}/bin/deploy-manifest.tsv"
 ENV_FILE="${REPO_ROOT}/.env"
 SECRETS_DIR="${REPO_ROOT}/secrets"
@@ -330,10 +341,12 @@ validate_domain() {
   done
 }
 
-# validate_app_port <value>: a bare port or address:port, as APP_PORT is
-# published by docker-compose.yml.
+# validate_app_port <value>: a bare port, IPv4-address:port or
+# [IPv6-address]:port, as APP_PORT is published by docker-compose.yml. An
+# IPv6 address must be bracketed and contain a ':'.
 validate_app_port() {
-  local port_re='^([0123456789.]+:)?[0123456789]+$'
+  local hex='0123456789abcdefABCDEF'
+  local port_re="^([0123456789.]+:|\\[[${hex}.:]*:[${hex}.:]*\\]:)?[0123456789]+\$"
   [[ "$1" =~ $port_re ]]
 }
 
@@ -798,14 +811,31 @@ run_docker_up() {
   return 0
 }
 
+# APP_PORT's default, identical to docker-compose.yml's ${APP_PORT:-...}.
+# If the two differ, the health poll targets a port nothing publishes.
+APP_PORT_DEFAULT="127.0.0.1:3000"
+
+# require_app_port: return 1, naming the variable and the accepted forms,
+# unless APP_PORT as Compose resolves it passes validate_app_port.
+require_app_port() {
+  local value
+  value=$(resolve_setting APP_PORT "$APP_PORT_DEFAULT")
+  validate_app_port "$value" && return 0
+  log_error "APP_PORT='${value}' is not a port Compose can publish the app on."
+  log_error "  Set APP_PORT (shell or ${ENV_FILE}) to a bare port such as 3000, an address and port"
+  log_error "  such as ${APP_PORT_DEFAULT}, or a bracketed IPv6 address and port such as [::1]:3000."
+  return 1
+}
+
 # poll_health <timeout_seconds>: poll the app's /health on the address
 # docker-compose.yml publishes it at until curl returns success or the timeout
-# expires. APP_PORT may be a bare port (polled on localhost) or host:port
-# (polled on that host); unset, it matches the compose default of
-# 127.0.0.1:3000. Returns 0 on success, 4 on timeout.
+# expires. APP_PORT, read as Compose resolves it (shell, then .env), may be a
+# bare port (polled on localhost) or address:port (polled on that address);
+# unset, it is the compose default. Returns 0 on success, 4 on timeout.
 poll_health() {
   local timeout="$1"
-  local bind="${APP_PORT:-127.0.0.1:3000}"
+  local bind
+  bind=$(resolve_setting APP_PORT "$APP_PORT_DEFAULT")
   local host="localhost"
   local port="$bind"
   if [[ "$bind" == *:* ]]; then
@@ -829,6 +859,70 @@ poll_health() {
   log_error "Tail of 'docker compose logs app':"
   (cd "$REPO_ROOT" && docker compose logs --tail=50 app) || true
   return 4
+}
+
+# poll_proxy <timeout_seconds>: with the app healthy and the standalone
+# profile active, poll https://<INSTANCE_DOMAIN>/health through the bundled
+# proxy until curl succeeds or the timeout expires. --resolve pins the
+# connection to this host's port 443, so hosts without hairpin NAT do not
+# fail falsely, while SNI and certificate verification stay those of the
+# real domain: success needs a certificate the ACME challenge could only
+# have issued if DNS and ports 80/443 reach this host. Verification is never
+# disabled; a staging or internal CA is trusted through curl's own
+# CURL_CA_BUNDLE. Returns 0 on success, 5 on timeout, leaving the stack up.
+poll_proxy() {
+  local timeout="$1"
+  local domain="$INSTANCE_DOMAIN"
+  local url="https://${domain}/health"
+  log_info "Polling ${url} through the bundled proxy for up to ${timeout}s..."
+
+  # Bounded by the clock rather than an attempt count: one attempt may take
+  # up to --max-time.
+  local deadline=$((SECONDS + timeout))
+  while (( SECONDS < deadline )); do
+    if curl -sS -f -o /dev/null --connect-timeout 5 --max-time 10 \
+      --resolve "${domain}:443:127.0.0.1" "$url"; then
+      log_success "The bundled proxy serves ${domain} over https."
+      return 0
+    fi
+    sleep 2
+  done
+  log_error "The app is running, but the bundled proxy did not serve ${url} within ${timeout}s."
+  log_error "  The stack has been left up with no rollback."
+  log_error "  Usual causes: DNS for ${domain} does not point at this server, or ports 80/443"
+  log_error "  are closed by a firewall or cloud security group. Fix the cause and re-run bin/deploy.sh."
+  log_error "Caddy certificate log lines since ${DEPLOY_STARTED_AT} (most recent 30, addresses redacted):"
+  caddy_certificate_excerpt
+  return 5
+}
+
+# caddy_certificate_excerpt -> stdout: the Caddy log lines since
+# DEPLOY_STARTED_AT that mention ACME, certificates, challenges or obtaining,
+# most recent 30. Lines about TLS handshakes or carrying remote_ip are
+# dropped and every IPv4 and IPv6 address is replaced by <ip>, so visitor and
+# scanner addresses never reach the output. Never fails: an empty excerpt is
+# not an error.
+caddy_certificate_excerpt() {
+  (cd "$REPO_ROOT" && docker compose logs --since "$DEPLOY_STARTED_AT" caddy 2>&1) \
+    | grep -iE 'acme|certificate|challenge|obtain' \
+    | grep -viE 'handshake|remote_ip' \
+    | sed -E \
+      -e 's/[0123456789]{1,3}(\.[0123456789]{1,3}){3}/<ip>/g' \
+      -e 's/[0123456789abcdefABCDEF:]*::[0123456789abcdefABCDEF:]*/<ip>/g' \
+      -e 's/([0123456789abcdefABCDEF]{1,4}:){3,7}[0123456789abcdefABCDEF]{1,4}/<ip>/g' \
+    | tail -n 30 || true
+}
+
+# check_proxy <timeout_seconds>: run poll_proxy when the standalone profile
+# is active, except for the exact domain localhost, which Caddy serves from
+# its internal CA and curl cannot verify.
+check_proxy() {
+  standalone_active || return 0
+  if [[ "$INSTANCE_DOMAIN" == "localhost" ]]; then
+    log_info "DOMAIN=localhost is a local-development setup; the HTTPS check through the bundled proxy was skipped."
+    return 0
+  fi
+  poll_proxy "$1"
 }
 
 # ---- Application image retention ----
@@ -1203,10 +1297,13 @@ prune_app_images() {
   return 0
 }
 
-# run_docker: refuse a standalone deploy without a usable domain, then pull,
-# tag the replaced image for rollback, up, poll /health, and only after a
-# healthy start remove old application images.
+# run_docker: refuse a malformed APP_PORT and a standalone deploy without a
+# usable domain, then pull, tag the replaced image for rollback, up, poll
+# /health, check the bundled proxy (standalone only), and only after all of
+# that succeeds remove old application images.
 run_docker() {
+  DEPLOY_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  require_app_port || return $?
   require_proxy_domain || return $?
   local cleanup=0
   if app_image_context; then
@@ -1219,6 +1316,7 @@ run_docker() {
   fi
   run_docker_up || return 1
   poll_health "$HEALTH_TIMEOUT" || return $?
+  check_proxy "$HEALTH_TIMEOUT" || return $?
   if (( cleanup )); then
     prune_app_images
   fi

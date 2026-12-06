@@ -364,6 +364,49 @@ assert_eq "0" "$exit_code" "--skip-git-pull bypasses the pull and the dirty-tree
 
 # ---- docker / health-check tests (using shims) ----
 
+# write_deploy_shims <ws> <docker log> <curl log>: install logging docker and
+# curl shims in <ws>/shim. The heredocs are unquoted so the paths are
+# interpolated into the shims themselves.
+#   docker: logs every call; on `compose up` copies .env to <ws>/env_at_up;
+#     answers `compose logs ... caddy` with the file SHIM_CADDY_LOG names,
+#     `compose config --images` with postgres then the application image (as
+#     real Compose lists them), and `volume inspect` with a failure (no
+#     volume). Everything else succeeds silently.
+#   curl: logs every call; an https:// URL (the proxy check) exits
+#     SHIM_PROXY_EXIT, an http:// URL (the health poll) SHIM_HEALTH_EXIT,
+#     both 0 by default.
+write_deploy_shims() {
+  local ws="$1" docker_log="$2" curl_log="$3"
+  mkdir -p "${ws}/shim"
+  cat > "${ws}/shim/docker" <<EOF
+#!/usr/bin/env bash
+echo "docker \$*" >> "${docker_log}"
+case "\${1:-} \${2:-}" in
+  "compose up")
+    if [[ -f "${ws}/.env" ]]; then cp "${ws}/.env" "${ws}/env_at_up"; fi ;;
+  "compose logs")
+    if [[ " \$* " == *" caddy "* && -n "\${SHIM_CADDY_LOG:-}" ]]; then cat "\${SHIM_CADDY_LOG}"; fi ;;
+  "compose config")
+    printf 'postgres:17\nghcr.io/stephenhoward/pavillion:latest\n' ;;
+  "volume inspect")
+    exit 1 ;;
+esac
+exit 0
+EOF
+  cat > "${ws}/shim/curl" <<EOF
+#!/usr/bin/env bash
+echo "curl \$*" >> "${curl_log}"
+for arg in "\$@"; do
+  case "\$arg" in
+    https://*) exit "\${SHIM_PROXY_EXIT:-0}" ;;
+    http://*)  exit "\${SHIM_HEALTH_EXIT:-0}" ;;
+  esac
+done
+exit 0
+EOF
+  chmod +x "${ws}/shim/docker" "${ws}/shim/curl"
+}
+
 echo "test: docker ops call the expected commands (shim)"
 tmp4=$(mktemp_dir)
 setup_workspace "$tmp4" "${FIXTURES}/env_complete"
@@ -374,23 +417,7 @@ cp "${SCRIPT_DIR}/../deploy-manifest.tsv" "${tmp4}/bin/"
 DOCKER_LOG="${tmp4}/deploy_test_docker.log"
 CURL_LOG="${tmp4}/deploy_test_curl.log"
 CURL_STATE="${tmp4}/deploy_test_curl_state"
-# Create a docker shim that records its arguments. The heredoc is unquoted so
-# that DOCKER_LOG is interpolated into the shim script itself.
-mkdir -p "${tmp4}/shim"
-cat > "${tmp4}/shim/docker" <<EOF
-#!/usr/bin/env bash
-echo "docker \$*" >> "${DOCKER_LOG}"
-exit 0
-EOF
-chmod +x "${tmp4}/shim/docker"
-# Create a curl shim that immediately succeeds (simulating /health OK).
-cat > "${tmp4}/shim/curl" <<EOF
-#!/usr/bin/env bash
-echo "curl \$*" >> "${CURL_LOG}"
-# Simulate 200 OK.
-exit 0
-EOF
-chmod +x "${tmp4}/shim/curl"
+write_deploy_shims "$tmp4" "$DOCKER_LOG" "$CURL_LOG"
 
 rm -f "${DOCKER_LOG}" "${CURL_LOG}"
 
@@ -1205,6 +1232,11 @@ while IFS='|' read -r value expected label; do
 done <<'TABLE'
 8080|yes|accepts a bare port
 127.0.0.1:3000|yes|accepts address:port
+[::1]:3000|yes|accepts a bracketed IPv6 loopback with a port
+[2001:db8::1]:3000|yes|accepts a bracketed IPv6 address with a port
+::1:3000|no|rejects an unbracketed IPv6 address
+[::1]|no|rejects a bracketed IPv6 address with no port
+[]:3000|no|rejects empty brackets
 |no|rejects empty input
 abc|no|rejects letters
 127.0.0.1:|no|rejects a missing port
@@ -1241,30 +1273,17 @@ assert_eq "" "$(with_deploy "$ws_helpers" select_candidates "${kept_id} <none>" 
 
 # ---- instance domain and standalone profile (full main, PATH shims) ----
 #
-# These cases run main end to end. The docker shim logs every call to
-# <ws>/docker.log and, on `compose up`, copies .env to <ws>/env_at_up so a
-# case can tell what was written before the stack started. The curl shim
-# answers every health poll.
+# These cases run main end to end with write_deploy_shims: docker calls go
+# to <ws>/docker.log, curl calls to <ws>/curl.log, and .env is copied to
+# <ws>/env_at_up on `compose up` so a case can tell what was written before
+# the stack started.
 
 # add_deploy_shims <ws>: install the logging docker and curl shims in <ws>/shim.
 add_deploy_shims() {
   local ws="$1"
-  mkdir -p "${ws}/shim"
-  cat > "${ws}/shim/docker" <<EOF
-#!/usr/bin/env bash
-echo "docker \$*" >> "${ws}/docker.log"
-if [[ "\${1:-} \${2:-}" == "compose up" && -f "${ws}/.env" ]]; then
-  cp "${ws}/.env" "${ws}/env_at_up"
-fi
-exit 0
-EOF
-  cat > "${ws}/shim/curl" <<EOF
-#!/usr/bin/env bash
-echo "curl \$*" >> "${ws}/curl.log"
-exit 0
-EOF
-  chmod +x "${ws}/shim/docker" "${ws}/shim/curl"
+  write_deploy_shims "$ws" "${ws}/docker.log" "${ws}/curl.log"
   : > "${ws}/docker.log"
+  : > "${ws}/curl.log"
 }
 
 # main_ws -> stdout: a workspace with the real manifest, the real
@@ -1481,5 +1500,133 @@ output=$(deploy_main "$ws" -- --skip-git-pull --domain=other.example.org)
 assert_eq "0" "${output##*EXIT:}" "upgrade with a differing --domain exits 0"
 assert_contains "$(warn_lines "$output")" "other.example.org" "a warning names the --domain value"
 assert_eq "yes" "$(files_unchanged "$ws")" ".env and config/local.yaml are byte-identical"
+
+# ---- health port and proxy check ----
+
+# health_urls <ws> / proxy_calls <ws> -> stdout: the http and https curl
+# calls the run made.
+health_urls() { grep -o 'http://[^ ]*' "$1/curl.log" || true; }
+proxy_calls() { grep 'https://' "$1/curl.log" || true; }
+
+echo "test: the health poll reads APP_PORT from the shell, then .env, then the default"
+ws=$(upgrade_ws "" APP_PORT=8181)
+output=$(deploy_main "$ws" APP_PORT=8080 -- --docker-only)
+assert_eq "0" "${output##*EXIT:}" "a shell APP_PORT run exits 0"
+assert_eq "http://localhost:8080/health" "$(health_urls "$ws" | sort -u)" "the shell APP_PORT wins over .env"
+: > "${ws}/curl.log"
+output=$(deploy_main "$ws" -- --docker-only)
+assert_eq "0" "${output##*EXIT:}" "an .env-only APP_PORT run exits 0, with no false timeout"
+assert_eq "http://localhost:8181/health" "$(health_urls "$ws" | sort -u)" "an APP_PORT set only in .env is polled"
+ws=$(upgrade_ws "")
+output=$(deploy_main "$ws" -- --docker-only)
+assert_eq "http://127.0.0.1:3000/health" "$(health_urls "$ws" | sort -u)" "no APP_PORT polls docker-compose.yml's default"
+
+echo "test: a bracketed IPv6 APP_PORT in .env is polled on that address"
+ws=$(upgrade_ws "" 'APP_PORT=[::1]:3000')
+output=$(deploy_main "$ws" -- --docker-only)
+assert_eq "0" "${output##*EXIT:}" "an IPv6 APP_PORT exits 0"
+assert_eq "http://[::1]:3000/health" "$(health_urls "$ws" | sort -u)" "the IPv6 address and port are polled"
+
+echo "test: a malformed APP_PORT exits 1 before any compose pull"
+for bad in 'APP_PORT=localhost:3000' 'APP_PORT=3000/tcp'; do
+  ws=$(upgrade_ws "" "$bad")
+  output=$(deploy_main "$ws" -- --docker-only)
+  assert_eq "1" "${output##*EXIT:}" "[${bad}] exits 1"
+  errors=$(printf '%s\n' "$output" | grep -F '[ERROR]' || true)
+  assert_contains "$errors" "APP_PORT" "[${bad}] the error names the variable"
+  assert_contains "$errors" "127.0.0.1:3000" "[${bad}] the error shows the accepted form"
+  assert_eq "" "$(grep 'compose pull' "${ws}/docker.log" || true)" "[${bad}] docker compose pull never runs"
+done
+ws=$(upgrade_ws "")
+output=$(deploy_main "$ws" APP_PORT=abc -- --docker-only)
+assert_eq "1" "${output##*EXIT:}" "a malformed shell APP_PORT exits 1"
+
+echo "test: the proxy check runs only with the standalone profile"
+ws=$(upgrade_ws events.example.org DOMAIN=events.example.org)
+output=$(deploy_main "$ws" -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "a non-standalone upgrade exits 0"
+assert_eq "" "$(proxy_calls "$ws")" "without standalone, no https call is made"
+ws=$(upgrade_ws events.example.org COMPOSE_PROFILES=standalone DOMAIN=events.example.org)
+output=$(deploy_main "$ws" -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "a standalone upgrade whose proxy answers exits 0"
+assert_contains "$output" "Deploy complete." "proxy success prints Deploy complete."
+calls=$(proxy_calls "$ws")
+assert_contains "$calls" "--resolve events.example.org:443:127.0.0.1" "the proxy check pins the domain to this host's port 443"
+assert_contains "$calls" "https://events.example.org/health" "the proxy check fetches the domain's /health over https"
+assert_eq "" "$(printf '%s\n' "$calls" | grep -E -- '(^| )(-k|--insecure)( |$)' || true)" "the proxy check never disables certificate verification"
+
+echo "test: the proxy check does not run after a failed health poll"
+ws=$(upgrade_ws events.example.org COMPOSE_PROFILES=standalone DOMAIN=events.example.org)
+output=$(deploy_main "$ws" SHIM_HEALTH_EXIT=7 -- --skip-git-pull --health-timeout=1)
+assert_eq "4" "${output##*EXIT:}" "a failed health poll still exits 4"
+assert_eq "" "$(proxy_calls "$ws")" "no https call follows a failed health poll"
+
+echo "test: a proxy that never answers exits 5 and leaves the stack up"
+caddy_log="${ws}/caddy.log"
+# 40 older matching lines, then the lines the filter must drop or redact,
+# then the latest ACME error. The excerpt keeps the most recent 30.
+{
+  for ((i = 1; i <= 40; i++)); do
+    echo "pavillion-caddy  | {\"level\":\"info\",\"logger\":\"tls.obtain\",\"msg\":\"obtaining certificate\",\"attempt\":${i}}"
+  done
+  echo 'pavillion-caddy  | {"level":"debug","logger":"http.stdlib","msg":"http: TLS handshake error from 203.0.113.9:443: no certificate available for 172.18.0.3"}'
+  echo 'pavillion-caddy  | {"level":"info","logger":"http","msg":"certificate request","remote_ip":"203.0.113.10"}'
+  echo 'pavillion-caddy  | {"level":"info","logger":"tls","msg":"acme challenge from 2001:db8::5 rejected"}'
+  echo 'pavillion-caddy  | {"level":"info","logger":"http.log","msg":"served request"}'
+  echo 'pavillion-caddy  | {"level":"error","logger":"tls.obtain","msg":"could not get certificate from issuer","identifier":"events.example.org","error":"[events.example.org] solving challenges: 198.51.100.7: Timeout during connect (likely firewall problem)"}'
+  echo 'pavillion-caddy  | {"level":"error","logger":"tls.issuance.acme","msg":"challenge failed","identifier":"events.example.org"}'
+} > "$caddy_log"
+: > "${ws}/docker.log"
+: > "${ws}/curl.log"
+output=$(deploy_main "$ws" SHIM_PROXY_EXIT=60 SHIM_CADDY_LOG="$caddy_log" -- --skip-git-pull --health-timeout=1)
+assert_eq "5" "${output##*EXIT:}" "a proxy timeout exits 5"
+assert_contains "$output" "events.example.org" "the message names the domain"
+assert_contains "$output" "running" "the message says the app is running"
+assert_contains "$output" "left up" "the message says the stack is left up"
+assert_contains "$output" "rollback" "the message says there is no rollback"
+assert_contains "$output" "DNS" "the message names DNS"
+assert_contains "$output" "443" "the message names port 443"
+assert_eq "" "$(printf '%s\n' "$output" | grep -F 'Deploy complete.' || true)" "Deploy complete. is never printed"
+assert_eq "yes" "$(composed_up "$ws")" "docker compose up ran"
+assert_eq "" "$(grep -E 'compose (down|stop|rm)' "${ws}/docker.log" || true)" "the stack is not taken down"
+excerpt=$(printf '%s\n' "$output" | grep -F 'pavillion-caddy' || true)
+assert_contains "$excerpt" '"msg":"challenge failed"' "the excerpt includes the latest ACME line"
+assert_contains "$excerpt" "solving challenges" "the excerpt includes the ACME error naming the cause"
+assert_eq "" "$(printf '%s\n' "$excerpt" | grep -F '"attempt":1}' || true)" "the oldest matching lines are the ones dropped"
+assert_eq "" "$(printf '%s\n' "$output" | grep -F '203.0.113.9' || true)" "no handshake address appears"
+assert_eq "" "$(printf '%s\n' "$output" | grep -F '203.0.113.10' || true)" "no remote_ip line appears"
+assert_eq "" "$(printf '%s\n' "$output" | grep -iF 'handshake' || true)" "no handshake line appears"
+assert_eq "" "$(printf '%s\n' "$output" | grep -E '198\.51\.100\.7|2001:db8::5' || true)" "IPv4 and IPv6 addresses in kept lines are redacted"
+assert_contains "$excerpt" "<ip>" "a redacted address reads <ip>"
+assert_eq "" "$(printf '%s\n' "$excerpt" | grep -F 'served request' || true)" "lines about anything but certificates are dropped"
+excerpt_lines=$(printf '%s\n' "$excerpt" | grep -c . || true)
+if (( excerpt_lines >= 1 && excerpt_lines <= 30 )); then
+  echo "  PASS: the excerpt has at most 30 lines (${excerpt_lines})"
+  _TESTS=$((_TESTS+1))
+else
+  fail "the excerpt should have 1-30 lines, got ${excerpt_lines}"
+fi
+logs_call=$(grep 'compose logs' "${ws}/docker.log" | grep caddy || true)
+assert_contains "$logs_call" "--since " "the caddy logs call is bounded by --since"
+since_re='--since [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'
+assert_eq "yes" "$([[ "$logs_call" =~ $since_re ]] && echo yes || echo no)" "--since is a UTC timestamp"
+
+echo "test: an empty caddy excerpt still exits 5"
+: > "$caddy_log"
+output=$(deploy_main "$ws" SHIM_PROXY_EXIT=60 SHIM_CADDY_LOG="$caddy_log" -- --skip-git-pull --health-timeout=1)
+assert_eq "5" "${output##*EXIT:}" "a proxy timeout with no matching log lines exits 5"
+output=$(deploy_main "$ws" SHIM_PROXY_EXIT=60 -- --docker-only --health-timeout=1)
+assert_eq "5" "${output##*EXIT:}" "--docker-only propagates exit 5"
+
+echo "test: DOMAIN=localhost under standalone skips the proxy check"
+ws=$(upgrade_ws localhost COMPOSE_PROFILES=standalone DOMAIN=localhost)
+output=$(deploy_main "$ws" SHIM_PROXY_EXIT=60 -- --skip-git-pull --health-timeout=1)
+assert_eq "0" "${output##*EXIT:}" "DOMAIN=localhost exits 0"
+assert_contains "$output" "Deploy complete." "DOMAIN=localhost reaches Deploy complete."
+assert_eq "" "$(proxy_calls "$ws")" "DOMAIN=localhost makes no https call"
+assert_contains "$output" "DOMAIN=localhost is a local-development setup" "the skip is logged"
+ws=$(upgrade_ws localhost.example.org COMPOSE_PROFILES=standalone DOMAIN=localhost.example.org)
+output=$(deploy_main "$ws" SHIM_PROXY_EXIT=60 -- --skip-git-pull --health-timeout=1)
+assert_eq "5" "${output##*EXIT:}" "only the exact name localhost is exempt"
 
 report_results
