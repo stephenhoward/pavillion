@@ -60,12 +60,15 @@ describe('Funding uniqueness indexes', () => {
     });
   }
 
-  it('should refuse a second unended plan for one account', async () => {
-    await createPlan('suspended', 'sub_first');
+  it.each<FundingPlanStatus>(['active', 'past_due', 'suspended'])(
+    'should refuse a second unended plan beside a %s plan for one account',
+    async (existingStatus) => {
+      await createPlan(existingStatus, 'sub_first');
 
-    await expect(createPlan('active', 'sub_second')).rejects.toBeInstanceOf(UniqueConstraintError);
-    expect(await FundingPlanEntity.count({ where: { account_id: accountId } })).toBe(1);
-  });
+      await expect(createPlan('active', 'sub_second')).rejects.toBeInstanceOf(UniqueConstraintError);
+      expect(await FundingPlanEntity.count({ where: { account_id: accountId } })).toBe(1);
+    },
+  );
 
   it('should admit a new unended plan beside a cancelled one for the same account', async () => {
     await createPlan('cancelled', 'sub_ended');
@@ -73,6 +76,17 @@ describe('Funding uniqueness indexes', () => {
     await createPlan('active', 'sub_new');
 
     expect(await FundingPlanEntity.count({ where: { account_id: accountId } })).toBe(2);
+  });
+
+  it('should admit several cancelled plans and one unended plan for the same account', async () => {
+    await createPlan('cancelled', 'sub_ended_one');
+    await createPlan('cancelled', 'sub_ended_two');
+    await createPlan('cancelled', 'sub_ended_three');
+
+    await createPlan('past_due', 'sub_current');
+
+    expect(await FundingPlanEntity.count({ where: { account_id: accountId, status: 'cancelled' } })).toBe(3);
+    expect(await FundingPlanEntity.count({ where: { account_id: accountId } })).toBe(4);
   });
 
   it('should refuse a second plan row for one provider subscription', async () => {

@@ -1092,7 +1092,9 @@ describe('Funding Plan System Integration Tests', () => {
         currency: 'USD',
         current_period_start: new Date('2026-01-01T00:00:00Z'),
         current_period_end: new Date('2026-02-01T00:00:00Z'),
-        cancelled_at: null,
+        // A cancelled plan carries its cancellation time, as the status hook
+        // writes it on the transition into 'cancelled'.
+        cancelled_at: status === 'cancelled' ? new Date('2026-01-20T00:00:00Z') : null,
         cancel_at: null,
         suspended_at: null,
       });
