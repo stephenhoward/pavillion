@@ -11,17 +11,6 @@ import { CalendarEvent } from '@/common/model/events';
 import { Calendar } from '@/common/model/calendar';
 import { eventPath } from '@/common/routing/public-paths';
 
-const mockToast = {
-  success: vi.fn(),
-  error: vi.fn(),
-  warning: vi.fn(),
-  info: vi.fn(),
-};
-
-vi.mock('@/client/composables/useToast', () => ({
-  useToast: () => mockToast,
-}));
-
 vi.mock('@/client/service/calendar', () => ({
   default: vi.fn().mockImplementation(function () {
     return {

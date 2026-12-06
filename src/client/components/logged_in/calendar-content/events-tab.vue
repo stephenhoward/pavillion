@@ -916,6 +916,12 @@ initializeFiltersFromURL();
           opacity: 1;
         }
 
+        // A failed copy leaves the URL in the status for the user to select by
+        // hand, and it outlives hover and focus, so the row stays visible.
+        &:has(.ui-share-link__status--failed) {
+          opacity: 1;
+        }
+
         // Stops the share control's clicks and keys at the row; display:
         // contents keeps its button and status flex items of the row, so the
         // status wraps to its own line only while it holds text. The status
