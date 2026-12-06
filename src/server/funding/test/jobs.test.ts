@@ -324,10 +324,20 @@ describe('Funding Plan Scheduled Jobs', () => {
       const fiveDaysAgo = new Date('2026-01-10T12:00:00Z');
       await backdatePastDue(recentPlan.id, fiveDaysAgo);
 
+      // A second account: one account may hold only one unended plan
+      const secondAccount = AccountEntity.build({
+        id: uuidv4(),
+        email: 'test4b@example.com',
+        password_hash: 'hash',
+        status: 'active',
+        languages: 'en',
+      });
+      await secondAccount.save();
+
       // Create funding plan that went past_due 1 day ago (well within grace period)
       const veryRecentPlan = FundingPlanEntity.build({
         id: uuidv4(),
-        account_id: account.id,
+        account_id: secondAccount.id,
         provider_config_id: providerConfig.id,
         provider_subscription_id: 'sub_very_recent',
         provider_customer_id: 'cus_very_recent',

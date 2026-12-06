@@ -1,3 +1,4 @@
+import { Op } from 'sequelize';
 import { Model, Table, Column, PrimaryKey, ForeignKey, DataType, BeforeCreate, BeforeUpdate } from 'sequelize-typescript';
 import { FundingPlan } from '@/common/model/funding-plan';
 // Types used in decorated signatures must be type-only imports under
@@ -7,7 +8,33 @@ import { AccountEntity } from '@/server/common/entity/account';
 import { ProviderConfigEntity } from './provider_config';
 import db from '@/server/common/entity/db';
 
-@Table({ tableName: 'funding_plan' })
+@Table({
+  tableName: 'funding_plan',
+  indexes: [
+    {
+      // An account holds at most one unended plan (DEC-022 rule 1). The
+      // predicate is "not cancelled", never "active": a past-due or suspended
+      // plan is still being collected, so a second plan beside it would
+      // double-charge. Cancelled is terminal, so any number of those may
+      // accumulate as history.
+      unique: true,
+      fields: ['account_id'],
+      where: { status: { [Op.ne]: 'cancelled' } },
+      name: 'idx_funding_plan_one_unended_per_account',
+    },
+    {
+      // One local plan per provider subscription, so a replayed checkout or
+      // webhook cannot mint a second row for it. Deliberately not scoped by
+      // provider_config_id: that column is nullable, and NULLs compare as
+      // distinct, so the pair would not hold for a plan whose provider config
+      // is gone. Stripe subscription ids are globally unique, so the single
+      // column loses nothing.
+      unique: true,
+      fields: ['provider_subscription_id'],
+      name: 'idx_funding_plan_one_per_provider_subscription',
+    },
+  ],
+})
 class FundingPlanEntity extends Model {
   @PrimaryKey
   @Column({ type: DataType.UUID })

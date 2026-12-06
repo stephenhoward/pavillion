@@ -1057,7 +1057,7 @@ describe('Funding Plan System Integration Tests', () => {
    * `where` clause or the unique index that actually hold the line.
    */
   describe('one plan per account, one plan per calendar', () => {
-    async function seedAccountWithPlan(status: 'active' | 'past_due' | 'suspended') {
+    async function seedAccountWithPlan(status: 'active' | 'past_due' | 'suspended' | 'cancelled') {
       const providerConfig = await createProviderConfig('stripe');
 
       const settings = FundingSettingsEntity.build({
@@ -1134,8 +1134,10 @@ describe('Funding Plan System Integration Tests', () => {
       // scheduled to cancel — created through the provider's own surfaces, or
       // cancelled between paying and our seeing it. Dropping the schedule would
       // leave the plan with no boundary at all, so access would run to the
-      // period end plus grace on a subscription about to be deleted.
-      const { account, providerConfig } = await seedAccountWithPlan('suspended');
+      // period end plus grace on a subscription about to be deleted. The
+      // account's earlier plan is cancelled so the new one is its only
+      // unended plan, as the account index requires.
+      const { account, providerConfig } = await seedAccountWithPlan('cancelled');
       const cancelAt = new Date('2026-02-10T00:00:00.000Z');
 
       sandbox.stub(ProviderFactory, 'getAdapter').returns({
@@ -1167,19 +1169,22 @@ describe('Funding Plan System Integration Tests', () => {
       expect(created!.cancel_at).toEqual(cancelAt);
     });
 
-    it('should move a calendar stranded on a suspended plan rather than failing the add', async () => {
+    it('should move a calendar stranded on an ended plan rather than failing the add', async () => {
       // The sequence the unique index would otherwise turn into a 500 with no
-      // way out: plan suspended (allocations stay open), a new plan arrives
-      // past the checkout gate without that calendar (a session opened before
-      // the suspension, say), then the calendar is added. A pre-check scoped to the active
-      // plan sees nothing, the insert hits the index, and the calendar becomes
-      // uncoverable — removeCalendarFromFundingPlan only looks under the active
-      // plan, so it would answer 404.
-      const { account, providerConfig } = await seedAccountWithPlan('suspended');
+      // way out: an older plan ended without closing its allocation (the
+      // legacy shape, before every ending path wrote end_time), the account
+      // holds a new plan that does not cover that calendar, then the calendar
+      // is added. A pre-check scoped to the active plan sees nothing, the
+      // insert hits the index, and the calendar becomes uncoverable —
+      // removeCalendarFromFundingPlan only looks under the active plan, so it
+      // would answer 404. The stranded plan is cancelled because the
+      // one-unended-plan-per-account index admits no other status beside a
+      // live plan.
+      const { account, providerConfig } = await seedAccountWithPlan('cancelled');
       const calendarId = uuidv4();
 
       const strandedPlan = await FundingPlanEntity.findOne({
-        where: { account_id: account.id, status: 'suspended' },
+        where: { account_id: account.id, status: 'cancelled' },
       });
       const stranded = await CalendarFundingPlanEntity.create({
         id: uuidv4(),
@@ -1293,14 +1298,15 @@ describe('Funding Plan System Integration Tests', () => {
       ).rejects.toThrow();
     });
 
-    it('should close a suspended plan\'s allocation when the calendar is bought again', async () => {
-      // A suspended plan keeps its allocations open. The checkout gate refuses
-      // a new plan while it is suspended, but a checkout can still complete
-      // past it (a session opened before the suspension), and that sequence
-      // would otherwise hand the unique index a second open row and leave the
-      // provider retrying the webhook forever. Driven through the webhook, so
-      // the gate is not in the path.
-      const { account, plan, providerConfig } = await seedAccountWithPlan('suspended');
+    it('should close an ended plan\'s allocation when the calendar is bought again', async () => {
+      // A plan that ended without closing its allocation (the legacy shape)
+      // still holds the calendar's one open row. A fresh checkout for that
+      // calendar would otherwise hand the unique index a second open row and
+      // leave the provider retrying the webhook forever. Driven through the
+      // webhook, so the checkout gate is not in the path. The old plan is
+      // cancelled because the one-unended-plan-per-account index refuses the
+      // new plan's row beside any other status.
+      const { account, plan, providerConfig } = await seedAccountWithPlan('cancelled');
       const calendarId = uuidv4();
 
       const stranded = await CalendarFundingPlanEntity.create({
