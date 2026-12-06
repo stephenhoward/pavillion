@@ -81,6 +81,14 @@ describe('ShareLink', () => {
       expect(wrapper.find('button').text()).toBe('Share');
     });
 
+    it('draws the Lucide share icon, hidden from assistive technology', () => {
+      stubShare(vi.fn().mockResolvedValue(undefined));
+      const icon = mountShareLink().find('button svg');
+
+      expect(icon.classes()).toEqual(expect.arrayContaining(['lucide-share-icon', 'ui-share-link__icon']));
+      expect(icon.attributes('aria-hidden')).toBe('true');
+    });
+
     it('names the event in the compact aria-label', () => {
       stubShare(vi.fn().mockResolvedValue(undefined));
       const wrapper = mountShareLink({ compact: true });
@@ -181,6 +189,13 @@ describe('ShareLink', () => {
       await flushPromises();
 
       expect(wrapper.find('button').text()).toBe('Copy link');
+    });
+
+    it('draws the Lucide link icon, hidden from assistive technology', () => {
+      const icon = mountShareLink().find('button svg');
+
+      expect(icon.classes()).toEqual(expect.arrayContaining(['lucide-link-icon', 'ui-share-link__icon']));
+      expect(icon.attributes('aria-hidden')).toBe('true');
     });
 
     it('names the event in the compact aria-label', () => {

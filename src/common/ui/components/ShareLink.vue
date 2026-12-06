@@ -9,21 +9,12 @@
       @click="activate"
       @blur="onBlur"
     >
-      <svg
+      <component
+        :is="icon"
         class="ui-share-link__icon"
-        :width="iconSize"
-        :height="iconSize"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
+        :size="iconSize"
         aria-hidden="true"
-        focusable="false"
-      >
-        <path v-for="d in iconPaths" :key="d" :d="d" />
-      </svg>
+      />
       <span v-if="!props.compact">{{ label }}</span>
     </button>
     <p
@@ -69,6 +60,7 @@ const lastActivated = ref<{ by: symbol } | null>(null);
  */
 import { computed, nextTick, watch } from 'vue';
 import { useTranslation } from 'i18next-vue';
+import { Link, Share } from 'lucide-vue-next';
 
 defineOptions({ inheritAttrs: false });
 
@@ -83,19 +75,7 @@ const { t } = useTranslation('ui', { keyPrefix: 'share_link' });
 // Read once: the mode, and so the label, never changes after mount.
 const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
-// lucide share-2 (circles written as arcs) and link
-const SHARE_PATHS = [
-  'M21 5a3 3 0 1 1-6 0a3 3 0 1 1 6 0',
-  'M9 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0',
-  'M21 19a3 3 0 1 1-6 0a3 3 0 1 1 6 0',
-  'M8.59 13.51l6.83 3.98',
-  'M15.41 6.51l-6.82 3.98',
-];
-const LINK_PATHS = [
-  'M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71',
-  'M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71',
-];
-const iconPaths = canShare ? SHARE_PATHS : LINK_PATHS;
+const icon = canShare ? Share : Link;
 const iconSize = computed(() => (props.compact ? 18 : 16));
 
 const self = Symbol('share-link');

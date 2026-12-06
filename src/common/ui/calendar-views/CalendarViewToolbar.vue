@@ -144,9 +144,9 @@ const VIEW_LABEL_KEYS: Record<CalendarViewMode, string> = {
 
 /**
  * Each view's icon as stroke paths on a 24-unit grid, drawn in the same
- * weight as the site's Lucide icons. They are inline because this module's
- * package allowlist (README.md, enforced by test/boundary.test.ts) does not
- * include lucide-vue-next. The buttons are icon-only; the translated label
+ * weight as the site's Lucide icons. They predate lucide-vue-next joining this
+ * module's package allowlist; moving them to Lucide components is pv-40q6.
+ * The buttons are icon-only; the translated label
  * is the accessible name.
  */
 const VIEW_ICON_PATHS: Record<CalendarViewMode, readonly string[]> = {
