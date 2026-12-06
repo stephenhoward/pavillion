@@ -422,9 +422,13 @@ export class StripeAdapter implements PaymentProviderAdapter {
    * top-level charge; its charge is reached through its paid invoice payment,
    * which names either a PaymentIntent (the usual case for subscriptions,
    * read through its `latest_charge`) or a bare charge. A paid invoice with
-   * no paid payment charged nothing (a zero-amount invoice), so there is
-   * nothing to refund. A subscription invoice is paid by one payment; only
-   * the first paid one is refunded.
+   * no paid payment, or one whose `amount_paid` is zero, charged nothing (a
+   * zero-amount invoice), so there is nothing to refund. A subscription
+   * invoice is paid by one payment; only the first paid one is refunded.
+   *
+   * The refund is capped at that payment's `amount_paid` as well as at the
+   * charge's unrefunded remainder: a PaymentIntent can pay several invoices,
+   * and only this invoice's share may be returned.
    *
    * The idempotency key is deliberately deterministic —
    * `pavillion:duplicate-refund:<invoiceId>`, with no nonce, unlike
@@ -451,20 +455,21 @@ export class StripeAdapter implements PaymentProviderAdapter {
     );
 
     const payments = await this.stripe.invoicePayments.list({ invoice: firstInvoice.id, status: 'paid' });
-    const payment = payments.data[0]?.payment;
-    if (!payment) {
+    const invoicePayment = payments.data[0];
+    const amountPaid = invoicePayment?.amount_paid ?? 0;
+    if (!invoicePayment || amountPaid <= 0) {
       return;
     }
 
-    const charge = await this.chargeForInvoicePayment(payment, firstInvoice.id);
-    const unrefunded = charge.amount_captured - charge.amount_refunded;
-    if (unrefunded <= 0) {
+    const charge = await this.chargeForInvoicePayment(invoicePayment.payment, firstInvoice.id);
+    const refundAmount = Math.min(charge.amount_captured - charge.amount_refunded, amountPaid);
+    if (refundAmount <= 0) {
       return;
     }
 
     await this.stripe.refunds.create({
       charge: charge.id,
-      amount: unrefunded,
+      amount: refundAmount,
       reason: 'duplicate',
     }, { idempotencyKey: `pavillion:duplicate-refund:${firstInvoice.id}` });
   }

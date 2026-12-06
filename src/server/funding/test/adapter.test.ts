@@ -1885,9 +1885,16 @@ describe('Payment Provider Adapters', () => {
         mockStripe.invoices.list.returns({ autoPagingToArray: sandbox.stub().resolves(invoices) });
       }
 
-      function stubIntentPayment(charge: { id: string; amount_captured: number; amount_refunded: number }) {
+      function stubIntentPayment(
+        charge: { id: string; amount_captured: number; amount_refunded: number } | null,
+        amountPaid: number = 1000,
+      ) {
         mockStripe.invoicePayments.list.resolves({
-          data: [{ status: 'paid', payment: { type: 'payment_intent', payment_intent: 'pi_first' } }],
+          data: [{
+            status: 'paid',
+            amount_paid: amountPaid,
+            payment: { type: 'payment_intent', payment_intent: 'pi_first' },
+          }],
         });
         mockStripe.paymentIntents.retrieve.resolves({ id: 'pi_first', latest_charge: charge });
       }
@@ -1945,7 +1952,7 @@ describe('Payment Provider Adapters', () => {
       it('should read the charge directly when the invoice was paid by a bare charge', async () => {
         stubPaidInvoices([{ id: 'in_first', created: 1000 }]);
         mockStripe.invoicePayments.list.resolves({
-          data: [{ status: 'paid', payment: { type: 'charge', charge: 'ch_bare' } }],
+          data: [{ status: 'paid', amount_paid: 500, payment: { type: 'charge', charge: 'ch_bare' } }],
         });
         mockStripe.charges.retrieve.resolves({ id: 'ch_bare', amount_captured: 500, amount_refunded: 0 });
 
@@ -1954,6 +1961,56 @@ describe('Payment Provider Adapters', () => {
         expect(mockStripe.charges.retrieve.firstCall.args[0]).toBe('ch_bare');
         expect(mockStripe.paymentIntents.retrieve.called).toBe(false);
         expect(mockStripe.refunds.create.firstCall.args[0]).toEqual({ charge: 'ch_bare', amount: 500, reason: 'duplicate' });
+      });
+
+      it('should cap the refund at the invoice payment amount when the charge paid other invoices too', async () => {
+        // A PaymentIntent can pay several invoices; only this invoice's share
+        // may be returned, however much of the charge is still unrefunded.
+        stubPaidInvoices([{ id: 'in_first', created: 1000 }]);
+        stubIntentPayment({ id: 'ch_first', amount_captured: 3000, amount_refunded: 0 }, 1000);
+
+        await stripeAdapter.refundSubscriptionFirstPayment('sub_dup');
+
+        expect(mockStripe.refunds.create.firstCall.args[0].amount).toBe(1000);
+      });
+
+      it('should not refund anything when the paid invoice has no paid payment', async () => {
+        stubPaidInvoices([{ id: 'in_first', created: 1000 }]);
+        mockStripe.invoicePayments.list.resolves({ data: [] });
+
+        await stripeAdapter.refundSubscriptionFirstPayment('sub_dup');
+
+        expect(mockStripe.paymentIntents.retrieve.called).toBe(false);
+        expect(mockStripe.charges.retrieve.called).toBe(false);
+        expect(mockStripe.refunds.create.called).toBe(false);
+      });
+
+      it('should not look up a charge or refund when the paid payment charged nothing', async () => {
+        stubPaidInvoices([{ id: 'in_first', created: 1000 }]);
+        stubIntentPayment({ id: 'ch_first', amount_captured: 1000, amount_refunded: 0 }, 0);
+
+        await stripeAdapter.refundSubscriptionFirstPayment('sub_dup');
+
+        expect(mockStripe.paymentIntents.retrieve.called).toBe(false);
+        expect(mockStripe.refunds.create.called).toBe(false);
+      });
+
+      it('should throw when a positive payment has no refundable charge', async () => {
+        stubPaidInvoices([{ id: 'in_first', created: 1000 }]);
+        stubIntentPayment(null, 1000);
+
+        await expect(stripeAdapter.refundSubscriptionFirstPayment('sub_dup'))
+          .rejects.toThrow('no refundable charge');
+        expect(mockStripe.refunds.create.called).toBe(false);
+      });
+
+      it('should propagate a refund failure from Stripe', async () => {
+        stubPaidInvoices([{ id: 'in_first', created: 1000 }]);
+        stubIntentPayment({ id: 'ch_first', amount_captured: 1000, amount_refunded: 0 });
+        mockStripe.refunds.create.rejects(new Error('Stripe refund failed'));
+
+        await expect(stripeAdapter.refundSubscriptionFirstPayment('sub_dup'))
+          .rejects.toThrow('Stripe refund failed');
       });
     });
 
