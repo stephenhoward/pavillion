@@ -144,7 +144,11 @@ function makeMockStripeWithCallbackCapture() {
   };
 }
 
-const mountFundingForm = async (props: Record<string, any> = {}, startPath: string = LEAF_WITH_JUNK_QUERY) => {
+const mountFundingForm = async (
+  props: Record<string, any> = {},
+  startPath: string = LEAF_WITH_JUNK_QUERY,
+  attachTo?: Element,
+) => {
   const router: Router = createRouter({
     history: createMemoryHistory(),
     routes,
@@ -153,7 +157,7 @@ const mountFundingForm = async (props: Record<string, any> = {}, startPath: stri
   await router.push(startPath);
   await router.isReady();
 
-  const wrapper = mountComponent(FundingForm, router, { props });
+  const wrapper = mountComponent(FundingForm, router, { props, attachTo });
 
   // Wait for loadOptions to complete
   await flushPromises();
@@ -844,9 +848,14 @@ describe('FundingForm', () => {
       mockGetCheckoutSessionStatus.mockRejectedValue({
         response: { status: 409, data: { errorName: 'ActiveFundingPlanExistsError' } },
       });
-      mockGetAddToPlanOffer.mockResolvedValue(OFFER);
+      // Hold the offer read open so the moment between the checkout's
+      // destruction and the refusal is observable.
+      let resolveOffer: (offer: typeof OFFER) => void = () => {};
+      mockGetAddToPlanOffer.mockReturnValue(new Promise((resolve) => {
+        resolveOffer = resolve;
+      }));
 
-      const wrapper = await mountFundingForm({ calendarId: 'cal-1' });
+      const wrapper = await mountFundingForm({ calendarId: 'cal-1' }, LEAF_WITH_JUNK_QUERY, document.body);
       currentWrapper = wrapper;
 
       await wrapper.find('button.btn--primary').trigger('click');
@@ -855,9 +864,19 @@ describe('FundingForm', () => {
       triggerOnComplete();
       await flushPromises();
 
+      // While the offer is read, the checkout state's alert stays empty: the
+      // message is announced once, by the configure state's alert.
       expect(mockCheckout.destroy).toHaveBeenCalledTimes(1);
+      expect(wrapper.find('.checkout-state .error-message').exists()).toBe(false);
+
+      resolveOffer(OFFER);
+      await flushPromises();
+
+      const message = wrapper.find('.error-message');
+      expect(wrapper.find('.checkout-state').exists()).toBe(false);
       expect(wrapper.find('.result-state').exists()).toBe(false);
-      expect(wrapper.find('.error-message').text()).toContain('already has a funding plan');
+      expect(message.text()).toContain('already has a funding plan');
+      expect(document.activeElement).toBe(message.element);
       expect(mockGetAddToPlanOffer).toHaveBeenCalledTimes(1);
       expect(wrapper.find('.funding-add-to-plan').text()).toContain('$10.00');
     });

@@ -49,6 +49,10 @@ const yearlyOptIn = ref(false);
 // Template ref for the Stripe checkout container
 const checkoutContainerRef = ref<HTMLElement | null>(null);
 
+// Template ref for the configure state's error message, focused when a
+// completed checkout is refused for an existing plan
+const configureErrorRef = ref<HTMLElement | null>(null);
+
 // Stripe embedded checkout state
 let checkoutInstance: StripeEmbeddedCheckout | null = null;
 
@@ -218,6 +222,10 @@ async function handleCheckoutComplete(sessionId: string) {
   destroyCheckout();
   if (outcome === 'plan_exists') {
     await showExistingPlanRefusal();
+    // Destroying the checkout iframe drops focus to the body; put it on the
+    // refusal so keyboard and screen-reader users land where the form now is.
+    await nextTick();
+    configureErrorRef.value?.focus();
     return;
   }
   resultStatus.value = outcome;
@@ -328,9 +336,12 @@ async function startStripeCheckout() {
  * calendar to it where the plan can take it.
  */
 async function showExistingPlanRefusal() {
-  errorMessage.value = t('plan_already_exists_error');
-  addOffer.value = await readAddOffer();
+  // Read the offer before setting any state, so the message first renders in
+  // the configure state's alert and never in the checkout state's.
+  const offer = await readAddOffer();
   formState.value = 'configure';
+  addOffer.value = offer;
+  errorMessage.value = t('plan_already_exists_error');
 }
 
 /**
@@ -407,7 +418,13 @@ onBeforeUnmount(() => {
   <div class="funding-form">
     <div v-if="loading" class="loading">{{ t("loading") }}</div>
 
-    <div v-else-if="errorMessage && formState === 'configure'" class="error-message" role="alert">
+    <div
+      v-else-if="errorMessage && formState === 'configure'"
+      ref="configureErrorRef"
+      class="error-message"
+      role="alert"
+      tabindex="-1"
+    >
       {{ errorMessage }}
     </div>
 
