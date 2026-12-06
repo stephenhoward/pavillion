@@ -114,6 +114,7 @@ vi.mock('@/site/service/calendar', () => {
         }),
         loadEvent: vi.fn().mockImplementation(() =>
           Promise.resolve({
+            id: 'evt-1',
             content: (_lang: string) => ({ name: mockEventName, description: 'Description here https://example.org/info.', accessibilityInfo: mockEventAccessibilityInfo, imageAlt: mockEventImageAlt }),
             hasContent: (_lang: string) => true,
             getLanguages: () => ['en'],
@@ -156,6 +157,8 @@ import EventDetail from '@/site/components/event.vue';
 // Resolves to the stub declared above; imported so alt can be asserted as the
 // prop the page passes rather than as rendered markup the stub never emits.
 import EventImage from '@/site/components/event-image.vue';
+import ShareLink from '@/common/ui/components/ShareLink.vue';
+import { eventPath } from '@/common/routing/public-paths';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1555,6 +1558,53 @@ describe('EventDetail - report control for calendar editors', () => {
     mockCanEdit.mockReturnValue(new Promise(() => {}));
     const wrapper = await mountEvent(path, (p) => p, signedIn);
     expect(wrapper.find('.report-link').exists()).toBe(true);
+    wrapper.unmount();
+  });
+});
+
+describe('event share link', () => {
+  // A dirty page URL: the shared link must carry none of its query or fragment.
+  const dirtyPath = '/test_calendar/events/evt-1?q=1#x';
+  const originalHref = window.location.href;
+
+  beforeEach(() => {
+    mockLocalizedPath.mockReset();
+    mockEventName = 'Test Event';
+    window.history.replaceState({}, '', dirtyPath);
+  });
+
+  afterEach(() => {
+    window.history.replaceState({}, '', originalHref);
+    vi.clearAllMocks();
+  });
+
+  it('should share the origin plus the undated event path under the default locale', async () => {
+    const wrapper = await mountEvent('/test_calendar/events/evt-1', (p) => p);
+
+    const share = wrapper.findComponent(ShareLink);
+    expect(share.exists()).toBe(true);
+    const url = share.props('url');
+    expect(url).toBe(window.location.origin + eventPath('test_calendar', 'evt-1'));
+    expect(url).not.toContain('?');
+    expect(url).not.toContain('#');
+    expect(share.props('title')).toBe('Test Event');
+    wrapper.unmount();
+  });
+
+  it('should share the locale-prefixed event path under a non-default locale', async () => {
+    const wrapper = await mountEvent('/es/test_calendar/events/evt-1', (p) => '/es' + p);
+
+    const url = wrapper.findComponent(ShareLink).props('url');
+    expect(url).toBe(window.location.origin + '/es' + eventPath('test_calendar', 'evt-1'));
+    expect(url).not.toContain('?');
+    expect(url).not.toContain('#');
+    wrapper.unmount();
+  });
+
+  it('should place the share control in the detail sidebar', async () => {
+    const wrapper = await mountEvent('/test_calendar/events/evt-1', (p) => p);
+
+    expect(wrapper.find('.detail-sidebar .ui-share-link').exists()).toBe(true);
     wrapper.unmount();
   });
 });

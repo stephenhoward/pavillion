@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, onBeforeMount, ref } from 'vue';
+import { reactive, onBeforeMount, ref, computed } from 'vue';
 import { useTranslation } from 'i18next-vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ArrowLeft } from 'lucide-vue-next';
@@ -34,6 +34,17 @@ const state = reactive({
 });
 const calendarService = new CalendarService();
 const viewerEditsCalendar = useViewerEditsCalendar(() => state.calendar?.urlName);
+
+/**
+ * The link the share control offers: the event's undated page, even though
+ * this page is dated, so the link survives a change to the event's time. Built
+ * from the calendar and event rather than read from the location, so no query
+ * or fragment the visitor arrived with is passed on.
+ */
+const shareUrl = computed(() => {
+  if (!state.calendar || !state.instance) return undefined;
+  return window.location.origin + localizedPath(eventPath(state.calendar.urlName, state.instance.event.id));
+});
 
 /**
  * Opens the report event modal dialog.
@@ -178,6 +189,7 @@ onBeforeMount(async () => {
       <EventDetailBody
         :instance="state.instance"
         :category-href-builder="categoryHrefBuilder"
+        :share-url="shareUrl"
       />
     </main>
 

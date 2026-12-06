@@ -10,6 +10,7 @@ import { useRecurrenceText } from '@/site/composables/useRecurrenceText';
 import EventImage from '@/site/components/event-image.vue';
 import AddToCalendar from '@/site/components/add-to-calendar.vue';
 import LinkifiedText from '@/site/components/LinkifiedText.vue';
+import ShareLink from '@/common/ui/components/ShareLink.vue';
 import { URL_PROMPT_VALUES, type UrlPrompt } from '@/common/model/events';
 import type CalendarEventInstance from '@/common/model/event_instance';
 import type { EventCategory } from '@/common/model/event_category';
@@ -22,6 +23,12 @@ const props = defineProps<{
    * in a new tab. The widget sets this so such links never navigate the iframe.
    */
   externalLinksInNewTab?: boolean;
+  /**
+   * The link the share control offers. The control renders only when this is
+   * set; the widget passes none, since sharing from inside an iframe needs a
+   * permission the embedder grants.
+   */
+  shareUrl?: string;
 }>();
 
 const { t } = useTranslation('system');
@@ -314,6 +321,13 @@ const safePrompt = computed<UrlPrompt | null>(() => {
 
       <!-- Add to Calendar -->
       <AddToCalendar :instance="instance" />
+
+      <ShareLink
+        v-if="shareUrl"
+        class="event-share"
+        :url="shareUrl"
+        :title="localizedContent(instance.event).name"
+      />
     </aside>
   </div>
 </template>
@@ -546,6 +560,13 @@ const safePrompt = computed<UrlPrompt | null>(() => {
   display: flex;
   flex-direction: column;
   gap: $public-space-lg;
+
+  // Full width, matching Add to calendar. The scope id lands only on
+  // ShareLink's root, and its attrs (the class) go to the button, so the
+  // width is set through :deep().
+  :deep(.event-share) {
+    inline-size: 100%;
+  }
 }
 
 .sidebar-card {
