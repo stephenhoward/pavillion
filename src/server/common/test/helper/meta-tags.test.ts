@@ -7,7 +7,7 @@ import { createRequire } from 'module';
 import { parseEventPageParams, buildEventMetaTags, PublicInterfaceHolder } from '@/server/common/helper/meta-tags';
 import { isResolvableCalendarUrlName } from '@/common/validation/calendarUrlName';
 import { Calendar, CalendarContent } from '@/common/model/calendar';
-import { CalendarEvent, CalendarEventContent } from '@/common/model/events';
+import { CalendarEvent, CalendarEventContent, CalendarEventSchedule, EventFrequency } from '@/common/model/events';
 import CalendarEventInstance from '@/common/model/event_instance';
 import { Media } from '@/common/model/media';
 
@@ -53,12 +53,52 @@ function createMockEvent(opts: {
   return event;
 }
 
+/**
+ * Regex source for an English date prefix. ICU joins the date and time with
+ * ", " or " at " depending on its CLDR version, and may put a narrow no-break
+ * space before AM/PM, so neither is matched literally.
+ */
+function datePattern(day: string, time: string, zone: string): string {
+  return `${day}(?:,|\\sat)\\s${time.replace(/ /g, '\\s')}\\s${zone}`;
+}
+
+/**
+ * Adds a schedule to an event, starting at the UTC instant `utcIso` and held
+ * in `zone` the way a stored schedule carries its own zone.
+ */
+function addSchedule(
+  event: CalendarEvent,
+  utcIso: string,
+  zone: string,
+  opts: { frequency?: EventFrequency; isExclusion?: boolean; hideFromPublic?: boolean } = {},
+): CalendarEventSchedule {
+  const start = DateTime.fromISO(utcIso, { zone: 'utc' }).setZone(zone);
+  const schedule = new CalendarEventSchedule(`schedule-${event.schedules.length + 1}`, start);
+  schedule.frequency = opts.frequency ?? null;
+  schedule.isExclusion = opts.isExclusion ?? false;
+  schedule.hideFromPublic = opts.hideFromPublic ?? true;
+  event.schedules.push(schedule);
+  return schedule;
+}
+
 describe('MetaTags Helper', () => {
   let sandbox: sinon.SinonSandbox;
 
   beforeEach(() => {
     sandbox = sinon.createSandbox();
   });
+
+  function createMockInterface() {
+    return {
+      current: {
+        getCalendarByName: sandbox.stub(),
+        getEventById: sandbox.stub(),
+        getEventInstanceById: sandbox.stub(),
+        findOrMaterializeInstanceWithDetails: sandbox.stub(),
+        listUpcomingOccurrences: sandbox.stub(),
+      },
+    } as unknown as PublicInterfaceHolder;
+  }
 
   afterEach(() => {
     sandbox.restore();
@@ -236,17 +276,6 @@ describe('MetaTags Helper', () => {
   describe('buildEventMetaTags', () => {
     const baseUrl = 'https://example.com';
 
-    function createMockInterface() {
-      return {
-        current: {
-          getCalendarByName: sandbox.stub(),
-          getEventById: sandbox.stub(),
-          getEventInstanceById: sandbox.stub(),
-          findOrMaterializeInstanceWithDetails: sandbox.stub(),
-        },
-      } as unknown as PublicInterfaceHolder;
-    }
-
     it('should return correct MetaTagData with title, description, image, url for an event', async () => {
       const iface = createMockInterface();
       const calendar = createMockCalendar();
@@ -384,21 +413,323 @@ describe('MetaTags Helper', () => {
       expect(result!.description).toBe('Hello worlditalic');
     });
 
-    it('should truncate long descriptions at 200 chars with ellipsis', async () => {
+    it('cuts the description at a word boundary and ends with an ellipsis', async () => {
       const iface = createMockInterface();
-      const calendar = createMockCalendar();
-      const longDescription = 'A'.repeat(250);
-      const event = createMockEvent({ description: longDescription });
+      const event = createMockEvent({ description: 'Open hours at the studio. '.repeat(12) });
 
-      (iface.current!.getCalendarByName as sinon.SinonStub).resolves(calendar);
+      (iface.current!.getCalendarByName as sinon.SinonStub).resolves(createMockCalendar());
       (iface.current!.getEventById as sinon.SinonStub).resolves(event);
 
       const params = { calendarUrlName: 'my-calendar', eventId: 'event-uuid-1' };
       const result = await buildEventMetaTags(iface, params, 'en', baseUrl);
 
       expect(result).not.toBeNull();
-      expect(result!.description).toBe('A'.repeat(200) + '...');
-      expect(result!.description.length).toBe(203);
+      const description = result!.description;
+      expect(description.length).toBeLessThanOrEqual(200);
+      expect(description.endsWith('…')).toBe(true);
+      // Everything before the ellipsis is whole words of the source text.
+      const kept = description.slice(0, -1);
+      expect(kept).toMatch(/\S$/);
+      expect(('Open hours at the studio. '.repeat(12) + ' ').startsWith(kept + ' ')).toBe(true);
+    });
+
+    it('drops a single over-long token rather than splitting it', async () => {
+      const iface = createMockInterface();
+      const url = 'https://example.org/' + 'a'.repeat(240);
+      const event = createMockEvent({ description: `Details: ${url}` });
+
+      (iface.current!.getCalendarByName as sinon.SinonStub).resolves(createMockCalendar());
+      (iface.current!.getEventById as sinon.SinonStub).resolves(event);
+
+      const params = { calendarUrlName: 'my-calendar', eventId: 'event-uuid-1' };
+      const result = await buildEventMetaTags(iface, params, 'en', baseUrl);
+
+      expect(result).not.toBeNull();
+      expect(result!.description).toBe('Details:…');
+    });
+
+    it('collapses runs of whitespace in the description', async () => {
+      const iface = createMockInterface();
+      const event = createMockEvent({ description: '<p>Open\n\n  hours</p>\t<p>today</p>' });
+
+      (iface.current!.getCalendarByName as sinon.SinonStub).resolves(createMockCalendar());
+      (iface.current!.getEventById as sinon.SinonStub).resolves(event);
+
+      const params = { calendarUrlName: 'my-calendar', eventId: 'event-uuid-1' };
+      const result = await buildEventMetaTags(iface, params, 'en', baseUrl);
+
+      expect(result!.description).toBe('Open hours today');
+    });
+
+    describe('description date prefix', () => {
+      const NEW_YORK = 'America/New_York';
+      const params = { calendarUrlName: 'my-calendar', eventId: 'event-uuid-1' };
+
+      async function buildUndated(event: CalendarEvent, iface = createMockInterface(), locale = 'en') {
+        (iface.current!.getCalendarByName as sinon.SinonStub).resolves(createMockCalendar());
+        (iface.current!.getEventById as sinon.SinonStub).resolves(event);
+        return buildEventMetaTags(iface, params, locale, baseUrl);
+      }
+
+      function occurrence(utcIso: string, state: 'active' | 'cancelled-shown' | 'hidden') {
+        return {
+          start: DateTime.fromISO(utcIso, { zone: 'utc' }),
+          state,
+          scheduleId: state === 'active' ? null : `cancel-${utcIso}`,
+        };
+      }
+
+      it('prefixes the description with the occurrence date on an instance page', async () => {
+        const iface = createMockInterface();
+        const event = createMockEvent();
+        addSchedule(event, '2026-01-02T23:00:00Z', NEW_YORK, { frequency: EventFrequency.WEEKLY });
+        const instance = new CalendarEventInstance(
+          'instance-uuid-1',
+          event,
+          DateTime.fromISO('2026-05-08T22:00:00', { zone: 'utc' }),
+          null,
+        );
+
+        (iface.current!.getCalendarByName as sinon.SinonStub).resolves(createMockCalendar());
+        (iface.current!.findOrMaterializeInstanceWithDetails as sinon.SinonStub).resolves(instance);
+
+        const result = await buildEventMetaTags(
+          iface,
+          { ...params, instanceStartTime: '20260508-2200' },
+          'en',
+          baseUrl,
+        );
+
+        expect(result!.description).toMatch(new RegExp(`^${datePattern('Friday, May 8', '6:00 PM', 'EDT')} · A great event$`));
+        expect((iface.current!.listUpcomingOccurrences as sinon.SinonStub).called).toBe(false);
+      });
+
+      it('prefixes the description with the next active occurrence on an undated recurring event', async () => {
+        const iface = createMockInterface();
+        const event = createMockEvent();
+        addSchedule(event, '2025-01-02T23:00:00Z', NEW_YORK, { frequency: EventFrequency.WEEKLY });
+        (iface.current!.listUpcomingOccurrences as sinon.SinonStub).resolves({
+          occurrences: [occurrence('2026-11-26T23:00:00Z', 'active')],
+          hasMore: true,
+        });
+
+        const result = await buildUndated(event, iface);
+
+        expect(result!.description).toMatch(new RegExp(`^${datePattern('Thursday, November 26', '6:00 PM', 'EST')} · A great event$`));
+        const call = (iface.current!.listUpcomingOccurrences as sinon.SinonStub).getCall(0);
+        expect(call.args[0]).toBe(event);
+        expect(DateTime.isDateTime(call.args[1])).toBe(true);
+        expect(call.args[2]).toBe(10);
+      });
+
+      it('prefixes the description with the start of a non-recurring event', async () => {
+        const iface = createMockInterface();
+        const event = createMockEvent();
+        addSchedule(event, '2025-11-26T23:00:00Z', NEW_YORK);
+
+        const result = await buildUndated(event, iface);
+
+        expect(result!.description).toMatch(new RegExp(`^${datePattern('Wednesday, November 26', '6:00 PM', 'EST')} · A great event$`));
+        expect((iface.current!.listUpcomingOccurrences as sinon.SinonStub).called).toBe(false);
+      });
+
+      it('keeps the date prefix whole within the 200-character budget', async () => {
+        const event = createMockEvent({ description: 'Bring a friend and a snack. '.repeat(20) });
+        addSchedule(event, '2025-11-26T23:00:00Z', NEW_YORK);
+
+        const result = await buildUndated(event);
+
+        const description = result!.description;
+        expect(description.length).toBeLessThanOrEqual(200);
+        expect(description).toMatch(new RegExp(`^${datePattern('Wednesday, November 26', '6:00 PM', 'EST')} · Bring a friend`));
+        expect(description.endsWith('…')).toBe(true);
+        expect(description.slice(0, -1)).toMatch(/\S$/);
+      });
+
+      it('uses the local date in the base schedule zone when the UTC date differs', async () => {
+        const event = createMockEvent();
+        // 23:30 on Wednesday in Los Angeles is already Thursday in UTC.
+        addSchedule(event, '2026-11-26T07:30:00Z', 'America/Los_Angeles');
+
+        const result = await buildUndated(event);
+
+        expect(result!.description).toMatch(new RegExp(`^${datePattern('Wednesday, November 25', '11:30 PM', 'PST')} · A great event$`));
+      });
+
+      it('formats the date in the resolved language', async () => {
+        const event = createMockEvent({ locale: 'fr', name: 'Atelier', description: 'Portes ouvertes' });
+        addSchedule(event, '2025-11-26T23:00:00Z', NEW_YORK);
+
+        const result = await buildUndated(event, createMockInterface(), 'fr');
+
+        expect(result!.description).toMatch(/^mercredi 26 novembre.* · Portes ouvertes$/);
+      });
+
+      it('gives no prefix for an invalid zone and never shows "Invalid DateTime"', async () => {
+        const iface = createMockInterface();
+        const event = createMockEvent();
+        addSchedule(event, '2026-01-02T23:00:00Z', 'Mars/Olympus_Mons', { frequency: EventFrequency.WEEKLY });
+        const instance = new CalendarEventInstance(
+          'instance-uuid-1',
+          event,
+          DateTime.fromISO('2026-05-08T22:00:00', { zone: 'utc' }),
+          null,
+        );
+
+        (iface.current!.getCalendarByName as sinon.SinonStub).resolves(createMockCalendar());
+        (iface.current!.findOrMaterializeInstanceWithDetails as sinon.SinonStub).resolves(instance);
+
+        const result = await buildEventMetaTags(
+          iface,
+          { ...params, instanceStartTime: '20260508-2200' },
+          'en',
+          baseUrl,
+        );
+
+        expect(result!.description).toBe('A great event');
+        expect(result!.description).not.toContain('Invalid');
+      });
+
+      it.each([
+        ['has no schedules', (_event: CalendarEvent) => {}],
+        ['has a schedule with no start', (event: CalendarEvent) => {
+          event.schedules.push(new CalendarEventSchedule('schedule-1'));
+        }],
+      ])('gives no prefix when the event %s', async (_label, setUp) => {
+        const iface = createMockInterface();
+        const event = createMockEvent();
+        setUp(event);
+
+        const result = await buildUndated(event, iface);
+
+        expect(result!.description).toBe('A great event');
+        expect((iface.current!.listUpcomingOccurrences as sinon.SinonStub).called).toBe(false);
+      });
+
+      it('formats the date in the default language when the resolved language is not enabled', async () => {
+        // 'de' is not an enabled language, but resolveContentLocale falls back
+        // to it as the only row with content.
+        const event = createMockEvent({ locale: 'de', name: 'Werkstatt', description: 'Offene Türen' });
+        addSchedule(event, '2025-11-26T23:00:00Z', NEW_YORK);
+
+        const result = await buildUndated(event, createMockInterface(), 'de');
+
+        expect(result!.description).toMatch(
+          new RegExp(`^${datePattern('Wednesday, November 26', '6:00 PM', 'EST')} · Offene Türen$`),
+        );
+      });
+
+      it('formats the date in the default language when no content locale resolves', async () => {
+        const event = new CalendarEvent('event-uuid-1', 'cal-uuid-1');
+        addSchedule(event, '2025-11-26T23:00:00Z', NEW_YORK);
+
+        const result = await buildUndated(event, createMockInterface(), 'fr');
+
+        expect(result!.title).toBe('');
+        expect(result!.description).toMatch(
+          new RegExp(`^${datePattern('Wednesday, November 26', '6:00 PM', 'EST')}$`),
+        );
+      });
+
+      it('keeps the meta tags without a prefix when the occurrence lookup fails', async () => {
+        const iface = createMockInterface();
+        const event = createMockEvent();
+        addSchedule(event, '2025-01-02T23:00:00Z', NEW_YORK, { frequency: EventFrequency.WEEKLY });
+        (iface.current!.listUpcomingOccurrences as sinon.SinonStub).rejects(new Error('Database error'));
+
+        const result = await buildUndated(event, iface);
+
+        expect((iface.current!.listUpcomingOccurrences as sinon.SinonStub).called).toBe(true);
+        expect(result).not.toBeNull();
+        expect(result!.title).toBe('Test Event');
+        expect(result!.description).toBe('A great event');
+      });
+
+      it('returns null when the occurrence lookup outlasts the timeout', async () => {
+        const iface = createMockInterface();
+        const event = createMockEvent();
+        addSchedule(event, '2025-01-02T23:00:00Z', NEW_YORK, { frequency: EventFrequency.WEEKLY });
+        (iface.current!.listUpcomingOccurrences as sinon.SinonStub).returns(
+          new Promise((resolve) => {
+            setTimeout(() => resolve({ occurrences: [], hasMore: false }), 5000);
+          }),
+        );
+
+        const result = await buildUndated(event, iface);
+
+        expect(result).toBeNull();
+      }, 10000);
+
+      it('gives no prefix when none of the upcoming occurrences is active', async () => {
+        const iface = createMockInterface();
+        const event = createMockEvent();
+        addSchedule(event, '2025-01-02T23:00:00Z', NEW_YORK, { frequency: EventFrequency.WEEKLY });
+        const occurrences = Array.from({ length: 10 }, (_, i) => occurrence(
+          DateTime.fromISO('2026-11-26T23:00:00Z', { zone: 'utc' }).plus({ weeks: i }).toISO()!,
+          i % 2 === 0 ? 'hidden' : 'cancelled-shown',
+        ));
+        (iface.current!.listUpcomingOccurrences as sinon.SinonStub).resolves({ occurrences, hasMore: true });
+
+        const result = await buildUndated(event, iface);
+
+        expect(result!.description).toBe('A great event');
+      });
+
+      it('skips a hidden cancellation at the head of the list for the next active occurrence', async () => {
+        const iface = createMockInterface();
+        const event = createMockEvent();
+        addSchedule(event, '2025-01-02T23:00:00Z', NEW_YORK, { frequency: EventFrequency.WEEKLY });
+        (iface.current!.listUpcomingOccurrences as sinon.SinonStub).resolves({
+          occurrences: [
+            occurrence('2026-11-19T23:00:00Z', 'hidden'),
+            occurrence('2026-11-26T23:00:00Z', 'active'),
+          ],
+          hasMore: false,
+        });
+
+        const result = await buildUndated(event, iface);
+
+        expect(result!.description).toMatch(/^Thursday, November 26\b/);
+        expect(result!.description).not.toContain('November 19');
+      });
+
+      it.each([
+        ['hidden', true],
+        ['shown', false],
+      ])('gives no prefix to a one-off whose start carries a %s cancellation', async (_label, hideFromPublic) => {
+        const event = createMockEvent();
+        addSchedule(event, '2025-11-26T23:00:00Z', NEW_YORK);
+        addSchedule(event, '2025-11-26T23:00:00Z', 'UTC', { isExclusion: true, hideFromPublic });
+
+        const result = await buildUndated(event);
+
+        expect(result!.description).toBe('A great event');
+      });
+
+      it('gives a date-only description when the text is empty after sanitizing', async () => {
+        const event = createMockEvent({ description: '<p> </p>' });
+        addSchedule(event, '2025-11-26T23:00:00Z', NEW_YORK);
+
+        const result = await buildUndated(event);
+
+        expect(result!.description).toMatch(new RegExp(`^${datePattern('Wednesday, November 26', '6:00 PM', 'EST')}$`));
+      });
+
+      it('strips tags from hostile input and keeps entities whole after truncation', async () => {
+        const event = createMockEvent({
+          description: '"Quote" <b>&amp; <script>x</script> ' + 'trailing words go here '.repeat(12),
+        });
+        addSchedule(event, '2025-11-26T23:00:00Z', NEW_YORK);
+
+        const result = await buildUndated(event);
+
+        const description = result!.description;
+        expect(description.length).toBeLessThanOrEqual(200);
+        expect(description).not.toMatch(/[<>]/);
+        expect(description).toMatch(/ · "Quote" & x trailing words/);
+        expect(description).not.toContain('&amp;');
+        expect(description.endsWith('…')).toBe(true);
+      });
     });
 
     it('should use calendar defaultEventImage as fallback when event has no media', async () => {
@@ -715,6 +1046,39 @@ describe('MetaTags Helper', () => {
       const html = await render({ image: null, imageAlt: 'Orphaned alt' });
 
       expect(html).not.toContain('image:alt');
+    });
+
+    async function buildDatedMeta(description: string) {
+      const iface = createMockInterface();
+      const event = createMockEvent({ description });
+      addSchedule(event, '2025-11-26T23:00:00Z', 'America/New_York');
+      (iface.current!.getCalendarByName as sinon.SinonStub).resolves(createMockCalendar());
+      (iface.current!.getEventById as sinon.SinonStub).resolves(event);
+      const meta = await buildEventMetaTags(
+        iface,
+        { calendarUrlName: 'my-calendar', eventId: 'event-uuid-1' },
+        'en',
+        'https://example.com',
+      );
+      return meta!;
+    }
+
+    it('emits every description tag holding the date for an event with an empty description', async () => {
+      const meta = await buildDatedMeta('');
+      const html = await render({ ...meta });
+
+      const date = datePattern('Wednesday, November 26', '6:00 PM', 'EST');
+      expect(html).toMatch(new RegExp(`<meta name="description" content="${date}" />`));
+      expect(html).toMatch(new RegExp(`<meta property="og:description" content="${date}" />`));
+      expect(html).toMatch(new RegExp(`<meta name="twitter:description" content="${date}" />`));
+    });
+
+    it('renders a hostile description with tags stripped and quotes and ampersands escaped', async () => {
+      const meta = await buildDatedMeta('"Quote" <b>& <script>x</script> ' + 'trailing words go here '.repeat(12));
+      const html = await render({ ...meta });
+
+      expect(html).toMatch(/<meta property="og:description" content="[^"]* · &#34;Quote&#34; &amp; x trailing/);
+      expect(html).not.toContain('<script>x');
     });
   });
 });
