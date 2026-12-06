@@ -10,5 +10,14 @@
   "more_events_other": "{{count}} eventos más",
   "no_events_this_week": "No hay eventos esta semana",
   "no_events_this_month": "No hay eventos este mes",
-  "loading": "Cargando..."
+  "loading": "Cargando...",
+  "share_link": {
+    "share_button": "Compartir",
+    "copy_link_button": "Copiar enlace",
+    "aria_share_named": "Compartir {{name}}",
+    "aria_copy_link_named": "Copiar el enlace a {{name}}",
+    "success_copied": "Enlace copiado",
+    "success_copied_named": "Enlace a {{name}} copiado",
+    "error_copy_failed": "No se pudo copiar el enlace:"
+  }
 }

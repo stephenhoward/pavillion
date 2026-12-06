@@ -11,12 +11,12 @@ The module is named `ui`, not `public-ui`, because it serves every frontend app.
 A module under `src/common/ui/` may import:
 
 - anything under `@/common/*`
-- the packages `vue`, `vue-router`, `luxon`, `i18next`, `i18next-vue` — and nothing else
+- the packages `vue`, `vue-router`, `luxon`, `i18next`, `i18next-vue`, `lucide-vue-next` — and nothing else
 - Sass builtins (`sass:color` and friends) in a `.scss` file or a `.vue` style block
 
 Files under `src/common/ui/test/` may additionally import `vitest`, `@vue/test-utils`, and the node builtins `fs` and `path`. They get their own list rather than an exemption, so a test still cannot reach for an app store or an HTTP client to stand a fixture up.
 
-`luxon` is the date math of the calendar grids and the view state. `i18next-vue` is read by the shared components that render `ui` keys.
+`luxon` is the date math of the calendar grids and the view state. `i18next-vue` is read by the shared components that render `ui` keys. `lucide-vue-next` is the icon set every app already draws from; it holds no state, so it is outside what the closed list guards against.
 
 The module may **never** import from `@/client`, `@/site`, `@/widget`, or `@/server` — by alias or by a relative path that escapes into them — and may never reach outside `src/` by a relative path at all. In the other direction, nothing under `src/server/` may import `src/common/ui`: this module assumes a browser.
 
