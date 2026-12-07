@@ -684,6 +684,54 @@ describe('Editor API', () => {
       expect(response.body.error).toBe('Editor relationship already exists');
     });
 
+    it('should still answer 500 for an unknown error', async () => {
+      let grantStub = editorSandbox.stub(calendarInterface, 'grantEditAccessByEmail');
+      grantStub.rejects(new Error('Database connection failed'));
+      router.post('/handler', addRequestUser, (req, res) => {
+        req.params.calendarId = 'cal-id';
+        routes.grantEditAccess(req, res);
+      });
+
+      const response = await request(testApp(router))
+        .post('/handler')
+        .send({ email: 'email@pavillion.dev' });
+
+      expect(response.status).toBe(500);
+      expect(response.body.error).toBe('An error occurred while granting edit access');
+    });
+
+    it('should fail with a message longer than 1000 characters', async () => {
+      let grantStub = editorSandbox.stub(calendarInterface, 'grantEditAccessByEmail');
+      router.post('/handler', addRequestUser, (req, res) => {
+        req.params.calendarId = 'cal-id';
+        routes.grantEditAccess(req, res);
+      });
+
+      const response = await request(testApp(router))
+        .post('/handler')
+        .send({ email: 'email@pavillion.dev', message: 'a'.repeat(1001) });
+
+      expect(response.status).toBe(400);
+      expect(response.body.errorName).toBe('ValidationError');
+      expect(grantStub.called).toBe(false);
+    });
+
+    it('should fail with a message that is not a string', async () => {
+      let grantStub = editorSandbox.stub(calendarInterface, 'grantEditAccessByEmail');
+      router.post('/handler', addRequestUser, (req, res) => {
+        req.params.calendarId = 'cal-id';
+        routes.grantEditAccess(req, res);
+      });
+
+      const response = await request(testApp(router))
+        .post('/handler')
+        .send({ email: 'email@pavillion.dev', message: { text: 'hello' } });
+
+      expect(response.status).toBe(400);
+      expect(response.body.errorName).toBe('ValidationError');
+      expect(grantStub.called).toBe(false);
+    });
+
     it('should succeed and return editor relationship', async () => {
       let grantStub = editorSandbox.stub(calendarInterface, 'grantEditAccessByEmail');
       const editor = new CalendarEditor('editor-id', 'cal-id', 'user-id');
