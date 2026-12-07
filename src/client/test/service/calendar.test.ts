@@ -527,8 +527,8 @@ describe('grantEditAccess', () => {
   it.each([
     { status: 403, errorName: 'AccountInvitationPermissionError', expected: AccountInvitationPermissionError },
     { status: 400, errorName: 'ValidationError', expected: ValidationError },
-  ])('maps a $status $errorName refusal to its own error class', async ({ status, errorName, expected }) => {
-    // Arrange
+  ])('maps an $errorName response to its own error class', async ({ status, errorName, expected }) => {
+    // Arrange: the status is what the server sends; the mapping keys on errorName alone
     const axiosPost = vi.mocked(axios.post);
     axiosPost.mockRejectedValue({
       response: {
@@ -537,9 +537,12 @@ describe('grantEditAccess', () => {
       },
     });
 
-    // Act & Assert
-    await expect(service.grantEditAccess('cal1', 'new@example.com'))
-      .rejects.toThrow(expected);
+    // Act
+    const error = await service.grantEditAccess('cal1', 'new@example.com').catch((e: unknown) => e);
+
+    // Assert: the name check fails on an assertion even if the class itself is missing
+    expect(error).toMatchObject({ name: errorName });
+    expect(error).toBeInstanceOf(expected);
   });
 
   it('should handle permission error when granting access', async () => {
