@@ -114,6 +114,8 @@ Both stop an overwrite from destroying a backup. Versioning keeps the overwritte
 
 Object Lock comes in two modes, and only one holds against everyone. **Compliance mode** refuses removal by anyone, including the account owner, until retention ends, and its retention period can't be shortened once set: a longer period keeps backups past the expiry you chose, with no way to undo it. **Governance mode** can be bypassed by any user or key with the right permission, so it doesn't protect against someone who gets hold of such a key. Wherever this guide says Object Lock, it means compliance mode.
 
+<!-- The off-host backup test suite (through src/server/housekeeping/test/helpers/guide-policy.ts) reads the first ```json block below this heading and attaches it as the test key's policy. Do not rename the heading; keep pavillion-backups/ in that block's Resource. -->
+
 ### A write-only key
 
 The key you put on the server should be able to add backups and do nothing else: not list the bucket, not read a backup, not delete one. On AWS, create an IAM user (for example `pavillion-backup-writer`), attach this policy with your bucket name in place of `<bucket>`, and create an access key for it:
