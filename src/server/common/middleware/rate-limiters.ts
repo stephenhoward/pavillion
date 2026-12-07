@@ -244,6 +244,22 @@ export const limitCalendarFollowByAccount: RequestHandler = isRateLimitEnabled()
   : noOpMiddleware;
 
 /**
+ * Editor grant rate limiter for authenticated users.
+ * Limits: 20 requests per account per hour (default config).
+ * Covers POST /calendars/:calendarId/editors only. Adding an editor emails an
+ * existing account and tells the caller whether an address has an account, so
+ * each request has an outbound-email cost and an account-existence answer.
+ * Twenty an hour leaves room for an owner adding a team in one sitting.
+ */
+export const limitEditorGrantByAccount: RequestHandler = isRateLimitEnabled()
+  ? createAccountRateLimiter(
+    config.get<number>('rateLimit.editorGrant.byAccount.max'),
+    config.get<number>('rateLimit.editorGrant.byAccount.windowMs'),
+    'editor-grant',
+  )
+  : noOpMiddleware;
+
+/**
  * Notification list rate limiter for authenticated users.
  * Limits: 60 requests per account per minute (default config).
  * Covers GET /api/v1/notification. The bucket is per account, so every open

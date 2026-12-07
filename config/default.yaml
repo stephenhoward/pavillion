@@ -228,6 +228,13 @@ rateLimit:
     byAccount:
       windowMs: 900000  # 15 minutes in milliseconds
       max: 30  # 30 follow or unfollow requests per account per 15 minutes
+  # POST /api/v1/calendars/:calendarId/editors. Adding an editor emails an
+  # existing account and answers whether an address has an account; 20 an hour
+  # leaves room for an owner adding a team in one sitting.
+  editorGrant:
+    byAccount:
+      windowMs: 3600000  # 1 hour in milliseconds
+      max: 20  # 20 editor grants per account per hour
   fundingWebhook:
     byIp:
       windowMs: 60000  # 1 minute in milliseconds

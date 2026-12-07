@@ -148,6 +148,9 @@ const HIGH_ABUSE_RISK_ROUTES: { method: string; path: string }[] = [
   // through local dispatch; one shared per-account limiter (limitCalendarFollowByAccount).
   { method: 'POST', path: '/api/v1/social/follows' },
   { method: 'DELETE', path: '/api/v1/social/follows/:id' },
+  // Add editor — sends email to an existing account and answers whether an
+  // address has an account; per-account limited (limitEditorGrantByAccount).
+  { method: 'POST', path: '/api/v1/calendars/:calendarId/editors' },
 ];
 
 // -----------------------------------------------------------------------------
@@ -204,7 +207,6 @@ const REVIEWED_NO_LIMITER_ROUTES: { method: string; path: string; reason: string
   // --- Calendar (authenticated, ownership-bounded CRUD) ---
   { method: 'POST', path: '/api/v1/calendars', reason: 'authenticated CRUD' },
   { method: 'PATCH', path: '/api/v1/calendars/:calendarId/settings', reason: 'authenticated CRUD' },
-  { method: 'POST', path: '/api/v1/calendars/:calendarId/editors', reason: 'authenticated CRUD' },
   { method: 'DELETE', path: '/api/v1/calendars/:calendarId/editors/remote', reason: 'authenticated CRUD' },
   { method: 'DELETE', path: '/api/v1/calendars/:calendarId/editors/:editorId', reason: 'authenticated CRUD' },
   { method: 'PUT', path: '/api/v1/calendars/:calendarId/editors/:editorId/permissions', reason: 'authenticated CRUD' },

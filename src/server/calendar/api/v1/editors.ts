@@ -5,6 +5,7 @@ const logger = createLogger('calendar');
 
 import { Account } from '@/common/model/account';
 import ExpressHelper from '@/server/common/helper/express';
+import { limitEditorGrantByAccount } from '@/server/common/middleware/rate-limiters';
 import CalendarInterface from '../../interface';
 import { CalendarEditorPermissionError, EditorAlreadyExistsError, EditorNotFoundError } from '@/common/exceptions/editor';
 import { CalendarNotFoundError } from '@/common/exceptions/calendar';
@@ -26,7 +27,7 @@ class EditorRoutes {
 
     // Editor management routes
     router.get('/calendars/:calendarId/editors', ExpressHelper.loggedInOnly, this.listEditors.bind(this));
-    router.post('/calendars/:calendarId/editors', ExpressHelper.loggedInOnly, this.grantEditAccess.bind(this));
+    router.post('/calendars/:calendarId/editors', ExpressHelper.loggedInOnly, limitEditorGrantByAccount, this.grantEditAccess.bind(this));
     router.delete('/calendars/:calendarId/editors/remote', ExpressHelper.loggedInOnly, this.removeRemoteEditor.bind(this));
     router.delete('/calendars/:calendarId/editors/:editorId', ExpressHelper.loggedInOnly, this.removeEditAccess.bind(this));
 
