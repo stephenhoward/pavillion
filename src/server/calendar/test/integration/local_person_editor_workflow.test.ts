@@ -1,5 +1,6 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import { EventEmitter } from 'events';
+import sinon from 'sinon';
 
 import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
@@ -13,6 +14,8 @@ import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 import { CalendarEditorPermissionError } from '@/common/exceptions/editor';
 import { InsufficientCalendarPermissionsError } from '@/common/exceptions/calendar';
 import AccountInvitationEntity from '@/server/accounts/entity/account_invitation';
+import EmailInterface from '@/server/email/interface';
+import { MailData } from '@/server/common/email/types';
 
 describe('Local Person Editor Workflow - Integration', () => {
   let env: TestEnvironment;
@@ -314,6 +317,46 @@ describe('Local Person Editor Workflow - Integration', () => {
       expect(response.status).toBe(201);
       expect(response.body.type).toBe('invitation');
       expect(await AccountInvitationEntity.findOne({ where: { email: unregisteredEmail } })).not.toBeNull();
+    });
+  });
+
+  describe('Adding an existing account as an editor through the editors route', () => {
+    const notifyOwnerEmail = 'notifyowner@pavillion.dev';
+    const notifyEditorEmail = 'notifyeditor@pavillion.dev';
+    const calendarName = 'Riverside Gatherings';
+    const sandbox = sinon.createSandbox();
+    let notifyCalendar: Calendar;
+    let ownerToken: string;
+
+    beforeAll(async () => {
+      const notifyOwnerInfo = await accountService._setupAccount(notifyOwnerEmail, 'testpassword');
+      await accountService._setupAccount(notifyEditorEmail, 'testpassword');
+      notifyCalendar = await calendarInterface.createCalendar(notifyOwnerInfo.account, 'notifyroutecalendar', calendarName);
+      ownerToken = await env.login(notifyOwnerEmail, 'testpassword');
+    });
+
+    afterEach(() => {
+      sandbox.restore();
+    });
+
+    it('should send the added editor one notification email naming the calendar and not the owner\'s address', async () => {
+      const sendStub = sandbox.stub(EmailInterface.prototype, 'sendEmail').resolves(null);
+
+      const response = await env.authPost(ownerToken, `/api/v1/calendars/${notifyCalendar.id}/editors`, {
+        email: notifyEditorEmail,
+      });
+
+      expect(response.status).toBe(201);
+      expect(response.body.type).toBe('editor');
+
+      const editorMails = sendStub.getCalls()
+        .map(call => call.args[0] as MailData)
+        .filter(mail => mail.emailAddress === notifyEditorEmail);
+      expect(editorMails).toHaveLength(1);
+      expect(editorMails[0].subject).toContain(calendarName);
+      expect(editorMails[0].textMessage).toContain(calendarName);
+      expect(editorMails[0].textMessage).not.toContain(notifyOwnerEmail);
+      expect(editorMails[0].htmlMessage).not.toContain(notifyOwnerEmail);
     });
   });
 });

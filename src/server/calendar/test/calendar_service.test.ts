@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import sinon from 'sinon';
 import { EventEmitter } from 'events';
-import { Op } from 'sequelize';
+import { Op, UniqueConstraintError } from 'sequelize';
 
 import { Account } from '@/common/model/account';
 import { Calendar, CalendarContent } from '@/common/model/calendar';
@@ -14,11 +14,19 @@ import CalendarService from '@/server/calendar/service/calendar';
 import { UrlNameAlreadyExistsError, InvalidUrlNameError, CalendarNotFoundError } from '@/common/exceptions/calendar';
 import { ValidationError } from '@/common/exceptions/base';
 import { MediaNotFoundError } from '@/common/exceptions/media';
+import { CalendarEditorPermissionError, EditorAlreadyExistsError } from '@/common/exceptions/editor';
 import { MediaEntity } from '@/server/media/entity/media';
 import db from '@/server/common/entity/db';
+import { initI18Next } from '@/server/common/test/lib/i18next';
+
+// The send-failure case builds a real editor notification email before the stubbed send rejects.
+initI18Next();
 
 // Private members these tests stub; a rename fails under `tsc` instead of at runtime.
-type CalendarInternals = { sendEditorNotificationEmail: CalendarService['sendEditorNotificationEmail']; };
+type CalendarInternals = {
+  sendEditorNotificationEmail: CalendarService['sendEditorNotificationEmail'];
+  grantRemoteEditorAccess: CalendarService['grantRemoteEditorAccess'];
+};
 const calendarInternals = (s: CalendarService) => s as unknown as CalendarInternals;
 
 describe('isValidUrlName', () => {
@@ -791,6 +799,91 @@ describe('Calendar Ownership and Editor Permissions', () => {
       expect(result).toBeInstanceOf(CalendarEditor);
       expect(memberCreateStub.called).toBe(true);
       expect(mockSendEmailStub.called).toBe(true);
+    });
+  });
+
+  describe('grantEditAccessByEmail', () => {
+    let editor: Account;
+
+    beforeEach(() => {
+      editor = new Account('editor-id', 'editor', 'editor@test.com');
+      mockAccountsInterface.getAccountByEmail = sandbox.stub().resolves(null);
+      mockAccountsInterface.getAccountByEmail.withArgs('editor@test.com').resolves(editor);
+      mockAccountsInterface.inviteNewAccount = sandbox.stub().resolves(new AccountInvitation('invitation-id', 'new@test.com', owner));
+    });
+
+    it('should send one notification email to an existing account it grants', async () => {
+      sandbox.stub(service, 'getCalendar').resolves(calendar);
+      sandbox.stub(service, 'isCalendarOwner').resolves(true);
+      sandbox.stub(CalendarMemberEntity, 'create').resolves({} as any);
+      const sendStub = sandbox.stub(calendarInternals(service), 'sendEditorNotificationEmail').resolves();
+
+      const result = await service.grantEditAccessByEmail(owner, 'cal-id', 'editor@test.com', 'Welcome aboard');
+
+      expect(result.type).toBe('editor');
+      expect(sendStub.calledOnce).toBe(true);
+      expect(sendStub.firstCall.args).toEqual([calendar, owner, editor, 'Welcome aboard']);
+    });
+
+    it('should send no notification email when the account is already an editor', async () => {
+      sandbox.stub(service, 'getCalendar').resolves(calendar);
+      sandbox.stub(service, 'isCalendarOwner').resolves(true);
+      sandbox.stub(CalendarMemberEntity, 'create').rejects(new UniqueConstraintError({}));
+      const sendStub = sandbox.stub(calendarInternals(service), 'sendEditorNotificationEmail').resolves();
+
+      await expect(service.grantEditAccessByEmail(owner, 'cal-id', 'editor@test.com'))
+        .rejects.toThrow(EditorAlreadyExistsError);
+      expect(sendStub.called).toBe(false);
+    });
+
+    it('should send no notification email when the grant is refused', async () => {
+      sandbox.stub(service, 'getCalendar').resolves(calendar);
+      sandbox.stub(service, 'isCalendarOwner').resolves(false);
+      const createStub = sandbox.stub(CalendarMemberEntity, 'create');
+      const sendStub = sandbox.stub(calendarInternals(service), 'sendEditorNotificationEmail').resolves();
+
+      await expect(service.grantEditAccessByEmail(nonOwner, 'cal-id', 'editor@test.com'))
+        .rejects.toThrow(CalendarEditorPermissionError);
+      expect(createStub.called).toBe(false);
+      expect(sendStub.called).toBe(false);
+    });
+
+    it('should send no notification email when it invites a new person', async () => {
+      sandbox.stub(service, 'getCalendar').resolves(calendar);
+      sandbox.stub(service, 'isCalendarOwner').resolves(true);
+      const sendStub = sandbox.stub(calendarInternals(service), 'sendEditorNotificationEmail').resolves();
+
+      const result = await service.grantEditAccessByEmail(owner, 'cal-id', 'new@test.com');
+
+      expect(result.type).toBe('invitation');
+      expect(sendStub.called).toBe(false);
+    });
+
+    it('should send no notification email when it grants a remote editor', async () => {
+      const remoteStub = sandbox.stub(calendarInternals(service), 'grantRemoteEditorAccess')
+        .resolves({ type: 'remote_editor', data: {} } as any);
+      const sendStub = sandbox.stub(calendarInternals(service), 'sendEditorNotificationEmail').resolves();
+
+      const result = await service.grantEditAccessByEmail(owner, 'cal-id', 'Admin@beta.federation.local');
+
+      expect(result.type).toBe('remote_editor');
+      expect(remoteStub.calledOnce).toBe(true);
+      expect(sendStub.called).toBe(false);
+    });
+
+    it('should still grant when the notification email fails to send', async () => {
+      const sendEmail = sandbox.stub().rejects(new Error('mail server unavailable'));
+      const mailingService = new CalendarService(mockAccountsInterface, { sendEmail } as any);
+      sandbox.stub(mailingService, 'getCalendar').resolves(calendar);
+      sandbox.stub(mailingService, 'isCalendarOwner').resolves(true);
+      const createStub = sandbox.stub(CalendarMemberEntity, 'create').resolves({} as any);
+
+      const result = await mailingService.grantEditAccessByEmail(owner, 'cal-id', 'editor@test.com');
+
+      expect(result.type).toBe('editor');
+      expect(createStub.calledOnce).toBe(true);
+      expect(sendEmail.calledOnce).toBe(true);
+      expect(sendEmail.firstCall.args[0].emailAddress).toBe('editor@test.com');
     });
   });
 
