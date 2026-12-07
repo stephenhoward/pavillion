@@ -650,7 +650,7 @@
       "title": "Bloquear nueva instancia",
       "domain_label": "Dominio de la instancia",
       "domain_placeholder": "ejemplo.com",
-      "domain_help": "El nombre de dominio de la instancia que se va a bloquear",
+      "domain_help": "Bloquear un dominio también bloquea todos sus subdominios. Si introduces un subdominio, se bloquea todo el dominio al que pertenece.",
       "reason_label": "Motivo del bloqueo",
       "reason_placeholder": "Violaciones repetidas de la política...",
       "reason_help": "Explica por qué se está bloqueando esta instancia",

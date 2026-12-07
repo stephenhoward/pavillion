@@ -650,7 +650,7 @@
       "title": "Bloquer une nouvelle instance",
       "domain_label": "Domaine de l’instance",
       "domain_placeholder": "exemple.com",
-      "domain_help": "Le nom de domaine de l’instance à bloquer",
+      "domain_help": "Bloquer un domaine bloque aussi tous ses sous-domaines. Si vous saisissez un sous-domaine, c’est tout le domaine auquel il appartient qui est bloqué.",
       "reason_label": "Motif du blocage",
       "reason_placeholder": "Violations répétées des règles...",
       "reason_help": "Expliquez pourquoi cette instance est bloquée",
