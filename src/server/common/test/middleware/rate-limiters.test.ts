@@ -22,6 +22,7 @@ import {
   limitFundingPlanChangeByAccount,
   limitBillingPortalByAccount,
   limitCalendarFollowByAccount,
+  limitEditorGrantByAccount,
   limitImportSourceVerifyBySource,
   limitImportSourceSyncBySource,
   limitImportSourceCreateByAccount,
@@ -151,6 +152,17 @@ describe('rate-limiters', () => {
 
       expect(maxRequests).toBe(30);
       expect(windowMs).toBe(900000); // 15 minutes
+    });
+
+    it('should use correct config values for editor grant by account', () => {
+      expect(config.has('rateLimit.editorGrant.byAccount.max')).toBe(true);
+      expect(config.has('rateLimit.editorGrant.byAccount.windowMs')).toBe(true);
+
+      const maxRequests = config.get<number>('rateLimit.editorGrant.byAccount.max');
+      const windowMs = config.get<number>('rateLimit.editorGrant.byAccount.windowMs');
+
+      expect(maxRequests).toBe(20);
+      expect(windowMs).toBe(3600000); // 1 hour
     });
 
     it('should use correct config values for checkout session by account', () => {
@@ -362,6 +374,11 @@ describe('rate-limiters', () => {
     it('should export limitCalendarFollowByAccount limiter', () => {
       expect(limitCalendarFollowByAccount).toBeDefined();
       expect(typeof limitCalendarFollowByAccount).toBe('function');
+    });
+
+    it('should export limitEditorGrantByAccount limiter', () => {
+      expect(limitEditorGrantByAccount).toBeDefined();
+      expect(typeof limitEditorGrantByAccount).toBe('function');
     });
 
     it('should export limitFundingPlanChangeByAccount limiter', () => {

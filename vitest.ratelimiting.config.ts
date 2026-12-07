@@ -18,6 +18,7 @@ export default defineConfig({
       '**/accounts/test/integration/rate_limiting.test.ts',
       '**/funding/test/integration/rate_limiting.test.ts',
       '**/activitypub/test/integration/rate_limiting.test.ts',
+      '**/calendar/test/integration/rate_limiting.test.ts',
       '**/common/test/rate-limit-coverage.test.ts',
     ],
     exclude: [
