@@ -8,7 +8,11 @@ import ExpressHelper from '@/server/common/helper/express';
 import CalendarInterface from '../../interface';
 import { CalendarEditorPermissionError, EditorAlreadyExistsError, EditorNotFoundError } from '@/common/exceptions/editor';
 import { CalendarNotFoundError } from '@/common/exceptions/calendar';
-import { noAccountExistsError, AccountInviteAlreadyExistsError } from '@/server/accounts/exceptions';
+import { ValidationError } from '@/common/exceptions/base';
+import { noAccountExistsError, AccountInviteAlreadyExistsError, AccountInvitationPermissionError } from '@/server/accounts/exceptions';
+
+/** Longest personal message an owner may attach to an editor invitation or notification. */
+const MAX_EDITOR_MESSAGE_LENGTH = 1000;
 
 class EditorRoutes {
   private service: CalendarInterface;
@@ -108,6 +112,14 @@ class EditorRoutes {
       return;
     }
 
+    if (message !== undefined && (typeof message !== 'string' || message.length > MAX_EDITOR_MESSAGE_LENGTH)) {
+      ExpressHelper.sendValidationError(res, new ValidationError(
+        `Message must be a string of at most ${MAX_EDITOR_MESSAGE_LENGTH} characters`,
+        { message: ['invalid_message'] },
+      ));
+      return;
+    }
+
     try {
       // New behavior - grant access by email (handles both existing and new users)
       const result = await this.service.grantEditAccessByEmail(account, req.params.calendarId, email, message);
@@ -131,6 +143,15 @@ class EditorRoutes {
           "error": "An invitation has already been sent to this email address",
           errorName: 'AccountInviteAlreadyExistsError',
         });
+      }
+      else if (error instanceof AccountInvitationPermissionError) {
+        res.status(403).json({
+          "error": error.message,
+          errorName: 'AccountInvitationPermissionError',
+        });
+      }
+      else if (error instanceof ValidationError) {
+        ExpressHelper.sendValidationError(res, error);
       }
       else if (error instanceof CalendarNotFoundError || error instanceof noAccountExistsError) {
         res.status(404).json({

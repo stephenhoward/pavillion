@@ -12,6 +12,7 @@ import AccountService from '@/server/accounts/service/account';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 import { CalendarEditorPermissionError } from '@/common/exceptions/editor';
 import { InsufficientCalendarPermissionsError } from '@/common/exceptions/calendar';
+import AccountInvitationEntity from '@/server/accounts/entity/account_invitation';
 
 describe('Local Person Editor Workflow - Integration', () => {
   let env: TestEnvironment;
@@ -253,6 +254,66 @@ describe('Local Person Editor Workflow - Integration', () => {
 
       expect(testCalInfo).toBeDefined();
       expect(testCalInfo!.role).toBe('editor');
+    });
+  });
+
+  describe('Adding an editor with no account through the editors route', () => {
+    const inviteOwnerEmail = 'inviteowner@pavillion.dev';
+    const unregisteredEmail = 'unregistered@pavillion.dev';
+    let inviteCalendar: Calendar;
+    let ownerToken: string;
+    let configuration: ConfigurationInterface;
+    let previousMode: string;
+
+    beforeAll(async () => {
+      configuration = new ConfigurationInterface();
+      previousMode = (await configuration.getAllSettings()).registrationMode;
+
+      const inviteOwnerInfo = await accountService._setupAccount(inviteOwnerEmail, 'testpassword');
+      inviteCalendar = await calendarInterface.createCalendar(inviteOwnerInfo.account, 'inviteroutecalendar');
+      ownerToken = await env.login(inviteOwnerEmail, 'testpassword');
+    });
+
+    afterAll(async () => {
+      await configuration.setSetting('registrationMode', previousMode);
+    });
+
+    it('should answer 403 without the address and create no invitation when registration is closed', async () => {
+      await configuration.setSetting('registrationMode', 'closed');
+
+      const response = await env.authPost(ownerToken, `/api/v1/calendars/${inviteCalendar.id}/editors`, {
+        email: unregisteredEmail,
+      });
+
+      expect(response.status).toBe(403);
+      expect(response.body.errorName).toBe('AccountInvitationPermissionError');
+      expect(response.body.error).not.toContain(unregisteredEmail);
+      expect(await AccountInvitationEntity.findOne({ where: { email: unregisteredEmail } })).toBeNull();
+    });
+
+    it('should answer 400 without echoing the value and create no invitation for an entry that is not an email address', async () => {
+      await configuration.setSetting('registrationMode', 'invitation');
+
+      const response = await env.authPost(ownerToken, `/api/v1/calendars/${inviteCalendar.id}/editors`, {
+        email: 'bob',
+      });
+
+      expect(response.status).toBe(400);
+      expect(response.body.errorName).toBe('ValidationError');
+      expect(JSON.stringify(response.body)).not.toContain('bob');
+      expect(await AccountInvitationEntity.findOne({ where: { email: 'bob' } })).toBeNull();
+    });
+
+    it('should create a pending invitation when registration is by invitation', async () => {
+      await configuration.setSetting('registrationMode', 'invitation');
+
+      const response = await env.authPost(ownerToken, `/api/v1/calendars/${inviteCalendar.id}/editors`, {
+        email: unregisteredEmail,
+      });
+
+      expect(response.status).toBe(201);
+      expect(response.body.type).toBe('invitation');
+      expect(await AccountInvitationEntity.findOne({ where: { email: unregisteredEmail } })).not.toBeNull();
     });
   });
 });
