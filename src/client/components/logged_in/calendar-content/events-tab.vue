@@ -20,6 +20,8 @@ import CategorySelectionDialog from '@/client/components/logged_in/calendar/cate
 import SearchFilter from '@/client/components/logged_in/calendar/search-filter.vue';
 import ReportEvent from '@/client/components/report-event.vue';
 import RepostCategoriesModal from '@/client/components/logged_in/repost-categories-modal.vue';
+import ShareLink from '@/common/ui/components/ShareLink.vue';
+import { eventPath } from '@/common/routing/public-paths';
 
 const props = defineProps({
   calendar: {
@@ -223,6 +225,11 @@ const handleEditEvent = (event, domEvent) => {
 const handleEditButtonClick = (event, domEvent) => {
   navigateToEditEvent(event, domEvent);
 };
+
+/**
+ * The event's public page URL, unprefixed, as the editor's save toast links it.
+ */
+const shareUrlFor = (event) => `${window.location.origin}${eventPath(props.calendar.urlName, event.id)}`;
 
 /**
  * Handle category save from the repost edit modal.
@@ -594,6 +601,19 @@ initializeFiltersFromURL();
             </div>
           </article>
           <div class="event-actions">
+            <span
+              class="share-stop"
+              @click.stop
+              @keydown.enter.stop
+              @keydown.space.stop
+            >
+              <ShareLink
+                compact
+                class="btn btn--icon btn--subtle"
+                :url="shareUrlFor(event)"
+                :title="event.content('en').name"
+              />
+            </span>
             <button
               type="button"
               class="edit-btn btn btn--icon btn--subtle"
@@ -886,6 +906,7 @@ initializeFiltersFromURL();
 
       .event-actions {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 0.5rem;
         opacity: 0;
@@ -893,6 +914,32 @@ initializeFiltersFromURL();
 
         @include pav-media-down(md) {
           opacity: 1;
+        }
+
+        // A failed copy leaves the URL in the status for the user to select by
+        // hand, and it outlives hover and focus, so the row stays visible.
+        &:has(.ui-share-link__status--failed) {
+          opacity: 1;
+        }
+
+        // Stops the share control's clicks and keys at the row; display:
+        // contents keeps its button and status flex items of the row, so the
+        // status wraps to its own line only while it holds text. The status
+        // sorts after every button so a filled line never splits the row,
+        // contributes no width so its text never widens the row (which would
+        // move the button just pressed), and while empty it leaves the flow
+        // so it adds no gap beside Edit.
+        .share-stop {
+          display: contents;
+
+          :deep(.ui-share-link__status) {
+            order: 1;
+            contain: inline-size;
+          }
+
+          :deep(.ui-share-link__status:not(.ui-share-link__status--filled)) {
+            position: absolute;
+          }
         }
       }
 
