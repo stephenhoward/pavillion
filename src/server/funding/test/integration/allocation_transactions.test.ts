@@ -122,6 +122,15 @@ describe('FundingService allocation transactions', () => {
     ProviderFactory.clearAllCaches();
   });
 
+  /**
+   * Cancel the seeded plan so a checkout can create the account's new one:
+   * an account holds at most one unended plan, and the database refuses a
+   * second.
+   */
+  async function endSeededPlan(): Promise<void> {
+    await FundingPlanEntity.update({ status: 'cancelled' }, { where: { id: fundingPlanId } });
+  }
+
   async function createAllocation(forCalendarId: string, amount: number): Promise<CalendarFundingPlanEntity> {
     const allocation = CalendarFundingPlanEntity.build({
       id: uuidv4(),
@@ -251,6 +260,7 @@ describe('FundingService allocation transactions', () => {
   });
 
   it('should re-check for an existing plan under a FOR UPDATE lock before writing on checkout completion', async () => {
+    await endSeededPlan();
     sandbox.stub(ProviderFactory, 'getAdapter').returns({
       getSubscription: sandbox.stub().resolves({
         providerSubscriptionId: 'sub_lock_new',
@@ -337,6 +347,7 @@ describe('FundingService allocation transactions', () => {
   });
 
   it('should roll back the funding plan and event rows when a calendar allocation write fails on checkout completion', async () => {
+    await endSeededPlan();
     sandbox.stub(ProviderFactory, 'getAdapter').returns({
       getSubscription: sandbox.stub().resolves({
         providerSubscriptionId: 'sub_rollback_new',

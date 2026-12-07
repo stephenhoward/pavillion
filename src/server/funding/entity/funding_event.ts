@@ -3,7 +3,20 @@ import { FundingEvent } from '@/common/model/funding-plan';
 import { FundingPlanEntity } from './funding_plan';
 import db from '@/server/common/entity/db';
 
-@Table({ tableName: 'funding_event' })
+@Table({
+  tableName: 'funding_event',
+  indexes: [
+    {
+      // One row per provider event: the key processWebhookEvent dedupes on,
+      // held by the database so a concurrent redelivery cannot slip past the
+      // read-then-write check. Unscoped because Stripe event ids are globally
+      // unique.
+      unique: true,
+      fields: ['provider_event_id'],
+      name: 'idx_funding_event_one_per_provider_event',
+    },
+  ],
+})
 class FundingEventEntity extends Model {
   @PrimaryKey
   @Column({ type: DataType.UUID })
