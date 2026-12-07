@@ -260,6 +260,12 @@ describe('Inbound Flag over HTTP (integration)', () => {
     // cap is covered by the moderation service unit tests. What this test
     // proves is that the counting query matches the real schema and that a
     // suppressed Flag still settles as processed.
+    //
+    // The earlier reports came from a sibling subdomain of the signing peer's
+    // registrable domain (example.com). The cap counts by registrable domain
+    // of the verified sending host, so a peer cannot reset it by minting
+    // subdomains.
+    const siblingHost = 'sibling.example.com';
     for (let i = 0; i < maxPerInstance - 1; i++) {
       await ReportEntity.create({
         id: uuidv4(),
@@ -269,8 +275,8 @@ describe('Inbound Flag over HTTP (integration)', () => {
         description: `Earlier federated report ${i}`,
         reporter_type: 'federation',
         status: 'submitted',
-        forwarded_from_instance: REPORTING_HOST,
-        forwarded_report_id: `https://${REPORTING_HOST}/flags/seeded-${i}`,
+        forwarded_from_instance: siblingHost,
+        forwarded_report_id: `https://${siblingHost}/flags/seeded-${i}`,
       });
     }
 
