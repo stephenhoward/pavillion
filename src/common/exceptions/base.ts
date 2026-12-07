@@ -47,6 +47,23 @@ export class AccountInviteAlreadyExistsError extends Error {
 }
 
 /**
+ * Custom error class for an account that may not send account invitations,
+ * raised when adding an editor by an email address that has no account.
+ *
+ * The name must stay identical to the server class in
+ * src/server/accounts/exceptions.ts: client error maps key on the
+ * `errorName` the server sends, not on the class itself.
+ */
+export class AccountInvitationPermissionError extends Error {
+  constructor(message: string = 'Insufficient permissions to send account invitations') {
+    super(message);
+    this.name = 'AccountInvitationPermissionError';
+    // Maintaining proper prototype chain in ES5+
+    Object.setPrototypeOf(this, AccountInvitationPermissionError.prototype);
+  }
+}
+
+/**
  * Base validation error class for validation failures.
  * Supports multiple error messages and optional field-level error mapping.
  *

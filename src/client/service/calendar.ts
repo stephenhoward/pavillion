@@ -12,7 +12,13 @@ import {
   CalendarExportError,
 } from '@/common/exceptions/calendar';
 import { CalendarEditorPermissionError, EditorAlreadyExistsError, EditorNotFoundError } from '@/common/exceptions/editor';
-import { UnauthenticatedError, UnknownError, EmptyValueError, AccountInviteAlreadyExistsError } from '@/common/exceptions';
+import {
+  UnauthenticatedError,
+  UnknownError,
+  EmptyValueError,
+  AccountInviteAlreadyExistsError,
+  AccountInvitationPermissionError,
+} from '@/common/exceptions';
 import { ValidationError } from '@/common/exceptions/base';
 import { RateLimitError } from '@/common/exceptions/report';
 import { useCalendarStore } from '@/client/stores/calendarStore';
@@ -71,6 +77,7 @@ const errorMap = {
   UnauthenticatedError,
   UnknownError,
   AccountInviteAlreadyExistsError,
+  AccountInvitationPermissionError,
 };
 
 /**

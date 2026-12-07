@@ -5,7 +5,7 @@ import axios from 'axios';
 import CalendarService from '@/client/service/calendar';
 import ModelService from '@/client/service/models';
 import { Calendar } from '@/common/model/calendar';
-import { EmptyValueError, UnknownError, AccountInviteAlreadyExistsError } from '@/common/exceptions';
+import { EmptyValueError, UnknownError, AccountInviteAlreadyExistsError, AccountInvitationPermissionError } from '@/common/exceptions';
 import { ValidationError } from '@/common/exceptions/base';
 import { RateLimitError } from '@/common/exceptions/report';
 import {
@@ -522,6 +522,27 @@ describe('grantEditAccess', () => {
     // Act & Assert
     await expect(service.grantEditAccess(calendarId, email))
       .rejects.toThrow(AccountInviteAlreadyExistsError);
+  });
+
+  it.each([
+    { status: 403, errorName: 'AccountInvitationPermissionError', expected: AccountInvitationPermissionError },
+    { status: 400, errorName: 'ValidationError', expected: ValidationError },
+  ])('maps an $errorName response to its own error class', async ({ status, errorName, expected }) => {
+    // Arrange: the status is what the server sends; the mapping keys on errorName alone
+    const axiosPost = vi.mocked(axios.post);
+    axiosPost.mockRejectedValue({
+      response: {
+        status,
+        data: { error: 'refused', errorName },
+      },
+    });
+
+    // Act
+    const error = await service.grantEditAccess('cal1', 'new@example.com').catch((e: unknown) => e);
+
+    // Assert: the name check fails on an assertion even if the class itself is missing
+    expect(error).toMatchObject({ name: errorName });
+    expect(error).toBeInstanceOf(expected);
   });
 
   it('should handle permission error when granting access', async () => {
