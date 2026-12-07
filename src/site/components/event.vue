@@ -12,10 +12,11 @@ import NotFound from './not-found.vue';
 import EventImage from './event-image.vue';
 import ReportEvent from './report-event.vue';
 import LinkifiedText from './LinkifiedText.vue';
+import ShareLink from '@/common/ui/components/ShareLink.vue';
 import { useLocale } from '@/site/composables/useLocale';
 import { useViewerEditsCalendar } from '@/site/composables/useViewerEditsCalendar';
 import { URL_PROMPT_VALUES, type UrlPrompt } from '@/common/model/events';
-import { calendarPath, seriesPath } from '@/common/routing/public-paths';
+import { calendarPath, eventPath, seriesPath } from '@/common/routing/public-paths';
 import { parseInstanceSlug } from '@/common/utils/instance-slug';
 
 const { t } = useTranslation('system');
@@ -201,6 +202,16 @@ onBeforeMount(async () => {
 });
 
 /**
+ * The link the share control offers: this page's origin and its path, built
+ * from the calendar and event rather than read from the location, so no query
+ * or fragment the visitor arrived with is passed on.
+ */
+const shareUrl = computed(() => {
+  if (!state.calendar || !state.event) return '';
+  return window.location.origin + localizedPath(eventPath(state.calendar.urlName, state.event.id));
+});
+
+/**
  * Opens the report event modal dialog.
  */
 function openReportModal() {
@@ -352,6 +363,12 @@ function closeReportModal() {
           >
             {{ t('url_prompt.' + safePrompt) }}
           </a>
+
+          <ShareLink
+            class="event-share"
+            :url="shareUrl"
+            :title="localizedContent(state.event).name"
+          />
         </aside>
       </div>
 
@@ -604,6 +621,12 @@ function closeReportModal() {
   display: flex;
   flex-direction: column;
   gap: $public-space-lg;
+
+  // The scope id lands only on ShareLink's root, and its attrs (the class)
+  // go to the button, so the width is set through :deep().
+  :deep(.event-share) {
+    inline-size: 100%;
+  }
 }
 
 .sidebar-card {

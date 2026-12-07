@@ -139,6 +139,7 @@ vi.mock('@/site/service/calendar', () => {
             end: mockEnd,
             isCancelled: mockIsCancelled,
             event: {
+              id: 'evt-1',
               content: (_lang: string) => ({ name: mockEventName, description: 'Description here', accessibilityInfo: mockEventAccessibilityInfo }),
               hasContent: (_lang: string) => true,
               getLanguages: () => ['en'],
@@ -180,6 +181,8 @@ vi.mock('@/site/components/event-image.vue', () => ({
 // ---------------------------------------------------------------------------
 import EventInstance from '@/site/components/event-instance.vue';
 import { INSTANCE_SLUG_PATTERN } from '@/common/utils/instance-slug';
+import ShareLink from '@/common/ui/components/ShareLink.vue';
+import { eventPath } from '@/common/routing/public-paths';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1722,6 +1725,45 @@ describe('EventInstance - report control for calendar editors', () => {
     mockCanEdit.mockReturnValue(new Promise(() => {}));
     const wrapper = await mountInstance(path, (p) => p, signedIn);
     expect(wrapper.find('.report-link').exists()).toBe(true);
+    wrapper.unmount();
+  });
+});
+
+describe('eventInstance share link', () => {
+  // A dirty page URL: the shared link must carry none of its query or fragment.
+  const dirtyPath = '/test_calendar/events/evt-1/20260301-1000?q=1#x';
+  const originalHref = window.location.href;
+
+  beforeEach(() => {
+    mockLocalizedPath.mockReset();
+    mockEventName = 'Test Event';
+    window.history.replaceState({}, '', dirtyPath);
+  });
+
+  afterEach(() => {
+    window.history.replaceState({}, '', originalHref);
+    vi.clearAllMocks();
+  });
+
+  it('should share the undated event URL, with no occurrence slug, on the dated page', async () => {
+    const wrapper = await mountInstance('/test_calendar/events/evt-1/20260301-1000', (p) => p);
+
+    const share = wrapper.findComponent(ShareLink);
+    expect(share.exists()).toBe(true);
+    const url = share.props('url');
+    expect(url).toBe(window.location.origin + eventPath('test_calendar', 'evt-1'));
+    expect(url).not.toMatch(/\d{8}-\d{4}/);
+    expect(url).not.toContain('?');
+    expect(url).not.toContain('#');
+    wrapper.unmount();
+  });
+
+  it('should share the locale-prefixed undated event URL under a non-default locale', async () => {
+    const wrapper = await mountInstance('/es/test_calendar/events/evt-1/20260301-1000', (p) => '/es' + p);
+
+    const url = wrapper.findComponent(ShareLink).props('url');
+    expect(url).toBe(window.location.origin + '/es' + eventPath('test_calendar', 'evt-1'));
+    expect(url).not.toMatch(/\d{8}-\d{4}/);
     wrapper.unmount();
   });
 });

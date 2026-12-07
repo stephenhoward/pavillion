@@ -63,6 +63,7 @@ import EventDetailBody from '@/site/components/EventDetailBody.vue';
 // Resolves to the stub declared above; imported so alt can be asserted as the
 // prop the body passes rather than as rendered markup the stub never emits.
 import EventImage from '@/site/components/event-image.vue';
+import ShareLink from '@/common/ui/components/ShareLink.vue';
 
 // ---------------------------------------------------------------------------
 // Fixture builders
@@ -180,6 +181,7 @@ function mountBody(props: {
   instance: any;
   categoryHrefBuilder?: (cat: EventCategory) => string;
   externalLinksInNewTab?: boolean;
+  shareUrl?: string;
 }): VueWrapper {
   const pinia = createPinia();
   return mount(EventDetailBody, {
@@ -193,6 +195,7 @@ function mountBody(props: {
       instance: props.instance,
       categoryHrefBuilder: props.categoryHrefBuilder,
       externalLinksInNewTab: props.externalLinksInNewTab,
+      shareUrl: props.shareUrl,
     },
   });
 }
@@ -443,6 +446,26 @@ describe('EventDetailBody', () => {
       expect(pill.text()).toBe('remote_cal@remote.example');
       expect(pill.attributes('target')).toBe('_blank');
       expect(pill.attributes('rel')).toBe('noopener noreferrer');
+      wrapper.unmount();
+    });
+  });
+
+  describe('share link', () => {
+    it('renders no share control without shareUrl', () => {
+      const wrapper = mountBody({ instance: makeInstance() });
+      expect(wrapper.findComponent(ShareLink).exists()).toBe(false);
+      wrapper.unmount();
+    });
+
+    it('renders the share control with shareUrl and the event name when shareUrl is set', () => {
+      const wrapper = mountBody({
+        instance: makeInstance(),
+        shareUrl: 'https://example.test/test_calendar/events/evt-1',
+      });
+      const share = wrapper.findComponent(ShareLink);
+      expect(share.exists()).toBe(true);
+      expect(share.props('url')).toBe('https://example.test/test_calendar/events/evt-1');
+      expect(share.props('title')).toBe('Test Event');
       wrapper.unmount();
     });
   });
