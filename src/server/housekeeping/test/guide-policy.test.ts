@@ -84,6 +84,53 @@ describe('renderGuidePolicy', () => {
     });
   });
 
+  it('should leave a bucket name containing pavillion-backups untouched by the prefix', () => {
+    const guide = fixture(guideWith(POLICY_BLOCK));
+
+    const policy = renderGuidePolicy('my-pavillion-backups', 'instances/a/', guide);
+
+    expect(policy.Statement[0].Resource).toBe('arn:aws:s3:::my-pavillion-backups/instances/a/*');
+  });
+
+  it('should render the first json block when the section has two', () => {
+    const second = POLICY_BLOCK.replace('s3:PutObject', 's3:DeleteObject');
+    const guide = fixture(guideWith([POLICY_BLOCK, '', 'Or, on another provider:', '', second].join('\n')));
+
+    const policy = renderGuidePolicy('bucket', 'pavillion-backups/', guide);
+
+    expect(policy.Statement).toHaveLength(1);
+    expect(policy.Statement[0].Action).toBe('s3:PutObject');
+  });
+
+  it.each([
+    ['empty', ''],
+    ['not ending in /', 'instances/a'],
+    ['starting with /', '/instances/a/'],
+    ['containing *', 'instances/*/'],
+    ['containing ?', 'instances/a?/'],
+    ['containing $', 'instances/$&/'],
+    ['containing {', 'instances/{a/'],
+    ['containing }', 'instances/a}/'],
+  ])('should reject a prefix %s, which would widen the write grant', (_case, prefix) => {
+    const guide = fixture(guideWith(POLICY_BLOCK));
+
+    expect(() => renderGuidePolicy('bucket', prefix, guide)).toThrow(/prefix/i);
+  });
+
+  it.each([
+    ['too short', 'ab'],
+    ['too long', 'a'.repeat(64)],
+    ['with uppercase letters', 'Riverbend'],
+    ['containing /', 'bucket/extra'],
+    ['containing *', 'bucket*'],
+    ['containing $', 'bucket$&'],
+    ['starting with a hyphen', '-bucket'],
+  ])('should reject a bucket name %s', (_case, bucket) => {
+    const guide = fixture(guideWith(POLICY_BLOCK));
+
+    expect(() => renderGuidePolicy(bucket, 'pavillion-backups/', guide)).toThrow(/bucket/i);
+  });
+
   it('should render the policy from the real backups guide', () => {
     const policy = renderGuidePolicy('real-bucket', 'pavillion-backups/');
 

@@ -114,7 +114,7 @@ Both stop an overwrite from destroying a backup. Versioning keeps the overwritte
 
 Object Lock comes in two modes, and only one holds against everyone. **Compliance mode** refuses removal by anyone, including the account owner, until retention ends, and its retention period can't be shortened once set: a longer period keeps backups past the expiry you chose, with no way to undo it. **Governance mode** can be bypassed by any user or key with the right permission, so it doesn't protect against someone who gets hold of such a key. Wherever this guide says Object Lock, it means compliance mode.
 
-<!-- The off-host backup test suite (through src/server/housekeeping/test/helpers/guide-policy.ts) reads the first ```json block below this heading and attaches it as the test key's policy. Do not rename the heading; keep pavillion-backups/ in that block's Resource. -->
+<!-- The off-host backup test suite (through src/server/housekeeping/test/helpers/guide-policy.ts) reads the first ```json block under the ### A write-only key heading that follows and attaches it as the test key's policy. Do not rename the heading; keep <bucket>/pavillion-backups/ in that block's Resource. -->
 
 ### A write-only key
 

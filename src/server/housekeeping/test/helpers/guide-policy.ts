@@ -21,9 +21,16 @@ const DEFAULT_GUIDE_PATH = path.resolve(
 const HEADING = '### A write-only key';
 const BUCKET_PLACEHOLDER = '<bucket>';
 const DEFAULT_PREFIX = 'pavillion-backups/';
+// The key part of the ARN: the default prefix right after the bucket segment.
+const BUCKET_AND_PREFIX = `${BUCKET_PLACEHOLDER}/${DEFAULT_PREFIX}`;
+// S3's bucket naming rule: 3-63 lowercase letters, digits, dots and hyphens,
+// starting and ending with a letter or digit.
+const BUCKET_NAME = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
+// Wildcards and policy variables, any of which would widen the Resource.
+const PREFIX_FORBIDDEN = /[*?${}]/;
 
 interface PolicyStatement {
-  Resource: string | string[];
+  Resource: string;
   [key: string]: unknown;
 }
 
@@ -54,33 +61,51 @@ function firstJsonBlock(lines: string[], guidePath: string): string {
   return lines.slice(open + 1, close).join('\n');
 }
 
-/** Replaces the guide's default prefix in one Resource ARN, which must name it. */
-function withPrefix(resource: string, prefix: string): string {
-  if (!resource.includes(DEFAULT_PREFIX)) {
-    throw new Error(`Resource "${resource}" does not contain ${DEFAULT_PREFIX}`);
+/**
+ * Rejects a bucket or prefix that would make the rendered Resource grant more
+ * than one prefix of one bucket.
+ */
+function assertNarrowGrant(bucket: string, prefix: string): void {
+  if (!BUCKET_NAME.test(bucket)) {
+    throw new Error(`Bucket "${bucket}" is not a valid S3 bucket name`);
   }
-  return resource.replace(DEFAULT_PREFIX, prefix);
+  if (prefix === '' || !prefix.endsWith('/') || prefix.startsWith('/') || PREFIX_FORBIDDEN.test(prefix)) {
+    throw new Error(`Prefix "${prefix}" must be non-empty, end in /, not start with /, and contain none of * ? $ { }`);
+  }
+}
+
+/**
+ * Fills in one Resource ARN's bucket segment and the key prefix after it,
+ * touching nothing else, so a bucket name that itself contains
+ * `pavillion-backups` is left whole.
+ */
+function renderResource(resource: string, bucket: string, prefix: string): string {
+  if (!resource.includes(BUCKET_AND_PREFIX)) {
+    throw new Error(`Resource "${resource}" does not contain ${BUCKET_AND_PREFIX}`);
+  }
+  // A function replacer, so `$&` and the like in an input stay literal.
+  return resource.replace(BUCKET_AND_PREFIX, () => `${bucket}/${prefix}`);
 }
 
 /**
  * The guide's write-only key policy with `<bucket>` replaced by the bucket and
  * `pavillion-backups/` in each Resource replaced by the prefix.
  *
- * @throws Error if the heading or its json block is missing, or a Resource
- *   does not contain `pavillion-backups/`
+ * @throws Error if the bucket is not a valid S3 bucket name, the prefix could
+ *   widen the grant, the heading or its json block is missing, or a Resource
+ *   does not contain `<bucket>/pavillion-backups/`
  */
 export function renderGuidePolicy(bucket: string, prefix: string, guidePath: string = DEFAULT_GUIDE_PATH): Policy {
+  assertNarrowGrant(bucket, prefix);
   const guide = fs.readFileSync(guidePath, 'utf8');
   const block = firstJsonBlock(sectionLines(guide, guidePath), guidePath);
   // Substituting into parsed strings, not the raw block, keeps a bucket name
-  // from ever being read as JSON syntax.
-  const policy: Policy = JSON.parse(block, (_key, value) =>
-    typeof value === 'string' ? value.replaceAll(BUCKET_PLACEHOLDER, bucket) : value,
+  // from ever being read as JSON syntax. Resource is left for renderResource.
+  const policy: Policy = JSON.parse(block, (key, value) =>
+    key !== 'Resource' && typeof value === 'string' ? value.replaceAll(BUCKET_PLACEHOLDER, () => bucket) : value,
   );
   for (const statement of policy.Statement) {
-    statement.Resource = Array.isArray(statement.Resource)
-      ? statement.Resource.map(resource => withPrefix(resource, prefix))
-      : withPrefix(statement.Resource, prefix);
+    statement.Resource = renderResource(statement.Resource, bucket, prefix);
   }
   return policy;
 }
