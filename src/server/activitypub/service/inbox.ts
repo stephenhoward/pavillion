@@ -197,20 +197,62 @@ class ProcessInboxService {
   }
 
   /**
-   * Extracts the domain from an actor URI.
-   * Handles various ActivityPub URI formats.
+   * Extracts the normalized host from an actor URI: lowercased, one trailing
+   * dot stripped, no port.
    *
    * @param actorUri - The actor URI to parse
-   * @returns The domain name (hostname) or empty string if parsing fails
+   * @returns The normalized hostname, or empty string if parsing fails
    */
   private extractDomainFromActorUri(actorUri: string): string {
     try {
       const url = new URL(actorUri);
-      return url.hostname;
+      return normalizeInstanceHost(url.hostname);
     }
     catch {
       return '';
     }
+  }
+
+  /**
+   * Returns the first sending host of an inbox row that the block list
+   * covers, or null when none is.
+   *
+   * Two hosts are checked: the verified peer origin (`auth_origin`, the
+   * DEC-013 policy key) and the payload's actor host. The actor host is a
+   * claim, but a deny-list can only over-block, so a claim may add a
+   * rejection of the claimant's own activity, never remove one. Neither
+   * check branches on `auth_source`.
+   *
+   * This instance's own host is never checked: a legacy block row naming a
+   * parent of our domain would otherwise match through the parent walk and
+   * reject same-instance dispatch drained from the inbox. A host with an
+   * empty label (`evil.example..`) is treated as blocked, because the block
+   * lookup cannot key it and would fail open.
+   *
+   * @param message - The inbox row
+   * @param actorUri - The payload's actor, if any
+   * @returns The matched host, or null
+   */
+  private async findBlockedSenderHost(message: ActivityPubInboxMessageEntity, actorUri: unknown): Promise<string | null> {
+    if (!this.moderationInterface) {
+      return null;
+    }
+
+    const ownHost = instanceHostFromOrigin(`https://${config.get<string>('domain')}`);
+    const hosts = new Set([
+      instanceHostFromOrigin(message.auth_origin),
+      actorUri ? this.extractDomainFromActorUri(String(actorUri)) : '',
+    ]);
+
+    for (const host of hosts) {
+      if (!host || host === ownHost) {
+        continue;
+      }
+      if (host.split('.').includes('') || await this.moderationInterface.isInstanceBlocked(host)) {
+        return host;
+      }
+    }
+    return null;
   }
 
   /**
@@ -309,44 +351,44 @@ class ProcessInboxService {
         throw new Error("No calendar found for inbox");
       }
 
-      // Extract actor from the message to check if the source instance is blocked
+      // Reject the row if its verified origin or its actor is on a blocked
+      // instance (see findBlockedSenderHost).
       const actorUri = (message.message as any)?.actor;
-      if (actorUri && this.moderationInterface) {
-        const domain = this.extractDomainFromActorUri(actorUri);
+      const blockedHost = await this.findBlockedSenderHost(message, actorUri);
+      if (blockedHost) {
+        // A Flag's actor is a remote moderation reporter. Everywhere else
+        // that identity is reduced to a bare instance host before anything
+        // durable is written (see flagActorHostUri); the rejection logs
+        // must not be the one place that records it in full.
+        const loggableActorUri = message.type === 'Flag' || !actorUri
+          ? flagActorHostUri(blockedHost)
+          : String(actorUri);
 
-        if (domain) {
-          const isBlocked = await this.moderationInterface.isInstanceBlocked(domain);
+        logger.info({
+          domain: blockedHost,
+          activityType: message.type || 'unknown',
+          calendarId: calendar.id,
+          activityId: message.id,
+          actorUri: loggableActorUri,
+        }, '[INBOX] Rejected activity from blocked instance');
 
-          if (isBlocked) {
-            // A Flag's actor is a remote moderation reporter. Everywhere else
-            // that identity is reduced to a bare instance host before anything
-            // durable is written (see flagActorHostUri); the rejection logs
-            // must not be the one place that records it in full.
-            const loggableActorUri = message.type === 'Flag' ? flagActorHostUri(domain) : actorUri;
+        logActivityRejection({
+          rejection_type: 'blocked_instance',
+          activity_type: message.type || 'unknown',
+          actor_uri: loggableActorUri,
+          actor_domain: blockedHost,
+          calendar_id: calendar.id,
+          calendar_url_name: calendar.urlName,
+          reason: `Activity rejected from blocked instance: ${blockedHost}`,
+          message_id: message.id,
+        });
 
-            logger.info({ domain, actorUri: loggableActorUri }, '[INBOX] Rejected activity from blocked instance');
+        await message.update({
+          processed_time: DateTime.now().toJSDate(),
+          processed_status: 'blocked',
+        });
 
-            // Log the rejection
-            logActivityRejection({
-              rejection_type: 'blocked_instance',
-              activity_type: message.type || 'unknown',
-              actor_uri: loggableActorUri,
-              actor_domain: domain,
-              calendar_id: calendar.id,
-              calendar_url_name: calendar.urlName,
-              reason: `Activity rejected from blocked instance: ${domain}`,
-              message_id: message.id,
-            });
-
-            // Mark message as processed with 'blocked' status
-            await message.update({
-              processed_time: DateTime.now().toJSDate(),
-              processed_status: 'blocked',
-            });
-
-            return;
-          }
-        }
+        return;
       }
 
 

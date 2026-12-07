@@ -1,6 +1,8 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import sinon from 'sinon';
 import { EventEmitter } from 'events';
+import config from 'config';
+import { v4 as uuidv4 } from 'uuid';
 
 // Mock the rejection-logger so we can verify it was called with the right context
 vi.mock('@/server/activitypub/helper/rejection-logger', () => ({
@@ -20,6 +22,11 @@ import { ActivityPubInboxMessageEntity, ActivityPubOutboxMessageEntity, Follower
 import { Calendar } from '@/common/model/calendar';
 import CreateActivity from '@/server/activitypub/model/action/create';
 import FollowActivity from '@/server/activitypub/model/action/follow';
+import { AccountEntity } from '@/server/common/entity/account';
+import { CalendarEntity } from '@/server/calendar/entity/calendar';
+import { BlockedInstanceEntity } from '@/server/moderation/entity/blocked_instance';
+import { instanceDomainKey, instanceHostFromOrigin } from '@/server/common/helper/instance-host';
+import { setupActivityPubSchema, teardownActivityPubSchema } from '@/server/common/test/helpers/database';
 
 describe('ProcessInboxService - Blocked Instance Filtering', () => {
   let sandbox: sinon.SinonSandbox;
@@ -394,5 +401,85 @@ describe('ProcessInboxService - Blocked Instance Filtering', () => {
       expect(context.actor_uri).toBe(`https://${blockedDomain}`);
       expect(context.actor_uri).not.toBe(actorUri);
     });
+  });
+});
+
+describe('ProcessInboxService - Blocked Instance Filtering against the real block list', () => {
+  // This instance's own domain. A legacy block row on it (or on a parent of
+  // it) must not reject same-instance dispatch: the block lookup walks parent
+  // domains, so without the own-host exemption such a row would match.
+  const ownHost = instanceHostFromOrigin(`https://${config.get<string>('domain')}`);
+
+  let sandbox: sinon.SinonSandbox;
+  let inboxService: ProcessInboxService;
+  let calendarId: string;
+
+  beforeAll(async () => {
+    await setupActivityPubSchema();
+
+    const adminId = uuidv4();
+    await AccountEntity.create({ id: adminId, username: `admin-${adminId}`, email: `admin-${adminId}@example.com` });
+
+    calendarId = uuidv4();
+    await CalendarEntity.create({ id: calendarId, url_name: 'ownhostcalendar', account_id: adminId, languages: 'en' });
+
+    await BlockedInstanceEntity.create({
+      id: uuidv4(),
+      domain: instanceDomainKey(ownHost),
+      reason: 'Legacy row naming this instance\'s own registrable domain',
+      blocked_at: new Date(),
+      blocked_by: adminId,
+    });
+  });
+
+  afterAll(async () => {
+    await teardownActivityPubSchema();
+  });
+
+  beforeEach(() => {
+    sandbox = sinon.createSandbox();
+    const eventBus = new EventEmitter();
+    const calendarInterface = new CalendarInterface(eventBus);
+    const moderationInterface = new ModerationInterface(
+      eventBus,
+      calendarInterface,
+      sandbox.createStubInstance(AccountsInterface) as unknown as AccountsInterface,
+      sandbox.createStubInstance(EmailInterface) as unknown as EmailInterface,
+      sandbox.createStubInstance(ConfigurationInterface) as unknown as ConfigurationInterface,
+      sandbox.createStubInstance(ActivityPubInterface) as unknown as ActivityPubInterface,
+    );
+    inboxService = new ProcessInboxService(eventBus, calendarInterface, moderationInterface);
+  });
+
+  afterEach(() => {
+    sandbox.restore();
+  });
+
+  it('dispatches a stranded local-dispatch row despite a block row on this instance\'s own domain', async () => {
+    // Live local dispatch never reaches the gate; a row stranded between
+    // write and dispatch does, through the drain, which calls
+    // processInboxMessage exactly as this test does.
+    const activityId = `https://${ownHost}/calendars/ownhostcalendar/activities/${uuidv4()}`;
+    const row = await ActivityPubInboxMessageEntity.create({
+      id: activityId,
+      calendar_id: calendarId,
+      type: 'Ignore',
+      message_time: new Date(),
+      auth_source: 'local_dispatch',
+      auth_origin: null,
+      message: {
+        '@context': 'https://www.w3.org/ns/activitystreams',
+        id: activityId,
+        type: 'Ignore',
+        actor: `https://${ownHost}/calendars/othercalendar`,
+        object: `https://${ownHost}/activities/some-join`,
+      },
+    });
+
+    await inboxService.processInboxMessage(row);
+
+    const settled = await ActivityPubInboxMessageEntity.findByPk(activityId);
+    expect(settled!.processed_status).not.toBe('blocked');
+    expect(settled!.processed_status).toBe('ok');
   });
 });
