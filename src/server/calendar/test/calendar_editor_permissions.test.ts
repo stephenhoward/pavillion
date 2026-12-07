@@ -53,7 +53,7 @@ describe('CalendarService - Editor Permissions', () => {
         granted_by: ownerAccount.id,
       } as any);
 
-      await service.grantEditorAccess(ownerAccount, calendar.id, editorAccount.id);
+      await service.grantEditorAccess(ownerAccount, calendar.id, editorAccount);
 
       expect(createStub.calledOnce).toBe(true);
       expect(createStub.firstCall.args[0]).toMatchObject({
@@ -70,7 +70,7 @@ describe('CalendarService - Editor Permissions', () => {
 
       // editorAccount trying to grant access (not the owner)
       await expect(
-        service.grantEditorAccess(editorAccount, calendar.id, 'some-other-user-id'),
+        service.grantEditorAccess(editorAccount, calendar.id, new Account('some-other-user-id')),
       ).rejects.toThrow();
     });
 
@@ -78,7 +78,7 @@ describe('CalendarService - Editor Permissions', () => {
       sandbox.stub(service, 'getCalendar').resolves(null);
 
       await expect(
-        service.grantEditorAccess(ownerAccount, 'nonexistent-calendar', editorAccount.id),
+        service.grantEditorAccess(ownerAccount, 'nonexistent-calendar', editorAccount),
       ).rejects.toThrow();
     });
 
@@ -87,7 +87,7 @@ describe('CalendarService - Editor Permissions', () => {
 
       // Owner trying to add themselves as editor (they're already owner)
       await expect(
-        service.grantEditorAccess(ownerAccount, calendar.id, ownerAccount.id),
+        service.grantEditorAccess(ownerAccount, calendar.id, ownerAccount),
       ).rejects.toThrow();
     });
   });
@@ -274,7 +274,7 @@ describe('CalendarService - Editor Permissions', () => {
 
       const emitSpy = sandbox.spy(eventBus, 'emit');
 
-      await busService.grantEditorAccess(ownerAccount, calendar.id, editorAccount.id);
+      await busService.grantEditorAccess(ownerAccount, calendar.id, editorAccount);
 
       expect(emitSpy.calledWith(
         CALENDAR_BUS_EVENTS.EDITOR_INVITED,
@@ -293,7 +293,7 @@ describe('CalendarService - Editor Permissions', () => {
       const emitSpy = sandbox.spy(eventBus, 'emit');
 
       await expect(
-        busService.grantEditorAccess(editorAccount, calendar.id, 'some-other-id'),
+        busService.grantEditorAccess(editorAccount, calendar.id, new Account('some-other-id')),
       ).rejects.toThrow();
 
       expect(emitSpy.calledWith(CALENDAR_BUS_EVENTS.EDITOR_INVITED)).toBe(false);
@@ -388,7 +388,7 @@ describe('CalendarService - Editor Permissions', () => {
       sandbox.stub(CalendarMemberEntity, 'create').resolves({} as any);
 
       await expect(
-        service.grantEditorAccess(ownerAccount, calendar.id, editorAccount.id),
+        service.grantEditorAccess(ownerAccount, calendar.id, editorAccount),
       ).resolves.toBeUndefined();
     });
   });

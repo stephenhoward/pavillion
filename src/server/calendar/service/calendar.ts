@@ -594,15 +594,14 @@ class CalendarService {
 
   private async sendEditorNotificationEmail(calendar: Calendar, grantingAccount: Account, editorAccount: Account, message?: string) {
     // Send email notification about editor access
-    const notificationEmail = new EditorNotificationEmail(
-      calendar,
-      grantingAccount,
-      editorAccount,
-      message,
-    );
-
     try {
       if (this.emailInterface) {
+        const notificationEmail = new EditorNotificationEmail(
+          calendar,
+          grantingAccount,
+          editorAccount,
+          message,
+        );
         await this.emailInterface.sendEmail(notificationEmail.buildMessage(editorAccount.language || 'en'));
       }
     }
@@ -785,7 +784,7 @@ class CalendarService {
 
     if (existingAccount) {
       // User exists locally - grant person editor access directly
-      await this.grantEditorAccess(grantingAccount, calendarId, existingAccount.id);
+      await this.grantEditorAccess(grantingAccount, calendarId, existingAccount, message);
 
       // Return compatible format (CalendarEditor-like object)
       return {
@@ -1601,13 +1600,15 @@ class CalendarService {
   }
 
   /**
-   * Grant editor access to a calendar for a local person/account
+   * Grant editor access to a calendar for a local person/account, and send
+   * the editor notification email once the membership is created.
    *
    * @param owner - The account performing the grant (must be calendar owner)
    * @param calendarId - The calendar to grant access to
-   * @param editorAccountId - The account to grant editor access to
+   * @param editorAccount - The account to grant editor access to
+   * @param message - Optional personal message to include in the notification email
    */
-  async grantEditorAccess(owner: Account, calendarId: string, editorAccountId: string): Promise<void> {
+  async grantEditorAccess(owner: Account, calendarId: string, editorAccount: Account, message?: string): Promise<void> {
     // Verify calendar exists
     const calendar = await this.getCalendar(calendarId);
     if (!calendar) {
@@ -1623,7 +1624,7 @@ class CalendarService {
     }
 
     // Prevent granting access to the owner themselves
-    if (editorAccountId === owner.id) {
+    if (editorAccount.id === owner.id) {
       throw new CalendarEditorPermissionError('Cannot grant editor access to calendar owner');
     }
 
@@ -1632,7 +1633,7 @@ class CalendarService {
       await CalendarMemberEntity.create({
         id: uuidv4(),
         calendar_id: calendarId,
-        account_id: editorAccountId,
+        account_id: editorAccount.id,
         role: 'editor',
         granted_by: owner.id,
       });
@@ -1644,13 +1645,15 @@ class CalendarService {
       throw error;
     }
 
+    await this.sendEditorNotificationEmail(calendar, owner, editorAccount, message);
+
     // Emit cross-domain bus event for notifications. Notifications uses
     // the invitee account_id to address an explicit single-recipient
     // audience; no role resolution is required.
     if (this.eventBus) {
       this.eventBus.emit(CALENDAR_BUS_EVENTS.EDITOR_INVITED, {
         calendarId,
-        accountId: editorAccountId,
+        accountId: editorAccount.id,
         grantedBy: owner.id,
       });
     }
