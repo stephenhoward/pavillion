@@ -33,14 +33,16 @@ It's worth knowing what data imports smoothly and what will take a bit of work o
 - **Start and end times**, including the source's timezone.
 - **Recurrence rules** — weekly, monthly, daily, with an interval, a count, an end date, or specific weekdays. Exceptions come through too, so an event whose source said "every Tuesday except December 24" stays that way on Pavillion.
 - The event's **external link**, if one was set.
+- The event's **image**, from the `IMAGE` property. Pavillion downloads a copy, so the link must be an `https://` address to a PNG, JPEG or HEIC file. Only the first image on each event is used. If an image can't be fetched, it's skipped and the event still imports. The import summary tells you how many images came in.
 
 **Pavillion does not bring in:**
 
 - **Locations as places.** ICS doesn't carry a structured address — just a free-text `LOCATION` field — so Pavillion appends that text to the event's description and leaves the **Place** field empty. After import, you can attach proper places to events from your **Places** list. The places guide covers that; the "Things that trip people up" section below covers why this matters for migration.
 - **Categories or tags.** The ICS file may have categories on each event, but Pavillion's category system depends on your calendar's category list, and reading a category name off a feed isn't the same as picking which bucket of yours it belongs to. After import, tag events from your own category list — see [the categories guide](./categories).
-- **Attendees, organizers, attachments.** ICS files in the wild often carry personal data (email addresses on `ORGANIZER` and `ATTENDEE`, files on `ATTACH`) that has no business being on a public events page. Pavillion drops these fields on import by design.
+- **Attendees and organizers.** ICS files in the wild often carry personal data (email addresses on `ORGANIZER` and `ATTENDEE`) that has no business being on a public events page. Pavillion drops these fields on import by design.
+- **Attachments.** The `ATTACH` property can point to files of any type and purpose, unlike `IMAGE`, which the standard defines as the event's picture. Pavillion drops attachments on import.
 
-Because of these technical decisions, an event that imports correctly will still be missing its place and its categories. Plan to take a pass through the events after the first import to categorize them and re-attach places.
+Because of these technical decisions, an event that imports correctly will still be missing its place and its categories. Imported images arrive without an **Image description for screen readers**, so add those too. Plan to take a pass through the events after the first import to categorize them, re-attach places and describe images.
 
 ## Add an import source
 
@@ -154,4 +156,4 @@ The places imports most often go sideways during a migration:
 
 **Events that arrived without an end time.** Some sources publish events with only a start time. Pavillion imports them with no end set, which displays fine but won't appear on calendars that filter by end-time windows. Editing each event to give it an end time is the fix; you can do this from the event editor on Pavillion.
 
-Keep in mind that the ICS import tool is built for migrations: use it to bring the events over, edit them on Pavillion to clean up the gaps (places, categories, end times, the bits ICS doesn't carry), and treat the old system as winding down. Once an event has been touched on Pavillion, your edits are sticky — the source can keep refining the events you haven't touched, and the events you've adopted as your own stay the way you set them.
+Keep in mind that the ICS import tool is built for migrations: use it to bring the events over, edit them on Pavillion to clean up the gaps (places, categories, image descriptions, end times, the bits ICS doesn't carry), and treat the old system as winding down. Once an event has been touched on Pavillion, your edits are sticky — the source can keep refining the events you haven't touched, and the events you've adopted as your own stay the way you set them.
