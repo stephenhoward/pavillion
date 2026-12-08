@@ -404,12 +404,22 @@ describe('Save validation focus', () => {
     await wrapper.find('.schedule-grid input[type="date"]').setValue('2030-06-01');
     await wrapper.find('.schedule-grid input[type="time"]').setValue('18:00');
 
+    // The live region is mounted before any error, empty and unstyled.
+    const region = wrapper.find('form#event-form [role="alert"]');
+    expect(region.exists()).toBe(true);
+    expect(region.text()).toBe('');
+    expect(region.classes()).not.toContain('error');
+    const regionElement = region.element;
+
     for (const attempt of [1, 2]) {
       await wrapper.find('form').trigger('submit');
       await flushPromises();
       await nextTick();
 
       const errorBox = wrapper.find('.error[role="alert"]');
+      // Same element that was already mounted, so it is announced as an update.
+      expect(errorBox.element, `same region on attempt ${attempt}`).toBe(regionElement);
+      expect(errorBox.text()).toContain('Server error');
       expect(errorBox.exists(), `error box on attempt ${attempt}`).toBe(true);
       expect(errorBox.attributes('tabindex')).toBe('-1');
       expect(errorBox.attributes('aria-atomic')).toBe('true');
