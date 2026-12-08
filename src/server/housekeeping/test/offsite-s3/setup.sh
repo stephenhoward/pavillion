@@ -26,7 +26,7 @@
 #     Runs the given command with the suite's variables in its environment,
 #     then removes the server container and the credentials file.
 #
-# Needs docker, curl, openssl and the repository's node_modules (for tsx).
+# Needs docker, curl, openssl, zip and the repository's node_modules (for tsx).
 # Never run it with `bash -x`: that would print every generated key.
 
 set -euo pipefail
@@ -95,8 +95,9 @@ if [[ "$ci" == 'true' ]]; then
   done
 fi
 
-# Credentials reach the containers through env files, never the command line,
-# so they do not appear in a process listing.
+# Credentials reach the containers through files (env files here, the IAM
+# import archive below), never the command line, so they do not appear in a
+# process listing. printf is a shell builtin, so writing them starts no process.
 printf 'MINIO_ROOT_USER=%s\nMINIO_ROOT_PASSWORD=%s\n' "$root_user" "$root_password" > "$work/server.env"
 printf 'MC_HOST_pv=http://%s:%s@127.0.0.1:9000\nMC_CONFIG_DIR=/tmp/.mc\n' "$root_user" "$root_password" > "$work/mc.env"
 
@@ -124,18 +125,6 @@ done
 # reaches the server on 127.0.0.1:9000.
 mc() {
   docker run --rm -i --network "container:${container}" --env-file "$work/mc.env" "$MC_IMAGE" "$@"
-}
-
-# Runs an mc step whose output would name a key (user add echoes the access
-# key, policy attach the user). Its output is discarded; a failure is
-# reported by step name only.
-mc_silent() {
-  local step="$1"
-  shift
-  if ! mc "$@" >/dev/null 2>&1; then
-    echo "mc step failed: ${step}" >&2
-    exit 1
-  fi
 }
 
 # Object Lock implies versioning; the default retention applies to every new
@@ -174,15 +163,27 @@ for role in writer writer-a reader; do
   mc admin policy create pv "offsite-${role}" /dev/stdin < "$work/${role}.json" >/dev/null
 done
 
-add_user() {
-  local role="$1" access="$2" secret="$3"
-  printf '%s\n%s\n' "$access" "$secret" | mc_silent "add user ${role}" admin user add pv
-  mc_silent "attach policy to ${role}" admin policy attach pv "offsite-${role}" --user "$access"
-}
+# Users and their policies go in as one IAM import archive. mc takes a user
+# only as a --user argument when attaching a policy, which would put the
+# access key in a process listing; the archive carries both keys in a file.
+# Only users.json and user_mappings.json are needed; the policies exist above.
+mkdir -p "$work/iam/iam-assets"
+printf '{"%s":{"secretKey":"%s","status":"enabled"},"%s":{"secretKey":"%s","status":"enabled"},"%s":{"secretKey":"%s","status":"enabled"}}\n' \
+  "$writer_access" "$writer_secret" \
+  "$writer_a_access" "$writer_a_secret" \
+  "$reader_access" "$reader_secret" > "$work/iam/iam-assets/users.json"
+printf '{"%s":{"policy":"offsite-writer"},"%s":{"policy":"offsite-writer-a"},"%s":{"policy":"offsite-reader"}}\n' \
+  "$writer_access" "$writer_a_access" "$reader_access" > "$work/iam/iam-assets/user_mappings.json"
+(cd "$work/iam" && zip -q -r ../iam.zip iam-assets)
 
-add_user writer "$writer_access" "$writer_secret"
-add_user writer-a "$writer_a_access" "$writer_a_secret"
-add_user reader "$reader_access" "$reader_secret"
+# Run as this user so the CLI can read the private archive. Its output names
+# every imported user, so it is discarded and a failure is reported plainly.
+if ! docker run --rm --user "$(id -u):$(id -g)" --network "container:${container}" \
+  --env-file "$work/mc.env" -v "$work/iam.zip:/tmp/iam.zip:ro" \
+  "$MC_IMAGE" admin cluster iam import pv /tmp/iam.zip >/dev/null 2>&1; then
+  echo 'mc step failed: import users' >&2
+  exit 1
+fi
 
 {
   printf 'OFFSITE_S3_ENDPOINT=%s\n' "$endpoint"

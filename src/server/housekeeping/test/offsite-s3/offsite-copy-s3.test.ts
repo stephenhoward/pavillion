@@ -40,7 +40,10 @@ import {
  *
  * Nothing here prints a raw SDK error, response or header: every direct SDK
  * call goes through s3Call(), which rethrows only a code and an HTTP status,
- * so a failure cannot print the endpoint, bucket or a key.
+ * so a failure cannot print the endpoint, bucket or a key. A call expected to
+ * be denied goes through probe(), which reduces a success to the bare fact
+ * that it succeeded, so a denial that does not happen cannot print the
+ * response either.
  */
 
 /**
@@ -118,6 +121,24 @@ async function s3Call<T>(call: () => T | Promise<T>): Promise<T> {
     const code = typeof raw === 'string' && CODE_SHAPE.test(raw) ? raw : 'Unknown';
     const status = err.$metadata?.httpStatusCode;
     throw new S3CallError(code, typeof status === 'number' ? status : undefined);
+  }
+}
+
+type ProbeOutcome = { outcome: 'succeeded' } | { code: string; httpStatus: number | undefined };
+
+/**
+ * Runs a call that is expected to be denied and reduces either outcome to a
+ * plain object. A success is reported only as having happened: asserting on
+ * the resolved value would print the SDK's output, request metadata included.
+ */
+async function probe(call: () => Promise<unknown>): Promise<ProbeOutcome> {
+  try {
+    await s3Call(call);
+    return { outcome: 'succeeded' };
+  }
+  catch (error) {
+    const { code, httpStatus } = error as S3CallError;
+    return { code, httpStatus };
   }
 }
 
@@ -262,23 +283,23 @@ describe('OffsiteCopyService against a real S3-compatible server', () => {
     expect(await copier('WRITER').copy(dump.localPath)).toBe(true);
     const denied = { code: 'AccessDenied', httpStatus: 403 };
 
-    await expect(s3Call(() => writer.send(new GetObjectCommand({ Bucket: env.OFFSITE_S3_BUCKET, Key: key }))))
-      .rejects.toMatchObject(denied);
-    await expect(s3Call(() => writer.send(new ListObjectsV2Command({
+    expect(await probe(() => writer.send(new GetObjectCommand({ Bucket: env.OFFSITE_S3_BUCKET, Key: key }))))
+      .toEqual(denied);
+    expect(await probe(() => writer.send(new ListObjectsV2Command({
       Bucket: env.OFFSITE_S3_BUCKET,
       Prefix: OFFSITE_KEY_PREFIX,
-    })))).rejects.toMatchObject(denied);
+    })))).toEqual(denied);
 
     // The deletes target a key that was never written, so no Object Lock
     // retention applies to it and a denial can only come from the key's policy.
     const unwritten = OFFSITE_KEY_PREFIX + uniqueName();
-    await expect(s3Call(() => writer.send(new DeleteObjectCommand({ Bucket: env.OFFSITE_S3_BUCKET, Key: unwritten }))))
-      .rejects.toMatchObject(denied);
-    await expect(s3Call(() => writer.send(new DeleteObjectCommand({
+    expect(await probe(() => writer.send(new DeleteObjectCommand({ Bucket: env.OFFSITE_S3_BUCKET, Key: unwritten }))))
+      .toEqual(denied);
+    expect(await probe(() => writer.send(new DeleteObjectCommand({
       Bucket: env.OFFSITE_S3_BUCKET,
       Key: unwritten,
       VersionId: randomUUID(),
-    })))).rejects.toMatchObject(denied);
+    })))).toEqual(denied);
 
     // The copy is still there, unchanged.
     expect(await readBack(key)).toBe(dump.sha256);
@@ -302,6 +323,8 @@ describe('OffsiteCopyService against a real S3-compatible server', () => {
       const logged = JSON.stringify(logCalls);
       expect(logged.includes(env.OFFSITE_S3_WRITER_A_ACCESS_KEY)).toBe(false);
       expect(logged.includes(env.OFFSITE_S3_WRITER_A_SECRET_KEY)).toBe(false);
+      // A 403 that still wrote would leave a version behind.
+      expect((await versionsOf(OFFSITE_KEY_PREFIX + path.basename(dump.localPath))).length).toBe(0);
     });
 
     it('should still report the local backup complete when its copy is denied', async () => {
@@ -335,6 +358,7 @@ describe('OffsiteCopyService against a real S3-compatible server', () => {
       expect(failureLogs()).toEqual([
         expect.objectContaining({ filename: metadata.filename, errorCode: 'AccessDenied', httpStatus: 403 }),
       ]);
+      expect((await versionsOf(OFFSITE_KEY_PREFIX + metadata.filename)).length).toBe(0);
     });
   });
 });
