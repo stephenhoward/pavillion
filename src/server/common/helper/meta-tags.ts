@@ -188,9 +188,28 @@ function decodeHtmlEntities(text: string): string {
 
 /**
  * Strips all HTML tags from a string.
+ *
+ * A single linear pass. The equivalent regex, /<[^>]*>/g, is quadratic on
+ * input with many '<' and no '>', and this runs synchronously on the web
+ * event loop for every anonymous view. A '<' with no later '>' is kept as
+ * literal text, along with everything after it, as the regex would.
  */
 function stripHtmlTags(text: string): string {
-  return text.replace(/<[^>]*>/g, '');
+  let result = '';
+  let pos = 0;
+  while (pos < text.length) {
+    const open = text.indexOf('<', pos);
+    if (open === -1) {
+      break;
+    }
+    const close = text.indexOf('>', open + 1);
+    if (close === -1) {
+      break;
+    }
+    result += text.slice(pos, open);
+    pos = close + 1;
+  }
+  return result + text.slice(pos);
 }
 
 /** Character budget for the whole description, date prefix included. */
