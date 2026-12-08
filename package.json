@@ -27,6 +27,7 @@
     "test:coverage:integration": "npx vitest run --config vitest.integration.config.ts --coverage",
     "test:integration": "npx vitest run --config vitest.integration.config.ts --silent",
     "test:ratelimiting": "npx vitest run --config vitest.ratelimiting.config.ts --silent",
+    "test:offsite-s3": "npx vitest run --config vitest.offsite-s3.config.ts",
     "test:watch": "npx vitest --ui",
     "test:e2e": "npx playwright test --project=chromium --quiet",
     "test:e2e:webkit": "npx playwright test --project=webkit --quiet",
