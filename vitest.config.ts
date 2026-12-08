@@ -80,6 +80,10 @@ export default defineConfig({
             // vitest.ratelimiting.config.ts (NODE_CONFIG rateLimit.enabled=true,
             // forks pool), exactly like the domain rate_limiting.test.ts files.
             'src/server/common/test/rate-limit-coverage.test.ts',
+            // Off-host copy suite: needs a real S3-compatible server that
+            // offsite-s3/setup.sh starts. Runs only via
+            // vitest.offsite-s3.config.ts (npm run test:offsite-s3).
+            'src/server/housekeeping/test/offsite-s3/**',
             'src/common/test/utils/render-markdown.test.ts',
             'src/server/configuration/test/service_settings.test.ts',
             // Imports the full @/server/server entry module, whose graph reaches

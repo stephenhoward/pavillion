@@ -151,6 +151,42 @@ describe('S3Destination', () => {
     });
   });
 
+  describe('fromSettings', () => {
+    const settings = {
+      bucket: 'community-backups',
+      region: 'eu-west-1',
+      endpoint: 'http://localhost:9000',
+      accessKeyId: ACCESS_KEY,
+      secretAccessKey: SECRET_KEY,
+    };
+
+    it('should build a destination from the given settings without reading config', () => {
+      const destination = S3Destination.fromSettings(settings, consumingClient().client);
+
+      expect(destination.configError).toBeNull();
+      expect(destination.logFields).toEqual({
+        bucket: 'community-backups',
+        endpointHost: 'localhost',
+        credentialSource: 'static keys',
+      });
+      expect(configStub.calledWith('housekeeping.backup.offsite.s3')).toBe(false);
+    });
+
+    it('should validate the settings as fromConfig does', () => {
+      const destination = S3Destination.fromSettings({ ...settings, endpoint: 'http://minio:9000' });
+
+      expect(destination.configError).toMatch(/https/);
+    });
+
+    it('should write to the given bucket', async () => {
+      const { client, send } = consumingClient();
+
+      await S3Destination.fromSettings(settings, client).put(writeDump(), NAME, signal());
+
+      expect(send.firstCall.args[0].input).toMatchObject({ Bucket: 'community-backups', Key: NAME });
+    });
+  });
+
   describe('log fields and secrets', () => {
     it('should name the bucket, AWS and the default credential chain when no endpoint or keys are set', () => {
       useSettings({});

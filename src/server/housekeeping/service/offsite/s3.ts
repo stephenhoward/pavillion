@@ -195,6 +195,19 @@ export default class S3Destination implements OffsiteDestination {
     return new S3Destination(settings, client);
   }
 
+  /**
+   * Builds the destination from explicit settings instead of process config,
+   * so one process can hold several (the real-server test suite does). The
+   * settings are validated as fromConfig's are: an invalid one sets
+   * `configError` and builds no client.
+   *
+   * @param settings - Bucket, region, endpoint and keys, already trimmed
+   * @param client - Injected S3 client, for tests
+   */
+  static fromSettings(settings: OffsiteS3Settings, client?: S3Client): S3Destination {
+    return new S3Destination(settings, client);
+  }
+
   async put(localPath: string, name: string, signal: AbortSignal): Promise<void> {
     if (!this.client) {
       throw Object.assign(new Error(this.configError ?? 'No S3 client'), { name: 'OffsiteConfigError' });
