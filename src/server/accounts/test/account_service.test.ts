@@ -142,6 +142,61 @@ describe('inviteNewAccount', () => {
     expect((error as ValidationError).fields).toHaveProperty('email');
   });
 
+  describe('message validation', () => {
+    function stubPersistence() {
+      const getAccountStub = sandbox.stub(accountService, 'getAccountByEmail');
+      const findInvitationStub = sandbox.stub(AccountInvitationEntity, 'findOne');
+      const sendInviteStub = sandbox.stub(accountService, 'sendNewAccountInvite');
+      const saveInviteStub = sandbox.stub(AccountInvitationEntity.prototype, 'save');
+      const getAllSettingsStub = sandbox.stub(ConfigurationInterface.prototype, 'getAllSettings');
+      getAllSettingsStub.resolves({ registrationMode: 'invitation' });
+      getAccountStub.resolves(undefined);
+      findInvitationStub.resolves(undefined);
+      return { sendInviteStub, saveInviteStub, getAllSettingsStub };
+    }
+
+    const rejected: Array<[string, unknown]> = [
+      ['1001 characters', 'secret-'.padEnd(1001, 'x')],
+      ['a number', 12345],
+      ['an object', { text: 'hi' }],
+    ];
+
+    for (const [label, value] of rejected) {
+      it(`rejects ${label} without saving, sending or echoing the message`, async () => {
+        const { sendInviteStub, saveInviteStub, getAllSettingsStub } = stubPersistence();
+
+        const error = await accountService.inviteNewAccount(adminUser, 'test@example.com', value as string)
+          .catch(e => e);
+
+        expect(error).toBeInstanceOf(ValidationError);
+        expect((error as ValidationError).fields).toEqual({ message: ['invalid_message'] });
+        expect(error.message).not.toContain('secret-');
+        expect(getAllSettingsStub.called).toBe(false);
+        expect(saveInviteStub.called).toBe(false);
+        expect(sendInviteStub.called).toBe(false);
+      });
+    }
+
+    it('accepts a message of exactly 1000 characters', async () => {
+      const { sendInviteStub, saveInviteStub } = stubPersistence();
+
+      const invitation = await accountService.inviteNewAccount(adminUser, 'test@example.com', 'x'.repeat(1000));
+
+      expect(invitation.email).toBe('test@example.com');
+      expect(saveInviteStub.called).toBe(true);
+      expect(sendInviteStub.called).toBe(true);
+    });
+
+    it('accepts an undefined message', async () => {
+      const { saveInviteStub } = stubPersistence();
+
+      const invitation = await accountService.inviteNewAccount(adminUser, 'test@example.com', undefined as unknown as string);
+
+      expect(invitation.email).toBe('test@example.com');
+      expect(saveInviteStub.called).toBe(true);
+    });
+  });
+
   it('should store calendar_id when creating calendar editor invitation', async () => {
     let getAccountStub = sandbox.stub(accountService, 'getAccountByEmail');
     let findInvitationStub = sandbox.stub(AccountInvitationEntity, 'findOne');

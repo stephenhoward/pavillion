@@ -10,10 +10,8 @@ import CalendarInterface from '../../interface';
 import { CalendarEditorPermissionError, EditorAlreadyExistsError, EditorNotFoundError } from '@/common/exceptions/editor';
 import { CalendarNotFoundError } from '@/common/exceptions/calendar';
 import { ValidationError } from '@/common/exceptions/base';
+import { MAX_INVITATION_MESSAGE_LENGTH, isValidInvitationMessage } from '@/common/validation/invitationMessage';
 import { noAccountExistsError, AccountInviteAlreadyExistsError, AccountInvitationPermissionError } from '@/server/accounts/exceptions';
-
-/** Longest personal message an owner may attach to an editor invitation or notification. */
-const MAX_EDITOR_MESSAGE_LENGTH = 1000;
 
 class EditorRoutes {
   private service: CalendarInterface;
@@ -113,9 +111,9 @@ class EditorRoutes {
       return;
     }
 
-    if (message !== undefined && (typeof message !== 'string' || message.length > MAX_EDITOR_MESSAGE_LENGTH)) {
+    if (message !== undefined && !isValidInvitationMessage(message)) {
       ExpressHelper.sendValidationError(res, new ValidationError(
-        `Message must be a string of at most ${MAX_EDITOR_MESSAGE_LENGTH} characters`,
+        `Message must be a string of at most ${MAX_INVITATION_MESSAGE_LENGTH} characters`,
         { message: ['invalid_message'] },
       ));
       return;
