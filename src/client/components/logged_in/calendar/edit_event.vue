@@ -716,29 +716,32 @@ form {
       >
 
         <!-- Error Display -->
-        <div v-if="editorState.err"
-             ref="errorContainer"
-             class="error"
+        <!-- Always mounted so screen readers are already watching the live
+             region when the first error text arrives; only content toggles. -->
+        <div ref="errorContainer"
+             :class="{ error: !!editorState.err }"
              role="alert"
              aria-atomic="true"
              tabindex="-1">
-          <button
-            class="error-dismiss"
-            type="button"
-            :aria-label="t('aria_dismiss_error')"
-            @click="editorState.err = ''; editorState.errDetail = ''"
-          >&times;</button>
-          <div v-if="Array.isArray(editorState.err)">
-            <ul>
-              <li v-for="(error, index) in editorState.err" :key="index">{{ error }}</li>
-            </ul>
-          </div>
-          <div v-else>
-            {{ editorState.err }}
-          </div>
-          <div v-if="editorState.errDetail" class="error-detail">
-            {{ editorState.errDetail }}
-          </div>
+          <template v-if="editorState.err">
+            <button
+              class="error-dismiss"
+              type="button"
+              :aria-label="t('aria_dismiss_error')"
+              @click="editorState.err = ''; editorState.errDetail = ''"
+            >&times;</button>
+            <div v-if="Array.isArray(editorState.err)">
+              <ul>
+                <li v-for="(error, index) in editorState.err" :key="index">{{ error }}</li>
+              </ul>
+            </div>
+            <div v-else>
+              {{ editorState.err }}
+            </div>
+            <div v-if="editorState.errDetail" class="error-detail">
+              {{ editorState.errDetail }}
+            </div>
+          </template>
         </div>
 
         <!-- Single Column Layout -->
