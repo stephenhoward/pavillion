@@ -593,6 +593,7 @@ describe('Editors Component', () => {
       expect(alert.exists()).toBe(true);
       expect(alert.attributes('id')).toBe('add-editor-error');
       expect(alert.text()).toBe('');
+      expect(alert.classes()).toContain('is-empty');
     });
 
     it('explains an invitation-permission refusal, naming the address as text', async () => {
@@ -605,16 +606,13 @@ describe('Editors Component', () => {
 
       await submit(wrapper, address);
 
-      expect(wrapper.vm.state.addError).toContain('error_needs_account');
-      expect(wrapper.vm.state.addError).toContain(address);
-
-      // The same mounted region carries the message.
+      // The same mounted region carries the message, interpolated as `email`.
       const alert = wrapper.find('#add-editor-error');
       expect(alertBefore.exists()).toBe(true);
       expect(alert.element).toBe(alertBefore.element);
       expect(alert.attributes('role')).toBe('alert');
-      expect(alert.text()).toContain('error_needs_account');
-      expect(alert.text()).toContain(address);
+      expect(alert.classes()).not.toContain('is-empty');
+      expect(alert.text()).toBe(`error_needs_account:${JSON.stringify({ email: address })}`);
       expect(alert.find('img').exists()).toBe(false);
 
       const input = wrapper.find('#email');
@@ -630,16 +628,20 @@ describe('Editors Component', () => {
     it('explains a validation refusal as an invalid email address', async () => {
       calendarServiceMock.grantEditAccess.mockRejectedValue(new ValidationError('Invalid email'));
 
-      const wrapper = mountEditors();
+      const wrapper = mountEditors({}, { attachTo: document.body });
       await openForm(wrapper);
 
       await submit(wrapper, 'not-an-address');
 
-      expect(wrapper.vm.state.addError).toBe('error_invalid_email');
       const alert = wrapper.find('#add-editor-error');
-      expect(alert.exists()).toBe(true);
       expect(alert.text()).toBe('error_invalid_email');
+      const input = wrapper.find('#email');
+      expect(input.attributes('aria-invalid')).toBe('true');
+      expect(input.attributes('aria-describedby')!.split(' ')).toContain('add-editor-error');
       expect(wrapper.find('.add-editor-form').exists()).toBe(true);
+      expect(document.activeElement).toBe(input.element);
+
+      wrapper.unmount();
     });
   });
 
