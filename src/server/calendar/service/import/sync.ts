@@ -166,8 +166,8 @@ export function dispatchSettleMs(): number {
  * transaction never dispatches, so its tally would wait out the deadline.
  *
  * A non-zero count is logged with the import's ids and nothing else — no event
- * name, payload or ICS-derived field. The tally's own late-settle line carries
- * no ids; it correlates with this one by timing.
+ * name, payload or ICS-derived field. The tally's late-settle line carries the
+ * same two ids, so the two lines match by id.
  *
  * @param tally - The committed transaction's tally ({@link trackDispatch})
  * @param ids - The import source and its calendar, for the log line
@@ -177,7 +177,10 @@ export async function settleImportDispatch(
   tally: DispatchTally,
   ids: { importSourceId: string; calendarId: string },
 ): Promise<number> {
-  const incomplete = await tally.settled(dispatchSettleMs());
+  const incomplete = await tally.settled(dispatchSettleMs(), {
+    importSourceId: ids.importSourceId,
+    calendarId: ids.calendarId,
+  });
   if (incomplete > 0) {
     logger.warn(
       { importSourceId: ids.importSourceId, calendarId: ids.calendarId, eventsDispatchIncomplete: incomplete },

@@ -104,9 +104,12 @@ export class DispatchTally {
    * count, so a late failure is still recorded. Call it once, after commit.
    *
    * @param timeoutMs - How long to wait before reporting unsettled emissions
+   * @param logContext - Ids describing the operation (never an event or a
+   *   listener), merged into the late-settle log line so it can be matched to
+   *   the operation's own log lines. Held only until the line is written.
    * @returns Count of incomplete emissions
    */
-  settled(timeoutMs: number): Promise<number> {
+  settled(timeoutMs: number, logContext?: Record<string, string>): Promise<number> {
     if (this.pending === 0) {
       return Promise.resolve(this.failed);
     }
@@ -114,7 +117,7 @@ export class DispatchTally {
       const deadline = setTimeout(() => {
         resolve(this.failed + this.pending);
         this.onIdle = () => {
-          logger.warn({ incomplete: this.failed }, 'events.dispatch.late_settled');
+          logger.warn({ ...logContext, incomplete: this.failed }, 'events.dispatch.late_settled');
         };
       }, timeoutMs);
       this.onIdle = () => {

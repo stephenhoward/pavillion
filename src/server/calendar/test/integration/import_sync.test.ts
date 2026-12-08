@@ -813,7 +813,10 @@ describe('SyncService integration', () => {
 
         expect(result.eventsCreated).toBe(1);
         expect(result.eventsDispatchIncomplete).toBe(1);
-        expect(settledSpy.calledOnceWithExactly(SHORT_BOUND_MS)).toBe(true);
+        expect(settledSpy.calledOnceWithExactly(
+          SHORT_BOUND_MS,
+          { importSourceId: source.id, calendarId: source.calendar_id },
+        )).toBe(true);
         expect(elapsed).toBeGreaterThanOrEqual(SHORT_BOUND_MS);
         expect(elapsed).toBeLessThan(defaultBound);
         expect(handlerFinished).toBe(false);
