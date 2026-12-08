@@ -50,8 +50,9 @@ const lastActivated = ref<{ by: symbol } | null>(null);
  * The button and the status line are always mounted and the button is never
  * disabled, so focus stays where the user left it whatever the outcome. The
  * status line is a polite live region outside the button; a failed copy shows
- * the URL there as selectable text rather than claiming success (contrast the
- * client's CopyButton, pv-ove0).
+ * the URL there as selectable text that stays until the next attempt. The
+ * client's CopyButton also reports failure, but swaps its label for a fixed
+ * time and then reverts, leaving nothing to copy by hand.
  *
  * Error paths are silent: nothing is logged, stored or sent (DEC-004).
  *
