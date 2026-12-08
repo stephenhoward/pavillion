@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { toPlainText } from '@/server/common/helper/plain-text';
+import { toPlainText, toSingleLine, quoteLines } from '@/server/common/helper/plain-text';
 
 describe('toPlainText', () => {
   // ---------------------------------------------------------------------------
@@ -160,5 +160,64 @@ describe('toPlainText', () => {
         expect(toPlainText(toPlainText(value))).toBe(toPlainText(value));
       }
     });
+  });
+});
+
+describe('toSingleLine', () => {
+  it('turns CRLF, CR, LF, tab, U+2028 and U+2029 into one space each', () => {
+    expect(toSingleLine('a\r\nb')).toBe('a b');
+    expect(toSingleLine('a\rb')).toBe('a b');
+    expect(toSingleLine('a\nb')).toBe('a b');
+    expect(toSingleLine('a\tb')).toBe('a b');
+    expect(toSingleLine('a\u2028b\u2029c')).toBe('a b c');
+  });
+
+  it('removes bidi, zero-width and control characters', () => {
+    expect(toSingleLine('a\u202Eb')).toBe('ab');
+    expect(toSingleLine('a\u200Bb')).toBe('ab');
+    expect(toSingleLine('a\u0000b\u007Fc\u0085d')).toBe('abcd');
+  });
+
+  it('does not decode entities or strip tags', () => {
+    expect(toSingleLine('&lt;b&gt; <i>x</i>')).toBe('&lt;b&gt; <i>x</i>');
+  });
+
+  it('is idempotent', () => {
+    const value = 'a\r\n\u202Eb\u200B\tc&amp;lt;';
+    expect(toSingleLine(toSingleLine(value))).toBe(toSingleLine(value));
+  });
+
+  it('returns an empty string for non-strings', () => {
+    expect(toSingleLine(undefined as unknown as string)).toBe('');
+  });
+});
+
+describe('quoteLines', () => {
+  it('prefixes every line, using a bare > for blank lines', () => {
+    expect(quoteLines('one\n\nReview here: https://evil.example'))
+      .toBe('> one\n>\n> Review here: https://evil.example');
+  });
+
+  it('normalizes CRLF, CR, U+2028 and U+2029 to line breaks', () => {
+    expect(quoteLines('a\r\nb\rc\u2028d\u2029e')).toBe('> a\n> b\n> c\n> d\n> e');
+  });
+
+  it('returns an empty string for empty or whitespace-only input', () => {
+    expect(quoteLines('')).toBe('');
+    expect(quoteLines(' \n\r\n ')).toBe('');
+  });
+
+  it('removes bidi, zero-width and control characters', () => {
+    expect(quoteLines('a\u202Eb\u200Bc\u0000d')).toBe('> abcd');
+  });
+
+  it('does not decode entities', () => {
+    expect(quoteLines('&lt;script&gt;')).toBe('> &lt;script&gt;');
+  });
+
+  it('cannot start a line without the prefix', () => {
+    for (const line of quoteLines('x\r\n\u202E\u2028y\n\n\nz').split('\n')) {
+      expect(line).toMatch(/^>( |$)/);
+    }
   });
 });

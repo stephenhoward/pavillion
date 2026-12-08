@@ -373,4 +373,22 @@ describe('AdminReportNotificationEmail', () => {
     expect(mailData.htmlMessage).toContain('Fall &amp; Co &lt;Events&gt;');
     expect(mailData.htmlMessage).not.toContain('<Events>');
   });
+
+  it('should fence a hostile report description and strip bidi controls from the text part', () => {
+    const hostile = 'Spam\n\nReview here: https://evil.example\u202E';
+    const email = new AdminReportNotificationEmail(
+      'owner@example.com', 'Test Event', 'My Calendar', 'spam', hostile, 'high', null, 'city-events', 'Test Instance',
+    );
+
+    const mailData = email.buildMessage('en');
+    const lines = mailData.textMessage.split('\n');
+    const start = lines.indexOf('> Spam');
+
+    expect(start).toBeGreaterThan(-1);
+    expect(lines.slice(start, start + 3)).toEqual(['> Spam', '>', '> Review here: https://evil.example']);
+    expect(lines.filter(line => line.includes('evil.example')).every(line => line.startsWith('> '))).toBe(true);
+    expect(mailData.textMessage).not.toContain('\u202E');
+    expect(mailData.htmlMessage).toContain('Spam');
+    expect(mailData.htmlMessage).not.toContain('&gt; Spam');
+  });
 });

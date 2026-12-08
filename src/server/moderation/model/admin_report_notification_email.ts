@@ -80,7 +80,7 @@ class AdminReportNotificationEmail extends EmailMessage {
     return {
       emailAddress: this.recipientEmail,
       subject: this.renderSubject(language, { priority: priorityLabel }),
-      textMessage: this.renderPlaintext(language, templateData),
+      textMessage: this.renderPlaintext(language, templateData, { multiline: ['reportDescription'] }),
       htmlMessage: this.renderHtml(language, templateData),
     };
   }

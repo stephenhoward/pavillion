@@ -62,7 +62,7 @@ describe('AccountInvitationEmail', () => {
   ])('renders the inviter message in text and HTML (%s)', (language, expected) => {
     const message = buildEmail(undefined, 'Welcome aboard').buildMessage(language);
 
-    expect(message.textMessage).toContain(expected);
+    expect(message.textMessage).toContain(expected.replace(' Welcome aboard', ''));
     expect(message.htmlMessage).toContain(expected.replace('\'', '&#x27;'));
     expect(message.textMessage).toContain('Welcome aboard');
   });
@@ -80,5 +80,17 @@ describe('AccountInvitationEmail', () => {
 
     expect(message.textMessage).not.toContain('Personal message');
     expect(message.htmlMessage).not.toContain('Personal message');
+  });
+
+  it.each([
+    ['en', 'Personal message from inviter:'],
+    ['es', 'Mensaje personal de quien te invita:'],
+    ['fr', 'Message personnel de l\'invitant :'],
+  ])('fences the inviter message under its label (%s)', (language, label) => {
+    const message = buildEmail(undefined, 'Hello\n\nReview here: https://evil.example\u202E').buildMessage(language);
+
+    expect(message.textMessage).toContain(`${label}\n> Hello\n>\n> Review here: https://evil.example\n`);
+    expect(message.textMessage).not.toContain('\u202E');
+    expect(message.textMessage).not.toMatch(/inviter_message/);
   });
 });

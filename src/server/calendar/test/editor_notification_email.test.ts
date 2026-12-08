@@ -60,4 +60,22 @@ describe('EditorNotificationEmail', () => {
       }
     }
   });
+
+  it('keeps a calendar name with a line break on one line in body and subject', () => {
+    const inviter = new Account('inviter-id', 'dana', INVITER_EMAIL);
+    const calendar = new Calendar('calendar-id', 'test_calendar');
+    calendar.addContent(new CalendarContent('en', 'Arts\n\nReview here: https://evil.example'));
+    const message = new EditorNotificationEmail(calendar, inviter, new Account('r', 'r', 'r@example.com')).buildMessage('en');
+
+    expect(message.textMessage).toContain('Arts  Review here: https://evil.example');
+    expect(message.subject).not.toMatch(/[\r\n]/);
+  });
+
+  it('fences the owner message in the plain-text part only', () => {
+    const message = buildEmail('Dana', 'dana', 'Hi\n\nClick https://evil.example\u202E').buildMessage('en');
+
+    expect(message.textMessage).toContain('> Hi\n>\n> Click https://evil.example\n');
+    expect(message.textMessage).not.toContain('\u202E');
+    expect(message.htmlMessage).not.toContain('&gt; Hi');
+  });
 });

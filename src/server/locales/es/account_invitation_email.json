@@ -10,6 +10,7 @@
   "signature": "Gracias,",
   "footer_text": "Este es un mensaje automático, por favor no respondas a este correo electrónico.",
   "inviter_message": "Mensaje personal de quien te invita: {{message}}",
+  "inviter_message_label": "Mensaje personal de quien te invita:",
   "invitation_message": "{{inviterName}} te ha invitado a crear una cuenta en {{instanceName}}, donde podrás publicar y gestionar tu propio calendario de eventos.",
   "invitation_message_no_inviter": "Has recibido una invitación para crear una cuenta en {{instanceName}}, donde podrás publicar y gestionar tu propio calendario de eventos.",
   "instructions_text": "Para aceptar esta invitación y crear tu cuenta, abre este enlace en tu navegador:"

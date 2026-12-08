@@ -10,6 +10,7 @@
   "signature": "Thank you,",
   "footer_text": "This is an automated message, please do not reply to this email.",
   "inviter_message": "Personal message from inviter: {{message}}",
+  "inviter_message_label": "Personal message from inviter:",
   "invitation_message": "{{inviterName}} has invited you to create an account on {{instanceName}}, where you can publish and manage your own events calendar.",
   "invitation_message_no_inviter": "You have been invited to create an account on {{instanceName}}, where you can publish and manage your own events calendar.",
   "instructions_text": "To accept this invitation and create your account, open this link in your browser:"

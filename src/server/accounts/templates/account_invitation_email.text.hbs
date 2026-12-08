@@ -4,7 +4,8 @@
 
 {{#if inviterName}}{{t 'invitation_message' inviterName=inviterName instanceName=instanceName}}{{else}}{{t 'invitation_message_no_inviter' inviterName=inviterName instanceName=instanceName}}{{/if}}
 
-{{#if message}}{{t 'inviter_message' message=message}}
+{{#if message}}{{t 'inviter_message_label'}}
+{{message}}
 
 {{/if}}{{t 'instructions_text'}}
 
