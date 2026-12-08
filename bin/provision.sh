@@ -104,6 +104,36 @@ configure_locale() {
   fi
 }
 
+# validate_domain <value>: lowercase RFC 1123 hostname. Twin of validate_domain
+# in bin/deploy.sh (provision.sh is piped to `bash -s`, so it cannot source
+# it); keep the two in step. Checked here too because the value is placed in
+# the command string `su -c` hands to the deploy user's shell, which parses it
+# before deploy.sh can refuse it.
+validate_domain() {
+  local value="$1"
+  local chars='abcdefghijklmnopqrstuvwxyz0123456789'
+  local label_re="^[${chars}]([${chars}-]{0,61}[${chars}])?\$"
+  local numeric_re='^[0123456789.]+$'
+  [[ -n "$value" && ${#value} -le 253 ]] || return 1
+  [[ "$value" =~ $numeric_re ]] && return 1
+  local rest="$value"
+  local label
+  while :; do
+    label="${rest%%.*}"
+    [[ "$label" =~ $label_re ]] || return 1
+    [[ "$rest" == *.* ]] || return 0
+    rest="${rest#*.}"
+  done
+}
+
+# require_valid_domain: exit with an error unless DOMAIN is a valid hostname.
+require_valid_domain() {
+  if ! validate_domain "$DOMAIN"; then
+    print_error "Invalid domain: must be a lowercase hostname such as events.example.org."
+    exit 1
+  fi
+}
+
 # --- Preflight checks --------------------------------------------------------
 
 preflight() {
@@ -417,6 +447,7 @@ clone_repo() {
       exit 1
     fi
   fi
+  require_valid_domain
 
   # The empty-directory check must run before create_runtime_directories,
   # otherwise the runtime subdirs (backups/, storage/) make ${APP_DIR}
@@ -454,7 +485,7 @@ run_deploy() {
   # Checked explicitly: run_deploy is called on the left of `||`, where set -e
   # does not apply, so an unchecked failure here would fall through to the
   # success line below.
-  if ! su - "${DEPLOY_USER}" -c "cd ${APP_DIR} && ${compose_profiles}./bin/deploy.sh --non-interactive --domain=${DOMAIN}"; then
+  if ! su - "${DEPLOY_USER}" -c "cd ${APP_DIR} && ${compose_profiles}./bin/deploy.sh --non-interactive --domain=$(printf '%q' "${DOMAIN}")"; then
     print_error "bin/deploy.sh failed."
     return 1
   fi
@@ -603,6 +634,11 @@ main() {
       --repo=*) REPO_URL="${arg#--repo=}" ;;
     esac
   done
+
+  # Refuse a malformed --domain before any host change.
+  if [ -n "$DOMAIN" ]; then
+    require_valid_domain
+  fi
 
   print_header
   preflight
