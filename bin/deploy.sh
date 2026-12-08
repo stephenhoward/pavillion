@@ -573,6 +573,11 @@ write_local_yaml() {
   # Substitute the placeholder domain. Use | as the sed delimiter to avoid
   # conflict with domains containing slashes.
   sed "s|pavillion.example.org|${domain}|g" "$example" > "$target"
+  # Mode 600, like .env and secrets/: operators put SMTP and database
+  # credentials in this file. The container reads it through the :ro bind
+  # mount as uid 1001, which provision.sh pins the host deploy user to, so
+  # the owner-only mode still lets the app read it.
+  chmod 600 "$target"
   log_success "Created config/local.yaml with domain '${domain}'"
 }
 

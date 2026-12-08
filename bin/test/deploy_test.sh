@@ -310,6 +310,12 @@ if grep -q "test.example.org" "${tmp2}/config/local.yaml"; then
 else
   fail "local.yaml should contain test.example.org"
 fi
+if [[ "$(uname)" == "Darwin" ]]; then
+  perms=$(stat -f "%Lp" "${tmp2}/config/local.yaml")
+else
+  perms=$(stat -c "%a" "${tmp2}/config/local.yaml")
+fi
+assert_eq "600" "$perms" "config/local.yaml is mode 600"
 
 echo "test: install mode leaves existing config/local.yaml untouched"
 tmp2b=$(mktemp_dir)
