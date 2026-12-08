@@ -8,7 +8,11 @@ import {
   EditorAlreadyExistsError,
   EditorNotFoundError,
 } from '@/common/exceptions/editor';
-import { AccountInviteAlreadyExistsError } from '@/common/exceptions';
+import {
+  AccountInviteAlreadyExistsError,
+  AccountInvitationPermissionError,
+  ValidationError,
+} from '@/common/exceptions';
 
 import EditorsTab from '@/client/components/logged_in/calendar-management/editors.vue';
 import CalendarService from '@/client/service/calendar';
@@ -233,6 +237,35 @@ describe('Editors Component', () => {
       expect(editorItems[1].text()).toContain('user2@example.com');
     });
 
+    it('shows the email once for an editor with no display name or username', async () => {
+      calendarServiceMock.listCalendarEditors.mockResolvedValue({
+        activeEditors: [new CalendarEditor('1', 'test-calendar', 'solo@example.com')],
+        pendingInvitations: [],
+      });
+
+      const wrapper = mountEditors();
+      await flushPromises();
+
+      const card = wrapper.find('.editor-card');
+      expect(card.text().split('solo@example.com')).toHaveLength(2);
+      expect(card.find('.editor-name').text()).toBe('solo@example.com');
+      expect(card.find('.editor-email').exists()).toBe(false);
+    });
+
+    it('shows the name and the email for an editor with a display name', async () => {
+      calendarServiceMock.listCalendarEditors.mockResolvedValue({
+        activeEditors: [new CalendarEditor('1', 'test-calendar', 'named@example.com', 'Named Person')],
+        pendingInvitations: [],
+      });
+
+      const wrapper = mountEditors();
+      await flushPromises();
+
+      const card = wrapper.find('.editor-card');
+      expect(card.find('.editor-name').text()).toBe('Named Person');
+      expect(card.find('.editor-email').text()).toBe('named@example.com');
+    });
+
     it('displays empty state when no editors exist', async () => {
       calendarServiceMock.listCalendarEditors.mockResolvedValue({
         activeEditors: [],
@@ -430,18 +463,18 @@ describe('Editors Component', () => {
       expect(wrapper.vm.state.showAddForm).toBe(false);
     });
 
-    it('handles empty account ID error', async () => {
+    it('handles an empty email address', async () => {
       const wrapper = mountEditors();
       await flushPromises();
 
-      // Open add form with empty account ID.
+      // Open add form with an empty address.
       wrapper.vm.state.showAddForm = true;
-      wrapper.vm.state.newAccountId = '';
+      wrapper.vm.state.newEmail = '';
       await nextTick();
 
       await wrapper.vm.addEditor();
 
-      expect(wrapper.vm.state.addError).toBe('account_id_required');
+      expect(wrapper.vm.state.addError).toBe('error_email_required');
       expect(calendarServiceMock.grantEditAccess).not.toHaveBeenCalled();
     });
 
@@ -501,12 +534,114 @@ describe('Editors Component', () => {
       await flushPromises();
 
       wrapper.vm.state.showAddForm = true;
-      wrapper.vm.state.newAccountId = 'user@example.com';
+      wrapper.vm.state.newEmail = 'user@example.com';
       await nextTick();
 
       await wrapper.vm.addEditor();
 
       expect(wrapper.vm.state.addError).toBe('error_permission_denied');
+    });
+  });
+
+  describe('Add Editor form: email field and refusals', () => {
+    beforeEach(() => {
+      calendarServiceMock.listCalendarEditors.mockResolvedValue({
+        activeEditors: [],
+        pendingInvitations: [],
+      });
+    });
+
+    const openForm = async (wrapper: any) => {
+      await flushPromises();
+      await wrapper.find('.btn--cta').trigger('click');
+      await nextTick();
+    };
+
+    const submit = async (wrapper: any, address: string) => {
+      await wrapper.find('#email').setValue(address);
+      const submitButton = wrapper.find('.add-editor-form .pill-button--primary');
+      // Move focus off the input, as a real click on the button would.
+      (submitButton.element as HTMLButtonElement).focus();
+      await submitButton.trigger('click');
+      await flushPromises();
+    };
+
+    it('labels the input as an email address field', async () => {
+      const wrapper = mountEditors();
+      await openForm(wrapper);
+
+      const input = wrapper.find('#email');
+      const label = wrapper.find('label[for="email"]');
+      expect(label.exists()).toBe(true);
+      expect(label.text()).toBe('email_label');
+      expect(input.attributes('type')).toBe('email');
+      expect(input.attributes('autocomplete')).toBe('off');
+      expect(input.attributes('placeholder')).toBe('email_placeholder');
+
+      const describedBy = input.attributes('aria-describedby')!.split(' ');
+      const help = wrapper.find(`#${describedBy[0]}`);
+      expect(help.text()).toBe('email_help');
+      expect(describedBy).not.toContain('add-editor-error');
+      expect(input.attributes('aria-invalid')).toBe('false');
+    });
+
+    it('mounts the add-form alert before any error', async () => {
+      const wrapper = mountEditors();
+      await openForm(wrapper);
+
+      const alert = wrapper.find('.add-editor-form [role="alert"]');
+      expect(alert.exists()).toBe(true);
+      expect(alert.attributes('id')).toBe('add-editor-error');
+      expect(alert.text()).toBe('');
+      expect(alert.classes()).toContain('is-empty');
+    });
+
+    it('explains an invitation-permission refusal, naming the address as text', async () => {
+      calendarServiceMock.grantEditAccess.mockRejectedValue(new AccountInvitationPermissionError());
+      const address = '<img src=x>@example.org';
+
+      const wrapper = mountEditors({}, { attachTo: document.body });
+      await openForm(wrapper);
+      const alertBefore = wrapper.find('#add-editor-error');
+
+      await submit(wrapper, address);
+
+      // The same mounted region carries the message, interpolated as `email`.
+      const alert = wrapper.find('#add-editor-error');
+      expect(alertBefore.exists()).toBe(true);
+      expect(alert.element).toBe(alertBefore.element);
+      expect(alert.attributes('role')).toBe('alert');
+      expect(alert.classes()).not.toContain('is-empty');
+      expect(alert.text()).toBe(`error_needs_account:${JSON.stringify({ email: address })}`);
+      expect(alert.find('img').exists()).toBe(false);
+
+      const input = wrapper.find('#email');
+      expect(input.attributes('aria-invalid')).toBe('true');
+      expect(input.attributes('aria-describedby')!.split(' ')).toContain('add-editor-error');
+      expect(wrapper.find('.add-editor-form').exists()).toBe(true);
+      expect((input.element as HTMLInputElement).value).toBe(address);
+      expect(document.activeElement).toBe(input.element);
+
+      wrapper.unmount();
+    });
+
+    it('explains a validation refusal as an invalid email address', async () => {
+      calendarServiceMock.grantEditAccess.mockRejectedValue(new ValidationError('Invalid email'));
+
+      const wrapper = mountEditors({}, { attachTo: document.body });
+      await openForm(wrapper);
+
+      await submit(wrapper, 'not-an-address');
+
+      const alert = wrapper.find('#add-editor-error');
+      expect(alert.text()).toBe('error_invalid_email');
+      const input = wrapper.find('#email');
+      expect(input.attributes('aria-invalid')).toBe('true');
+      expect(input.attributes('aria-describedby')!.split(' ')).toContain('add-editor-error');
+      expect(wrapper.find('.add-editor-form').exists()).toBe(true);
+      expect(document.activeElement).toBe(input.element);
+
+      wrapper.unmount();
     });
   });
 

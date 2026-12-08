@@ -44,7 +44,7 @@
             <div class="editor-name-row">
               <span class="editor-name">{{ editor.displayName || editor.username || editor.email }}</span>
             </div>
-            <span class="editor-email">{{ editor.email }}</span>
+            <span v-if="editor.displayName || editor.username" class="editor-email">{{ editor.email }}</span>
           </div>
           <div class="editor-actions">
             <button
@@ -120,23 +120,34 @@
       @close="closeAddForm"
     >
       <div class="add-editor-form">
-        <div v-if="state.addError" class="alert alert--error">
-          {{ state.addError }}
-        </div>
+        <!-- Always mounted so a screen reader announces the text when it
+             changes; collapsed while empty but kept in the accessibility tree. -->
+        <div
+          id="add-editor-error"
+          role="alert"
+          class="alert alert--error"
+          :class="{ 'is-empty': !state.addError }"
+        >{{ state.addError }}</div>
 
         <div class="form-group">
-          <label for="email">{{ t('account_id_label') }}</label>
+          <label for="email">{{ t('email_label') }}</label>
+          <!-- There is no <form> here, so the browser never validates
+               type="email" and a federated handle is not blocked; the
+               server's 400 is the only format check. -->
           <input
             id="email"
-            type="text"
+            type="email"
+            autocomplete="off"
             class="form-input"
-            v-model="state.newAccountId"
-            :placeholder="t('account_id_placeholder')"
+            v-model="state.newEmail"
+            :placeholder="t('email_placeholder')"
             :disabled="state.isAdding"
+            :aria-describedby="emailDescribedBy"
+            :aria-invalid="!!state.addError"
             @keyup.enter="addEditor"
             ref="emailInput"
           />
-          <p class="help-text">{{ t('account_id_help') }}</p>
+          <p :id="EMAIL_HELP_ID" class="help-text">{{ t('email_help') }}</p>
         </div>
 
         <div class="form-actions">
@@ -151,7 +162,7 @@
           <PillButton
             variant="primary"
             @click="addEditor"
-            :disabled="state.isAdding || !state.newAccountId.trim()"
+            :disabled="state.isAdding || !state.newEmail.trim()"
           >
             {{ state.isAdding ? t('adding') : t('add_editor_button') }}
           </PillButton>
@@ -190,14 +201,19 @@
 </template>
 
 <script setup>
-import { reactive, onMounted, nextTick, ref } from 'vue';
+import { reactive, computed, onMounted, nextTick, ref } from 'vue';
 import { useTranslation } from 'i18next-vue';
 import { Plus, Crown, Globe, Mail, ArrowUp, Trash2, X } from 'lucide-vue-next';
 import CalendarService from '@/client/service/calendar';
 import ModalLayout from '@/client/components/common/modal.vue';
 import PillButton from '@/client/components/common/pill-button.vue';
 import { CalendarEditorPermissionError, EditorAlreadyExistsError, EditorNotFoundError } from '@/common/exceptions/editor';
-import { EmptyValueError, AccountInviteAlreadyExistsError } from '@/common/exceptions';
+import {
+  EmptyValueError,
+  AccountInviteAlreadyExistsError,
+  AccountInvitationPermissionError,
+  ValidationError,
+} from '@/common/exceptions';
 import EmptyLayout from '@/client/components/common/empty_state.vue';
 import LoadingMessage from '@/client/components/common/loading_message.vue';
 import AdminSectionHeader from '@/client/components/common/admin-section-header.vue';
@@ -229,7 +245,7 @@ const state = reactive({
   error: '',
   success: '',
   showAddForm: false,
-  newAccountId: '',
+  newEmail: '',
   isAdding: false,
   addError: '',
   editorToRemove: null,
@@ -239,6 +255,13 @@ const state = reactive({
 
 // Refs for form focus
 const emailInput = ref(null);
+
+const EMAIL_HELP_ID = 'add-editor-email-help';
+
+// The help text always describes the input; the error joins it while shown.
+const emailDescribedBy = computed(() => (
+  state.addError ? `${EMAIL_HELP_ID} add-editor-error` : EMAIL_HELP_ID
+));
 
 /**
  * Clear messages with a timeout
@@ -282,7 +305,7 @@ const loadEditors = async () => {
  */
 const openAddForm = async () => {
   state.showAddForm = true;
-  state.newAccountId = '';
+  state.newEmail = '';
   state.addError = '';
   state.error = ''; // Clear any global errors
   state.success = ''; // Clear any success messages
@@ -304,7 +327,7 @@ const closeAddForm = () => {
   }
 
   state.showAddForm = false;
-  state.newAccountId = '';
+  state.newEmail = '';
   state.addError = '';
   state.isAdding = false;
 };
@@ -315,16 +338,17 @@ const closeAddForm = () => {
  * pending invitation (unregistered email) and show the appropriate message.
  */
 const addEditor = async () => {
-  if (!state.newAccountId.trim()) {
-    state.addError = t('account_id_required');
+  if (!state.newEmail.trim()) {
+    state.addError = t('error_email_required');
     return;
   }
+
+  const submittedEmail = state.newEmail.trim();
 
   try {
     state.isAdding = true;
     state.addError = '';
 
-    const submittedEmail = state.newAccountId.trim();
     await calendarService.grantEditAccess(props.calendarId, submittedEmail);
     await loadEditors();
 
@@ -359,15 +383,24 @@ const addEditor = async () => {
     else if (error instanceof CalendarEditorPermissionError) {
       state.addError = t('error_permission_denied');
     }
+    else if (error instanceof AccountInvitationPermissionError) {
+      state.addError = t('error_needs_account', { email: submittedEmail });
+    }
+    else if (error instanceof ValidationError) {
+      state.addError = t('error_invalid_email');
+    }
     else if (error instanceof EmptyValueError) {
-      state.addError = t('account_id_required');
+      state.addError = t('error_email_required');
     }
     else {
       state.addError = t('error_adding_editor');
     }
 
-    // Reset isAdding in error case
+    // Re-enable the input, then return focus to it: disabling it while the
+    // request ran dropped focus.
     state.isAdding = false;
+    await nextTick();
+    emailInput.value?.focus();
   }
 };
 
@@ -654,6 +687,11 @@ onMounted(loadEditors);
   display: flex;
   flex-direction: column;
   gap: var(--pav-space-4);
+
+  // Empty error region: out of layout (absolute, so no flex gap) but still exposed.
+  .alert.is-empty {
+    @include sr-only;
+  }
 }
 
 .form-group {

@@ -79,7 +79,7 @@ describe('Editors component — add editor pending invitation behaviour', () => 
 
     // Simulate opening the add-editor form and typing the unregistered email
     wrapper.vm.state.showAddForm = true;
-    wrapper.vm.state.newAccountId = unregisteredEmail;
+    wrapper.vm.state.newEmail = unregisteredEmail;
     await nextTick();
 
     // Trigger addEditor
@@ -113,7 +113,7 @@ describe('Editors component — add editor pending invitation behaviour', () => 
     await nextTick();
 
     wrapper.vm.state.showAddForm = true;
-    wrapper.vm.state.newAccountId = registeredEmail;
+    wrapper.vm.state.newEmail = registeredEmail;
     await nextTick();
 
     await wrapper.vm.addEditor();
