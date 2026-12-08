@@ -413,6 +413,26 @@ describe('MetaTags Helper', () => {
       expect(result!.description).toBe('Hello worlditalic');
     });
 
+    it('keeps a long run of unclosed "<" fast and leaves it as text', async () => {
+      const iface = createMockInterface();
+      const calendar = createMockCalendar();
+      const event = createMockEvent({ description: `<p>Intro</p> ${'< '.repeat(50000)}` });
+
+      (iface.current!.getCalendarByName as sinon.SinonStub).resolves(calendar);
+      (iface.current!.getEventById as sinon.SinonStub).resolves(event);
+
+      const params = { calendarUrlName: 'my-calendar', eventId: 'event-uuid-1' };
+      const start = performance.now();
+      const result = await buildEventMetaTags(iface, params, 'en', baseUrl);
+      const elapsed = performance.now() - start;
+
+      expect(result).not.toBeNull();
+      expect(result!.description.startsWith('Intro < < <')).toBe(true);
+      expect(result!.description.length).toBeLessThanOrEqual(200);
+      // The quadratic regex took ~15 s at this size.
+      expect(elapsed).toBeLessThan(1000);
+    });
+
     it('cuts the description at a word boundary and ends with an ellipsis', async () => {
       const iface = createMockInterface();
       const event = createMockEvent({ description: 'Open hours at the studio. '.repeat(12) });
