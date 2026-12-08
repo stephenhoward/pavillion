@@ -308,10 +308,45 @@ describe('EmailService.sendEmail recipient-address log safety', () => {
 
     // Assert
     expect(result).toBeNull();
-    const errorArgs = flattenCallArgs(mockLogError);
+    const errorArgs = flattenCallArgs(mockLoggerError);
     expect(errorArgs).not.toContain('recipient@example.com');
     expect(errorArgs).toContain('example.com');
     expect(errorArgs).toContain('Test Subject');
+  });
+
+  it('should not log the recipient address carried by a nodemailer-shaped transport error', async () => {
+    // Arrange
+    const { createEmailService } = await import('../service/email');
+    const service = createEmailService();
+
+    const transportError = Object.assign(
+      new Error('550 5.1.1 <recipient@example.com>: Recipient address rejected'),
+      {
+        code: 'EENVELOPE',
+        responseCode: 550,
+        command: 'RCPT TO',
+        response: '550 5.1.1 <recipient@example.com>: Recipient address rejected',
+        recipient: 'recipient@example.com',
+        rejected: ['recipient@example.com'],
+      },
+    );
+    sandbox.stub(service.transportInstance, 'sendMail').rejects(transportError);
+
+    // Act
+    const result = await service.sendEmail({
+      emailAddress: 'recipient@example.com',
+      subject: 'Test Subject',
+      textMessage: 'Test content',
+    });
+
+    // Assert
+    expect(result).toBeNull();
+    expect(mockLogError).not.toHaveBeenCalled();
+    const errorArgs = flattenCallArgs(mockLoggerError);
+    expect(errorArgs).not.toContain('recipient@example.com');
+    expect(errorArgs).toContain('example.com');
+    expect(errorArgs).toContain('EENVELOPE');
+    expect(errorArgs).toContain('550');
   });
 });
 
