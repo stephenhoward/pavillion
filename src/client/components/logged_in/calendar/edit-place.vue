@@ -1082,6 +1082,9 @@ function populateFormFromLocation(location: EventLocation) {
  */
 async function handleSave() {
   state.error = '';
+  // Let the error watcher observe the cleared value, so a repeated identical
+  // validation error still counts as a change and is revealed and refocused.
+  await nextTick();
 
   // Validate name is required
   if (!formData.name.trim()) {
