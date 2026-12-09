@@ -306,11 +306,21 @@ drill_lock_path() {
 # to run it on a schedule.
 #
 # A lock path that is a symlink is refused before it is opened, because opening
-# follows the link and would create or touch a file of whoever planted it. The
-# open appends rather than truncates, so if a link is planted between the test
-# and the open, the worst it buys is an empty file created; Linux's
-# fs.protected_symlinks closes that window in a sticky world-writable directory
-# like /run/lock.
+# follows the link and would create or open a file of whoever planted it. Any
+# other path that exists but is not a regular file is refused too: opening a
+# FIFO blocks until something opens its other end, which would hang a scheduled
+# drill without a word, and a directory or device is no lock file.
+#
+# These checks are made before the open, not by it, so a symlink or FIFO planted
+# between the check and the open is still followed or waited on — run as root,
+# that can create a file anywhere the link points. Linux's fs.protected_symlinks
+# and fs.protected_fifos close that window in a sticky world-writable directory
+# like /run/lock; the checks here do not.
+#
+# The file is created only when absent, then opened read-only, which flock
+# accepts. Under fs.protected_regular even root cannot open for writing a file
+# another user created in sticky /run/lock, so an open-for-append would let one
+# manual run by a docker-group user break every later scheduled root run.
 #
 # fd 9 rather than an allocated descriptor: `exec {fd}>` needs bash 4.1, and the
 # shell tests run on macOS's bash 3.2. The lock is released when the process
@@ -327,7 +337,16 @@ acquire_drill_lock() {
     err "       Remove it and run the drill again."
     return 1
   fi
-  if ! exec 9>>"${lockfile}"; then
+  if [[ -e "${lockfile}" && ! -f "${lockfile}" ]]; then
+    err "Error: the drill lock ${lockfile} is not a regular file. Refusing to open it."
+    err "       Remove it and run the drill again."
+    return 1
+  fi
+  if [[ ! -e "${lockfile}" ]] && ! : >>"${lockfile}"; then
+    err "Error: could not create the drill lock ${lockfile}."
+    return 1
+  fi
+  if ! exec 9<"${lockfile}"; then
     err "Error: could not open the drill lock ${lockfile}."
     return 1
   fi

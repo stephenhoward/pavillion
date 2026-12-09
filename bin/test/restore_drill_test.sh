@@ -922,6 +922,60 @@ else
   _TESTS=$((_TESTS+1))
 fi
 
+echo "test: acquire_drill_lock refuses a FIFO at the lock path without blocking"
+# Opening a FIFO blocks until the other end is opened, so a planted one would
+# hang a scheduled drill silently. The call runs in the background under a
+# watchdog, so a regression fails this test instead of hanging the suite.
+: > "${FLOCK_LOG}"
+fifo_lock="${WORK}/lock-run/fifo.lock"
+mkfifo "${fifo_lock}"
+fifo_out_file="${WORK}/fifo-out"
+( acquire_drill_lock "${fifo_lock}" > "${fifo_out_file}" 2>&1; echo "EXIT:$?" >> "${fifo_out_file}" ) &
+fifo_pid=$!
+fifo_waited=0
+while kill -0 "${fifo_pid}" 2>/dev/null && [[ ${fifo_waited} -lt 50 ]]; do
+  sleep 0.1
+  fifo_waited=$((fifo_waited+1))
+done
+if kill -0 "${fifo_pid}" 2>/dev/null; then
+  # Opening the FIFO's write end releases a reader blocked on it, and vice versa.
+  kill "${fifo_pid}" 2>/dev/null
+  ( exec 7<>"${fifo_lock}" ) 2>/dev/null
+  wait "${fifo_pid}" 2>/dev/null
+  fail "acquire_drill_lock blocked on a FIFO at the lock path"
+else
+  wait "${fifo_pid}" 2>/dev/null
+  fifo_out=$(cat "${fifo_out_file}")
+  assert_exit_code "1" "${fifo_out##*EXIT:}" "a FIFO at the lock path fails the drill"
+  assert_contains "$fifo_out" "not a regular file" "the message says what is wrong with the path"
+fi
+assert_eq "" "$(cat "${FLOCK_LOG}")" "flock is never asked about a FIFO"
+
+echo "test: acquire_drill_lock refuses a directory at the lock path"
+: > "${FLOCK_LOG}"
+dir_lock="${WORK}/lock-run/dir.lock"
+mkdir -p "${dir_lock}"
+dir_out=$(acquire_drill_lock "${dir_lock}" 2>&1; echo "EXIT:$?")
+assert_exit_code "1" "${dir_out##*EXIT:}" "a directory at the lock path fails the drill"
+assert_contains "$dir_out" "not a regular file" "the message says what is wrong with the path"
+assert_eq "" "$(cat "${FLOCK_LOG}")" "flock is never asked about a directory"
+
+echo "test: acquire_drill_lock opens an existing lock file read-only, never writing it"
+# Under fs.protected_regular, root cannot open-for-write a file another user
+# created in sticky /run/lock, so one manual run as a docker-group user would
+# break every later scheduled root run. An existing file is opened read-only,
+# which flock accepts. A mode-0444 file stands in for "not writable by us";
+# root ignores the mode bits, so there the test only checks the contents.
+: > "${FLOCK_LOG}"
+ro_lock="${WORK}/lock-run/readonly.lock"
+printf 'keep\n' > "${ro_lock}"
+chmod 0444 "${ro_lock}"
+ro_out=$(acquire_drill_lock "${ro_lock}" 2>&1; echo "EXIT:$?")
+assert_exit_code "0" "${ro_out##*EXIT:}" "an existing lock file that is not writable is still locked"
+assert_eq "-n 9" "$(cat "${FLOCK_LOG}")" "flock is asked on the read-only descriptor"
+assert_eq "keep" "$(cat "${ro_lock}")" "the existing lock file is neither truncated nor written"
+chmod 0644 "${ro_lock}"
+
 echo "test: acquire_drill_lock fails closed, naming util-linux, when flock is missing"
 unset -f flock
 mkdir -p "${WORK}/empty-path"
