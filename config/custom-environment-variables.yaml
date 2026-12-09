@@ -97,12 +97,16 @@ mail:
 # which is correct inside a container). Pin to 127.0.0.1 when running the
 # process directly on a host.
 # BACKUP_S3_*: Off-host copy of each completed backup, read by the worker only.
-# Separate from the media S3_* variables. The access and secret keys are
-# declared only here, never in default.yaml; BACKUP_S3_SECRET_KEY_FILE is
-# resolved to BACKUP_S3_SECRET_KEY by bin/entrypoint.sh.
+# Separate from the media S3_* variables. The credentials (the access and
+# secret keys) are declared only here, never in default.yaml;
+# BACKUP_S3_SECRET_KEY_FILE is resolved to BACKUP_S3_SECRET_KEY by
+# bin/entrypoint.sh. The key prefix below belongs to the driver-agnostic copy,
+# not to s3, but its variable keeps the BACKUP_S3_ family because s3 is the
+# only driver.
 housekeeping:
   backup:
     offsite:
+      prefix: BACKUP_S3_PREFIX
       s3:
         bucket: BACKUP_S3_BUCKET
         region: BACKUP_S3_REGION

@@ -6,8 +6,76 @@ import S3Destination from '@/server/housekeeping/service/offsite/s3';
 
 const logger = createLogger('housekeeping');
 
-/** Prefix every remote copy is stored under; a destination expiry rule targets it. */
-export const OFFSITE_KEY_PREFIX = 'pavillion-backups/';
+/**
+ * Key prefix used when `housekeeping.backup.offsite.prefix` is not changed. An
+ * operator's write-only key policy and destination expiry rule target it, so
+ * the default stays what every instance wrote to before the prefix was
+ * configurable.
+ */
+export const DEFAULT_OFFSITE_KEY_PREFIX = 'pavillion-backups/';
+
+/** Longest normalised key prefix accepted, in UTF-8 bytes. */
+const MAX_KEY_PREFIX_BYTES = 256;
+
+const PREFIX_SETTING = 'housekeeping.backup.offsite.prefix';
+
+/** C0 controls, DEL and C1 controls. */
+function hasControlCharacter(value: string): boolean {
+  for (const char of value) {
+    const code = char.codePointAt(0)!;
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Trims the configured key prefix and gives it a trailing slash, or names the
+ * rule it breaks. A wildcard or policy variable is refused because the
+ * operator writes the IAM policy from this prefix: either would widen or shift
+ * what that policy grants. The reason never contains the value, which could be
+ * anything an operator pasted into the wrong setting.
+ *
+ * @param raw - The configured prefix
+ * @returns The normalised prefix, or the reason it cannot be used
+ */
+function normaliseKeyPrefix(raw: string): { prefix: string; error: null } | { prefix: null; error: string } {
+  const refuse = (rule: string) => ({ prefix: null, error: `Off-host copy key prefix (${PREFIX_SETTING}) ${rule}` });
+  const trimmed = raw.trim();
+
+  if (trimmed === '') {
+    return refuse('must not be empty');
+  }
+  if (trimmed.startsWith('/')) {
+    return refuse('must not begin with /');
+  }
+  if (trimmed.includes('\\')) {
+    return refuse('must not contain a backslash');
+  }
+  if (hasControlCharacter(trimmed)) {
+    return refuse('must not contain a control character');
+  }
+  if (/[*?]/.test(trimmed)) {
+    return refuse('must not contain an IAM wildcard (* or ?)');
+  }
+  if (/[${}]/.test(trimmed)) {
+    return refuse('must not contain an IAM policy variable character ($, { or })');
+  }
+
+  const prefix = trimmed.endsWith('/') ? trimmed : `${trimmed}/`;
+  const segments = prefix.slice(0, -1).split('/');
+  if (segments.includes('')) {
+    return refuse('must not contain an empty segment (//)');
+  }
+  if (segments.some((segment) => segment === '.' || segment === '..')) {
+    return refuse('must not contain a . or .. segment');
+  }
+  if (Buffer.byteLength(prefix, 'utf8') > MAX_KEY_PREFIX_BYTES) {
+    return refuse(`must not be longer than ${MAX_KEY_PREFIX_BYTES} bytes`);
+  }
+  return { prefix, error: null };
+}
 
 /**
  * Overall limit on one copy, whatever the destination. A destination's own
@@ -74,7 +142,7 @@ function unsupportedDestination(driver: string): OffsiteDestination {
  * **Retention.** The application never deletes off-host copies, and they do
  * not follow the local retention policy; OffsiteDestination is write-only for
  * the reason given there. Expiry is the destination's own rule on the
- * `pavillion-backups/` prefix, which the operator must configure.
+ * configured prefix, which the operator must configure.
  */
 export default class OffsiteCopyService {
   /** Why the configuration cannot be used, or null when it can. */
@@ -83,27 +151,42 @@ export default class OffsiteCopyService {
   /** The configured driver as it appears in log lines. */
   private readonly driver: string;
 
+  /** The normalised key prefix, or null when it failed validation. */
+  private readonly keyPrefix: string | null;
+
   /**
    * @param driver - The configured destination type, named in every log line
    * @param destination - The destination to write to
+   * @param prefix - Key prefix every copy is stored under; trimmed and given a
+   *   trailing slash, and a configuration error when it breaks a rule
    */
-  constructor(driver: string, private readonly destination: OffsiteDestination) {
+  constructor(
+    driver: string,
+    private readonly destination: OffsiteDestination,
+    prefix: string = DEFAULT_OFFSITE_KEY_PREFIX,
+  ) {
     this.driver = loggableDriver(driver);
-    this.configError = destination.configError;
+    const normalised = normaliseKeyPrefix(prefix);
+    this.keyPrefix = normalised.prefix;
+    this.configError = destination.configError ?? normalised.error;
   }
 
   /**
    * Builds the service from `housekeeping.backup.offsite`, or returns null when
    * the selected destination has no target configured. An invalid
-   * configuration, including an unknown driver, does not throw: the instance
-   * carries a `configError` and every copy fails.
+   * configuration, including an unknown driver or a refused key prefix, does
+   * not throw: the instance carries a `configError` and every copy fails.
    */
   static fromConfig(): OffsiteCopyService | null {
     const driver = String(config.get('housekeeping.backup.offsite.driver') ?? '').trim();
     const destination = Object.prototype.hasOwnProperty.call(DESTINATIONS, driver)
       ? DESTINATIONS[driver]()
       : unsupportedDestination(driver);
-    return destination ? new OffsiteCopyService(driver, destination) : null;
+    if (!destination) {
+      return null;
+    }
+    const prefix = String(config.get('housekeeping.backup.offsite.prefix') ?? '');
+    return new OffsiteCopyService(driver, destination, prefix);
   }
 
   /**
@@ -118,11 +201,16 @@ export default class OffsiteCopyService {
       );
       return;
     }
-    logger.info(this.targetFields(), 'Off-host backup copy enabled');
+    // The prefix is named so an operator can compare it with the expiry rule,
+    // redacted in case a secret was pasted into the wrong setting.
+    logger.info(
+      { ...this.targetFields(), prefix: this.redact(this.keyPrefix ?? undefined) },
+      'Off-host backup copy enabled',
+    );
   }
 
   /**
-   * Writes one local dump to `pavillion-backups/<basename>` at the destination.
+   * Writes one local dump to `<configured prefix><basename>` at the destination.
    *
    * @param localPath - Full path of the dump on disk
    * @returns true when the copy was stored, false on any failure
@@ -156,7 +244,7 @@ export default class OffsiteCopyService {
       // The race, not the abort alone, is what ends a write that ignores the
       // signal, so a misbehaving destination cannot hold the backup job open.
       await Promise.race([
-        this.destination.put(localPath, OFFSITE_KEY_PREFIX + filename, abort.signal),
+        this.destination.put(localPath, this.keyPrefix + filename, abort.signal),
         timedOut,
       ]);
       return true;

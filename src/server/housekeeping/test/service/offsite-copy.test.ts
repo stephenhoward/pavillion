@@ -27,7 +27,8 @@ vi.mock('@/server/common/helper/logger', () => {
 });
 
 import OffsiteCopyService, { OFFSITE_COPY_DEADLINE_MS } from '@/server/housekeeping/service/offsite-copy';
-import { BACKUP_JOB_EXPIRE_SECONDS } from '@/server/housekeeping/service/backup';
+import BackupService, { BACKUP_JOB_EXPIRE_SECONDS } from '@/server/housekeeping/service/backup';
+import { BackupEntity } from '@/server/housekeeping/entity/backup';
 import S3Destination from '@/server/housekeeping/service/offsite/s3';
 import type { OffsiteDestination } from '@/server/housekeeping/service/offsite/destination';
 
@@ -63,6 +64,10 @@ describe('OffsiteCopyService', () => {
     configStub.withArgs('housekeeping.backup.offsite.driver').returns(driver);
   }
 
+  function usePrefix(prefix: unknown) {
+    configStub.withArgs('housekeeping.backup.offsite.prefix').returns(prefix);
+  }
+
   function errorLogs(): unknown[][] {
     return logCalls.filter((call) => call[0] === 'error');
   }
@@ -75,6 +80,7 @@ describe('OffsiteCopyService', () => {
     // Every key the service reads is stubbed: node-config freezes itself on
     // its first real get(), after which the sandbox cannot restore the stub.
     useDriver('s3');
+    usePrefix('pavillion-backups/');
   });
 
   afterEach(() => {
@@ -134,10 +140,38 @@ describe('OffsiteCopyService', () => {
       expect(logCalls[0][1]).toMatchObject({ driver: '(invalid value)' });
       expect(JSON.stringify(logCalls)).not.toContain(SECRET_KEY);
     });
+
+    it('should read the key prefix from housekeeping.backup.offsite.prefix', async () => {
+      usePrefix('community-a');
+      const destination = fakeDestination();
+      sandbox.stub(S3Destination, 'fromConfig').returns(destination as unknown as S3Destination);
+
+      const service = OffsiteCopyService.fromConfig()!;
+      await service.copy(DUMP);
+
+      expect(configStub.calledWith('housekeeping.backup.offsite.prefix')).toBe(true);
+      expect(service.configError).toBeNull();
+      expect(destination.put.firstCall.args[1]).toBe('community-a/pavillion_20261114-020000_daily.dump');
+    });
+
+    it('should carry a prefix configError when the destination has none', () => {
+      usePrefix('/rooted/');
+      sandbox.stub(S3Destination, 'fromConfig').returns(fakeDestination() as unknown as S3Destination);
+
+      expect(OffsiteCopyService.fromConfig()!.configError).toMatch(/must not begin with \//);
+    });
+
+    it("should report the destination's configError ahead of a prefix configError", () => {
+      usePrefix('/rooted/');
+      sandbox.stub(S3Destination, 'fromConfig')
+        .returns(fakeDestination({ configError: 'Set both keys' }) as unknown as S3Destination);
+
+      expect(OffsiteCopyService.fromConfig()!.configError).toBe('Set both keys');
+    });
   });
 
   describe('logStartup', () => {
-    it('should name the driver and the destination fields at info level', () => {
+    it('should name the driver, the destination fields and the key prefix at info level', () => {
       new OffsiteCopyService('s3', fakeDestination()).logStartup();
 
       expect(logCalls).toHaveLength(1);
@@ -147,8 +181,39 @@ describe('OffsiteCopyService', () => {
         bucket: 'community-backups',
         endpointHost: 's3.example.com',
         credentialSource: 'static keys',
+        prefix: 'pavillion-backups/',
       });
       expect(logCalls[0][2]).toBe('Off-host backup copy enabled');
+    });
+
+    it('should name the configured prefix, normalised, on the enabled line', () => {
+      new OffsiteCopyService('s3', fakeDestination(), ' community-a ').logStartup();
+
+      expect(logCalls[0][1]).toMatchObject({ prefix: 'community-a/' });
+    });
+
+    it('should redact a configured secret pasted into the prefix on the enabled line', () => {
+      new OffsiteCopyService('s3', fakeDestination(), ACCESS_KEY).logStartup();
+
+      expect(logCalls[0][0]).toBe('info');
+      expect(logCalls[0][1]).toMatchObject({ prefix: '[redacted]/' });
+      expect(JSON.stringify(logCalls)).not.toContain(ACCESS_KEY);
+    });
+
+    it('should log a prefix configError on the misconfigured line without the value', () => {
+      new OffsiteCopyService('s3', fakeDestination(), `${SECRET_KEY}*`).logStartup();
+
+      expect(logCalls).toHaveLength(1);
+      expect(logCalls[0][0]).toBe('error');
+      expect(logCalls[0][1]).toEqual({
+        driver: 's3',
+        bucket: 'community-backups',
+        endpointHost: 's3.example.com',
+        credentialSource: 'static keys',
+        configError: expect.stringMatching(/housekeeping\.backup\.offsite\.prefix.*wildcard/),
+      });
+      expect(logCalls[0][2]).toBe('Off-host backup copy is misconfigured; copies will fail');
+      expect(JSON.stringify(logCalls)).not.toContain(SECRET_KEY);
     });
 
     it('should log the configError at error level without a secret', () => {
@@ -347,6 +412,112 @@ describe('OffsiteCopyService', () => {
       await new OffsiteCopyService('s3', destination).copy(DUMP);
 
       expect(errorLogs()[0][1]).toMatchObject({ errorMessage: 'Access Denied' });
+    });
+  });
+
+  describe('key prefix', () => {
+    const FILE = 'pavillion_20261114-020000_daily.dump';
+
+    async function keyFor(prefix: string): Promise<string> {
+      const destination = fakeDestination();
+      const service = new OffsiteCopyService('s3', destination, prefix);
+
+      expect(service.configError).toBeNull();
+      expect(await service.copy(DUMP)).toBe(true);
+      return destination.put.firstCall.args[1];
+    }
+
+    it('should default to pavillion-backups/ when no prefix is given', async () => {
+      const destination = fakeDestination();
+
+      await new OffsiteCopyService('s3', destination).copy(DUMP);
+
+      expect(destination.put.firstCall.args[1]).toBe(`pavillion-backups/${FILE}`);
+    });
+
+    it.each([
+      ['a nested prefix without a trailing slash', 'backups/a', `backups/a/${FILE}`],
+      ['a prefix that already ends in a slash, without doubling it', 'backups/', `backups/${FILE}`],
+      ['a prefix with surrounding whitespace', '  community-a/ \t', `community-a/${FILE}`],
+      ['a segment with dots inside it', 'a..b', `a..b/${FILE}`],
+      ['a segment that begins with dots', 'a/..b', `a/..b/${FILE}`],
+      ['a prefix of exactly 256 bytes once normalised', 'a'.repeat(255), `${'a'.repeat(255)}/${FILE}`],
+    ])('should accept %s', async (_label, prefix, key) => {
+      expect(await keyFor(prefix)).toBe(key);
+    });
+
+    it('should normalise inst to inst/, so it cannot collide with instance/', async () => {
+      const inst = await keyFor('inst');
+      const instance = await keyFor('instance');
+
+      expect(inst).toBe(`inst/${FILE}`);
+      expect(instance.startsWith('inst/')).toBe(false);
+    });
+
+    it.each([
+      ['an empty prefix', '', /must not be empty/],
+      ['a whitespace-only prefix', ' \t ', /must not be empty/],
+      ['a leading slash', '/xyzzy/', /must not begin with \//],
+      ['an empty segment', 'xyzzy//b', /empty segment/],
+      ['a trailing empty segment', 'xyzzy//', /empty segment/],
+      ['a . segment', 'xyzzy/./b', /\. or \.\. segment/],
+      ['a lone . prefix', '.', /\. or \.\. segment/],
+      ['a .. segment', 'xyzzy/../b', /\. or \.\. segment/],
+      ['a leading .. segment', '../xyzzy', /\. or \.\. segment/],
+      ['a trailing .. segment', 'xyzzy/..', /\. or \.\. segment/],
+      ['a backslash', 'xyzzy\\b', /backslash/],
+      ['a newline', 'xyzzy\nb', /control character/],
+      ['a NUL', 'xyzzy\u0000b', /control character/],
+      ['a DEL', 'xyzzy\u007fb', /control character/],
+      ['a C1 control', 'xyzzy\u0085b', /control character/],
+      ['an * wildcard', 'xyzzy*', /wildcard/],
+      ['a ? wildcard', 'xyzzy?/', /wildcard/],
+      ['an IAM policy variable', '${aws:username}/xyzzy', /policy variable/],
+      ['a $', 'xyzzy$', /policy variable/],
+      ['a {', 'xyzzy{', /policy variable/],
+      ['a }', 'xyzzy}', /policy variable/],
+      ['more than 256 bytes', 'xyzzy'.repeat(52), /256 bytes/],
+      ['more than 256 bytes of multi-byte characters', 'é'.repeat(128), /256 bytes/],
+    ])('should reject %s with a configError naming the rule, and never put', async (_label, prefix, rule) => {
+      const destination = fakeDestination();
+      const service = new OffsiteCopyService('s3', destination, prefix);
+
+      const result = await service.copy(DUMP);
+
+      expect(service.configError).toMatch(rule);
+      expect(service.configError).toContain('housekeeping.backup.offsite.prefix');
+      expect(service.configError).not.toContain('xyzzy');
+      expect(result).toBe(false);
+      expect(destination.put.called).toBe(false);
+      expect(errorLogs()).toHaveLength(1);
+      expect(errorLogs()[0][1]).toMatchObject({ errorName: 'OffsiteConfigError', errorMessage: service.configError });
+      expect(JSON.stringify(logCalls)).not.toContain('xyzzy');
+    });
+
+    it('should let BackupService complete the local backup when the prefix is misconfigured', async () => {
+      configStub.withArgs('housekeeping.backup.path').returns('/backups');
+      const destination = fakeDestination();
+      const copier = new OffsiteCopyService('s3', destination, '../xyzzy');
+      const backupService = new BackupService(copier);
+      // The dump step is stubbed, as in backup.test.ts: no pg_dump, no file.
+      const internals = backupService as unknown as {
+        buildPgDumpArgs: BackupService['buildPgDumpArgs'];
+        executeCommand: BackupService['executeCommand'];
+        verifyBackup: BackupService['verifyBackup'];
+      };
+      sandbox.stub(internals, 'buildPgDumpArgs').returns({ file: 'pg_dump', args: [], env: {} });
+      sandbox.stub(internals, 'executeCommand').resolves();
+      sandbox.stub(internals, 'verifyBackup').returns({ verified: true, size: 5000 });
+      const create = sandbox.stub(BackupEntity, 'create').resolves({} as any);
+
+      const metadata = await backupService.createBackup('scheduled');
+
+      expect(metadata).toMatchObject({ verified: true, size_bytes: 5000, storage_location: '/backups' });
+      expect(create.calledOnce).toBe(true);
+      expect(destination.put.called).toBe(false);
+      expect(errorLogs()).toHaveLength(1);
+      expect(errorLogs()[0][1]).toMatchObject({ filename: metadata.filename, errorName: 'OffsiteConfigError' });
+      expect(errorLogs()[0][2]).toBe('Off-host backup copy failed');
     });
   });
 

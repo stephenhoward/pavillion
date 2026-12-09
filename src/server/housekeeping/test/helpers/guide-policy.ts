@@ -63,7 +63,8 @@ function firstJsonBlock(lines: string[], guidePath: string): string {
 
 /**
  * Rejects a bucket or prefix that would make the rendered Resource grant more
- * than one prefix of one bucket.
+ * than one prefix of one bucket. This bounds the test's rendered grant only;
+ * the product's prefix rules live in OffsiteCopyService.
  */
 function assertNarrowGrant(bucket: string, prefix: string): void {
   if (!BUCKET_NAME.test(bucket)) {
