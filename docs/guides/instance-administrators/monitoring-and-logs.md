@@ -269,10 +269,12 @@ Run the commands on the server, from the Pavillion checkout (`/opt/pavillion` if
 ### 1. Confirm which disk is full
 
 ```bash
-df -h /
+df -h /opt/pavillion/backups
 ```
 
-The email's figure is for the disk that holds the host backups directory. On a default install that's the server's main disk, mounted at `/`, which is the disk this command shows. If you set `BACKUP_HOST_DIR` in `.env` to keep backups somewhere else, run `df -h` with nothing after it and find the row whose **Use%** matches the email's figure (`df` rounds it to a whole percent). The **Mounted on** column names that disk.
+The email's figure is for the disk that holds the host backups directory, so name that directory. If you set `BACKUP_HOST_DIR` in `.env`, use that path instead. Naming the directory matters because `/opt` can be a separate mount, and `df -h /` would then show a different disk. The **Mounted on** column names the disk. `df` rounds **Use%** up to a whole percent and the email shows one decimal, so 87.3% in the email appears as 88% here. To check the email's figure against it, round the email's up to the next whole percent.
+
+The email lists `docker system df` first and `df -h` second. This section starts with `df` because step 2 compares Docker's sizes with the used figure from this step; take both measurements before you act on either.
 
 It's the same disk the metrics endpoint reports as `volume="backups"`, and the one behind the **Disk Usage** bar in the **System Status** panel under **Settings → Instance → General** (expand the panel to see the bar). The **Measured** line under the bar says when the worker last checked. The worker checks once an hour, so after you free space the panel can take up to an hour to show it.
 
@@ -292,7 +294,7 @@ Local Volumes   7         6         2.6GB     0B (0%)
 Build Cache     0         0         0B        0B
 ```
 
-Each row is one kind of thing Docker stores, and **SIZE** is the space it takes. Compare those sizes with the used figure from step 1 to see which row holds the space.
+Each row is one kind of thing Docker stores, and **SIZE** is the space it takes. Compare those sizes with the used figure from step 1 to see which row holds the space. The two tools count differently: `docker system df` uses decimal units (1 GB is 1,000,000,000 bytes), while `df -h` and the email use binary units (1,073,741,824 bytes) and label them GB. At gigabyte scale the same space reads about 7% larger in Docker's figures, so allow for that when you compare.
 
 **RECLAIMABLE** is the part of that row no container is using right now. On the **Images** row, that's images no container runs, such as the versions left from earlier upgrades: in the sample, 5.2GB of the 8.4GB. On the **Local Volumes** row it is not space to recover. A volume counts as reclaimable when no container refers to it, and Pavillion's database and media volumes are in that state whenever their containers have been removed, by `docker compose down` for example. A stopped container still refers to its volumes.
 
@@ -312,7 +314,7 @@ Then run the upgrade script:
 
 This is an upgrade, not only a cleanup. The script pulls the latest code and the configured version of Pavillion, starts that version (which applies any database migrations it brings) and, once the health check passes, removes the application images no container uses. It keeps two: the one now running, and the one that was running before, tagged `previous` so you can [roll back](./upgrading#rollback). It ends by logging how many images it removed and how much space that freed. Downloading the new version needs enough free space for one image.
 
-If `docker system df` still shows images holding the space afterwards, run `./bin/deploy.sh` once more. The first run after you upgrade from a version without this cleanup can update `bin/deploy.sh` itself and still finish with the old copy, which removes nothing. The second run uses the new copy.
+The cleanup needs the app container to be running. With none running, the script logs `No running app container` and removes nothing, so check `docker compose ps` before you run it again. If `docker system df` still shows images holding the space afterwards and the app container is running, run `./bin/deploy.sh` once more. The first run after you upgrade from a version without this cleanup can update `bin/deploy.sh` itself and still finish with the old copy, which removes nothing. The second run uses the new copy.
 
 **If you pin `PAVILLION_IMAGE_TAG` in `.env`:**
 
@@ -342,8 +344,8 @@ None of these is a cleanup step. Each can delete Pavillion's data:
 - `docker volume prune`
 - `docker volume prune -a` (or `--all`)
 - `docker system prune --volumes`
-- `docker compose down -v`
-- `docker volume rm` with any volume below, or anything else that removes one
+- `docker compose down -v` (the long form is `docker compose down --volumes`)
+- `docker volume rm` with any volume below, or anything else that removes one, including `rm` on a volume's files under `/var/lib/docker` or on the files in your backups directory
 
 The prune commands remove volumes no container refers to at that moment. What plain `docker volume prune` and `docker system prune --volumes` include depends on your Docker version: on Docker 23 and later they remove only unnamed volumes, and `docker volume prune -a` removes named ones such as Pavillion's, while earlier versions remove named volumes without the flag. `docker compose down -v` removes Pavillion's volumes outright. These are the volumes at stake:
 
@@ -351,7 +353,7 @@ The prune commands remove volumes no container refers to at that moment. What pl
 |---|---|
 | `pavillion-db` | The database: every account, calendar and event, and the keys your calendars sign federation traffic with |
 | `pavillion-media` | Uploaded images (event images, avatars, banners), when media is stored on the server |
-| `pavillion-backups` | The link between Pavillion and the host backups directory, where the nightly database backups are written. Removing the volume disconnects that directory from Pavillion and leaves the backup files in it on disk |
+| `pavillion-backups` | The link between Pavillion and the host backups directory, where the nightly database backups are written. Removing the volume disconnects that directory from Pavillion and leaves the backup files in it on disk. An install created before early March 2026 may still keep its backups inside the Docker volume instead. Check with `docker volume inspect pavillion-backups`: a `device` option under `Options` means the volume points at a host directory, and no `device` option means the backups are stored in the volume, so removing it deletes them |
 | `pavillion-caddy-data`, `pavillion-caddy-config` | The bundled Caddy's TLS certificates and their keys, and its saved configuration |
 
 ### 5. If it shows something else
