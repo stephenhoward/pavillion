@@ -396,7 +396,7 @@ There are two cases for `0`:
 - **A dormant instance.** If nobody has created an event in over a year and that's expected, set `PAVILLION_DRILL_MAX_EVENT_AGE_DAYS=0`.
 - **A dump from somewhere else.** Both checks read the dump's date from its filename, which Pavillion writes as `pavillion_YYYYMMDD_HHMMSS_<type>.dump`. To drill a dump that doesn't carry that name, set both to `0`. To drill an older dump that does, such as one from your [off-host copy](#restoring-from-the-bucket), set `PAVILLION_DRILL_MAX_DUMP_AGE_DAYS=0`.
 
-A drill that passes with a check skipped is recorded as a pass with the skipped checks named, so it never looks like a full pass where you check [when it last passed](#when-did-it-last-pass). Set a window to `0` on the command line of the run that needs it, not in the [weekly schedule](#run-it-every-week), unless the instance is dormant: a scheduled drill with a check switched off stops catching what that check is for.
+A drill that passes with a check skipped is recorded as a pass with the skipped checks named. The **Last restore drill** card in the admin panel says so (see [When did it last pass?](#when-did-it-last-pass)). The metric and `./scripts/backup.sh status` don't: to them a skipped pass is a pass. Set a window to `0` on the command line of the run that needs it, not in the [weekly schedule](#run-it-every-week), unless the instance is dormant: a scheduled drill with a check switched off stops catching what that check is for.
 
 ### What a pass does not tell you
 
@@ -404,7 +404,7 @@ A passing drill means your newest database backup is a complete backup of this i
 
 **It is not a disaster-recovery test.** The drill runs on the server it protects, using the dumps on that server's disk, and a server that dies usually takes its disk with it. The drill doesn't use your [off-host copy](#copy-backups-off-the-server) unless you point it there, and it doesn't use the `.env` file and `secrets/` folder a rebuilt server needs, set up a new machine, or move your domain's DNS. The rehearsal that covers those is the fresh-server recovery in [Restoring for real](#restoring-for-real), run by hand on a spare machine at least once a quarter: a fresh host, the database and media restored, your `.env` and `secrets/` in place, the app starting, and you logging in. The weekly drill doesn't replace it.
 
-**It does not check media.** Pavillion's automatic backups are database-only, and the drill never looks at the [media](#media) volume or bucket. A drill on a server whose media has never been backed up passes every month until the disk fails, and then you have every event and none of the pictures.
+**It does not check media.** Pavillion's automatic backups are database-only, and the drill never looks at the [media](#media) volume or bucket. A drill on a server whose media has never been backed up passes every week until the disk fails, and then you have every event and none of the pictures.
 
 ### Two commands that look alike
 
@@ -486,11 +486,13 @@ Run the drill from root's crontab, once a week, a couple of hours after the 02:0
    30 4 * * 0 cd /opt/pavillion && ./scripts/restore-drill.sh >> /var/log/pavillion-restore-drill.log 2>&1
    ```
 
-   - `30 4 * * 0` runs it at 04:30 every Sunday, server time. That's two and a half hours after the nightly backup starts, so the drill tests the backup taken that night. Sunday's backup is also the one the retention schedule keeps as a weekly.
+   - `30 4 * * 0` runs it at 04:30 every Sunday by the server's clock. The nightly backup runs at 02:00 UTC. On a server whose clock is set to UTC, the drill starts two and a half hours after the backup and tests the one taken that night, Sunday's, which is also the one the retention schedule keeps as a weekly.
    - `cd /opt/pavillion` runs it from the Pavillion directory, like every other script in this guide. Use your own path if you installed elsewhere.
    - `>> /var/log/pavillion-restore-drill.log` adds each run's output to the end of the log file, and `2>&1` sends the error output there too. Most of what a failure says is in the error output.
 
-   If you've changed the nightly backup time (`housekeeping.backup.schedule`), move the drill to match. If you need a [skip setting](#skipped-checks), put it before the command, after the `&&`.
+   Cron reads the time in the server's local time zone, and the backup doesn't. Run `date` to see which zone the server is in. If it's ahead of UTC, 04:30 local can come before 02:00 UTC, and the drill would test Saturday's backup instead of Sunday's; change the time so the drill runs a couple of hours after 02:00 UTC on Sunday. For a server on UTC+10, for example, that's `30 14 * * 0`.
+
+   If you need a [skip setting](#skipped-checks), put it before the command, after the `&&`.
 
 4. Rotate the log so it doesn't grow forever. Save this as `/etc/logrotate.d/pavillion-restore-drill`:
 
@@ -505,9 +507,9 @@ Run the drill from root's crontab, once a week, a couple of hours after the 02:0
    }
    ```
 
-   That keeps four weeks of logs. `create 0600 root root` makes each new log file root-only too; without it, a rotated log is created with the system default, usually readable by every user on the server.
+   That keeps four weeks of logs. `create 0600 root root` sets the mode and owner of the new log file logrotate creates after each rotation, so the log stays root-only without depending on how logrotate is configured elsewhere on the server.
 
-**Why root.** The drill needs Docker, and anyone in the `docker` group can start a container that mounts the whole host filesystem, so a `docker`-group user is root in all but name. Running the drill as one instead of root gives no protection, and root's crontab keeps the log and the schedule where only root can change them.
+**Why root.** The drill needs Docker, and anyone in the `docker` group can start a container that mounts the whole host filesystem, so a `docker`-group user is root in all but name. Running the drill as one instead of root gives no protection, and root's crontab keeps the log and the schedule where only root can change them. Because root runs a script from the Pavillion directory every week, only root and `docker`-group users should be able to write to that directory: anyone who can change `scripts/restore-drill.sh` can run commands as root.
 
 **A systemd timer works too.** If you schedule host jobs with systemd timers rather than cron, a timer running the same command as root, with the same log file, is equivalent. Pavillion doesn't ship a unit file for it.
 
@@ -520,13 +522,13 @@ Run the drill from root's crontab, once a week, a couple of hours after the 02:0
 - **Alert on the last pass going stale.** Have your monitor alert when `pavillion_restore_drill_last_success_timestamp_seconds` on the metrics endpoint is more than eight days old (see [Monitoring and logs](./monitoring-and-logs)). That catches a drill that failed and a drill that stopped running.
 - **Alert on the exit code.** If you run scheduled jobs through something that reports their exit status, such as a check-in monitoring service or your host's monitoring agent, run the same command through it and alert on any exit code other than 0. See [Exit codes](#exit-codes).
 
-Only the exit code catches exit 3, the one that matters most. A drill that exits 3 passed and is recorded as a pass, so the last-pass time stays fresh, while a throwaway container holding a full copy of your database is still running. If you watch only the metric, read the log for a `WARNING` after each run. The next week's drill removes any container an earlier one left behind, but don't wait for it: see [If the drill leaves its container behind](#if-the-drill-leaves-its-container-behind).
+Only the exit code catches exit 3, the one that matters most. A drill that exits 3 passed and is recorded as a pass, so the last-pass time stays fresh, while a throwaway container holding a full copy of your database is still running. If you watch only the metric, read the log for a `WARNING` after each run. Don't wait for a later drill to clean up: see [If the drill leaves its container behind](#if-the-drill-leaves-its-container-behind).
 
 ### When did it last pass?
 
 The **System Status** panel under **Settings → Instance → General** has a **Last restore drill** card. It shows when a drill last passed and the backup it restored, or *No restore drill has passed yet*. If that pass skipped a check, the card also says *Some checks were skipped*.
 
-If you scrape the metrics endpoint, `pavillion_restore_drill_last_success_timestamp_seconds` carries the same time (see [Monitoring and logs](./monitoring-and-logs)).
+If you scrape the metrics endpoint, `pavillion_restore_drill_last_success_timestamp_seconds` carries the same time (see [Monitoring and logs](./monitoring-and-logs)). It counts a pass with [skipped checks](#skipped-checks) as a pass and doesn't say a check was skipped; only the card does.
 
 Each drill records its result in your instance's database. To see the most recent pass from the command line:
 
@@ -545,7 +547,7 @@ Last Successful Restore Drill:
 
 If it says *No successful restore drill recorded*, no backup on this instance has ever been shown to restore. Fix that first.
 
-This section shows passes only. A failed drill is recorded too, but the drill's own output at the time is where to read why it failed.
+This section shows passes only, and doesn't say whether a pass skipped a check. A failed drill is recorded too, but the drill's own output at the time is where to read why it failed.
 
 If the worker container isn't running when the drill finishes, the drill warns that the result wasn't recorded. The verdict it printed still stands. Don't run `backup record-drill` yourself: a row entered by hand would claim a drill passed when none did.
 
@@ -650,7 +652,7 @@ These messages say nothing about your backups. Fix the cause and run the drill a
 - **`Error: backup file not found in the backup source: <name>`** The filename you passed is misspelled, or the retention schedule has since deleted that backup.
 - **`Error: PAVILLION_BACKUP_VOLUME must be a docker volume name, not a path`** You set the volume setting to a folder, usually `/opt/pavillion/backups`. Use `PAVILLION_BACKUP_DIR` for a folder.
 - **`FAIL: could not start the scratch database container.`** or **`Error: docker is not on PATH.`** Docker isn't running, the database image couldn't be downloaded, or your user can't run Docker commands.
-- **`Error: another restore drill is running (it holds /run/lock/pavillion-restore-drill.lock).`** A drill was already running, usually the scheduled one. Wait for it to finish. If none is running, check `ps aux | grep restore-drill` before you assume the lock is stuck: the lock is released when the drill that holds it exits, however it exits.
+- **`Error: another restore drill is running (it holds /run/lock/pavillion-restore-drill.lock).`** A drill was already running, usually the scheduled one. Wait for it to finish. If you think none is running, run `sudo fuser -v /run/lock/pavillion-restore-drill.lock` (or `sudo lsof` on the same path) before you assume the lock is stuck. It names every process holding the lock file, which can be a leftover child of a drill, such as a `docker exec`, as well as a drill itself. The lock is released when the last process holding it exits, however it exits.
 - **`Error: flock is not on PATH.`** The drill won't run without its lock. Install `util-linux`, or add the folder holding `flock` to cron's `PATH`.
 - **`Error: the drill lock … is a symlink.`** or **`… is not a regular file.`** Something replaced the lock file. Remove it, as the message says, and run the drill again. If you didn't put it there, find out who did.
 - **`FAIL: the scratch database did not accept connections within 90s.`** The server is slow or busy. Run the drill again with a longer wait, for example `PAVILLION_DRILL_TIMEOUT=300 ./scripts/restore-drill.sh`. The drill refuses a wait over 3600 seconds, because the throwaway container holds a full copy of your database for as long as it waits.
@@ -663,9 +665,9 @@ WARNING: the drill container pavillion-restore-drill-41827-20311 could not be re
            docker rm -fv pavillion-restore-drill-41827-20311
 ```
 
-Run the command it gives you, now. The container is a running database holding an unencrypted copy of everything on your instance: account email addresses, password hashes, payment provider keys and the private keys your calendars sign federation traffic with. It stays there until something removes it.
+Run the command it gives you, now. The container is a running database holding an unencrypted copy of everything on your instance: account email addresses, password hashes and the private keys your calendars sign federation traffic with. Your payment provider credentials are in it only as ciphertext, encrypted with a key that lives in your environment, not in the backup. The container has no network, so only someone who can run Docker commands on the server can reach it, but it stays there until something removes it.
 
-If every check passed, the drill still says `RESTORE DRILL PASSED` and the backup is fine. It exits with code 3 instead of 0, so that a script watching the exit code doesn't record a clean pass while the container is still running. On a scheduled run, the warning is in the [log file](#run-it-every-week).
+If every check passed, the drill still says `RESTORE DRILL PASSED` and the backup is fine. It exits with code 3 instead of 0, so that a script watching the exit code doesn't record a clean pass while the container is still running. A drill that failed (exit 1) or was interrupted (exit 130) prints the same warning when it leaves its container behind, but keeps its own exit code. After any exit code other than 0, read the log or run `docker ps` to check. On a scheduled run, the warning is in the [log file](#run-it-every-week).
 
 Each drill also removes any container an earlier drill left behind before it starts its own, and names each one:
 
@@ -673,7 +675,13 @@ Each drill also removes any container an earlier drill left behind before it sta
 Removed a scratch container left by an earlier drill: pavillion-restore-drill-41827-20311
 ```
 
-So a container left by a scheduled drill is gone by the next week's run at the latest. A week is a long time for a copy of your database to sit on the server; remove it yourself as soon as you see the warning.
+Don't count on that to clean up for you:
+
+- It removes only containers left by this version of the drill, which marks its containers with the label `pavillion.restore-drill=1`. Containers left by earlier versions have no label and are never removed. If you ran the drill before upgrading, check once with `docker ps -a --filter name=pavillion-restore-drill` and remove anything it lists.
+- It runs only when the next drill gets past its lock, its settings checks and finding the backup source. A drill that stops at an error before then removes nothing.
+- If it can't remove a container, it prints a `WARNING` naming it, and the drill can still pass and exit 0.
+
+Remove a leftover container yourself as soon as you see the warning.
 
 If you interrupt the drill with Ctrl-C, it removes its container before it stops, and warns you if it couldn't. To check that nothing was left behind:
 
@@ -690,9 +698,9 @@ For anyone running the drill from a script or monitor. Alert on anything other t
 | Code | Meaning |
 |---|---|
 | `0` | Every check passed and the throwaway container was removed |
-| `1` | A check failed, the drill couldn't run, or another drill was already running; the reason is in the error output |
+| `1` | A check failed, the drill couldn't run, or another drill was already running; the reason is in the error output. If the throwaway container couldn't be removed, the same output has a `WARNING` naming it |
 | `3` | Every check passed, but the throwaway container couldn't be removed. It holds a full unencrypted copy of your database: [remove it](#if-the-drill-leaves-its-container-behind) with `docker rm -fv <name>` now |
-| `130` | Interrupted. The drill tried to clean up; read the error output to learn whether it did |
+| `130` | Interrupted. The drill tried to clean up; read the error output, or run `docker ps`, to learn whether it did |
 
 ### Things that trip people up
 
