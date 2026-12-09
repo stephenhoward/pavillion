@@ -1,0 +1,63 @@
+# The off-host backup copy suite against a real S3-compatible server.
+#
+# Standalone rather than a reusable workflow called from pr.ci.yaml, because a
+# called workflow cannot carry path filters. It runs only when the off-host
+# copy, its guide, its configuration, the suite's config or the dependency
+# tree changes: an @aws-sdk/client-s3 bump can change checksum and Content-MD5
+# behaviour (see src/server/housekeeping/service/offsite/s3.ts). Not a required
+# check: a path-filtered required check would block unrelated pull requests.
+#
+# setup.sh starts and provisions the server (MinIO, pinned by digest there and
+# only there), generates every key per run, masks them and hands them to the
+# test step through $GITHUB_ENV. No repository secret is in scope.
+name: Off-host S3 Suite
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'src/server/housekeeping/**'
+      - 'docs/guides/instance-administrators/backups.md'
+      - 'config/default.yaml'
+      - 'config/custom-environment-variables.yaml'
+      - 'vitest.offsite-s3.config.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/offsite_s3.ci.yaml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'src/server/housekeeping/**'
+      - 'docs/guides/instance-administrators/backups.md'
+      - 'config/default.yaml'
+      - 'config/custom-environment-variables.yaml'
+      - 'vitest.offsite-s3.config.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/offsite_s3.ci.yaml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  offsite_s3:
+    # GitHub-hosted only: setup.sh leaves the server container running for
+    # the test step, and only a discarded runner cleans it up.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: '.node-version'
+          cache: 'npm'
+      - run: npm ci
+      - name: Start and provision the S3-compatible server
+        run: bash src/server/housekeeping/test/offsite-s3/setup.sh
+      - run: npm run test:offsite-s3
