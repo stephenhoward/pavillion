@@ -333,7 +333,7 @@ Restore the media before you start the app, or images will be broken until you d
 
 The restore drill answers one question: if you had to restore your newest database backup today, would it work?
 
-Run it from the Pavillion directory once a month, and again after any upgrade:
+Run it once by hand from the Pavillion directory, then [schedule it weekly](#run-it-every-week):
 
 ```bash
 cd /opt/pavillion
@@ -344,19 +344,25 @@ You can run it on the production server while the instance is busy. The throwawa
 
 ### What the drill does
 
-The drill picks the newest of the [nightly dumps](#what-pavillion-does-for-you), starts a throwaway database in its own container, restores the dump into it, and checks three things about the result:
+The drill picks the newest of the [nightly dumps](#what-pavillion-does-for-you), starts a throwaway database in its own container, restores the dump into it, and checks six things:
 
+- **Dump fresh.** The dump is at most three days old, going by the date in its filename. Three days allows for one or two missed nightly backups. An older newest dump means the nightly backups have stopped.
 - **Schema present.** The tables every Pavillion database has are there: accounts, calendars, events, and the record of which upgrades have been applied.
 - **Migrations consistent.** The backup was taken from the same version of Pavillion as the code on this server. Every upgrade that changes the database ships a *migration*, and the drill compares the backup's list of applied migrations with the `migrations/` folder in `/opt/pavillion`.
 - **Core tables non-empty.** The backup holds at least one account, one calendar and one event.
+- **Admin account present.** The backup holds at least one admin account. An instance restored without one starts, but nobody can administer it.
+- **Recent events.** The newest event in the backup was created at most 365 days before the backup was taken. A backup of an active instance whose newest event is years old is a backup of the wrong database, or of one that stopped being used.
 
 Then it prints row counts, deletes the throwaway container, and records the result. A pass ends like this:
 
 ```
 Checking the restored database...
+  PASS  dump fresh
   PASS  schema present
   PASS  migrations consistent (52 migrations)
   PASS  core tables non-empty
+  PASS  admin account present
+  PASS  recent events
 
 Row counts:
   account      14
@@ -372,11 +378,31 @@ an operator-owned volume snapshot and is not verified here.
 
 Read the row counts as well as the verdict. If you know your instance has around a thousand events and the drill restored twelve, the drill passed and your backup is still wrong.
 
+#### Skipped checks
+
+Two of the checks measure time, and each has a setting that widens or switches off its window:
+
+- `PAVILLION_DRILL_MAX_DUMP_AGE_DAYS` is how many days old the dump may be. The default is 3.
+- `PAVILLION_DRILL_MAX_EVENT_AGE_DAYS` is how many days before the dump the newest event may have been created. The default is 365.
+
+Each takes a whole number of days up to 3650. Set one to `0` and the drill prints `SKIP` for that check instead of `PASS`:
+
+```
+  SKIP  recent events
+```
+
+There are two cases for `0`:
+
+- **A dormant instance.** If nobody has created an event in over a year and that's expected, set `PAVILLION_DRILL_MAX_EVENT_AGE_DAYS=0`.
+- **A dump from somewhere else.** Both checks read the dump's date from its filename, which Pavillion writes as `pavillion_YYYYMMDD_HHMMSS_<type>.dump`. To drill a dump that doesn't carry that name, set both to `0`. To drill an older dump that does, such as one from your [off-host copy](#restoring-from-the-bucket), set `PAVILLION_DRILL_MAX_DUMP_AGE_DAYS=0`.
+
+A drill that passes with a check skipped is recorded as a pass with the skipped checks named, so it never looks like a full pass where you check [when it last passed](#when-did-it-last-pass). Set a window to `0` on the command line of the run that needs it, not in the [weekly schedule](#run-it-every-week), unless the instance is dormant: a scheduled drill with a check switched off stops catching what that check is for.
+
 ### What a pass does not tell you
 
 A passing drill means your newest database backup is a complete backup of this instance, and it restores. It doesn't mean you can survive losing the server, and it says nothing about your images.
 
-**It is not a disaster-recovery test.** The drill runs on the server it protects, using the dumps on that server's disk, and a server that dies usually takes its disk with it. The drill doesn't use your [off-host copy](#copy-backups-off-the-server) unless you point it there, and it doesn't use the `.env` file and `secrets/` folder a rebuilt server needs, set up a new machine, or move your domain's DNS. The rehearsal that covers those is the fresh-server recovery in [Restoring for real](#restoring-for-real), run on a spare machine.
+**It is not a disaster-recovery test.** The drill runs on the server it protects, using the dumps on that server's disk, and a server that dies usually takes its disk with it. The drill doesn't use your [off-host copy](#copy-backups-off-the-server) unless you point it there, and it doesn't use the `.env` file and `secrets/` folder a rebuilt server needs, set up a new machine, or move your domain's DNS. The rehearsal that covers those is the fresh-server recovery in [Restoring for real](#restoring-for-real), run by hand on a spare machine at least once a quarter: a fresh host, the database and media restored, your `.env` and `secrets/` in place, the app starting, and you logging in. The weekly drill doesn't replace it.
 
 **It does not check media.** Pavillion's automatic backups are database-only, and the drill never looks at the [media](#media) volume or bucket. A drill on a server whose media has never been backed up passes every month until the disk fails, and then you have every event and none of the pictures.
 
@@ -388,7 +414,7 @@ A passing drill means your newest database backup is a complete backup of this i
 |---|---|---|
 | What it restores into | A throwaway database it creates and deletes | **Your live database** |
 | Your instance's data | Untouched | **Deleted and replaced** with the backup's contents |
-| When to run it | Monthly, and after upgrades | Only when you are recovering from a loss |
+| When to run it | Weekly on a schedule, and after upgrades | Only when you are recovering from a loss |
 | What it takes | Nothing, or a backup's filename | A backup's ID from `./scripts/backup.sh list`, or, as `backup restore --file <path>`, a dump file (see [Restoring for real](#restoring-for-real)) |
 
 The restore command asks you to confirm once, then drops and recreates every table in the backup. Anything written to the instance since that backup was taken is gone: new events, new accounts, federation activity. If you want to know whether your backup works, run the drill.
@@ -399,6 +425,12 @@ To drill a specific backup instead of the newest, pass its filename:
 
 ```bash
 ./scripts/restore-drill.sh pavillion_20261025_020000_scheduled.dump
+```
+
+A backup more than three days old fails the dump-fresh check. To drill one on purpose, [skip that check](#skipped-checks) for the run:
+
+```bash
+PAVILLION_DRILL_MAX_DUMP_AGE_DAYS=0 ./scripts/restore-drill.sh pavillion_20261025_020000_scheduled.dump
 ```
 
 Give the filename only. The drill refuses a path. To see the filenames, list the backups through the worker container:
@@ -413,9 +445,11 @@ To drill a dump that lives somewhere else, such as one you pulled back from your
 PAVILLION_BACKUP_DIR=/home/you/restored-backups ./scripts/restore-drill.sh
 ```
 
+If that dump is more than three days old, add `PAVILLION_DRILL_MAX_DUMP_AGE_DAYS=0` in front, as above.
+
 The drill compares the dump with the `migrations/` folder of the checkout you run it from, so on another machine, run it from a Pavillion checkout at the version that made the dump.
 
-`./scripts/restore-drill.sh --help` lists every setting the drill reads. Two others matter on some servers:
+`./scripts/restore-drill.sh --help` lists every setting the drill reads. Besides the two in [Skipped checks](#skipped-checks), two others matter on some servers:
 
 - `PAVILLION_DRILL_IMAGE` is the database image the throwaway container runs, `postgres:17` by default. It must match the `db` service in your `docker-compose.yml`. If you've changed that, set this to the same image.
 - `PAVILLION_CONTAINER` is the container the drill records its result through, `pavillion-worker` by default, like the [other scripts](#run-a-backup-by-hand). Set it only if your worker container has a different name. If no container by that name is running, the drill warns that its result wasn't recorded.
@@ -424,13 +458,77 @@ The drill compares the dump with the `migrations/` folder of the checkout you ru
 
 **Once your first backup exists.** Until a drill passes, nothing has shown that your backups restore.
 
-**Monthly.** Nothing runs the drill for you. Put it on a calendar, or have your monitor alert when `pavillion_restore_drill_last_success_timestamp_seconds` is more than a month old (see [Monitoring and logs](./monitoring-and-logs)).
+**Every week, on a schedule.** Pavillion doesn't schedule the drill for you. [Run it every week](#run-it-every-week), below, sets it up.
 
 **After every upgrade that changes the database.** Unless the release notes say otherwise, assume every upgrade does. Wait for the first backup taken *after* the upgrade before you drill: the next nightly backup, or one you start yourself with `./scripts/backup.sh create` and see appear in `./scripts/backup.sh list`. A backup taken before the upgrade fails the migrations check, correctly: the upgraded code can't run that database without migrating it again.
 
+### Run it every week
+
+Run the drill from root's crontab, once a week, a couple of hours after the 02:00 nightly backup.
+
+1. Create the log file the drill will write to, readable by root only:
+
+   ```bash
+   sudo install -m 0600 -o root -g root /dev/null /var/log/pavillion-restore-drill.log
+   ```
+
+   The log describes your production database: backup filenames, table names, row counts, and on a failure the error lines `pg_restore` printed. The drill cuts row contents out of those lines, but the log still belongs with your other sensitive files.
+
+2. Open root's crontab:
+
+   ```bash
+   sudo crontab -e
+   ```
+
+3. Add this line:
+
+   ```
+   30 4 * * 0 cd /opt/pavillion && ./scripts/restore-drill.sh >> /var/log/pavillion-restore-drill.log 2>&1
+   ```
+
+   - `30 4 * * 0` runs it at 04:30 every Sunday, server time. That's two and a half hours after the nightly backup starts, so the drill tests the backup taken that night. Sunday's backup is also the one the retention schedule keeps as a weekly.
+   - `cd /opt/pavillion` runs it from the Pavillion directory, like every other script in this guide. Use your own path if you installed elsewhere.
+   - `>> /var/log/pavillion-restore-drill.log` adds each run's output to the end of the log file, and `2>&1` sends the error output there too. Most of what a failure says is in the error output.
+
+   If you've changed the nightly backup time (`housekeeping.backup.schedule`), move the drill to match. If you need a [skip setting](#skipped-checks), put it before the command, after the `&&`.
+
+4. Rotate the log so it doesn't grow forever. Save this as `/etc/logrotate.d/pavillion-restore-drill`:
+
+   ```
+   /var/log/pavillion-restore-drill.log {
+       weekly
+       rotate 4
+       missingok
+       notifempty
+       compress
+       create 0600 root root
+   }
+   ```
+
+   That keeps four weeks of logs. `create 0600 root root` makes each new log file root-only too; without it, a rotated log is created with the system default, usually readable by every user on the server.
+
+**Why root.** The drill needs Docker, and anyone in the `docker` group can start a container that mounts the whole host filesystem, so a `docker`-group user is root in all but name. Running the drill as one instead of root gives no protection, and root's crontab keeps the log and the schedule where only root can change them.
+
+**A systemd timer works too.** If you schedule host jobs with systemd timers rather than cron, a timer running the same command as root, with the same log file, is equivalent. Pavillion doesn't ship a unit file for it.
+
+**Cron's `PATH` is short.** Cron runs commands with only `/usr/bin` and `/bin` on the `PATH`. Docker and `flock` (which the drill needs, from `util-linux`) are there on most Linux servers. If `command -v docker` prints a path anywhere else, add a `PATH=` line at the top of root's crontab that includes it.
+
+**One drill at a time.** The drill locks while it runs. A second drill started while one is running, say one you start by hand while the scheduled run is still going, stops at once with `Error: another restore drill is running` and exit code 1. Run it again once the first has finished.
+
+**Watch the exit code.** Cron writes the drill's output to the log and does nothing else, so a failed drill is silent until you look. Two ways to hear about one:
+
+- **Alert on the last pass going stale.** Have your monitor alert when `pavillion_restore_drill_last_success_timestamp_seconds` on the metrics endpoint is more than eight days old (see [Monitoring and logs](./monitoring-and-logs)). That catches a drill that failed and a drill that stopped running.
+- **Alert on the exit code.** If you run scheduled jobs through something that reports their exit status, such as a check-in monitoring service or your host's monitoring agent, run the same command through it and alert on any exit code other than 0. See [Exit codes](#exit-codes).
+
+Only the exit code catches exit 3, the one that matters most. A drill that exits 3 passed and is recorded as a pass, so the last-pass time stays fresh, while a throwaway container holding a full copy of your database is still running. If you watch only the metric, read the log for a `WARNING` after each run. The next week's drill removes any container an earlier one left behind, but don't wait for it: see [If the drill leaves its container behind](#if-the-drill-leaves-its-container-behind).
+
 ### When did it last pass?
 
-Each drill records its result in your instance's database. To see the most recent pass:
+The **System Status** panel under **Settings → Instance → General** has a **Last restore drill** card. It shows when a drill last passed and the backup it restored, or *No restore drill has passed yet*. If that pass skipped a check, the card also says *Some checks were skipped*.
+
+If you scrape the metrics endpoint, `pavillion_restore_drill_last_success_timestamp_seconds` carries the same time (see [Monitoring and logs](./monitoring-and-logs)).
+
+Each drill records its result in your instance's database. To see the most recent pass from the command line:
 
 ```bash
 ./scripts/backup.sh status
@@ -494,6 +592,36 @@ The backup holds a Pavillion database with nothing in that table: a backup of a 
 
 On a brand-new instance with no events yet, `event` is empty and this check fails. Once your first event is in a nightly backup, it passes.
 
+```
+FAIL: admin account present: the restored database has no admin account.
+      An instance restored from this dump could not be administered.
+```
+
+The backup has accounts but none of them is an admin. Restored, the instance would run with nobody able to change its settings. Check that the backup is from this instance, and that this instance still has an admin.
+
+```
+FAIL: recent events: the newest event is 412 days older than the dump, past the 365-day limit.
+      A live instance's backup should hold recently created events.
+```
+
+The backup was taken recently, but nothing in it is recent: a backup of another, older database, or of this one after it stopped being used. If you set `PAVILLION_BACKUP_DIR`, check that it points at the folder you meant. If your instance really has had no new events in that long, [skip the check](#skipped-checks) with `PAVILLION_DRILL_MAX_EVENT_AGE_DAYS=0`.
+
+#### The newest backup is old
+
+```
+FAIL: dump fresh: the dump is 9 days old, past the 3-day limit.
+      Check that scheduled backups are still running.
+```
+
+The newest backup the drill could find was taken nine days ago, so the nightly backups have stopped. The backup itself may restore fine; the other checks say whether it does. Look at the last backup in `./scripts/backup.sh status` and at the worker's log, `docker compose logs worker`. A full backup disk is a common cause.
+
+If you drilled an older backup on purpose, by name or from another folder, run it again with `PAVILLION_DRILL_MAX_DUMP_AGE_DAYS=0` (see [Skipped checks](#skipped-checks)).
+
+Two other messages come from the same check:
+
+- **`FAIL: dump fresh: the dump's age could not be read from its filename.`** The dump's name isn't in Pavillion's `pavillion_YYYYMMDD_HHMMSS_<type>.dump` form, usually because it was renamed or came from another tool. Set both age windows to `0` for that run. The recent-events check fails with a matching message.
+- **`FAIL: dump fresh: the dump is dated more than a day in the future. Check the host clock.`** Either the server's clock is wrong or the worker's was when it wrote the dump. Run `date -u` on the server and compare it with the real time.
+
 #### The backup and the code disagree about the version
 
 The migrations check fails in one of two directions, and the drill tells you which.
@@ -522,6 +650,9 @@ These messages say nothing about your backups. Fix the cause and run the drill a
 - **`Error: backup file not found in the backup source: <name>`** The filename you passed is misspelled, or the retention schedule has since deleted that backup.
 - **`Error: PAVILLION_BACKUP_VOLUME must be a docker volume name, not a path`** You set the volume setting to a folder, usually `/opt/pavillion/backups`. Use `PAVILLION_BACKUP_DIR` for a folder.
 - **`FAIL: could not start the scratch database container.`** or **`Error: docker is not on PATH.`** Docker isn't running, the database image couldn't be downloaded, or your user can't run Docker commands.
+- **`Error: another restore drill is running (it holds /run/lock/pavillion-restore-drill.lock).`** A drill was already running, usually the scheduled one. Wait for it to finish. If none is running, check `ps aux | grep restore-drill` before you assume the lock is stuck: the lock is released when the drill that holds it exits, however it exits.
+- **`Error: flock is not on PATH.`** The drill won't run without its lock. Install `util-linux`, or add the folder holding `flock` to cron's `PATH`.
+- **`Error: the drill lock … is a symlink.`** or **`… is not a regular file.`** Something replaced the lock file. Remove it, as the message says, and run the drill again. If you didn't put it there, find out who did.
 - **`FAIL: the scratch database did not accept connections within 90s.`** The server is slow or busy. Run the drill again with a longer wait, for example `PAVILLION_DRILL_TIMEOUT=300 ./scripts/restore-drill.sh`. The drill refuses a wait over 3600 seconds, because the throwaway container holds a full copy of your database for as long as it waits.
 
 ### If the drill leaves its container behind
@@ -532,9 +663,17 @@ WARNING: the drill container pavillion-restore-drill-41827-20311 could not be re
            docker rm -fv pavillion-restore-drill-41827-20311
 ```
 
-Run the command it gives you, now. The container is a running database holding an unencrypted copy of everything on your instance, and it stays there until you remove it.
+Run the command it gives you, now. The container is a running database holding an unencrypted copy of everything on your instance: account email addresses, password hashes, payment provider keys and the private keys your calendars sign federation traffic with. It stays there until something removes it.
 
-If every check passed, the drill still says `RESTORE DRILL PASSED` and the backup is fine. It exits with code 3 instead of 0, so that a script watching the exit code doesn't record a clean pass while the container is still running.
+If every check passed, the drill still says `RESTORE DRILL PASSED` and the backup is fine. It exits with code 3 instead of 0, so that a script watching the exit code doesn't record a clean pass while the container is still running. On a scheduled run, the warning is in the [log file](#run-it-every-week).
+
+Each drill also removes any container an earlier drill left behind before it starts its own, and names each one:
+
+```
+Removed a scratch container left by an earlier drill: pavillion-restore-drill-41827-20311
+```
+
+So a container left by a scheduled drill is gone by the next week's run at the latest. A week is a long time for a copy of your database to sit on the server; remove it yourself as soon as you see the warning.
 
 If you interrupt the drill with Ctrl-C, it removes its container before it stops, and warns you if it couldn't. To check that nothing was left behind:
 
@@ -546,20 +685,20 @@ If it prints only the column headings, nothing is left.
 
 ### Exit codes
 
-For anyone running the drill from a script or monitor:
+For anyone running the drill from a script or monitor. Alert on anything other than 0:
 
 | Code | Meaning |
 |---|---|
 | `0` | Every check passed and the throwaway container was removed |
-| `1` | A check failed, or the drill couldn't run; the reason is in the error output |
-| `3` | Every check passed, but the throwaway container couldn't be removed and needs removing by hand |
+| `1` | A check failed, the drill couldn't run, or another drill was already running; the reason is in the error output |
+| `3` | Every check passed, but the throwaway container couldn't be removed. It holds a full unencrypted copy of your database: [remove it](#if-the-drill-leaves-its-container-behind) with `docker rm -fv <name>` now |
 | `130` | Interrupted. The drill tried to clean up; read the error output to learn whether it did |
 
 ### Things that trip people up
 
 **`ls` on the host backups directory says *Permission denied*.** The folder belongs to the user the containers run as, uid 1001, which is the `pavillion` user if you used `bin/provision.sh`. Logged in as anyone else, it looks as if your backups are missing. The drill reads them through Docker, so it doesn't need that access, and `docker compose exec worker ls -1 /backups` lists them.
 
-**Drilling the morning after an upgrade.** The newest backup is from before the upgrade, so the migrations check fails. Nothing is wrong with your backups. Wait for the next one.
+**Drilling the morning after an upgrade.** The newest backup is from before the upgrade, so the migrations check fails. Nothing is wrong with your backups. Wait for the next one. The same goes for a scheduled drill that runs between an upgrade and the next nightly backup.
 
 ## Restoring for real
 
@@ -613,7 +752,7 @@ Before it asks you to confirm, the command reads the dump's list of applied migr
 
 The check confirms a version, not that the dump is genuine. It reads only the dump's own list of applied migrations, and a file can carry that list and still hold anything: the restore runs every statement in it. Only restore a dump you trust. If the server may have been compromised, follow [Restoring after a suspected compromise](#restoring-after-a-suspected-compromise) to pick a dump from before it, and run the drill first.
 
-Do this at least once, on a spare machine, before you need it.
+Do this on a spare machine before you need it, and again at least once a quarter. It's the only rehearsal that covers the media, the secrets and the app starting; the [weekly drill](#the-restore-drill) checks the database alone.
 
 ## Related
 
