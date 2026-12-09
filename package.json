@@ -155,7 +155,7 @@
     "happy-dom": "^21.0.0",
     "http-server": "^14.1.1",
     "jscpd": "^5.4.1",
-    "jsdom": "^27.0.1",
+    "jsdom": "^31.0.0",
     "nock": "^15.0.0",
     "nodemon": "^3.1.7",
     "pino-pretty": "^13.1.3",
