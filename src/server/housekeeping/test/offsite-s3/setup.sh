@@ -33,7 +33,9 @@ set -euo pipefail
 
 # MinIO, built from source by Chainguard. The upstream minio/minio images are
 # no longer published (MinIO moved its community edition to source-only
-# distribution in 2025). Pinned by index digest; the CI workflow pins the same.
+# distribution in 2025). Pinned by index digest, here only: the CI workflow
+# (.github/workflows/offsite_s3.ci.yaml) runs this script rather than its own
+# server.
 readonly MINIO_IMAGE='cgr.dev/chainguard/minio@sha256:b76ffa2ab2e8ce1e2616995370c6c512c8acca40643f3c4240be6b1a67ae504c'
 readonly MC_IMAGE='cgr.dev/chainguard/minio-client@sha256:56fc06cf128a1398407497cadae256989dd244e2d15865cf81fc3c7aa06e3356'
 
