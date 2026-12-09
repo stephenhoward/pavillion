@@ -535,6 +535,7 @@ assert_contains "$usage_out" "PAVILLION_DRILL_IMAGE" "PAVILLION_DRILL_IMAGE is d
 assert_contains "$usage_out" "PAVILLION_DRILL_TIMEOUT" "PAVILLION_DRILL_TIMEOUT is documented"
 assert_contains "$usage_out" "PAVILLION_MIGRATIONS_DIR" "PAVILLION_MIGRATIONS_DIR is documented"
 assert_contains "$usage_out" "PAVILLION_DRILL_MAX_DUMP_AGE_DAYS" "PAVILLION_DRILL_MAX_DUMP_AGE_DAYS is documented"
+assert_contains "$usage_out" "PAVILLION_DRILL_MAX_EVENT_AGE_DAYS" "PAVILLION_DRILL_MAX_EVENT_AGE_DAYS is documented"
 assert_contains "$usage_out" "130" "exit code 130 (interrupted) is documented"
 
 echo "test: list_expected_migrations reads .ts basenames and ignores README.md"
@@ -735,6 +736,204 @@ echo "test: main runs the dump-fresh check and adds it to the failed checks"
 main_src=$(sed -n '/^main() {/,/^}/p' "${DRILL}")
 assert_contains "$main_src" 'evaluate_dump_age' "main() evaluates the dump's age"
 assert_contains "$main_src" 'failures+=("dump fresh")' "a stale dump joins the failed checks by its fixed name"
+
+# --- Admin account present ------------------------------------------------------
+
+echo "test: evaluate_admin_present passes when the dump holds at least one admin"
+evaluate_admin_present 1 >/dev/null 2>&1
+assert_exit_code "0" "$?" "one admin passes"
+evaluate_admin_present 3 >/dev/null 2>&1
+assert_exit_code "0" "$?" "three admins pass"
+
+echo "test: evaluate_admin_present fails with no admin, and fails closed on an unreadable count"
+admin_out=$(evaluate_admin_present 0 2>&1; echo "EXIT:$?")
+assert_exit_code "1" "${admin_out##*EXIT:}" "no admin account fails"
+assert_contains "$admin_out" "admin account present" "the failure names the check"
+# An empty count is what a failed query leaves behind once its stderr is
+# discarded, so it must not score as an instance that has an admin.
+for bad_count in '' 'ERROR' '-1' '1 2' '00' '1.0'; do
+  admin_out=$(evaluate_admin_present "${bad_count}" 2>&1; echo "EXIT:$?")
+  assert_exit_code "1" "${admin_out##*EXIT:}" "admin count '${bad_count}' fails closed"
+  assert_contains "$admin_out" "admin account present" "the failure for '${bad_count}' names the check"
+done
+
+# --- Recent events ---------------------------------------------------------------
+
+echo "test: evaluate_event_recency passes when the newest event is inside the window before the dump"
+evaluate_event_recency "$((DUMP_EPOCH - 10 * DAY))" "${DUMP_EPOCH}" 365 >/dev/null 2>&1
+assert_exit_code "0" "$?" "an event 10 days older than the dump passes a 365-day window"
+evaluate_event_recency "$((DUMP_EPOCH - 365 * DAY))" "${DUMP_EPOCH}" 365 >/dev/null 2>&1
+assert_exit_code "0" "$?" "an event exactly 365 days older than the dump passes"
+# Measured against the dump's own time, not the drill's: an old dump of a busy
+# instance is the dump-fresh check's business, not this one's.
+evaluate_event_recency "$((DUMP_EPOCH - 10 * DAY))" "${DUMP_EPOCH}" 030 >/dev/null 2>&1
+assert_exit_code "0" "$?" "a zero-padded window is read as decimal, not octal"
+
+echo "test: evaluate_event_recency fails when the newest event is older than the window before the dump"
+recency_out=$(evaluate_event_recency "$((DUMP_EPOCH - 365 * DAY - 1))" "${DUMP_EPOCH}" 365 2>&1; echo "EXIT:$?")
+assert_exit_code "1" "${recency_out##*EXIT:}" "an event 365 days and 1 second older than the dump fails"
+assert_contains "$recency_out" "recent events" "the failure names the check"
+assert_contains "$recency_out" "366 days" "the age is reported in whole days, rounded up"
+assert_contains "$recency_out" "365-day limit" "the failure names the window"
+assert_absent "$recency_out" "$((DUMP_EPOCH - 365 * DAY - 1))" "the message carries an age in days, not the raw timestamp"
+
+echo "test: evaluate_event_recency fails closed when either time is unknown"
+# An empty newest-event epoch is what max() over an empty table returns (NULL,
+# printed as nothing by psql -At), and also what a failed query leaves behind.
+recency_out=$(evaluate_event_recency "" "${DUMP_EPOCH}" 365 2>&1; echo "EXIT:$?")
+assert_exit_code "1" "${recency_out##*EXIT:}" "no newest event (NULL max) fails"
+assert_contains "$recency_out" "recent events" "the failure names the check"
+recency_out=$(evaluate_event_recency "$((DUMP_EPOCH - DAY))" "" 365 2>&1; echo "EXIT:$?")
+assert_exit_code "1" "${recency_out##*EXIT:}" "a dump with no readable date fails"
+assert_contains "$recency_out" "PAVILLION_DRILL_MAX_EVENT_AGE_DAYS=0" \
+  "the operator drilling a foreign dump is told how to skip the check"
+for bad_args in 'abc|1773540000|365' '1773540000|now|365' '1773540000|1773540000|' \
+  '1773540000|1773540000|x' '-5|1773540000|365' '99999999999999999999|1773540000|365' \
+  '1773540000|99999999999999999999|365' '1773540000.5|1773540000|365'; do
+  IFS='|' read -r a_event a_dump a_max <<< "${bad_args}"
+  evaluate_event_recency "${a_event}" "${a_dump}" "${a_max}" >/dev/null 2>&1
+  assert_exit_code "1" "$?" "arguments '${bad_args}' fail closed"
+done
+
+echo "test: evaluate_event_recency skips at a window of 0, whatever the times"
+evaluate_event_recency "" "" 0 >/dev/null 2>&1
+assert_exit_code "2" "$?" "window 0 skips when neither time is known"
+evaluate_event_recency "$((DUMP_EPOCH - 4000 * DAY))" "${DUMP_EPOCH}" 0 >/dev/null 2>&1
+assert_exit_code "2" "$?" "window 0 skips an ancient newest event"
+
+echo "test: validate_drill_settings validates the event-age window"
+err_out=$(DRILL_TIMEOUT="90" DRILL_IMAGE="postgres:17" MAX_EVENT_AGE_DAYS="3651" \
+  validate_drill_settings 2>&1; echo "EXIT:$?")
+assert_exit_code "1" "${err_out##*EXIT:}" "an event-age window past the cap fails the settings check"
+assert_contains "$err_out" "PAVILLION_DRILL_MAX_EVENT_AGE_DAYS" "the error names the variable the operator set"
+DRILL_TIMEOUT="90" DRILL_IMAGE="postgres:17" MAX_EVENT_AGE_DAYS="0" validate_drill_settings >/dev/null 2>&1
+assert_exit_code "0" "$?" "an event-age window of 0 (check disabled) passes the settings check"
+assert_contains "$(cat "${DRILL}")" 'MAX_EVENT_AGE_DAYS="${PAVILLION_DRILL_MAX_EVENT_AGE_DAYS:-365}"' \
+  "the event-age window defaults to 365 days"
+
+echo "test: main rejects a bad event-age window before it starts a container"
+docker() { case "$1" in run) echo "DOCKER-CALLED-RUN" ;; esac; return 1; }
+probe=$( (MAX_EVENT_AGE_DAYS="abc"; main) 2>&1; echo "EXIT:$?")
+unset -f docker
+assert_exit_code "1" "${probe##*EXIT:}" "a bad event-age window fails the drill"
+assert_contains "$probe" "PAVILLION_DRILL_MAX_EVENT_AGE_DAYS" "the error names the variable the operator set"
+assert_absent "$probe" "DOCKER-CALLED-RUN" "no container was created before the window was rejected"
+
+# --- Skipped checks ----------------------------------------------------------------
+
+echo "test: skipped_detail names every skipped check, comma-separated"
+# The server reads a pass whose detail starts with the literal "skipped:" as a
+# pass with checks skipped, so the prefix is a contract. The names are joined
+# with ", " because they are multi-word and would run together space-joined.
+assert_eq "skipped: dump fresh" "$(skipped_detail "dump fresh")" "one skipped check"
+assert_eq "skipped: dump fresh, recent events" "$(skipped_detail "dump fresh" "recent events")" \
+  "two skipped checks"
+
+echo "test: the new checks' queries are aggregate-only, run in the scratch container, and discard stderr"
+assert_contains "$main_src" \
+  "drill_psql \"\${SCRATCH_DB}\" \"SELECT count(*) FROM account_role WHERE role = 'admin';\" 2>/dev/null" \
+  "the admin count is one aggregate through drill_psql with stderr discarded"
+assert_contains "$main_src" \
+  "drill_psql \"\${SCRATCH_DB}\" 'SELECT EXTRACT(EPOCH FROM max(\"createdAt\"))::bigint FROM event;' 2>/dev/null" \
+  "the newest event time is one aggregate through drill_psql with stderr discarded"
+
+# --- main(), exercised with Docker and the scratch database stubbed ------------
+#
+# The status-to-verdict mapping in main() — which check joins failures, which
+# prints SKIP, what reaches record_drill_result — is otherwise only readable as
+# source text. Here main() runs end to end in a subshell (it installs its own
+# EXIT trap) with docker, drill_exec, drill_psql and record_drill_result
+# replaced by shell functions, so the assertions are on what it does.
+MAIN_MIGRATIONS="${WORK}/main-migrations"
+mkdir -p "${MAIN_MIGRATIONS}"
+touch "${MAIN_MIGRATIONS}/0001_initial_schema.ts"
+RECORD_LOG="${WORK}/record-drill-argv"
+NOW_EPOCH=$(date -u +%s)
+FRESH_DUMP="pavillion_$(date -u +%Y%m%d_%H%M%S)_scheduled.dump"
+STALE_DUMP="pavillion_20260315_020000_scheduled.dump"
+
+# run_main_stubbed <dump> <admin count> <newest event epoch> <dump window> <event window>
+run_main_stubbed() {
+  local stub_dump="$1" stub_admins="$2" stub_newest="$3"
+  : > "${RECORD_LOG}"
+  (
+    MAX_DUMP_AGE_DAYS="$4"
+    MAX_EVENT_AGE_DAYS="$5"
+    MIGRATIONS_DIR="${MAIN_MIGRATIONS}"
+    # docker run succeeds and docker ps lists nothing, so teardown sees no leak.
+    docker() { return 0; }
+    drill_exec() {
+      case "$1" in
+        sh) printf '%s\n' "${stub_dump}" ;;
+      esac
+      return 0
+    }
+    drill_psql() {
+      case "$2" in
+        *pg_tables*) printf '%s\n' SequelizeMeta account calendar event ;;
+        *SequelizeMeta*) echo "0001_initial_schema.ts" ;;
+        *account_role*) printf '%s\n' "${stub_admins}" ;;
+        *'max("createdAt")'*) printf '%s\n' "${stub_newest}" ;;
+        *'count(*)'*) echo 5 ;;
+        *) return 1 ;;
+      esac
+    }
+    record_drill_result() { printf '[%s]\n' "$@" >> "${RECORD_LOG}"; }
+    main
+  ) 2>&1
+}
+
+echo "test: main passes and records a plain pass when every check passes"
+main_out=$(run_main_stubbed "${FRESH_DUMP}" 1 "$((NOW_EPOCH - 10 * DAY))" 3 365; echo "EXIT:$?")
+assert_exit_code "0" "${main_out##*EXIT:}" "the drill passes"
+assert_contains "$main_out" "  PASS  dump fresh" "dump fresh is reported as a pass"
+assert_contains "$main_out" "  PASS  admin account present" "admin account present is reported as a pass"
+assert_contains "$main_out" "  PASS  recent events" "recent events is reported as a pass"
+assert_absent "$main_out" "SKIP" "nothing is reported as skipped"
+assert_eq "$(printf '%s\n' "[${FRESH_DUMP}]" '[pass]' '[]')" "$(cat "${RECORD_LOG}")" \
+  "a pass with nothing skipped is recorded with no detail"
+
+echo "test: main fails and records the check when the dump has no admin account"
+main_out=$(run_main_stubbed "${FRESH_DUMP}" 0 "$((NOW_EPOCH - 10 * DAY))" 3 365; echo "EXIT:$?")
+assert_exit_code "1" "${main_out##*EXIT:}" "the drill fails"
+assert_contains "$main_out" "RESTORE DRILL FAILED: 1 check(s) failed: admin account present" \
+  "the verdict names the failed check"
+assert_eq "$(printf '%s\n' "[${FRESH_DUMP}]" '[fail]' '[failed checks: admin account present]')" \
+  "$(cat "${RECORD_LOG}")" "the failure is recorded with the check's fixed name"
+
+echo "test: main fails and records the check when the newest event is too old"
+stale_event=$((NOW_EPOCH - 400 * DAY))
+main_out=$(run_main_stubbed "${FRESH_DUMP}" 1 "${stale_event}" 3 365; echo "EXIT:$?")
+assert_exit_code "1" "${main_out##*EXIT:}" "the drill fails"
+assert_contains "$main_out" "RESTORE DRILL FAILED: 1 check(s) failed: recent events" \
+  "the verdict names the failed check"
+assert_absent "$main_out" "${stale_event}" "the output carries no raw event timestamp"
+assert_eq "$(printf '%s\n' "[${FRESH_DUMP}]" '[fail]' '[failed checks: recent events]')" \
+  "$(cat "${RECORD_LOG}")" "the failure is recorded with the check's fixed name"
+
+echo "test: main fails and records dump fresh for a stale dump"
+main_out=$(run_main_stubbed "${STALE_DUMP}" 1 "$((DUMP_EPOCH - 10 * DAY))" 3 365; echo "EXIT:$?")
+assert_exit_code "1" "${main_out##*EXIT:}" "the drill fails"
+assert_eq "$(printf '%s\n' "[${STALE_DUMP}]" '[fail]' '[failed checks: dump fresh]')" \
+  "$(cat "${RECORD_LOG}")" "a stale dump is recorded as dump fresh"
+
+echo "test: main shows skipped checks as SKIP and records them on the pass"
+# A foreign filename with both windows at 0: the date-dependent checks are skipped,
+# not passed, and the record says which.
+main_out=$(run_main_stubbed "foreign.dump" 1 "" 0 0; echo "EXIT:$?")
+assert_exit_code "0" "${main_out##*EXIT:}" "the drill passes"
+assert_contains "$main_out" "  SKIP  dump fresh" "dump fresh is reported as skipped"
+assert_contains "$main_out" "  SKIP  recent events" "recent events is reported as skipped"
+assert_absent "$main_out" "PASS  dump fresh" "a skipped dump fresh is not reported as a pass"
+assert_absent "$main_out" "PASS  recent events" "a skipped recent events is not reported as a pass"
+assert_eq "$(printf '%s\n' '[foreign.dump]' '[pass]' '[skipped: dump fresh, recent events]')" \
+  "$(cat "${RECORD_LOG}")" "the pass records exactly which checks were skipped"
+
+echo "test: main fails both new checks together and reports them in one run"
+main_out=$(run_main_stubbed "${FRESH_DUMP}" "" "" 3 365; echo "EXIT:$?")
+assert_exit_code "1" "${main_out##*EXIT:}" "the drill fails"
+assert_eq "$(printf '%s\n' "[${FRESH_DUMP}]" '[fail]' '[failed checks: admin account present recent events]')" \
+  "$(cat "${RECORD_LOG}")" "unreadable query results fail closed and are recorded together"
 
 # --- Redaction --------------------------------------------------------------
 #
@@ -1246,7 +1445,7 @@ assert_eq "3" "$(printf '%s\n' "${main_body}" | grep -c '^[[:space:]]*record_dri
   "main() records at exactly its three completed-drill outcomes (pass, failed checks, failed restore)"
 assert_eq "3" "$(printf '%s\n' "${record_calls}" | wc -l | tr -d ' ')" \
   "there are no recording call sites outside main()"
-assert_eq "1" "$(printf '%s\n' "${record_calls}" | grep -c ' pass$')" \
+assert_eq "1" "$(printf '%s\n' "${record_calls}" | grep -cE ' pass( |$)')" \
   "exactly one outcome is recorded as a pass"
 assert_eq "2" "$(printf '%s\n' "${record_calls}" | grep -c ' fail ')" \
   "both failure outcomes are recorded as failures"
@@ -1257,11 +1456,14 @@ echo "test: no detail argument can carry anything derived from the dump"
 # output may reach a stored column, redacted or not.
 assert_absent "$record_calls" 'restore_output' "no recorded detail comes from pg_restore's output"
 assert_absent "$record_calls" 'redact' "no recorded detail comes from the redactor"
-# Set subtraction rather than a deny-list: strip the two expansions that are
-# allowed — the resolved backup filename, and the script's own fixed check names
-# in failures[@] — and nothing expandable may remain. Any other interpolation,
-# including one nobody thought to forbid, leaves a $ behind and fails here.
-record_calls_literal=$(printf '%s\n' "${record_calls}" | sed 's/\${backup}//g; s/\${failures\[\*\]}//g')
+# Set subtraction rather than a deny-list: strip the three expansions that are
+# allowed — the resolved backup filename, the script's own fixed check names in
+# failures[@], and pass_detail, which is built only from the fixed names in
+# skipped[@] (asserted below) — and nothing expandable may remain. Any other
+# interpolation, including one nobody thought to forbid, leaves a $ behind and
+# fails here.
+record_calls_literal=$(printf '%s\n' "${record_calls}" \
+  | sed 's/\${backup}//g; s/\${failures\[\*\]}//g; s/\${pass_detail}//g')
 assert_absent "$record_calls_literal" '$' \
   "every recorded detail is a fixed literal of this script's own"
 # The $ gate keys on a literal dollar sign, and bash has a second substitution
@@ -1272,6 +1474,18 @@ assert_absent "$record_calls_literal" '$' \
 # nothing and closes the older spelling of the same hazard.
 assert_absent "$record_calls_literal" '`' \
   "no recorded detail uses backtick command substitution either"
+
+echo "test: the allowed expansions in a recorded detail hold only this script's fixed check names"
+# The set subtraction above trusts failures[@] and pass_detail. That trust holds
+# only while every append to failures and skipped is a quoted literal and
+# pass_detail is built from skipped alone, so each of those is pinned here: an
+# append of anything expandable, or a second way of setting pass_detail, fails.
+array_appends=$(printf '%s\n' "${main_body}" | grep -E '(failures|skipped)\+=')
+assert_eq "0" "$(printf '%s\n' "${array_appends}" | grep -cvE '(failures|skipped)\+=\("[a-z -]+"\)')" \
+  "every append to failures and skipped is a fixed lowercase literal"
+assert_eq "$(printf '%s\n' 'pass_detail=""' 'pass_detail=$(skipped_detail "${skipped[@]}")')" \
+  "$(printf '%s\n' "${main_body}" | grep -oE 'pass_detail=[^ ;]*( "\$\{skipped\[@\]\}"\))?')" \
+  "pass_detail is set only empty or from skipped_detail over skipped[@]"
 
 # --- Recording, exercised rather than read -----------------------------------
 #

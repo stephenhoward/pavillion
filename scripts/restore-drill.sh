@@ -53,6 +53,20 @@
 #                             dump whose filename is not BackupService's
 #                             pavillion_YYYYMMDD_HHMMSS_<type>.dump. At most
 #                             3650; a larger value is rejected, not clamped.
+#   PAVILLION_DRILL_MAX_EVENT_AGE_DAYS
+#                             The newest event in the dump may have been created
+#                             at most this many days before the dump was taken,
+#                             read from the time in its filename. Default: 365,
+#                             wide enough for a quiet instance. 0 skips the
+#                             check; like the dump-age window, set it to 0 to
+#                             drill a dump whose filename is not BackupService's.
+#                             At most 3650; a larger value is rejected, not
+#                             clamped.
+#
+# Skipped checks: a window of 0 prints SKIP for its check instead of PASS, and a
+# passing drill with skipped checks is recorded with the detail
+# "skipped: <check names>", so a pass with a check switched off is never
+# recorded as an unqualified one.
 #
 # Examples:
 #   ./scripts/restore-drill.sh
@@ -123,6 +137,9 @@ MIGRATIONS_DIR="${PAVILLION_MIGRATIONS_DIR:-${REPO_ROOT}/migrations}"
 WORKER_CONTAINER="${PAVILLION_CONTAINER:-pavillion-worker}"
 # How many days old the drilled dump may be. 0 skips the dump-fresh check.
 MAX_DUMP_AGE_DAYS="${PAVILLION_DRILL_MAX_DUMP_AGE_DAYS:-3}"
+# How many days before the dump the newest event may have been created. 0 skips
+# the recent-events check.
+MAX_EVENT_AGE_DAYS="${PAVILLION_DRILL_MAX_EVENT_AGE_DAYS:-365}"
 
 # Upper bound on PAVILLION_DRILL_TIMEOUT. An hour is far longer than any real
 # postgres start-up and short enough that a mistyped value cannot leave a
@@ -499,6 +516,88 @@ evaluate_core_table_counts() {
   return 0
 }
 
+# Decides whether the restored database holds at least one admin account. An
+# instance restored without one boots but cannot be administered, so a dump
+# that lost its admin role rows is not one the operator can stand back up.
+#
+# Takes the result of a count(*) and, like evaluate_core_table_counts, proves it
+# is a positive integer rather than testing for the string 0: an empty or
+# unparseable count — a query that failed with its stderr discarded — fails.
+evaluate_admin_present() {
+  local count="$1"
+  if [[ "${count}" =~ ^[1-9][0-9]*$ ]]; then
+    return 0
+  fi
+  if [[ "${count}" == "0" ]]; then
+    err "FAIL: admin account present: the restored database has no admin account."
+    err "      An instance restored from this dump could not be administered."
+  else
+    err "FAIL: admin account present: the admin accounts could not be counted."
+  fi
+  return 1
+}
+
+# Decides whether the dump holds recently created events. Returns 0 for a pass,
+# 1 for a fail and 2 when the window is 0 and the check is skipped, matching
+# evaluate_dump_age.
+#
+# The age is measured from the newest event's creation to the dump's own time,
+# not to now: a fresh dump of an instance whose event table stopped growing a
+# year ago is what this catches — a backup of a stale or wrong database — while
+# an old dump of a busy instance is the dump-fresh check's business.
+#
+# Fails closed like evaluate_dump_age: an empty newest-event epoch (max() over
+# an empty table is NULL, which psql -At prints as nothing, and a failed query
+# leaves the same) or an unreadable dump epoch is a failure. Each epoch is
+# bounded to 12 digits before it reaches arithmetic, and the window is skipped
+# before either epoch is read, because 0 is the setting for a foreign dump whose
+# filename does not parse.
+#
+# Messages carry the check name and an age in days, never a timestamp.
+evaluate_event_recency() {
+  local newest_event_epoch="$1" dump_epoch="$2" max_days="$3" age age_days
+
+  if [[ ! "${max_days}" =~ ^[0-9]{1,4}$ ]]; then
+    err "FAIL: recent events: the age limit is not a whole number of days."
+    return 1
+  fi
+  max_days=$((10#${max_days}))
+  if (( max_days == 0 )); then
+    return 2
+  fi
+
+  if [[ ! "${newest_event_epoch}" =~ ^[0-9]{1,12}$ ]]; then
+    err "FAIL: recent events: the restored database has no event with a readable creation time."
+    return 1
+  fi
+  if [[ ! "${dump_epoch}" =~ ^[0-9]{1,12}$ ]]; then
+    err "FAIL: recent events: the dump's date could not be read from its filename."
+    err "      To drill a dump from elsewhere, set PAVILLION_DRILL_MAX_EVENT_AGE_DAYS=0."
+    return 1
+  fi
+
+  age=$(( 10#${dump_epoch} - 10#${newest_event_epoch} ))
+  if (( age > max_days * 86400 )); then
+    age_days=$(( (age + 86399) / 86400 ))
+    err "FAIL: recent events: the newest event is ${age_days} days older than the dump, past the ${max_days}-day limit."
+    err "      A live instance's backup should hold recently created events."
+    return 1
+  fi
+  return 0
+}
+
+# Builds the detail recorded for a pass that skipped checks. The "skipped:"
+# prefix is a contract: the server reads a pass whose detail starts with it as a
+# pass with checks skipped. Names are joined with ", " because they are
+# multi-word and would run together space-joined.
+skipped_detail() {
+  local joined="" name
+  for name in "$@"; do
+    joined+="${joined:+, }${name}"
+  done
+  printf 'skipped: %s\n' "${joined}"
+}
+
 # Prints the UTC epoch encoded in a BackupService dump filename, or prints
 # nothing and returns 1 when the name is not in that form or does not hold a
 # real date and time. The time is read as UTC: BackupService stamps it in the
@@ -810,6 +909,7 @@ validate_drill_settings() {
     return 1
   fi
   validate_day_window PAVILLION_DRILL_MAX_DUMP_AGE_DAYS "${MAX_DUMP_AGE_DAYS}" || return 1
+  validate_day_window PAVILLION_DRILL_MAX_EVENT_AGE_DAYS "${MAX_EVENT_AGE_DAYS}" || return 1
   if [[ -z "${DRILL_IMAGE}" ]]; then
     err "Error: PAVILLION_DRILL_IMAGE is empty. Set it to a Postgres image reference."
     return 1
@@ -904,8 +1004,9 @@ wait_for_scratch_db() {
 
 main() {
   local requested="" listing backup mount_spec expected applied present counts restore_output
-  local dump_epoch dump_age_status
-  local -a failures=()
+  local dump_epoch dump_age_status admin_count newest_event_epoch event_recency_status
+  local pass_detail=""
+  local -a failures=() skipped=()
 
   case "${1:-}" in
     --help|-h)
@@ -1048,7 +1149,7 @@ main() {
   evaluate_dump_age "${dump_epoch}" "$(date -u +%s)" "${MAX_DUMP_AGE_DAYS}" || dump_age_status=$?
   case "${dump_age_status}" in
     0) echo "  PASS  dump fresh" ;;
-    2) echo "  SKIP  dump fresh" ;;
+    2) echo "  SKIP  dump fresh"; skipped+=("dump fresh") ;;
     *) failures+=("dump fresh") ;;
   esac
 
@@ -1056,7 +1157,7 @@ main() {
   # own error text is the operator's only diagnosis. What it can print is psql's
   # connection and syntax diagnostics for a query whose result set is table
   # names from the catalog — unlike pg_restore's COPY failures, there is no row
-  # value for the server to quote back here. The two queries below suppress
+  # value for the server to quote back here. Every query below suppresses
   # stderr because each falls back to a value the checks treat as a failure.
   if ! present=$(drill_psql "${SCRATCH_DB}" \
     "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename;"); then
@@ -1092,6 +1193,27 @@ main() {
     failures+=("core tables non-empty")
   fi
 
+  # Both are fixed SQL literals returning one aggregate each — a count and an
+  # epoch — so no row value of the dump leaves the scratch container. 'admin' is
+  # the role literal the accounts service queries for.
+  admin_count=$(drill_psql "${SCRATCH_DB}" "SELECT count(*) FROM account_role WHERE role = 'admin';" 2>/dev/null) || admin_count=""
+  if evaluate_admin_present "${admin_count}"; then
+    echo "  PASS  admin account present"
+  else
+    failures+=("admin account present")
+  fi
+
+  # "createdAt" must stay double-quoted: unquoted, Postgres folds it to
+  # createdat and the query errors.
+  newest_event_epoch=$(drill_psql "${SCRATCH_DB}" 'SELECT EXTRACT(EPOCH FROM max("createdAt"))::bigint FROM event;' 2>/dev/null) || newest_event_epoch=""
+  event_recency_status=0
+  evaluate_event_recency "${newest_event_epoch}" "${dump_epoch}" "${MAX_EVENT_AGE_DAYS}" || event_recency_status=$?
+  case "${event_recency_status}" in
+    0) echo "  PASS  recent events" ;;
+    2) echo "  SKIP  recent events"; skipped+=("recent events") ;;
+    *) failures+=("recent events") ;;
+  esac
+
   echo ""
   echo "Row counts:"
   while IFS='|' read -r table count; do
@@ -1103,9 +1225,9 @@ main() {
   if (( ${#failures[@]} > 0 )); then
     err "RESTORE DRILL FAILED: ${#failures[@]} check(s) failed: ${failures[*]}"
     # failures[@] holds only this script's own fixed literals — "dump fresh",
-    # "schema present", "migrations consistent", "core tables non-empty" — so the
-    # recorded reason is the same verdict printed above and carries nothing from
-    # the dump.
+    # "schema present", "migrations consistent", "core tables non-empty",
+    # "admin account present", "recent events" — so the recorded reason is the
+    # same verdict printed above and carries nothing from the dump.
     record_drill_result "${backup}" fail "failed checks: ${failures[*]}"
     return 1
   fi
@@ -1118,7 +1240,14 @@ main() {
   # Recorded here rather than in the EXIT trap, so a teardown that leaks the
   # scratch container (exit 3) still records the pass it earned: a container the
   # host could not remove is a host fact, not a fact about the backup.
-  record_drill_result "${backup}" pass
+  #
+  # A pass with skipped checks says so in its detail, built from skipped[@],
+  # which like failures[@] holds only fixed check names. The length guard is for
+  # bash before 4.4, where expanding an empty array under set -u aborts.
+  if (( ${#skipped[@]} > 0 )); then
+    pass_detail=$(skipped_detail "${skipped[@]}")
+  fi
+  record_drill_result "${backup}" pass "${pass_detail}"
   return 0
 }
 
