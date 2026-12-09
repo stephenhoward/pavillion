@@ -1137,8 +1137,12 @@ tag_rollback_image() {
     log_warn "Could not inspect the running application image; old application images will not be removed."
     return 1
   fi
-  if ! refs_in_repository "$refs" "$APP_REPOSITORY"; then
-    log_warn "The running application image has no ${APP_REPOSITORY} tag or digest; not tagging it ${ROLLBACK_TAG}."
+  # Under Docker's containerd image store the pull leaves the replaced image
+  # with no tag and no digest at all; the app container was created from
+  # APP_REPOSITORY (app_image_context read it from the container), so an
+  # image with no references is still that repository's.
+  if [[ -n "$refs" ]] && ! refs_in_repository "$refs" "$APP_REPOSITORY"; then
+    log_warn "The running application image is referenced only outside ${APP_REPOSITORY}; not tagging it ${ROLLBACK_TAG}."
     return 0
   fi
   if ! docker tag "$RUNNING_APP_IMAGE_ID" "${APP_REPOSITORY}:${ROLLBACK_TAG}"; then
@@ -1149,12 +1153,47 @@ tag_rollback_image() {
   return 0
 }
 
+# The OCI label naming the application's source; images built by the
+# project's release workflow carry it.
+APP_SOURCE_LABEL="org.opencontainers.image.source"
+
+# validate_label_value <value>: a non-empty URL-like label value, safe to
+# pass inside a single --filter argument.
+validate_label_value() {
+  local value_re='^[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._~:/@%+-]+$'
+  [[ "$1" =~ $value_re ]]
+}
+
+# app_image_source -> stdout: the configured image's APP_SOURCE_LABEL, or
+# nothing when it has none or the value is not URL-like. Fails only if the
+# image cannot be inspected.
+app_image_source() {
+  local source
+  source=$(docker image inspect --format "{{index .Config.Labels \"${APP_SOURCE_LABEL}\"}}" "$APP_IMAGE_REF") || return 1
+  [[ "$source" == "<no value>" ]] && source=""
+  if [[ -n "$source" ]] && validate_label_value "$source"; then
+    printf '%s\n' "$source"
+  fi
+  return 0
+}
+
 # list_app_images -> stdout: one "<full id> <tag>" line per row of
-# `docker image ls <repository>` (the tag may be <none>). Fails if the
+# `docker image ls <repository>` (the tag may be <none>), then one
+# "<full id> <none>" line per untagged image carrying the configured
+# image's source label. Under Docker's containerd image store an image a
+# pull replaced keeps no tag or digest, so the repository listing never
+# shows it; the label is what still ties it to the application. Fails if a
 # listing fails or any row's id is not a sha256: id.
 list_app_images() {
-  local rows
+  local rows source
   rows=$(docker image ls "$APP_REPOSITORY" --format '{{.ID}} {{.Tag}}') || return 1
+  source=$(app_image_source) || return 1
+  if [[ -n "$source" ]]; then
+    local orphans
+    orphans=$(docker image ls --filter dangling=true --filter "label=${APP_SOURCE_LABEL}=${source}" \
+      --format '{{.ID}} {{.Tag}}') || return 1
+    [[ -n "$orphans" ]] && rows="${rows:+${rows}$'\n'}${orphans}"
+  fi
   local short tag id
   while read -r short tag <&3; do
     [[ -n "$short" ]] || continue
