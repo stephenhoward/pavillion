@@ -2,6 +2,7 @@ import config from 'config';
 import { DateTime } from 'luxon';
 import DiskMonitorService from '@/server/housekeeping/service/disk-monitor';
 import DiskSnapshotService, { BACKUP_PATH_STAT_KEY } from '@/server/housekeeping/service/disk-snapshot';
+import DrillService from '@/server/housekeeping/service/drill';
 import { BackupEntity } from '@/server/housekeeping/entity/backup';
 import { createLogger } from '@/server/common/helper/logger';
 
@@ -17,6 +18,16 @@ export interface HousekeepingStatus {
     type: string;
   } | null;
   nextBackup: string | null;
+  /**
+   * The newest restore drill that passed, or null when none has. A later
+   * failed drill does not hide it. `checksSkipped` marks a weakened pass,
+   * one whose recorded detail starts with "skipped:".
+   */
+  lastSuccessfulDrill: {
+    date: string;
+    backupFilename: string;
+    checksSkipped: boolean;
+  } | null;
   diskUsage: {
     percentageUsed: number;
     totalBytes: string;
@@ -41,10 +52,12 @@ export interface HousekeepingStatus {
 export default class StatusService {
   private diskMonitor: DiskMonitorService;
   private diskSnapshots: DiskSnapshotService;
+  private drills: DrillService;
 
   constructor() {
     this.diskMonitor = new DiskMonitorService();
     this.diskSnapshots = new DiskSnapshotService();
+    this.drills = new DrillService();
   }
 
   /**
@@ -63,6 +76,9 @@ export default class StatusService {
     // Get next scheduled backup time
     const nextBackupTime = this.getNextBackupTime();
 
+    // Get the last restore drill that passed
+    const lastSuccessfulDrill = await this.getLastSuccessfulDrillInfo();
+
     // Get disk usage (gracefully handles missing backup path)
     const diskUsageInfo = await this.getDiskUsageInfo();
 
@@ -77,6 +93,7 @@ export default class StatusService {
     return {
       lastBackup: lastBackupInfo,
       nextBackup: nextBackupTime,
+      lastSuccessfulDrill,
       diskUsage: diskUsageInfo,
       alerts,
       retentionStats,
@@ -111,6 +128,39 @@ export default class StatusService {
     }
     catch (error) {
       logger.error({ err: error }, 'Error fetching last backup info');
+      return null;
+    }
+  }
+
+  /**
+   * Gets the most recent restore drill that passed.
+   *
+   * Read through DrillService so the status and any other reader share one
+   * definition of "last successful". A failed lookup (for example, the drill
+   * table not yet migrated) yields null rather than failing the whole status.
+   *
+   * @returns Last successful drill info or null if none has passed
+   */
+  private async getLastSuccessfulDrillInfo(): Promise<{
+    date: string;
+    backupFilename: string;
+    checksSkipped: boolean;
+  } | null> {
+    try {
+      const drill = await this.drills.getLastSuccessful();
+
+      if (!drill) {
+        return null;
+      }
+
+      return {
+        date: drill.ranAt.toISOString(),
+        backupFilename: drill.backupFilename,
+        checksSkipped: drill.detail?.startsWith('skipped:') ?? false,
+      };
+    }
+    catch (error) {
+      logger.error({ err: error }, 'Error fetching last successful drill info');
       return null;
     }
   }

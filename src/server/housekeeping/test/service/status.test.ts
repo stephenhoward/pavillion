@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import config from 'config';
 import StatusService from '@/server/housekeeping/service/status';
 import DiskSnapshotService, { BACKUP_PATH_STAT_KEY } from '@/server/housekeeping/service/disk-snapshot';
+import DrillService from '@/server/housekeeping/service/drill';
 import { BackupEntity } from '@/server/housekeeping/entity/backup';
 
 vi.mock('@/server/housekeeping/entity/backup');
@@ -25,6 +26,7 @@ describe('StatusService', () => {
   beforeEach(() => {
     service = new StatusService();
     vi.clearAllMocks();
+    vi.spyOn(DrillService.prototype, 'getLastSuccessful').mockResolvedValue(null);
   });
 
   afterEach(() => {
@@ -114,5 +116,74 @@ describe('StatusService', () => {
     const status = await service.getStatus();
 
     expect(status.alerts).toEqual(['critical']);
+  });
+
+  describe('lastSuccessfulDrill', () => {
+    beforeEach(() => {
+      vi.mocked(BackupEntity.findOne).mockResolvedValue(null);
+      vi.mocked(BackupEntity.count).mockResolvedValue(0);
+      vi.spyOn(DiskSnapshotService.prototype, 'getSnapshot').mockResolvedValue(null);
+    });
+
+    it('maps the newest passing drill to an ISO date and filename', async () => {
+      vi.spyOn(DrillService.prototype, 'getLastSuccessful').mockResolvedValue({
+        id: 'drill-1',
+        backupFilename: 'pavillion_20260113_020000_scheduled.dump',
+        ranAt: new Date('2026-01-14T04:30:00.000Z'),
+        passed: true,
+        detail: null,
+      });
+
+      const status = await service.getStatus();
+
+      expect(status.lastSuccessfulDrill).toEqual({
+        date: '2026-01-14T04:30:00.000Z',
+        backupFilename: 'pavillion_20260113_020000_scheduled.dump',
+        checksSkipped: false,
+      });
+    });
+
+    it('flags a pass whose detail records skipped checks', async () => {
+      vi.spyOn(DrillService.prototype, 'getLastSuccessful').mockResolvedValue({
+        id: 'drill-2',
+        backupFilename: 'pavillion_20260113_020000_scheduled.dump',
+        ranAt: new Date('2026-01-14T04:30:00.000Z'),
+        passed: true,
+        detail: 'skipped: application checks',
+      });
+
+      const status = await service.getStatus();
+
+      expect(status.lastSuccessfulDrill?.checksSkipped).toBe(true);
+    });
+
+    it('does not flag a pass whose detail merely mentions skipping', async () => {
+      vi.spyOn(DrillService.prototype, 'getLastSuccessful').mockResolvedValue({
+        id: 'drill-3',
+        backupFilename: 'pavillion_20260113_020000_scheduled.dump',
+        ranAt: new Date('2026-01-14T04:30:00.000Z'),
+        passed: true,
+        detail: 'nothing skipped:',
+      });
+
+      const status = await service.getStatus();
+
+      expect(status.lastSuccessfulDrill?.checksSkipped).toBe(false);
+    });
+
+    it('reports null when no drill has ever passed', async () => {
+      const status = await service.getStatus();
+
+      expect(status.lastSuccessfulDrill).toBeNull();
+    });
+
+    it('reports null without failing the status when the drill lookup throws', async () => {
+      vi.spyOn(DrillService.prototype, 'getLastSuccessful').mockRejectedValue(new Error('relation "backup_drill" does not exist'));
+
+      const status = await service.getStatus();
+
+      expect(status.lastSuccessfulDrill).toBeNull();
+      expect(status.alerts).toEqual(['ok']);
+    });
   });
 });
