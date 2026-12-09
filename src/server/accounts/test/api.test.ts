@@ -751,6 +751,20 @@ describe ('Invitations API', () => {
     expect(stub2.called).toBe(true);
   });
 
+  it('invite new account: should return 400 when the message is rejected', async () => {
+    let stub2 = sandbox.stub(accountsInterface,'inviteNewAccount');
+    stub2.rejects(new ValidationError('Message must be a string of at most 1000 characters', { message: ['invalid_message'] }));
+    router.post('/handler', inviteHandlers.inviteToRegister.bind(inviteHandlers));
+
+    const response = await request(testApp(router))
+      .post('/handler')
+      .send({email: 'testme@example.com', message: 'x'.repeat(1001)});
+
+    expect(response.status).toBe(400);
+    expect(response.body.errorName).toBe('ValidationError');
+    expect(response.body.fields).toHaveProperty('message');
+  });
+
   it('check invite code: should succeed', async () => {
     let stub2 = sandbox.stub(accountsInterface,'validateInviteCode');
     const mockInvitation = { invitation_code: 'test_code' } as any;
@@ -1156,6 +1170,28 @@ describe('Admin API', () => {
       expect(result).toEqual(invitation);
       expect(result.email).toBe('newuser@test.com');
       expect(stub.called).toBe(true);
+    });
+  });
+
+  describe('POST /api/v1/admin/invitations route handler', () => {
+    it('returns 400 with errorName ValidationError when the service rejects the message', async () => {
+      const stub = sandbox.stub(accountsInterface, 'inviteNewAccount');
+      stub.rejects(new ValidationError('Message must be a string of at most 1000 characters', { message: ['invalid_message'] }));
+      const adminHandlers = new AdminAccountRouteHandlers(accountsInterface);
+      const router = express.Router();
+      router.use(express.json());
+      router.post('/handler', (req, res, next) => {
+        req.user = adminAccount;
+        next();
+      }, adminHandlers.sendInvitation.bind(adminHandlers));
+
+      const response = await request(testApp(router))
+        .post('/handler')
+        .send({ email: 'newuser@test.com', message: 'x'.repeat(1001) });
+
+      expect(response.status).toBe(400);
+      expect(response.body.errorName).toBe('ValidationError');
+      expect(response.body.fields).toHaveProperty('message');
     });
   });
 

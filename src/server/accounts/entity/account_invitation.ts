@@ -21,7 +21,7 @@ export default class AccountInvitationEntity extends Model {
   @Column({ type: DataType.STRING })
   declare email: string;
 
-  @Column({ type: DataType.STRING })
+  @Column({ type: DataType.TEXT })
   declare message: string;
 
   @Column({ type: DataType.STRING })

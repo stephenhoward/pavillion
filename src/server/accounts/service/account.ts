@@ -28,6 +28,7 @@ import { EventEmitter } from 'events';
 import EditorInvitationEmail from '@/server/calendar/model/editor_invitation_email';
 import { isValidLanguageCode } from '@/common/i18n/languages';
 import { ValidationError } from '@/common/exceptions/base';
+import { MAX_INVITATION_MESSAGE_LENGTH, isValidInvitationMessage } from '@/common/validation/invitationMessage';
 import { EditorAlreadyExistsError } from '@/common/exceptions/editor';
 import { isValidEmail, normalizeEmail } from '@/common/validation/email';
 import { logError } from '@/server/common/helper/error-logger';
@@ -90,6 +91,13 @@ export default class AccountService {
 
     if (!isValidEmail(email)) {
       throw new ValidationError('Invalid email format', { email: ['invalid_email_format'] });
+    }
+
+    if (message != null && !isValidInvitationMessage(message)) {
+      throw new ValidationError(
+        `Message must be a string of at most ${MAX_INVITATION_MESSAGE_LENGTH} characters`,
+        { message: ['invalid_message'] },
+      );
     }
 
     // Check if user has permission to send invitations based on registration mode

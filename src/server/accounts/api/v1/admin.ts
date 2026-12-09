@@ -3,6 +3,7 @@ import ExpressHelper from '@/server/common/helper/express';
 import AccountsInterface from '@/server/accounts/interface';
 import { Account } from '@/common/model/account';
 import { AccountApplicationNotConfirmedError } from '@/server/accounts/exceptions';
+import { ValidationError } from '@/common/exceptions/base';
 import { logError } from '@/server/common/helper/error-logger';
 
 export default class AdminAccountRouteHandlers {
@@ -161,6 +162,10 @@ export default class AdminAccountRouteHandlers {
       });
     }
     catch (error) {
+      if (error instanceof ValidationError) {
+        ExpressHelper.sendValidationError(res, error);
+        return;
+      }
       logError(error, 'Error sending invitation');
       res.status(500).json({ error: 'Failed to send invitation' });
     }
