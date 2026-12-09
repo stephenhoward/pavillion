@@ -520,6 +520,46 @@ describe('EditPlaceView', () => {
       focusSpy.mockRestore();
     });
 
+    it('should refocus the error container when a repeated save fails with the same message', async () => {
+      mockCreateLocation.mockRejectedValue(new Error('Server error'));
+      const wrapper = await createWrapper();
+      await wrapper.find('#place-name').setValue('New Place');
+
+      const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus');
+      const errorFocusCount = () => focusSpy.mock.instances.filter(
+        (el) => (el as HTMLElement).getAttribute('role') === 'alert',
+      ).length;
+
+      await wrapper.find('form').trigger('submit');
+      await flushPromises();
+      expect(errorFocusCount()).toBe(1);
+
+      await wrapper.find('form').trigger('submit');
+      await flushPromises();
+      expect(errorFocusCount()).toBe(2);
+
+      focusSpy.mockRestore();
+      mockCreateLocation.mockReset();
+    });
+
+    it('should refocus the error container when a repeated validation error has the same message', async () => {
+      const wrapper = await createWrapper();
+      const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus');
+      const errorFocusCount = () => focusSpy.mock.instances.filter(
+        (el) => (el as HTMLElement).getAttribute('role') === 'alert',
+      ).length;
+
+      await wrapper.find('form').trigger('submit');
+      await flushPromises();
+      expect(errorFocusCount()).toBe(1);
+
+      await wrapper.find('form').trigger('submit');
+      await flushPromises();
+      expect(errorFocusCount()).toBe(2);
+
+      focusSpy.mockRestore();
+    });
+
     it('should reveal the error below the sticky header instead of scrollIntoView', async () => {
       const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus');
       const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {});
