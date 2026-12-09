@@ -37,6 +37,7 @@ import {
   limitRegisterByEmail,
   limitConfirmPasswordResetByIp,
   limitAcceptInvitationByIp,
+  limitInvitationCheckByIp,
   limitEmailChangeByAccount,
 } from '@/server/common/middleware/rate-limiters';
 
@@ -277,6 +278,14 @@ describe('rate-limiters', () => {
       expect(windowMs).toBe(900000); // 15 minutes
     });
 
+    it('should use correct config values for invitation check by IP', () => {
+      const maxRequests = config.get<number>('rateLimit.invitation.check.byIp.max');
+      const windowMs = config.get<number>('rateLimit.invitation.check.byIp.windowMs');
+
+      expect(maxRequests).toBe(20);
+      expect(windowMs).toBe(900000); // 15 minutes
+    });
+
     it('should use correct config values for invitation accept by IP', () => {
       const maxRequests = config.get<number>('rateLimit.invitation.accept.byIp.max');
       const windowMs = config.get<number>('rateLimit.invitation.accept.byIp.windowMs');
@@ -461,6 +470,11 @@ describe('rate-limiters', () => {
       expect(typeof limitAcceptInvitationByIp).toBe('function');
     });
 
+    it('should export limitInvitationCheckByIp limiter', () => {
+      expect(limitInvitationCheckByIp).toBeDefined();
+      expect(typeof limitInvitationCheckByIp).toBe('function');
+    });
+
     it('should export limitEmailChangeByAccount limiter', () => {
       expect(limitEmailChangeByAccount).toBeDefined();
       expect(typeof limitEmailChangeByAccount).toBe('function');
@@ -628,12 +642,17 @@ describe('rate-limiters', () => {
       app.post('/invitations/:code', limitAcceptInvitationByIp, (req, res) => {
         res.json({ success: true });
       });
+      app.get('/invitations/:code', limitInvitationCheckByIp, (req, res) => {
+        res.json({ success: true });
+      });
 
       const responses = await Promise.all([
         request(app).post('/reset-password/code-a'),
         request(app).post('/reset-password/code-b'),
         request(app).post('/invitations/code-a'),
         request(app).post('/invitations/code-b'),
+        request(app).get('/invitations/code-a'),
+        request(app).get('/invitations/code-b'),
       ]);
 
       responses.forEach(response => {
