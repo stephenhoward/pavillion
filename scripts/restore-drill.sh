@@ -75,7 +75,8 @@
 #
 # Exit codes:
 #   0  every check passed and the scratch container was torn down
-#   1  a check failed, or a prerequisite was missing; the reason is on stderr
+#   1  a check failed, a prerequisite was missing, or another drill holds the
+#      lock; the reason is on stderr
 #   3  every check passed, but the scratch container could not be removed. The
 #      backup is fine; the host is not. A container holding a full unencrypted
 #      copy of the production database is still running and needs removing by
@@ -107,6 +108,20 @@
 #     variable name so it never appears on a command line or in the shell
 #     history, and never echoed. Verification connects over the container's
 #     unix socket, which needs no password at all.
+#
+# Unattended runs. The drill is meant to run on a schedule, so it also:
+#   - Takes an exclusive, non-blocking lock before anything else, on
+#     /run/lock/pavillion-restore-drill.lock, or /var/lock/ where /run/lock is
+#     absent. A second drill started while one is running exits 1 with "another
+#     restore drill is running" rather than waiting. The lock needs flock from
+#     util-linux; without it the drill exits 1 rather than run unlocked. A lock
+#     path that is a symlink is refused, not opened.
+#   - Labels its scratch container pavillion.restore-drill=1, and before
+#     starting it removes (docker rm -fv) every container carrying that label
+#     whose name starts with pavillion-restore-drill- — scratch containers an
+#     earlier drill left behind after a reboot, a SIGKILL or an exit 3 — naming
+#     each one it removes. The lock is what makes this safe: no other drill can
+#     be running, so nothing it matches is live.
 #
 # Not covered: media. Pavillion's backup system runs pg_dump only and produces
 # no media archive, so a passing drill says nothing about whether media is
@@ -164,6 +179,15 @@ SCRATCH_DB="restore_drill"
 # Tables whose emptiness in a live instance's backup means the dump is not
 # what the operator thinks it is.
 CORE_TABLES=(account calendar event)
+
+# Every scratch container is created with this label and named with this
+# prefix. The leaked-container sweep removes only containers carrying both, so
+# neither alone can make it touch a container the drill did not create.
+DRILL_CONTAINER_LABEL="pavillion.restore-drill=1"
+DRILL_CONTAINER_PREFIX="pavillion-restore-drill-"
+
+# The lock file's name, inside /run/lock or, where that is absent, /var/lock.
+DRILL_LOCK_NAME="pavillion-restore-drill.lock"
 
 CONTAINER_NAME=""
 _CLEANED_UP=0
@@ -254,6 +278,99 @@ on_signal() {
   err "Interrupted. Removing the drill container."
   cleanup_drill
   exit 130
+}
+
+# Prints the lock file path: inside the run-lock directory when it exists,
+# otherwise inside the var-lock one. The directories are arguments so the choice
+# is testable; main passes /run/lock and /var/lock.
+drill_lock_path() {
+  local run_lock_dir="$1" var_lock_dir="$2"
+  if [[ -d "${run_lock_dir}" ]]; then
+    echo "${run_lock_dir}/${DRILL_LOCK_NAME}"
+  else
+    echo "${var_lock_dir}/${DRILL_LOCK_NAME}"
+  fi
+}
+
+# Takes the exclusive drill lock for the rest of the process's life, or fails.
+#
+# The drill is scheduled, so two runs can overlap — a slow restore still going
+# when the next one fires, or an operator's manual run landing on a scheduled
+# one. Overlapping drills hold two full copies of production at once, and the
+# second's leaked-container sweep would remove the first's live container. So a
+# second drill refuses to start rather than queueing: -n, never a blocking wait.
+#
+# Fails closed when flock is missing. A drill that ran unlocked would make the
+# sweep unsafe, and the host that lacks flock (macOS, a minimal image) is not the
+# drill's target, so the cost is a stated error on a host that was never going
+# to run it on a schedule.
+#
+# A lock path that is a symlink is refused before it is opened, because opening
+# follows the link and would create or touch a file of whoever planted it. The
+# open appends rather than truncates, so if a link is planted between the test
+# and the open, the worst it buys is an empty file created; Linux's
+# fs.protected_symlinks closes that window in a sticky world-writable directory
+# like /run/lock.
+#
+# fd 9 rather than an allocated descriptor: `exec {fd}>` needs bash 4.1, and the
+# shell tests run on macOS's bash 3.2. The lock is released when the process
+# exits, however it exits, so no trap is needed to drop it.
+acquire_drill_lock() {
+  local lockfile="$1"
+  if ! command -v flock >/dev/null 2>&1; then
+    err "Error: flock is not on PATH. The drill takes an exclusive lock so two drills"
+    err "       never overlap, and will not run without one. Install util-linux."
+    return 1
+  fi
+  if [[ -L "${lockfile}" ]]; then
+    err "Error: the drill lock ${lockfile} is a symlink. Refusing to open it."
+    err "       Remove it and run the drill again."
+    return 1
+  fi
+  if ! exec 9>>"${lockfile}"; then
+    err "Error: could not open the drill lock ${lockfile}."
+    return 1
+  fi
+  if ! flock -n 9; then
+    err "Error: another restore drill is running (it holds ${lockfile})."
+    return 1
+  fi
+  return 0
+}
+
+# Keeps the names in a container listing that carry the drill's prefix. Anchored
+# at the start, so a name that merely contains the prefix is not the drill's.
+filter_drill_container_names() {
+  normalize_list "$1" | LC_ALL=C grep -e "^${DRILL_CONTAINER_PREFIX}" || true
+}
+
+# Removes scratch containers an earlier drill left behind: a host reboot, a
+# SIGKILL, or a teardown that exited 3. Each holds a full unencrypted copy of
+# production, and a scheduled drill would otherwise add one per failure.
+#
+# A container is removed only when it carries the drill's label AND its name has
+# the drill's prefix. Safe only because main() holds the drill lock first: no
+# other drill can be running, so every matching container is a leftover rather
+# than a live run's. -v takes the anonymous PGDATA volume with it, as in
+# cleanup_drill. A removal that fails is warned about and does not fail the
+# drill; this run's own container is unaffected by it.
+sweep_leaked_drill_containers() {
+  local listing names name
+  listing=$(docker ps -a --filter "label=${DRILL_CONTAINER_LABEL}" --format '{{.Names}}' 2>/dev/null) || listing=""
+  names=$(filter_drill_container_names "${listing}")
+  if [[ -z "${names}" ]]; then
+    return 0
+  fi
+  while IFS= read -r name; do
+    if docker rm --force --volumes "${name}" >/dev/null 2>&1; then
+      echo "Removed a scratch container left by an earlier drill: ${name}"
+    else
+      err "WARNING: could not remove ${name}, a scratch container left by an earlier drill."
+      err "         It may hold a full copy of a restored database. Remove it with:"
+      err "           docker rm -fv ${name}"
+    fi
+  done <<< "${names}"
+  return 0
 }
 
 # Appends this drill's verdict to the instance's durable drill log.
@@ -1023,6 +1140,10 @@ main() {
       ;;
   esac
 
+  # Before anything else the drill does, so an overlapping run stops here with
+  # nothing started. Held until the process exits.
+  acquire_drill_lock "$(drill_lock_path /run/lock /var/lock)" || return 1
+
   if ! command -v docker >/dev/null 2>&1; then
     err "Error: docker is not on PATH. The drill needs Docker to create its scratch database."
     return 1
@@ -1032,12 +1153,16 @@ main() {
 
   mount_spec=$(backup_mount_spec) || return 1
 
+  # Under the lock and before this run's own container exists, so everything it
+  # can match is a leftover.
+  sweep_leaked_drill_containers
+
   # The trap is installed before the container is created so that an interrupt
   # during docker run still tears down whatever was started.
   trap on_exit EXIT
   trap on_signal INT TERM
 
-  CONTAINER_NAME="pavillion-restore-drill-$$-${RANDOM}"
+  CONTAINER_NAME="${DRILL_CONTAINER_PREFIX}$$-${RANDOM}"
 
   # Generated per run, exported so docker run can take it by name. It is never
   # written to a command line, so it cannot appear in `ps` output or in shell
@@ -1067,6 +1192,7 @@ main() {
     --detach \
     --rm \
     --name "${CONTAINER_NAME}" \
+    --label "${DRILL_CONTAINER_LABEL}" \
     --network none \
     --cap-drop ALL \
     --cap-add DAC_OVERRIDE \

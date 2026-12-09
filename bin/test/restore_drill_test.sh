@@ -102,8 +102,22 @@ echo "test: docker run carries exactly the reviewed set of flags"
 run_flags=$(printf '%s\n' "${run_tokens}" \
   | grep -E '^--[a-z][a-z-]*$' \
   | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/[[:space:]]*$//')
-assert_eq "--cap-add --cap-drop --detach --env --memory --name --network --pids-limit --rm --security-opt --volume" \
+assert_eq "--cap-add --cap-drop --detach --env --label --memory --name --network --pids-limit --rm --security-opt --volume" \
   "$run_flags" "no flag has been added to or removed from the docker run"
+
+echo "test: the scratch container carries the label the leaked-container sweep filters on"
+# The sweep removes only containers carrying this label, so a drill container
+# created without it would never be swept, and one labelled differently from the
+# sweep's filter would be swept by nothing. Both sides read the one constant.
+assert_eq "1" "$(printf '%s\n' "${run_tokens}" | grep -c '^--label$')" "docker run sets exactly one label"
+assert_contains "$run_norm" '--label "${DRILL_CONTAINER_LABEL}"' "the label is the drill's own constant"
+assert_contains "$(cat "${DRILL}")" "DRILL_CONTAINER_LABEL=\"pavillion.restore-drill=1\"" \
+  "the label is pavillion.restore-drill=1"
+assert_contains "$(cat "${DRILL}")" "DRILL_CONTAINER_PREFIX=\"pavillion-restore-drill-\"" \
+  "the name prefix the sweep matches is pavillion-restore-drill-"
+sweep_src=$(sed -n '/^sweep_leaked_drill_containers() {/,/^}/p' "${DRILL}")
+assert_contains "$sweep_src" 'docker ps -a --filter "label=${DRILL_CONTAINER_LABEL}"' \
+  "the sweep lists containers by the same label the scratch container is given"
 
 echo "test: the scratch container is capped while it parses an untrusted archive"
 # no-new-privileges is asserted by VALUE. Docker parses it with strconv.ParseBool,
@@ -239,7 +253,7 @@ echo "test: the teardown traps exist and are installed before the container"
 assert_eq "1" "$(grep -c 'trap on_exit EXIT' "${DRILL}")" "an EXIT trap tears the container down"
 assert_eq "1" "$(grep -c 'trap on_signal INT TERM' "${DRILL}")" "an INT/TERM trap tears the container down"
 trap_line=$(grep -n 'trap on_signal INT TERM' "${DRILL}" | cut -d: -f1)
-name_line=$(grep -n 'CONTAINER_NAME="pavillion-restore-drill' "${DRILL}" | cut -d: -f1)
+name_line=$(grep -n 'CONTAINER_NAME="${DRILL_CONTAINER_PREFIX}' "${DRILL}" | cut -d: -f1)
 run_line=$(grep -n '^  if ! docker run' "${DRILL}" | cut -d: -f1)
 if (( trap_line > 0 && trap_line < name_line && name_line < run_line )); then
   echo "  PASS: traps installed (${trap_line}), then CONTAINER_NAME set (${name_line}), then docker run (${run_line})"
@@ -450,8 +464,12 @@ echo "test: main validates the settings before it starts a container"
 #
 # main() is called in a subshell because it installs its own EXIT trap, which
 # would otherwise replace this suite's cleanup trap and exit the test process.
+#
+# acquire_drill_lock is stubbed in every test that runs main(): it takes a real
+# lock under /run/lock, and macOS has no flock at all. The lock's own behaviour
+# is tested directly further down.
 docker() { case "$1" in run) echo "DOCKER-CALLED-RUN" ;; esac; return 1; }
-probe=$( (DRILL_TIMEOUT="abc"; main) 2>&1; echo "EXIT:$?")
+probe=$( (acquire_drill_lock() { return 0; }; DRILL_TIMEOUT="abc"; main) 2>&1; echo "EXIT:$?")
 unset -f docker
 assert_exit_code "1" "${probe##*EXIT:}" "a bad timeout fails the drill"
 assert_contains "$probe" "PAVILLION_DRILL_TIMEOUT" "the error names the variable the operator set"
@@ -515,7 +533,7 @@ assert_exit_code "0" "$?" "a dump-age window of 0 (check disabled) passes the se
 
 echo "test: main rejects a bad dump-age window before it starts a container"
 docker() { case "$1" in run) echo "DOCKER-CALLED-RUN" ;; esac; return 1; }
-probe=$( (MAX_DUMP_AGE_DAYS="abc"; main) 2>&1; echo "EXIT:$?")
+probe=$( (acquire_drill_lock() { return 0; }; MAX_DUMP_AGE_DAYS="abc"; main) 2>&1; echo "EXIT:$?")
 unset -f docker
 assert_exit_code "1" "${probe##*EXIT:}" "a bad dump-age window fails the drill"
 assert_contains "$probe" "PAVILLION_DRILL_MAX_DUMP_AGE_DAYS" "the error names the variable the operator set"
@@ -813,7 +831,7 @@ assert_contains "$(cat "${DRILL}")" 'MAX_EVENT_AGE_DAYS="${PAVILLION_DRILL_MAX_E
 
 echo "test: main rejects a bad event-age window before it starts a container"
 docker() { case "$1" in run) echo "DOCKER-CALLED-RUN" ;; esac; return 1; }
-probe=$( (MAX_EVENT_AGE_DAYS="abc"; main) 2>&1; echo "EXIT:$?")
+probe=$( (acquire_drill_lock() { return 0; }; MAX_EVENT_AGE_DAYS="abc"; main) 2>&1; echo "EXIT:$?")
 unset -f docker
 assert_exit_code "1" "${probe##*EXIT:}" "a bad event-age window fails the drill"
 assert_contains "$probe" "PAVILLION_DRILL_MAX_EVENT_AGE_DAYS" "the error names the variable the operator set"
@@ -836,6 +854,196 @@ assert_contains "$main_src" \
 assert_contains "$main_src" \
   "drill_psql \"\${SCRATCH_DB}\" 'SELECT EXTRACT(EPOCH FROM max(\"createdAt\"))::bigint FROM event;' 2>/dev/null" \
   "the newest event time is one aggregate through drill_psql with stderr discarded"
+
+# --- The drill lock ---------------------------------------------------------------
+#
+# Every test runs acquire_drill_lock in a subshell: it opens fd 9 on the lock file
+# with exec, and in this shell that descriptor would stay open for the rest of the
+# suite. flock is shadowed with a function where the test is about the script's
+# handling of flock's answer rather than flock itself; `command -v` finds a
+# function as readily as a binary. The real-flock tests run wherever util-linux is
+# installed, which is CI but not macOS.
+
+echo "test: drill_lock_path prefers /run/lock and falls back to /var/lock"
+mkdir -p "${WORK}/lock-run" "${WORK}/lock-var"
+assert_eq "${WORK}/lock-run/pavillion-restore-drill.lock" \
+  "$(drill_lock_path "${WORK}/lock-run" "${WORK}/lock-var")" "the run-lock directory is used when it exists"
+assert_eq "${WORK}/lock-var/pavillion-restore-drill.lock" \
+  "$(drill_lock_path "${WORK}/lock-absent" "${WORK}/lock-var")" "the var-lock directory is used when the run-lock one is absent"
+touch "${WORK}/lock-run-file"
+assert_eq "${WORK}/lock-var/pavillion-restore-drill.lock" \
+  "$(drill_lock_path "${WORK}/lock-run-file" "${WORK}/lock-var")" "a run-lock path that is not a directory is passed over"
+
+FLOCK_LOG="${WORK}/flock-calls"
+
+echo "test: acquire_drill_lock takes the lock non-blocking on fd 9 when it is free"
+flock() { printf '%s\n' "$*" >> "${FLOCK_LOG}"; return 0; }
+: > "${FLOCK_LOG}"
+free_lock="${WORK}/lock-run/free.lock"
+lock_out=$(acquire_drill_lock "${free_lock}" 2>&1; echo "EXIT:$?")
+assert_exit_code "0" "${lock_out##*EXIT:}" "a free lock is acquired"
+assert_eq "-n 9" "$(cat "${FLOCK_LOG}")" "flock is asked once, non-blocking, on the descriptor the file was opened on"
+if [[ -f "${free_lock}" ]]; then
+  echo "  PASS: the lock file is created"
+  _TESTS=$((_TESTS+1))
+else
+  fail "the lock file was not created"
+fi
+
+echo "test: acquire_drill_lock refuses a held lock with exit 1"
+flock() { printf '%s\n' "$*" >> "${FLOCK_LOG}"; return 1; }
+held_out=$(acquire_drill_lock "${free_lock}" 2>&1; echo "EXIT:$?")
+assert_exit_code "1" "${held_out##*EXIT:}" "a held lock fails the drill"
+assert_contains "$held_out" "another restore drill is running" "the message says why"
+
+echo "test: acquire_drill_lock refuses a lock path that is a symlink, without opening it"
+# Opening the path would follow the link, so a planted link could make the drill
+# create or touch a file of the planter's choosing. Refused before the open, and
+# flock is never asked.
+flock() { printf '%s\n' "$*" >> "${FLOCK_LOG}"; return 0; }
+: > "${FLOCK_LOG}"
+link_target="${WORK}/lock-link-target"
+printf 'keep\n' > "${link_target}"
+link_lock="${WORK}/lock-run/linked.lock"
+ln -s "${link_target}" "${link_lock}"
+link_out=$(acquire_drill_lock "${link_lock}" 2>&1; echo "EXIT:$?")
+assert_exit_code "1" "${link_out##*EXIT:}" "a symlinked lock path fails the drill"
+assert_contains "$link_out" "symlink" "the message names the symlink"
+assert_eq "keep" "$(cat "${link_target}")" "the link's target is untouched"
+assert_eq "" "$(cat "${FLOCK_LOG}")" "flock is never asked about a symlinked path"
+dangling_lock="${WORK}/lock-run/dangling.lock"
+ln -s "${WORK}/lock-nowhere" "${dangling_lock}"
+dangling_out=$(acquire_drill_lock "${dangling_lock}" 2>&1; echo "EXIT:$?")
+assert_exit_code "1" "${dangling_out##*EXIT:}" "a dangling symlink is refused too"
+if [[ -e "${WORK}/lock-nowhere" ]]; then
+  fail "the dangling symlink's target was created"
+else
+  echo "  PASS: the dangling symlink's target was not created"
+  _TESTS=$((_TESTS+1))
+fi
+
+echo "test: acquire_drill_lock fails closed, naming util-linux, when flock is missing"
+unset -f flock
+mkdir -p "${WORK}/empty-path"
+noflock_out=$( (PATH="${WORK}/empty-path"; acquire_drill_lock "${WORK}/lock-run/noflock.lock") 2>&1; echo "EXIT:$?")
+assert_exit_code "1" "${noflock_out##*EXIT:}" "a missing flock fails the drill rather than running it unlocked"
+assert_contains "$noflock_out" "util-linux" "the message names the package that provides flock"
+
+echo "test: acquire_drill_lock against a real flock"
+if command -v flock >/dev/null 2>&1; then
+  real_lock="${WORK}/lock-run/real.lock"
+  real_free=$( (acquire_drill_lock "${real_lock}") 2>&1; echo "EXIT:$?")
+  assert_exit_code "0" "${real_free##*EXIT:}" "a free lock is acquired"
+  # fd 8 holds the lock on its own open file description; acquire_drill_lock
+  # opens a second one on fd 9, which flock(2) treats as a competing holder.
+  real_held=$( (exec 8>>"${real_lock}"; flock -n 8 && acquire_drill_lock "${real_lock}") 2>&1; echo "EXIT:$?")
+  assert_exit_code "1" "${real_held##*EXIT:}" "an overlapping drill is refused"
+  assert_contains "$real_held" "another restore drill is running" "the overlap is reported"
+else
+  echo "  SKIP: flock is not installed on this host"
+fi
+
+echo "test: main takes the lock before it validates or touches Docker"
+docker() { echo "DOCKER-CALLED $1"; return 1; }
+lock_probe=$( (acquire_drill_lock() { echo "LOCK-ATTEMPTED $1"; return 1; }; DRILL_TIMEOUT="abc"; main) 2>&1; echo "EXIT:$?")
+unset -f docker
+assert_exit_code "1" "${lock_probe##*EXIT:}" "a lock that cannot be taken fails the drill"
+assert_contains "$lock_probe" "LOCK-ATTEMPTED $(drill_lock_path /run/lock /var/lock)" \
+  "main asks for the lock at the run-lock path, falling back to var-lock"
+assert_absent "$lock_probe" "PAVILLION_DRILL_TIMEOUT" "the lock comes before the settings are validated"
+assert_absent "$lock_probe" "DOCKER-CALLED" "the lock comes before any docker command"
+
+echo "test: main --help does not take the lock"
+help_lock=$( (acquire_drill_lock() { echo "LOCK-ATTEMPTED"; return 1; }; main --help) 2>&1; echo "EXIT:$?")
+assert_exit_code "0" "${help_lock##*EXIT:}" "--help still succeeds"
+assert_absent "$help_lock" "LOCK-ATTEMPTED" "--help never asks for the lock"
+
+echo "test: the lock is taken only from main, so sourcing the drill never reaches it"
+lock_calls=$(grep -n 'acquire_drill_lock "' "${DRILL}" | grep -v '^[0-9]*:[[:space:]]*#')
+assert_eq "1" "$(printf '%s\n' "${lock_calls}" | sed '/^$/d' | wc -l | tr -d ' ')" "there is exactly one call site"
+assert_contains "$main_src" 'acquire_drill_lock "$(drill_lock_path /run/lock /var/lock)"' \
+  "the call site is in main"
+
+# --- The leaked-container sweep ------------------------------------------------------
+
+echo "test: filter_drill_container_names keeps only names with the drill's prefix"
+names_in=$(printf '%s\n' \
+  'pavillion-restore-drill-123-456' \
+  'pavillion-app' \
+  'my-pavillion-restore-drill-x' \
+  'pavillion-restore-drill' \
+  '' \
+  'pavillion-worker' \
+  'pavillion-restore-drill-9-9')
+assert_eq "$(printf '%s\n' 'pavillion-restore-drill-123-456' 'pavillion-restore-drill-9-9')" \
+  "$(filter_drill_container_names "${names_in}")" "only prefix matches survive, in order"
+assert_eq "" "$(filter_drill_container_names "")" "an empty listing filters to nothing"
+
+SWEEP_LOG="${WORK}/sweep-docker-calls"
+SWEEP_RM_STATUS=0
+# Lists a labelled drill container, a labelled container whose name does not carry
+# the drill's prefix, and nothing else; logs every call one argv element per line.
+docker() {
+  local a
+  for a in "$@"; do printf '[%s]' "$a" >> "${SWEEP_LOG}"; done
+  printf '\n' >> "${SWEEP_LOG}"
+  case "$1" in
+    ps) printf '%s\n' 'pavillion-restore-drill-77-88' 'someone-elses-labelled-container' ;;
+    rm) return "${SWEEP_RM_STATUS}" ;;
+  esac
+  return 0
+}
+
+echo "test: sweep_leaked_drill_containers removes each labelled drill container with its volumes"
+: > "${SWEEP_LOG}"
+sweep_out=$(sweep_leaked_drill_containers 2>&1; echo "EXIT:$?")
+assert_exit_code "0" "${sweep_out##*EXIT:}" "the sweep succeeds"
+assert_eq "$(printf '%s\n' \
+  '[ps][-a][--filter][label=pavillion.restore-drill=1][--format][{{.Names}}]' \
+  '[rm][--force][--volumes][pavillion-restore-drill-77-88]')" \
+  "$(cat "${SWEEP_LOG}")" "it lists by label and removes only the prefixed name, volumes included"
+assert_contains "$sweep_out" "pavillion-restore-drill-77-88" "the removal is reported by name"
+assert_absent "$sweep_out" "someone-elses-labelled-container" "an unrelated container is neither removed nor mentioned"
+
+echo "test: sweep_leaked_drill_containers warns, and still returns 0, when a removal fails"
+SWEEP_RM_STATUS=1
+: > "${SWEEP_LOG}"
+sweep_out=$(sweep_leaked_drill_containers 2>&1; echo "EXIT:$?")
+assert_exit_code "0" "${sweep_out##*EXIT:}" "a failed removal does not fail the drill"
+assert_contains "$sweep_out" "WARNING" "the failed removal is reported"
+assert_contains "$sweep_out" "docker rm -fv pavillion-restore-drill-77-88" "the operator is given the manual command"
+SWEEP_RM_STATUS=0
+
+echo "test: sweep_leaked_drill_containers is silent when nothing has leaked"
+docker() { printf '%s\n' "$1" >> "${SWEEP_LOG}"; return 0; }
+: > "${SWEEP_LOG}"
+sweep_out=$(sweep_leaked_drill_containers 2>&1; echo "EXIT:$?")
+assert_eq "EXIT:0" "$sweep_out" "no output and success"
+assert_eq "ps" "$(cat "${SWEEP_LOG}")" "no removal is attempted"
+
+echo "test: main sweeps after the lock and before it starts its own container"
+docker() {
+  local last a
+  for a in "$@"; do last="$a"; done
+  case "$1" in
+    ps)
+      if [[ "$*" == *label=* ]]; then
+        echo "ps-label" >> "${SWEEP_LOG}"
+        echo 'pavillion-restore-drill-1-2'
+      fi
+      ;;
+    rm) [[ "${last}" == pavillion-restore-drill-1-2 ]] && echo "rm ${last}" >> "${SWEEP_LOG}" ;;
+    run) echo "run" >> "${SWEEP_LOG}"; return 1 ;;
+  esac
+  return 0
+}
+: > "${SWEEP_LOG}"
+order_out=$( (acquire_drill_lock() { echo "lock" >> "${SWEEP_LOG}"; return 0; }; main) 2>&1; echo "EXIT:$?")
+unset -f docker
+assert_exit_code "1" "${order_out##*EXIT:}" "the stubbed docker run fails the drill"
+assert_eq "$(printf '%s\n' lock ps-label 'rm pavillion-restore-drill-1-2' run)" "$(cat "${SWEEP_LOG}")" \
+  "lock, then list, then remove the leaked container, then start the new one"
+assert_contains "$order_out" "pavillion-restore-drill-1-2" "main reports the swept container"
 
 # --- main(), exercised with Docker and the scratch database stubbed ------------
 #
@@ -860,7 +1068,9 @@ run_main_stubbed() {
     MAX_DUMP_AGE_DAYS="$4"
     MAX_EVENT_AGE_DAYS="$5"
     MIGRATIONS_DIR="${MAIN_MIGRATIONS}"
-    # docker run succeeds and docker ps lists nothing, so teardown sees no leak.
+    acquire_drill_lock() { return 0; }
+    # docker run succeeds and docker ps lists nothing, so the sweep finds nothing
+    # and teardown sees no leak.
     docker() { return 0; }
     drill_exec() {
       case "$1" in
