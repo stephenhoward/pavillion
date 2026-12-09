@@ -25,6 +25,19 @@
     color: var(--pav-text-muted);
   }
 
+  /* Read-only state: a value the person can see, select and copy but not
+     change (e.g. the invited email on accept-invite). Selected by the
+     attribute, not :read-only, which also matches disabled and other
+     non-editable elements. Same surface as the read-only code-display mixin
+     in _forms.scss. It stays focusable, so it keeps the focus ring below
+     (declared after this rule at equal specificity so focus wins) and gets
+     no not-allowed cursor or dimming. */
+  &[readonly] {
+    background-color: var(--pav-surface-card);
+    border-color: var(--pav-border-subtle);
+    color: var(--pav-text-primary);
+  }
+
   &:focus-visible {
     outline: none;
     border-color: var(--pav-color-brand-primary);
@@ -43,6 +56,14 @@
       box-shadow: var(--pav-shadow-focus-brand);
     }
   }
+}
+
+/* Help line under an auth field (e.g. setup token, password rules). Spacing
+   from the field comes from the parent's gap; reference it from the field's
+   aria-describedby when it explains the input. */
+.auth-field__help {
+  font-size: var(--pav-font-size-xs);
+  color: var(--pav-text-secondary);
 }
 
 /* Inline text link used for "Forgot password?" / "Back to login" / "Resend"
