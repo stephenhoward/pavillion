@@ -4,6 +4,7 @@ import { TemplateDelegate } from 'handlebars';
 import handlebars from 'handlebars';
 import i18next from 'i18next';
 import { MailData } from '@/server/common/email/types';
+import { quoteLines, toSingleLine } from '@/server/common/helper/plain-text';
 
 /**
  * Compiles a Handlebars template from a file.
@@ -27,6 +28,20 @@ export const compileTemplate = (projectPath: string, templateFile: string): Temp
 
   return handlebars.compile(templateSource, isPlainText ? { noEscape: true } : undefined);
 };
+
+/**
+ * Copies `data`, reducing every top-level string value to a single line.
+ *
+ * @param data - Template or interpolation data (not modified)
+ * @returns A copy with string values flattened
+ */
+function singleLineValues(data: any): Record<string, unknown> {
+  const copy: Record<string, unknown> = { ...data };
+  for (const [key, value] of Object.entries(copy)) {
+    if (typeof value === 'string') copy[key] = toSingleLine(value);
+  }
+  return copy;
+}
 
 /**
  * Abstract base class for email messages with template support.
@@ -81,7 +96,7 @@ export abstract class EmailMessage {
   renderSubject(language: string, data: any): string {
     i18next.setDefaultNamespace(this.namespace);
     return i18next.t('subject', {
-      ...data,
+      ...singleLineValues(data),
       lng: language,
       interpolation: { escapeValue: false },
     });
@@ -92,12 +107,21 @@ export abstract class EmailMessage {
    *
    * @param language - Language code; exposed to the template as `language` (wins over any `language` in data)
    * @param data - Data object for template rendering (not modified)
+   * @param options.multiline - Keys holding free-form multi-line user text; these are fenced
+   *   with "> " per line instead of being flattened
    * @returns Rendered plaintext content
    */
-  renderPlaintext(language: string, data: any): string {
+  renderPlaintext(language: string, data: any, options?: { multiline?: string[] }): string {
     i18next.setDefaultNamespace(this.namespace);
 
-    return this.textTemplate({ ...data, language });
+    const multiline = new Set(options?.multiline ?? []);
+    const safe: Record<string, unknown> = { ...data };
+    for (const [key, value] of Object.entries(safe)) {
+      if (typeof value !== 'string') continue;
+      safe[key] = multiline.has(key) ? quoteLines(value) : toSingleLine(value);
+    }
+
+    return this.textTemplate({ ...safe, language });
   }
 
   /**

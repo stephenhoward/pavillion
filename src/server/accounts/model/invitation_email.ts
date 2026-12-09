@@ -39,7 +39,7 @@ class AccountInvitationEmail extends EmailMessage {
     return {
       emailAddress: this.invitation.email,
       subject: this.renderSubject(language, { instanceName: this.context.instanceName }),
-      textMessage: this.renderPlaintext(language, templateData),
+      textMessage: this.renderPlaintext(language, templateData, { multiline: ['message'] }),
       htmlMessage: this.renderHtml(language, templateData),
     };
   }

@@ -47,7 +47,7 @@ class EditorNotificationEmail extends EmailMessage {
         inviterName,
         message: this.message,
         calendarUrl,
-      }),
+      }, { multiline: ['message'] }),
       htmlMessage: this.renderHtml(language, {
         calendarName,
         inviterName,

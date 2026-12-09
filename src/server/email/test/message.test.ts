@@ -170,6 +170,39 @@ describe('EmailMessage', () => {
     });
   });
 
+  describe('content spoofing guard', () => {
+    it('flattens every string value and fences multiline keys without mutating the input', () => {
+      const data = { name: 'A\r\nB\u202E', note: 'x\ny', count: 3 };
+      const snapshot = JSON.parse(JSON.stringify(data));
+      const testMessage = new TestEmailMessage('test_email', textTemplateMock, htmlTemplateMock);
+
+      testMessage.renderPlaintext('en', data, { multiline: ['note'] });
+
+      const passed = (textTemplateMock as unknown as sinon.SinonStub).firstCall.args[0];
+      expect(passed.name).toBe('A B');
+      expect(passed.note).toBe('> x\n> y');
+      expect(passed.count).toBe(3);
+      expect(data).toEqual(snapshot);
+    });
+
+    it('gives the HTML template the raw values', () => {
+      const data = { name: 'A\r\nB\u202E' };
+      const testMessage = new TestEmailMessage('test_email', textTemplateMock, htmlTemplateMock);
+
+      testMessage.renderHtml('en', data);
+
+      expect((htmlTemplateMock as unknown as sinon.SinonStub).firstCall.args[0].name).toBe('A\r\nB\u202E');
+    });
+
+    it('single-lines subject values', () => {
+      const testMessage = new TestEmailMessage('test_email', textTemplateMock, htmlTemplateMock);
+
+      testMessage.renderSubject('en', { name: 'A\r\nBcc: x' });
+
+      expect(i18nextTStub.firstCall.args[1].name).toBe('A Bcc: x');
+    });
+  });
+
   describe('compileTemplate helper function', () => {
     let fsReadFileSyncStub: sinon.SinonStub;
     let handlebarsCompileStub: sinon.SinonStub;

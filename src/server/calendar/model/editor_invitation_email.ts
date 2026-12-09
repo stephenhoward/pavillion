@@ -56,7 +56,7 @@ class EditorInvitationEmail extends EmailMessage {
         calendarName,
         instanceName: this.context.instanceName,
       }),
-      textMessage: this.renderPlaintext(language, templateData),
+      textMessage: this.renderPlaintext(language, templateData, { multiline: ['message'] }),
       htmlMessage: this.renderHtml(language, templateData),
     };
   }

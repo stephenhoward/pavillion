@@ -79,7 +79,7 @@ class AutoEscalationNotificationEmail extends EmailMessage {
     return {
       emailAddress: this.recipientEmail,
       subject: this.renderSubject(language, {}),
-      textMessage: this.renderPlaintext(language, templateData),
+      textMessage: this.renderPlaintext(language, templateData, { multiline: ['reportDescription'] }),
       htmlMessage: this.renderHtml(language, templateData),
     };
   }

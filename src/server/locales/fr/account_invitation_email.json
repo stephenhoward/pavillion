@@ -10,6 +10,7 @@
   "signature": "Merci,",
   "footer_text": "Ceci est un message automatique, veuillez ne pas répondre à cet e-mail.",
   "inviter_message": "Message personnel de l'invitant : {{message}}",
+  "inviter_message_label": "Message personnel de l'invitant :",
   "invitation_message": "{{inviterName}} vous a invité à créer un compte sur {{instanceName}}, où vous pourrez publier et gérer votre propre calendrier d'événements.",
   "invitation_message_no_inviter": "Vous avez reçu une invitation à créer un compte sur {{instanceName}}, où vous pourrez publier et gérer votre propre calendrier d'événements.",
   "instructions_text": "Pour accepter cette invitation et créer votre compte, ouvrez ce lien dans votre navigateur :"

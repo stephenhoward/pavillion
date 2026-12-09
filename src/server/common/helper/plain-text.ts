@@ -122,3 +122,57 @@ export function toPlainText(text: unknown): string {
     .replace(CONTROL_RE, '')
     .replace(LINE_BREAK_RUN_RE, ' ');
 }
+
+/** Line terminators other than LF, normalized to LF before line handling. */
+const LINE_TERMINATOR_RE = /\r\n|\r|\u2028|\u2029/g;
+
+/** Every character that can end a line or move to a tab stop. */
+const SINGLE_LINE_BREAK_RE = /\r\n|[\r\n\t\u2028\u2029]/g;
+
+/** Removes the invisible and control characters shared by both helpers. */
+function stripInvisible(value: string): string {
+  return value
+    .replace(BIDI_CONTROL_RE, '')
+    .replace(ZERO_WIDTH_RE, '')
+    .replace(CONTROL_RE, '');
+}
+
+/**
+ * Reduces a value to one line for a plain-text email body or subject.
+ *
+ * Line breaks (CR, LF, CRLF, U+2028, U+2029) and tabs become a single space;
+ * bidi controls, zero-width characters and C0/C1 controls are removed. Unlike
+ * {@link toPlainText} it neither decodes entities nor strips tags, so it is
+ * idempotent and safe to run on a value that already went through
+ * `toPlainText` on the write path.
+ *
+ * @param value - Text to flatten; non-strings yield ''
+ * @returns The value on a single line
+ */
+export function toSingleLine(value: string): string {
+  if (typeof value !== 'string') return '';
+  return stripInvisible(value.replace(SINGLE_LINE_BREAK_RE, ' '));
+}
+
+/**
+ * Fences multi-line user text for a plain-text email body.
+ *
+ * Keeps the author's line breaks but prefixes every line with "> " (a bare ">"
+ * for blank lines), so the text cannot pass as the email's own copy. Bidi,
+ * zero-width and control characters are removed. Does not decode entities or
+ * strip tags. Returns '' for empty input so `{{#if value}}` still works.
+ *
+ * @param value - Text to quote; non-strings yield ''
+ * @returns The quoted text
+ */
+export function quoteLines(value: string): string {
+  if (typeof value !== 'string') return '';
+  const cleaned = stripInvisible(
+    value.replace(LINE_TERMINATOR_RE, '\n').replace(/\t/g, ' '),
+  ).trim();
+  if (cleaned === '') return '';
+  return cleaned
+    .split('\n')
+    .map((line) => (line.trim() === '' ? '>' : `> ${line}`))
+    .join('\n');
+}
