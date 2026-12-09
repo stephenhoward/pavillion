@@ -71,7 +71,7 @@
             spellcheck="false"
             required
           />
-          <div id="setup-token-description" class="field-description">{{ t('setup_token_description') }}</div>
+          <div id="setup-token-description" class="auth-field__help">{{ t('setup_token_description') }}</div>
         </div>
 
         <label for="setup-email" class="sr-only">{{ t('email_label') }}</label>
@@ -130,7 +130,7 @@
             :aria-describedby="invalidField === 'siteTitle' ? 'setup-error' : undefined"
             required
           />
-          <div class="field-description">{{ t('site_title_description') }}</div>
+          <div class="auth-field__help">{{ t('site_title_description') }}</div>
         </div>
 
         <div class="form-field">
@@ -141,7 +141,7 @@
             <option value="invitation">{{ t('registration_mode_invitation') }}</option>
             <option value="closed">{{ t('registration_mode_closed') }}</option>
           </select>
-          <div class="field-description">{{ t('registration_mode_description') }}</div>
+          <div class="auth-field__help">{{ t('registration_mode_description') }}</div>
         </div>
 
         <div class="button-group">
@@ -438,15 +438,6 @@ async function handleSubmit() {
       background-color: var(--pav-color-stone-700);
       border-color: var(--pav-color-stone-600);
       color: var(--pav-color-stone-100);
-    }
-  }
-
-  .field-description {
-    font-size: 0.875rem; /* 14px */
-    color: var(--pav-color-stone-600);
-
-    @media (prefers-color-scheme: dark) {
-      color: var(--pav-color-stone-400);
     }
   }
 }
