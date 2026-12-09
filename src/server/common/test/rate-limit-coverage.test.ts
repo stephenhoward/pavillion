@@ -118,6 +118,8 @@ const HIGH_ABUSE_RISK_ROUTES: { method: string; path: string }[] = [
   { method: 'POST', path: '/api/v1/applications/confirm/:token' },
   // Calendar-editor invitation acceptance (noUserOnly) — IP limiter.
   { method: 'POST', path: '/api/v1/invitations/:code' },
+  // Invitation check returns the invited email (address-harvesting surface) — IP limiter.
+  { method: 'GET', path: '/api/v1/invitations/:code' },
   // First-run setup (setup-token guessing surface) — IP limiter.
   { method: 'POST', path: '/api/v1/setup' },
   // Login — IP + email limiters.

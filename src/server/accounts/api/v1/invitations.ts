@@ -1,12 +1,21 @@
-import express, { Request, Response } from 'express';
+import express, { NextFunction, Request, Response } from 'express';
 import { Account } from '@/common/model/account';
 import { validatePassword } from '@/common/validation/password';
 import { ValidationError } from '@/common/exceptions/base';
 import AccountsInterface from '@/server/accounts/interface';
 import ExpressHelper from '@/server/common/helper/express';
 import { logError } from '@/server/common/helper/error-logger';
-import { limitAcceptInvitationByIp } from '@/server/common/middleware/rate-limiters';
+import { limitAcceptInvitationByIp, limitInvitationCheckByIp } from '@/server/common/middleware/rate-limiters';
 import { validateStringFields } from '@/server/common/middleware/validation';
+
+/**
+ * Marks the response uncacheable. Mounted ahead of the rate limiter on
+ * routes keyed by an invitation code, so a 429 carries the header too.
+ */
+function noStore(_req: Request, res: Response, next: NextFunction): void {
+  res.set('Cache-Control', 'no-store');
+  next();
+}
 
 export default class AccountInvitationRouteHandlers {
   private service: AccountsInterface;
@@ -19,7 +28,7 @@ export default class AccountInvitationRouteHandlers {
     var router = express.Router();
     router.get('/invitations', ExpressHelper.loggedInOnly, this.listInvitations.bind(this));
     router.post('/invitations', ExpressHelper.loggedInOnly, validateStringFields(['email']), this.inviteToRegister.bind(this));
-    router.get('/invitations/:code', ...ExpressHelper.noUserOnly, this.checkInviteCode.bind(this));
+    router.get('/invitations/:code', noStore, limitInvitationCheckByIp, ...ExpressHelper.noUserOnly, this.checkInviteCode.bind(this));
     router.post('/invitations/:code', limitAcceptInvitationByIp, ...ExpressHelper.noUserOnly, validateStringFields(['password']), this.acceptInvite.bind(this));
     router.delete('/invitations/:id', ExpressHelper.adminOnly, this.cancelInvite.bind(this));
     router.post('/invitations/:id/resend', ExpressHelper.adminOnly, this.resendInvite.bind(this));
@@ -69,10 +78,16 @@ export default class AccountInvitationRouteHandlers {
     }
   }
 
+  /**
+   * Reports whether an invitation code is usable and, if so, the address it
+   * was sent to. The code is a bearer credential emailed to that address, so
+   * the address is the only detail disclosed. Unknown, expired and consumed
+   * codes share one 404 body.
+   */
   async checkInviteCode(req: Request, res: Response) {
     try {
-      await this.service.validateInviteCode(req.params.code);
-      res.json({ valid: true });
+      const invitation = await this.service.validateInviteCode(req.params.code);
+      res.json({ valid: true, email: invitation.email });
     }
     catch {
       res.status(404);

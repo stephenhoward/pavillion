@@ -512,6 +512,24 @@ export const limitAcceptInvitationByIp: RequestHandler = isRateLimitEnabled()
   : noOpMiddleware;
 
 /**
+ * Invitation-check rate limiter by IP address.
+ *
+ * Caps GET /api/v1/invitations/:code, which answers a valid code with the
+ * address the invitation was sent to, so guessed codes cannot harvest
+ * addresses. Its bucket is separate from limitAcceptInvitationByIp so page
+ * loads by several invitees behind one IP do not use up the accept budget.
+ *
+ * Limits: 20 requests per IP per 15 minutes (default config).
+ */
+export const limitInvitationCheckByIp: RequestHandler = isRateLimitEnabled()
+  ? createIpRateLimiter(
+    config.get<number>('rateLimit.invitation.check.byIp.max'),
+    config.get<number>('rateLimit.invitation.check.byIp.windowMs'),
+    'invitation-check',
+  )
+  : noOpMiddleware;
+
+/**
  * Email-change rate limiter by authenticated account.
  *
  * Caps POST /api/auth/v1/email per account. Per the audit (pv-qqno.1, OQ2

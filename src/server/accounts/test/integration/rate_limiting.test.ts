@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import config from 'config';
 import express, { Express } from 'express';
 import request from 'supertest';
+import { randomUUID } from 'crypto';
 
 import {
   limitApplicationByIp,
@@ -10,6 +11,7 @@ import {
   limitRegisterByIp,
   limitRegisterByEmail,
   limitAcceptInvitationByIp,
+  limitInvitationCheckByIp,
 } from '@/server/common/middleware/rate-limiters';
 
 /**
@@ -82,6 +84,9 @@ describeOrSkip('Account Application Rate Limiting Integration Tests', () => {
     });
     app.post('/accept-invitation-ip-only', limitAcceptInvitationByIp, (req, res) => {
       res.json({ route: 'accept-invitation-ip' });
+    });
+    app.get('/check-invitation-ip-only', limitInvitationCheckByIp, (req, res) => {
+      res.json({ route: 'check-invitation-ip' });
     });
   });
 
@@ -481,6 +486,62 @@ describeOrSkip('Account Application Rate Limiting Integration Tests', () => {
       expect(realPost.body.error).toBe(
         'Too many invitation-accept requests from this IP, please try again later.',
       );
+
+      await realEnv.cleanup();
+    });
+  });
+
+  describe('limitInvitationCheckByIp', () => {
+    it('should return 429 once the per-IP limit is exhausted, and the same singleton limiter is wired on GET /api/v1/invitations/:code behind no-store', async () => {
+      const ipMax = config.get<number>('rateLimit.invitation.check.byIp.max');
+
+      const responses = [];
+      for (let i = 0; i < ipMax + 1; i++) {
+        responses.push(await request(app).get('/check-invitation-ip-only'));
+      }
+
+      for (let i = 0; i < ipMax; i++) {
+        expect(responses[i].status).toBe(200);
+      }
+
+      const blocked = responses[ipMax];
+      expect(blocked.status).toBe(429);
+      expect(blocked.body).toEqual({
+        error: 'Too many invitation-check requests from this IP, please try again later.',
+        errorName: 'RateLimitError',
+      });
+      expect(blocked.headers['ratelimit-limit']).toBe(String(ipMax));
+      expect(blocked.headers['ratelimit-remaining']).toBe('0');
+
+      // Phase 2: the exhausted singleton is the one on the real GET route, so a
+      // request for a real invitation is refused before the handler can return
+      // its email, and the no-store middleware ahead of the limiter still marks
+      // the 429 uncacheable. The check bucket is separate from the accept one.
+      const { TestEnvironment } = await import('@/server/common/test/lib/test_environment');
+      const { default: AccountInvitationEntity } = await import('@/server/accounts/entity/account_invitation');
+      const { AccountEntity } = await import('@/server/common/entity/account');
+
+      const realEnv = new TestEnvironment();
+      await realEnv.init();
+
+      const inviter = await AccountEntity.findOne();
+      const code = 'check-limit-code';
+      await AccountInvitationEntity.create({
+        id: randomUUID(),
+        invited_by: inviter!.id,
+        email: 'rate-limited-invitee@example.com',
+        message: 'join us',
+        invitation_code: code,
+      });
+
+      const realGet = await request(realEnv.app).get(`/api/v1/invitations/${code}`);
+      expect(realGet.status).toBe(429);
+      expect(realGet.body).toEqual({
+        error: 'Too many invitation-check requests from this IP, please try again later.',
+        errorName: 'RateLimitError',
+      });
+      expect(JSON.stringify(realGet.body)).not.toContain('rate-limited-invitee@example.com');
+      expect(realGet.headers['cache-control']).toBe('no-store');
 
       await realEnv.cleanup();
     });

@@ -292,6 +292,10 @@ rateLimit:
       byIp:
         windowMs: 900000  # 15 minutes in milliseconds
         max: 20  # 20 invitation acceptance attempts per IP per 15 minutes
+    check:
+      byIp:
+        windowMs: 900000  # 15 minutes in milliseconds
+        max: 20  # 20 invitation checks per IP per 15 minutes
   emailChange:
     byAccount:
       windowMs: 3600000  # 1 hour in milliseconds
