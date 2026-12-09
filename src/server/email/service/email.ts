@@ -8,7 +8,6 @@ import { SendmailTransport } from '@/server/email/transport/sendmail-transport';
 import { DevelopmentTransport } from '@/server/email/transport/development-transport';
 import { TestingTransport } from '@/server/email/transport/testing-transport';
 import { MailpitTransport } from '@/server/email/transport/mailpit-transport';
-import { logError } from '@/server/common/helper/error-logger';
 import { createLogger } from '@/server/common/helper/logger';
 
 const logger = createLogger('email');
@@ -187,7 +186,19 @@ class EmailServiceClass {
       return info;
     }
     catch (error) {
-      logError(error, `[Email] Failed to send via ${this.transportType} to domain=${recipientDomain}, subject="${data.subject}"`);
+      // Never hand the transport error to the logger: SMTP rejections quote the
+      // envelope recipient in message, response, recipient and rejected, so the
+      // address would reach the logs. Log an allowlist of non-identifying fields.
+      const err = (error ?? {}) as Record<string, unknown>;
+      logger.error({
+        transport: this.transportType,
+        recipientDomain,
+        subject: data.subject,
+        errorName: error instanceof Error ? error.name : undefined,
+        code: typeof err.code === 'string' ? err.code : undefined,
+        responseCode: typeof err.responseCode === 'number' ? err.responseCode : undefined,
+        command: typeof err.command === 'string' ? err.command : undefined,
+      }, 'Failed to send email');
       return null;
     }
   }
