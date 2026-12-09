@@ -102,6 +102,21 @@ assert_contains "$output" ".env" "summary lists .env for backup"
 assert_contains "$output" "secrets/" "summary lists secrets/ for backup"
 assert_contains "$output" "config/local.yaml" "summary lists config/local.yaml for backup"
 
+echo "test: a --domain with shell metacharacters is refused before any step runs"
+for bad in 'x.org;touch /tmp/pv-injected' 'a b.org' '$(id).org' 'Events.Example.org'; do
+  output=$(run_provision 0 --standalone "--domain=${bad}")
+  exit_code="${output##*EXIT:}"
+  if [[ "$exit_code" != "0" ]]; then
+    echo "  PASS: '${bad}' exits non-zero (${exit_code})"
+    _TESTS=$((_TESTS+1))
+  else
+    fail "'${bad}' should be refused"
+  fi
+  assert_contains "$output" "Invalid domain" "'${bad}' is named invalid"
+  assert_absent "$output" "deploy stub ran" "deploy.sh does not run for '${bad}'"
+  assert_absent "$output" "Server Provisioning" "no step banner is printed for '${bad}'"
+done
+
 echo "test: every apt-get call runs non-interactively"
 apt_calls=$(grep -cE '^[^#]*apt-get ' "${PROVISION}")
 noninteractive_calls=$(grep -cE '^[^#]*DEBIAN_FRONTEND=noninteractive apt-get ' "${PROVISION}")
