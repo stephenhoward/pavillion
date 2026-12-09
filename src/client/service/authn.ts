@@ -5,6 +5,12 @@ import { SessionExpiredError } from '@/common/exceptions/authentication';
 import { EmptyValueError } from '@/common/exceptions/base';
 import { CURRENT_CALENDAR_STORAGE_KEY } from '@/client/service/current-calendar-storage';
 
+/**
+ * The notice the sign-in page shows after an invitation is accepted. The
+ * accept page sends it and the sign-in page reads it, so both use this value.
+ */
+export const ACCOUNT_CREATED_NOTICE = 'account_created';
+
 interface JWTClaims {
   exp: number;
   id: string;
@@ -262,24 +268,34 @@ export default class AuthenticationService {
   }
 
   /**
-   * Accepts an account invitation using the provided code and sets a password.
+   * Accepts an account invitation, setting the new account's password, and
+   * signs the person in with the token the server returns. Only the password
+   * is sent; the email is the invited address the page already holds, kept
+   * in memory as `lastKnownEmail` exactly as `login` does.
+   *
+   * Once the server answers 2xx the account exists, so this never throws
+   * after that point: a response without a usable token clears any partial
+   * token write and reports `signedIn: false`.
    *
    * @param {string} code - Invitation code
    * @param {string} password - New password to set
-   * @returns {Promise<any>} Response data from the server
-   * @throws Will throw an error if accepting invitation fails
+   * @param {string} email - The invited address, for lastKnownEmail
+   * @returns {Promise<{ signedIn: boolean }>} Whether the person is now signed in
+   * @throws Will throw an error if the server refuses the invitation
    */
-  async accept_invitation(code: string, password: string) {
-    try {
-      let response = await axios.post( this._accountUrl('/invitations/' + code), {
-        code: code,
-        password: password,
-      });
+  async accept_invitation(code: string, password: string, email: string): Promise<{ signedIn: boolean }> {
+    const response = await axios.post( this._accountUrl('/invitations/' + encodeURIComponent(code)), {
+      password: password,
+    });
 
-      return response.data;
+    try {
+      this._set_token(response.data.jwt);
+      this.lastKnownEmail = email;
+      return { signedIn: true };
     }
-    catch (error) {
-      throw( error );
+    catch {
+      this._unset_token();
+      return { signedIn: false };
     }
   }
 
@@ -333,7 +349,8 @@ export default class AuthenticationService {
    * Validates an invitation token/code.
    *
    * @param {string} code - Invitation code to validate
-   * @returns {Promise<any>} Response data from the server with invitation details
+   * @returns {Promise<any>} Response data from the server unchanged:
+   *   `{ valid: true, email }`, the address the invitation was sent to
    * @throws Will throw an error if the code is invalid or empty
    */
   async check_invite_token(code: string) {
@@ -342,7 +359,7 @@ export default class AuthenticationService {
     }
 
     try {
-      let response = await axios.get(this._accountUrl('/invitations/' + code));
+      let response = await axios.get(this._accountUrl('/invitations/' + encodeURIComponent(code)));
       return response.data;
     }
     catch (error) {

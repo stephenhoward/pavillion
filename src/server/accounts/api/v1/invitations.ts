@@ -29,7 +29,7 @@ export default class AccountInvitationRouteHandlers {
     router.get('/invitations', ExpressHelper.loggedInOnly, this.listInvitations.bind(this));
     router.post('/invitations', ExpressHelper.loggedInOnly, validateStringFields(['email']), this.inviteToRegister.bind(this));
     router.get('/invitations/:code', noStore, limitInvitationCheckByIp, ...ExpressHelper.noUserOnly, this.checkInviteCode.bind(this));
-    router.post('/invitations/:code', limitAcceptInvitationByIp, ...ExpressHelper.noUserOnly, validateStringFields(['password']), this.acceptInvite.bind(this));
+    router.post('/invitations/:code', noStore, limitAcceptInvitationByIp, ...ExpressHelper.noUserOnly, validateStringFields(['password']), this.acceptInvite.bind(this));
     router.delete('/invitations/:id', ExpressHelper.adminOnly, this.cancelInvite.bind(this));
     router.post('/invitations/:id/resend', ExpressHelper.adminOnly, this.resendInvite.bind(this));
     app.use(routePrefix, router);
@@ -95,6 +95,12 @@ export default class AccountInvitationRouteHandlers {
     }
   }
 
+  /**
+   * Creates the invited account and signs the person in. Every kind of
+   * invitation answers with the same body, { jwt }, issued as by sign-in.
+   * Only the password is read from the body. A replayed code or an email
+   * that already has an account gets the same 400, with no token.
+   */
   async acceptInvite(req: Request, res: Response) {
     // Validate password before processing
     const passwordValidation = validatePassword(req.body.password || '');
@@ -110,19 +116,7 @@ export default class AccountInvitationRouteHandlers {
       const result = await this.service.acceptAccountInvite(req.params.code, req.body.password);
 
       if (result && result.account) {
-        const jwt = ExpressHelper.generateJWT(result.account);
-
-        // If there are calendar contexts, include them in the response
-        if (result.calendars && result.calendars.length > 0) {
-          res.json({
-            jwt,
-            calendars: result.calendars,
-          });
-        }
-        else {
-          // Maintain backward compatibility for admin invitations without calendar context
-          res.send(jwt);
-        }
+        res.json({ jwt: ExpressHelper.generateJWT(result.account) });
       }
       else {
         res.status(400);
