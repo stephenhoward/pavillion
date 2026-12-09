@@ -73,7 +73,7 @@ vi.mock('@/server/housekeeping/entity/backup', () => ({
   BackupEntity: { create: vi.fn().mockResolvedValue({}) },
 }));
 
-import OffsiteCopyService, { OFFSITE_KEY_PREFIX } from '@/server/housekeeping/service/offsite-copy';
+import OffsiteCopyService, { DEFAULT_OFFSITE_KEY_PREFIX } from '@/server/housekeeping/service/offsite-copy';
 import S3Destination, { buildClientConfig, type OffsiteS3Settings } from '@/server/housekeeping/service/offsite/s3';
 import BackupService from '@/server/housekeeping/service/backup';
 import { BackupEntity } from '@/server/housekeeping/entity/backup';
@@ -245,7 +245,7 @@ describe('OffsiteCopyService against a real S3-compatible server', () => {
 
   it('should store a copy that reads back byte-identical', async () => {
     const dump = syntheticDump();
-    const key = OFFSITE_KEY_PREFIX + path.basename(dump.localPath);
+    const key = DEFAULT_OFFSITE_KEY_PREFIX + path.basename(dump.localPath);
 
     expect(await copier('WRITER').copy(dump.localPath)).toBe(true);
 
@@ -263,7 +263,7 @@ describe('OffsiteCopyService against a real S3-compatible server', () => {
     const name = uniqueName();
     const first = syntheticDump(name);
     const second = syntheticDump(name);
-    const key = OFFSITE_KEY_PREFIX + name;
+    const key = DEFAULT_OFFSITE_KEY_PREFIX + name;
     const service = copier('WRITER');
 
     expect(await service.copy(first.localPath)).toBe(true);
@@ -279,7 +279,7 @@ describe('OffsiteCopyService against a real S3-compatible server', () => {
 
   it('should not let the server\'s key read, list or delete', async () => {
     const dump = syntheticDump();
-    const key = OFFSITE_KEY_PREFIX + path.basename(dump.localPath);
+    const key = DEFAULT_OFFSITE_KEY_PREFIX + path.basename(dump.localPath);
     expect(await copier('WRITER').copy(dump.localPath)).toBe(true);
     const denied = { code: 'AccessDenied', httpStatus: 403 };
 
@@ -287,12 +287,12 @@ describe('OffsiteCopyService against a real S3-compatible server', () => {
       .toEqual(denied);
     expect(await probe(() => writer.send(new ListObjectsV2Command({
       Bucket: env.OFFSITE_S3_BUCKET,
-      Prefix: OFFSITE_KEY_PREFIX,
+      Prefix: DEFAULT_OFFSITE_KEY_PREFIX,
     })))).toEqual(denied);
 
     // The deletes target a key that was never written, so no Object Lock
     // retention applies to it and a denial can only come from the key's policy.
-    const unwritten = OFFSITE_KEY_PREFIX + uniqueName();
+    const unwritten = DEFAULT_OFFSITE_KEY_PREFIX + uniqueName();
     expect(await probe(() => writer.send(new DeleteObjectCommand({ Bucket: env.OFFSITE_S3_BUCKET, Key: unwritten }))))
       .toEqual(denied);
     expect(await probe(() => writer.send(new DeleteObjectCommand({
@@ -324,7 +324,7 @@ describe('OffsiteCopyService against a real S3-compatible server', () => {
       expect(logged.includes(env.OFFSITE_S3_WRITER_A_ACCESS_KEY)).toBe(false);
       expect(logged.includes(env.OFFSITE_S3_WRITER_A_SECRET_KEY)).toBe(false);
       // A 403 that still wrote would leave a version behind.
-      expect((await versionsOf(OFFSITE_KEY_PREFIX + path.basename(dump.localPath))).length).toBe(0);
+      expect((await versionsOf(DEFAULT_OFFSITE_KEY_PREFIX + path.basename(dump.localPath))).length).toBe(0);
     });
 
     it('should still report the local backup complete when its copy is denied', async () => {
@@ -358,7 +358,7 @@ describe('OffsiteCopyService against a real S3-compatible server', () => {
       expect(failureLogs()).toEqual([
         expect.objectContaining({ filename: metadata.filename, errorCode: 'AccessDenied', httpStatus: 403 }),
       ]);
-      expect((await versionsOf(OFFSITE_KEY_PREFIX + metadata.filename)).length).toBe(0);
+      expect((await versionsOf(DEFAULT_OFFSITE_KEY_PREFIX + metadata.filename)).length).toBe(0);
     });
   });
 });

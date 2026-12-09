@@ -354,6 +354,10 @@ housekeeping:
     # until bucket is non-empty). s3 is the only driver today.
     offsite:
       driver: 's3'
+      # Key prefix every copy is stored under; instances sharing one bucket
+      # each need their own. Set by BACKUP_S3_PREFIX: the env name keeps the
+      # BACKUP_S3_ family because s3 is the only driver.
+      prefix: 'pavillion-backups/'
       s3:
         bucket: ''
         region: 'us-east-1'
