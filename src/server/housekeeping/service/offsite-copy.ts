@@ -201,8 +201,12 @@ export default class OffsiteCopyService {
       );
       return;
     }
-    // The prefix is named so an operator can compare it with the expiry rule.
-    logger.info({ ...this.targetFields(), prefix: this.keyPrefix }, 'Off-host backup copy enabled');
+    // The prefix is named so an operator can compare it with the expiry rule,
+    // redacted in case a secret was pasted into the wrong setting.
+    logger.info(
+      { ...this.targetFields(), prefix: this.redact(this.keyPrefix ?? undefined) },
+      'Off-host backup copy enabled',
+    );
   }
 
   /**

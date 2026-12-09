@@ -192,6 +192,14 @@ describe('OffsiteCopyService', () => {
       expect(logCalls[0][1]).toMatchObject({ prefix: 'community-a/' });
     });
 
+    it('should redact a configured secret pasted into the prefix on the enabled line', () => {
+      new OffsiteCopyService('s3', fakeDestination(), ACCESS_KEY).logStartup();
+
+      expect(logCalls[0][0]).toBe('info');
+      expect(logCalls[0][1]).toMatchObject({ prefix: '[redacted]/' });
+      expect(JSON.stringify(logCalls)).not.toContain(ACCESS_KEY);
+    });
+
     it('should log a prefix configError on the misconfigured line without the value', () => {
       new OffsiteCopyService('s3', fakeDestination(), `${SECRET_KEY}*`).logStartup();
 

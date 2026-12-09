@@ -212,6 +212,7 @@ describe('Docker Configuration', () => {
       'BACKUP_S3_ACCESS_KEY',
       'BACKUP_S3_SECRET_KEY',
       'BACKUP_S3_SECRET_KEY_FILE',
+      'BACKUP_S3_PREFIX',
     ];
 
     function serviceEnvironment(service: string): string[] {
@@ -242,9 +243,11 @@ describe('Docker Configuration', () => {
       expect(raw).not.toMatch(/^\s*#\s*s3:/m);
     });
 
-    it('should map the BACKUP_S3_* variables onto housekeeping.backup.offsite.s3', () => {
+    it('should map the BACKUP_S3_* variables onto housekeeping.backup.offsite', () => {
       const mapping = parseYaml(readFileSync('config/custom-environment-variables.yaml', 'utf-8'));
 
+      // The key prefix belongs to the driver-agnostic copy, not to s3.
+      expect(mapping.housekeeping.backup.offsite.prefix).toBe('BACKUP_S3_PREFIX');
       expect(mapping.housekeeping.backup.offsite.s3).toEqual({
         bucket: 'BACKUP_S3_BUCKET',
         region: 'BACKUP_S3_REGION',
