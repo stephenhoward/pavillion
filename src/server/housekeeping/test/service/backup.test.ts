@@ -80,6 +80,20 @@ describe('BackupService', () => {
       expect(result.filename).toContain(datePrefix);
     });
 
+    it('should generate filenames the restore drill can date', () => {
+      // scripts/restore-drill.sh reads a dump's age from its filename with this
+      // exact pattern (DUMP_FILENAME_PATTERN). A format change that breaks it
+      // would fail every drill's dump-fresh check.
+      const drillPattern = /^pavillion_[0-9]{8}_[0-9]{6}_[a-z]+\.dump$/;
+      const timestamp = DateTime.fromISO('2026-03-15T02:00:00');
+
+      for (const type of ['manual', 'scheduled']) {
+        const filename = (service as any).generateFilename(timestamp, type);
+        expect(filename).toMatch(drillPattern);
+        expect(filename).toBe(`pavillion_20260315_020000_${type}.dump`);
+      }
+    });
+
     it('should categorize backup correctly based on date', async () => {
       // Test monthly (1st of month)
       const now = DateTime.now().set({ day: 1, hour: 12 });

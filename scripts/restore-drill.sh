@@ -45,6 +45,14 @@
 #                             scripts/backup.sh already documents. If the
 #                             container is not running the outcome is not
 #                             recorded and the drill's verdict is unaffected.
+#   PAVILLION_DRILL_MAX_DUMP_AGE_DAYS
+#                             The drilled dump may be at most this many days
+#                             old, read from the time in its filename. Default:
+#                             3, which tolerates one or two missed nightly
+#                             backups. 0 skips the check; set it to 0 to drill a
+#                             dump whose filename is not BackupService's
+#                             pavillion_YYYYMMDD_HHMMSS_<type>.dump. At most
+#                             3650; a larger value is rejected, not clamped.
 #
 # Examples:
 #   ./scripts/restore-drill.sh
@@ -113,11 +121,24 @@ MIGRATIONS_DIR="${PAVILLION_MIGRATIONS_DIR:-${REPO_ROOT}/migrations}"
 # the same thing. Not to be confused with CONTAINER_NAME below, which is the
 # throwaway scratch database.
 WORKER_CONTAINER="${PAVILLION_CONTAINER:-pavillion-worker}"
+# How many days old the drilled dump may be. 0 skips the dump-fresh check.
+MAX_DUMP_AGE_DAYS="${PAVILLION_DRILL_MAX_DUMP_AGE_DAYS:-3}"
 
 # Upper bound on PAVILLION_DRILL_TIMEOUT. An hour is far longer than any real
 # postgres start-up and short enough that a mistyped value cannot leave a
 # container holding a copy of production alive overnight.
 DRILL_TIMEOUT_MAX=3600
+
+# Upper bound on every day-window setting. Ten years is past any window that
+# still means something; the cap exists so the value has a known size before it
+# reaches arithmetic, not to second-guess the operator.
+DRILL_DAY_WINDOW_MAX=3650
+
+# The filename BackupService writes (generateFilename in
+# src/server/housekeeping/service/backup.ts): pavillion_YYYYMMDD_HHMMSS_<type>.dump.
+# backup.test.ts asserts a generated name matches this, so the two cannot drift
+# apart silently.
+DUMP_FILENAME_PATTERN='^pavillion_([0-9]{8})_([0-9]{6})_[a-z]+\.dump$'
 
 # The scratch database name. Deliberately not the production database name, so
 # a mistyped connection string cannot resolve to anything real.
@@ -478,6 +499,87 @@ evaluate_core_table_counts() {
   return 0
 }
 
+# Prints the UTC epoch encoded in a BackupService dump filename, or prints
+# nothing and returns 1 when the name is not in that form or does not hold a
+# real date and time. The time is read as UTC: BackupService stamps it in the
+# container's zone, UTC by default, and an offset of hours does not matter
+# against a window measured in days.
+#
+# GNU date first, because the drill's target is a Linux host; BSD date second,
+# because the shell tests run on macOS, where -d is an illegal option and fails
+# rather than misreading the string. If neither converts it, the caller's check
+# fails closed on the empty result.
+parse_dump_epoch() {
+  local filename="$1" ymd hms epoch
+  if [[ ! "${filename}" =~ ${DUMP_FILENAME_PATTERN} ]]; then
+    return 1
+  fi
+  ymd="${BASH_REMATCH[1]}"
+  hms="${BASH_REMATCH[2]}"
+  epoch=$(date -u -d "${ymd:0:4}-${ymd:4:2}-${ymd:6:2} ${hms:0:2}:${hms:2:2}:${hms:4:2}" +%s 2>/dev/null) \
+    || epoch=$(date -u -j -f '%Y%m%d%H%M%S' "${ymd}${hms}" +%s 2>/dev/null) \
+    || return 1
+  if [[ ! "${epoch}" =~ ^[0-9]+$ ]]; then
+    return 1
+  fi
+  echo "${epoch}"
+}
+
+# Decides whether the drilled dump is recent enough. Returns 0 for a pass, 1 for
+# a fail and 2 when the window is 0 and the check is skipped, so the caller can
+# show a skip as a skip rather than as a pass.
+#
+# Without this check a scheduled drill, which always picks the newest dump, would
+# keep passing against an ever-older one after backups stopped, and the last
+# successful drill would read as healthy.
+#
+# "now" is an argument so the decision is pure. Like evaluate_core_table_counts it
+# fails closed: an empty or non-numeric epoch means the dump's age is unknown, and
+# an unknown age is a failure rather than a pass. Each epoch is bounded to 12
+# digits before it reaches arithmetic, for the same wrap reason as the timeout.
+# The window is skipped before the dump's epoch is read, because 0 is the setting
+# for a foreign dump whose filename does not parse.
+#
+# Messages carry the check name and an age in days, never the filename.
+evaluate_dump_age() {
+  local dump_epoch="$1" now_epoch="$2" max_days="$3" age age_days
+
+  if [[ ! "${max_days}" =~ ^[0-9]{1,4}$ ]]; then
+    err "FAIL: dump fresh: the age limit is not a whole number of days."
+    return 1
+  fi
+  max_days=$((10#${max_days}))
+  if (( max_days == 0 )); then
+    return 2
+  fi
+
+  if [[ ! "${dump_epoch}" =~ ^[0-9]{1,12}$ ]]; then
+    err "FAIL: dump fresh: the dump's age could not be read from its filename."
+    err "      The drill reads it from BackupService's pavillion_YYYYMMDD_HHMMSS_<type>.dump form."
+    err "      To drill a dump from elsewhere, set PAVILLION_DRILL_MAX_DUMP_AGE_DAYS=0."
+    return 1
+  fi
+  if [[ ! "${now_epoch}" =~ ^[0-9]{1,12}$ ]]; then
+    err "FAIL: dump fresh: the current time could not be read."
+    return 1
+  fi
+
+  age=$(( 10#${now_epoch} - 10#${dump_epoch} ))
+  # A day of slack for a container zone ahead of UTC. Past that, a dump dated in
+  # the future would pass for as long as the clock or the name stayed wrong.
+  if (( age < -86400 )); then
+    err "FAIL: dump fresh: the dump is dated more than a day in the future. Check the host clock."
+    return 1
+  fi
+  if (( age > max_days * 86400 )); then
+    age_days=$(( (age + 86399) / 86400 ))
+    err "FAIL: dump fresh: the dump is ${age_days} days old, past the ${max_days}-day limit."
+    err "      Check that scheduled backups are still running."
+    return 1
+  fi
+  return 0
+}
+
 # Reduces pg_restore's own output to the part that is safe to print.
 #
 # What this guarantees: the operator sees which pg_restore operation failed —
@@ -685,6 +787,9 @@ s/^.*$/pg_restore: error: [redacted]/
 # container can exist — but that is incidental protection resting on a rule
 # documented nowhere in this script, and it evaporates the moment the order of
 # those two steps changes. So the sibling gets the sibling's guard.
+#
+# The day windows reach arithmetic in their evaluate_* checks just as the timeout
+# does, so each gets the timeout's guard through validate_day_window.
 validate_drill_settings() {
   if [[ ! "${DRILL_TIMEOUT}" =~ ^[0-9]+$ ]]; then
     err "Error: PAVILLION_DRILL_TIMEOUT must be a whole number of seconds: ${DRILL_TIMEOUT}"
@@ -704,6 +809,7 @@ validate_drill_settings() {
     err "       The scratch container holds a full copy of production while it waits."
     return 1
   fi
+  validate_day_window PAVILLION_DRILL_MAX_DUMP_AGE_DAYS "${MAX_DUMP_AGE_DAYS}" || return 1
   if [[ -z "${DRILL_IMAGE}" ]]; then
     err "Error: PAVILLION_DRILL_IMAGE is empty. Set it to a Postgres image reference."
     return 1
@@ -714,6 +820,24 @@ validate_drill_settings() {
   fi
   if [[ "${WORKER_CONTAINER}" == -* ]]; then
     err "Error: PAVILLION_CONTAINER must be a container name, not an option: ${WORKER_CONTAINER}"
+    return 1
+  fi
+  return 0
+}
+
+# Validates one day-window setting, in the timeout check's style: digits only,
+# the digit count bounded before any comparison (bash arithmetic is 64-bit and
+# wraps), and a too-large value rejected rather than clamped. 0 is valid and
+# disables the window's check. Called from validate_drill_settings, so it runs
+# before any container starts.
+validate_day_window() {
+  local name="$1" value="$2"
+  if [[ ! "${value}" =~ ^[0-9]+$ ]]; then
+    err "Error: ${name} must be a whole number of days: ${value}"
+    return 1
+  fi
+  if (( ${#value} > 4 )) || (( 10#${value} > DRILL_DAY_WINDOW_MAX )); then
+    err "Error: ${name} must be at most ${DRILL_DAY_WINDOW_MAX} days: ${value}"
     return 1
   fi
   return 0
@@ -780,6 +904,7 @@ wait_for_scratch_db() {
 
 main() {
   local requested="" listing backup mount_spec expected applied present counts restore_output
+  local dump_epoch dump_age_status
   local -a failures=()
 
   case "${1:-}" in
@@ -915,6 +1040,18 @@ main() {
 
   echo "Checking the restored database..."
 
+  # Read from the filename, not the restored data, so it needs no query. It sits
+  # with the other checks rather than failing early so one run reports every
+  # failed check together.
+  dump_epoch=$(parse_dump_epoch "${backup}") || dump_epoch=""
+  dump_age_status=0
+  evaluate_dump_age "${dump_epoch}" "$(date -u +%s)" "${MAX_DUMP_AGE_DAYS}" || dump_age_status=$?
+  case "${dump_age_status}" in
+    0) echo "  PASS  dump fresh" ;;
+    2) echo "  SKIP  dump fresh" ;;
+    *) failures+=("dump fresh") ;;
+  esac
+
   # stderr is left visible on this query alone: it has no fallback value, so its
   # own error text is the operator's only diagnosis. What it can print is psql's
   # connection and syntax diagnostics for a query whose result set is table
@@ -965,9 +1102,10 @@ main() {
   echo ""
   if (( ${#failures[@]} > 0 )); then
     err "RESTORE DRILL FAILED: ${#failures[@]} check(s) failed: ${failures[*]}"
-    # failures[@] holds only this script's own fixed literals — "schema present",
-    # "migrations consistent", "core tables non-empty" — so the recorded reason is
-    # the same verdict printed above and carries nothing from the dump.
+    # failures[@] holds only this script's own fixed literals — "dump fresh",
+    # "schema present", "migrations consistent", "core tables non-empty" — so the
+    # recorded reason is the same verdict printed above and carries nothing from
+    # the dump.
     record_drill_result "${backup}" fail "failed checks: ${failures[*]}"
     return 1
   fi

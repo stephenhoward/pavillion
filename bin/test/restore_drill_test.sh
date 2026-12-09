@@ -490,6 +490,37 @@ DRILL_TIMEOUT="90" DRILL_IMAGE="postgres:17" WORKER_CONTAINER="pavillion-worker"
   validate_drill_settings >/dev/null 2>&1
 assert_exit_code "0" "$?" "an ordinary container name passes validation"
 
+echo "test: validate_day_window accepts 0 and the cap, and nothing past either end"
+# A day window reaches the same bash arithmetic the timeout does, so it gets the
+# timeout's guard: digits only, a digit-count bound before any comparison (a
+# 20-digit value wraps in 64-bit arithmetic and would otherwise compare as small),
+# and rejection rather than clamping. 0 is a valid value — it disables the check.
+for good_window in '0' '3' '365' '3650'; do
+  validate_day_window PAVILLION_DRILL_MAX_DUMP_AGE_DAYS "${good_window}" >/dev/null 2>&1
+  assert_exit_code "0" "$?" "day window '${good_window}' is accepted"
+done
+for bad_window in '3651' 'abc' '' '-1' '1e3' '0x10' '9 9' '99999999999999999999' 'waited[$(echo PWNED)]'; do
+  err_out=$(validate_day_window PAVILLION_DRILL_MAX_DUMP_AGE_DAYS "${bad_window}" 2>&1; echo "EXIT:$?")
+  assert_exit_code "1" "${err_out##*EXIT:}" "day window '${bad_window}' is rejected"
+  assert_contains "$err_out" "PAVILLION_DRILL_MAX_DUMP_AGE_DAYS" "the error names the variable the operator set"
+done
+
+echo "test: validate_drill_settings validates the dump-age window"
+err_out=$(DRILL_TIMEOUT="90" DRILL_IMAGE="postgres:17" MAX_DUMP_AGE_DAYS="3651" \
+  validate_drill_settings 2>&1; echo "EXIT:$?")
+assert_exit_code "1" "${err_out##*EXIT:}" "a dump-age window past the cap fails the settings check"
+assert_contains "$err_out" "PAVILLION_DRILL_MAX_DUMP_AGE_DAYS" "the error names the variable the operator set"
+DRILL_TIMEOUT="90" DRILL_IMAGE="postgres:17" MAX_DUMP_AGE_DAYS="0" validate_drill_settings >/dev/null 2>&1
+assert_exit_code "0" "$?" "a dump-age window of 0 (check disabled) passes the settings check"
+
+echo "test: main rejects a bad dump-age window before it starts a container"
+docker() { case "$1" in run) echo "DOCKER-CALLED-RUN" ;; esac; return 1; }
+probe=$( (MAX_DUMP_AGE_DAYS="abc"; main) 2>&1; echo "EXIT:$?")
+unset -f docker
+assert_exit_code "1" "${probe##*EXIT:}" "a bad dump-age window fails the drill"
+assert_contains "$probe" "PAVILLION_DRILL_MAX_DUMP_AGE_DAYS" "the error names the variable the operator set"
+assert_absent "$probe" "DOCKER-CALLED-RUN" "no container was created before the window was rejected"
+
 echo "test: main --help renders the header block and exits 0"
 help_out=$(main --help 2>&1; echo "EXIT:$?")
 assert_exit_code "0" "${help_out##*EXIT:}" "--help is a success"
@@ -503,6 +534,7 @@ assert_contains "$usage_out" "PAVILLION_BACKUP_DIR" "PAVILLION_BACKUP_DIR is doc
 assert_contains "$usage_out" "PAVILLION_DRILL_IMAGE" "PAVILLION_DRILL_IMAGE is documented"
 assert_contains "$usage_out" "PAVILLION_DRILL_TIMEOUT" "PAVILLION_DRILL_TIMEOUT is documented"
 assert_contains "$usage_out" "PAVILLION_MIGRATIONS_DIR" "PAVILLION_MIGRATIONS_DIR is documented"
+assert_contains "$usage_out" "PAVILLION_DRILL_MAX_DUMP_AGE_DAYS" "PAVILLION_DRILL_MAX_DUMP_AGE_DAYS is documented"
 assert_contains "$usage_out" "130" "exit code 130 (interrupted) is documented"
 
 echo "test: list_expected_migrations reads .ts basenames and ignores README.md"
@@ -620,6 +652,89 @@ assert_exit_code "1" "${err_out##*EXIT:}" "a non-numeric count is a failure"
 counts=$(printf '%s\n' 'account|1' 'calendar|2' 'event|17')
 evaluate_core_table_counts "${counts}" >/dev/null 2>&1
 assert_exit_code "0" "$?" "a count of 1 still passes"
+
+# --- Dump freshness -----------------------------------------------------------
+
+# 2026-03-15 02:00:00 UTC, the time encoded in the fixture filenames below.
+DUMP_EPOCH=1773540000
+DAY=86400
+
+echo "test: parse_dump_epoch reads the UTC time from a BackupService filename"
+# Both backup types, on whichever date(1) this host has: the drill runs on a Linux
+# host with GNU date and these tests run on macOS with BSD date.
+assert_eq "${DUMP_EPOCH}" "$(parse_dump_epoch 'pavillion_20260315_020000_scheduled.dump')" \
+  "a scheduled dump's filename yields its epoch"
+assert_eq "${DUMP_EPOCH}" "$(parse_dump_epoch 'pavillion_20260315_020000_manual.dump')" \
+  "a manual dump's filename yields its epoch"
+assert_eq "$((DUMP_EPOCH + 3600 + 61))" "$(parse_dump_epoch 'pavillion_20260315_030101_scheduled.dump')" \
+  "the time of day is read to the second"
+
+echo "test: parse_dump_epoch fails on a filename BackupService did not write"
+for foreign in 'backup.dump' 'pavillion_20260315_020000_scheduled.dump.partial' \
+  'pavillion_2026031_0200000_scheduled.dump' 'pavillion_20260315_020000_Scheduled.dump' \
+  'pavillion_20260315_020000_.dump' 'xpavillion_20260315_020000_scheduled.dump' \
+  'pavillion_20261301_020000_scheduled.dump' 'pavillion_20260315_250000_scheduled.dump' ''; do
+  parse_out=$(parse_dump_epoch "${foreign}" 2>&1; echo "EXIT:$?")
+  assert_exit_code "1" "${parse_out##*EXIT:}" "filename '${foreign}' is not parsed"
+  assert_eq "EXIT:1" "${parse_out}" "nothing is printed for '${foreign}'"
+done
+
+echo "test: evaluate_dump_age passes a dump inside the window, up to exactly N days"
+evaluate_dump_age "${DUMP_EPOCH}" "$((DUMP_EPOCH + DAY))" 3 >/dev/null 2>&1
+assert_exit_code "0" "$?" "a day-old dump passes a 3-day window"
+evaluate_dump_age "${DUMP_EPOCH}" "$((DUMP_EPOCH + 3 * DAY))" 3 >/dev/null 2>&1
+assert_exit_code "0" "$?" "a dump exactly 3 days old passes a 3-day window"
+evaluate_dump_age "${DUMP_EPOCH}" "${DUMP_EPOCH}" 3 >/dev/null 2>&1
+assert_exit_code "0" "$?" "a dump taken this second passes"
+evaluate_dump_age "${DUMP_EPOCH}" "$((DUMP_EPOCH + 3 * DAY))" 003 >/dev/null 2>&1
+assert_exit_code "0" "$?" "a zero-padded window is read as decimal, not octal"
+
+echo "test: evaluate_dump_age fails one second past the window, with the age in days"
+age_out=$(evaluate_dump_age "${DUMP_EPOCH}" "$((DUMP_EPOCH + 3 * DAY + 1))" 3 2>&1; echo "EXIT:$?")
+assert_exit_code "1" "${age_out##*EXIT:}" "a dump 3 days and 1 second old fails a 3-day window"
+assert_contains "$age_out" "dump fresh" "the failure names the check"
+assert_contains "$age_out" "4 days old" "the age is reported in whole days, rounded up"
+assert_contains "$age_out" "3-day limit" "the failure names the window"
+age_out=$(evaluate_dump_age "${DUMP_EPOCH}" "$((DUMP_EPOCH + 30 * DAY))" 3 2>&1; echo "EXIT:$?")
+assert_exit_code "1" "${age_out##*EXIT:}" "a month-old dump fails"
+assert_contains "$age_out" "30 days old" "an exact number of days is not rounded up"
+
+echo "test: evaluate_dump_age fails a dump dated more than a day in the future"
+# A clock or filename that puts the dump ahead of the host would otherwise pass
+# forever, which is the silent pass this check exists to prevent. A day of slack
+# covers a container whose zone is not UTC.
+evaluate_dump_age "$((DUMP_EPOCH + 3600 * 14))" "${DUMP_EPOCH}" 3 >/dev/null 2>&1
+assert_exit_code "0" "$?" "a dump a few hours ahead (a zone offset) passes"
+future_out=$(evaluate_dump_age "$((DUMP_EPOCH + 2 * DAY))" "${DUMP_EPOCH}" 3 2>&1; echo "EXIT:$?")
+assert_exit_code "1" "${future_out##*EXIT:}" "a dump two days in the future fails"
+assert_contains "$future_out" "dump fresh" "the failure names the check"
+
+echo "test: evaluate_dump_age fails closed when the dump's date is unknown"
+unknown_out=$(evaluate_dump_age "" "$((DUMP_EPOCH + DAY))" 3 2>&1; echo "EXIT:$?")
+assert_exit_code "1" "${unknown_out##*EXIT:}" "an unparseable filename (empty epoch) fails"
+assert_contains "$unknown_out" "dump fresh" "the failure names the check"
+assert_contains "$unknown_out" "PAVILLION_DRILL_MAX_DUMP_AGE_DAYS=0" \
+  "the operator drilling a foreign dump is told how to skip the check"
+for bad_args in 'abc|1773626400|3' '1773540000||3' '1773540000|now|3' '1773540000|1773626400|' \
+  '1773540000|1773626400|x' '-5|1773626400|3' '99999999999999999999|1773626400|3'; do
+  IFS='|' read -r a_dump a_now a_max <<< "${bad_args}"
+  evaluate_dump_age "${a_dump}" "${a_now}" "${a_max}" >/dev/null 2>&1
+  assert_exit_code "1" "$?" "arguments '${bad_args}' fail closed"
+done
+
+echo "test: evaluate_dump_age skips at a window of 0, whatever the dump's date"
+# Distinct from pass so the caller can show the check as skipped rather than
+# passed. 0 is the documented setting for drilling a foreign dump, whose
+# filename does not parse, so the skip must not depend on the epoch.
+evaluate_dump_age "" "$((DUMP_EPOCH + DAY))" 0 >/dev/null 2>&1
+assert_exit_code "2" "$?" "window 0 skips a dump with no readable date"
+evaluate_dump_age "${DUMP_EPOCH}" "$((DUMP_EPOCH + 400 * DAY))" 0 >/dev/null 2>&1
+assert_exit_code "2" "$?" "window 0 skips an old dump"
+
+echo "test: main runs the dump-fresh check and adds it to the failed checks"
+main_src=$(sed -n '/^main() {/,/^}/p' "${DRILL}")
+assert_contains "$main_src" 'evaluate_dump_age' "main() evaluates the dump's age"
+assert_contains "$main_src" 'failures+=("dump fresh")' "a stale dump joins the failed checks by its fixed name"
 
 # --- Redaction --------------------------------------------------------------
 #
