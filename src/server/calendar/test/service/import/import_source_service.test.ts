@@ -727,7 +727,12 @@ describe('ImportSourceService', () => {
 
         expect(calls).toBe(2);
         expect(result.run.eventsDispatchIncomplete).toBe(1);
-        expect(settledSpy.calledOnceWithExactly(dispatchSettleMs())).toBe(true);
+        expect(settledSpy.calledOnce).toBe(true);
+        expect(settledSpy.firstCall.args[0]).toBe(dispatchSettleMs());
+        expect(settledSpy.firstCall.args[1]).toEqual({
+          importSourceId: expect.any(String),
+          calendarId: expect.any(String),
+        });
       });
 
       it('reports 0 when every listener completes', async () => {

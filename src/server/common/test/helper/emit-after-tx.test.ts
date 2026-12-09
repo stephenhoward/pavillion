@@ -276,6 +276,29 @@ describe('emitAfterTx', () => {
       expect(mockWarn).toHaveBeenCalledWith({ incomplete: 1 }, 'events.dispatch.late_settled');
     });
 
+    it('merges the caller-supplied log context into the late line', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { tx, commit } = fakeTransaction();
+      const tally = trackDispatch(tx);
+      let finishLate!: (outcome: HandlerOutcome) => void;
+      eventBus.on('thing', () => new Promise<HandlerOutcome>(resolve => { finishLate = resolve; }));
+
+      emitAfterTx(eventBus, 'thing', {}, tx);
+      await commit();
+      const result = tally.settled(5000, { importSourceId: 'src-1', calendarId: 'cal-1' });
+      await vi.advanceTimersByTimeAsync(5000);
+      await result;
+
+      finishLate('failed');
+      await new Promise(resolve => setImmediate(resolve));
+
+      expect(mockWarn).toHaveBeenCalledOnce();
+      expect(mockWarn).toHaveBeenCalledWith(
+        { importSourceId: 'src-1', calendarId: 'cal-1', incomplete: 1 },
+        'events.dispatch.late_settled',
+      );
+    });
+
     it('clears the deadline timer when every emission settles in time', async () => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       const { tx, commit } = fakeTransaction();
