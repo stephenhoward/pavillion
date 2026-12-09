@@ -3,6 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils';
 import i18next from 'i18next';
 import I18NextVue from 'i18next-vue';
 import axios from 'axios';
+import { DateTime } from 'luxon';
 import HousekeepingStatus from '@/client/components/admin/housekeeping-status.vue';
 import enAdmin from '@/client/locales/en/admin.json';
 import esAdmin from '@/client/locales/es/admin.json';
@@ -18,6 +19,7 @@ const GIB = 1024 ** 3;
 const status = {
   lastBackup: null,
   nextBackup: null,
+  lastSuccessfulDrill: null,
   diskUsage: {
     percentageUsed: 62.5,
     totalBytes: String(100 * GIB),
@@ -85,5 +87,75 @@ describe('HousekeepingStatus', () => {
     const wrapper = await mountExpanded();
 
     expect(wrapper.find('.disk-measured').text()).toBe(expected);
+  });
+
+  describe('last restore drill card', () => {
+    const drill = {
+      date: '2026-01-12T04:15:00.000Z',
+      backupFilename: 'pavillion-daily-2026-01-12.sql.gz',
+      checksSkipped: false,
+    };
+
+    function mockDrill(lastSuccessfulDrill: typeof drill | null) {
+      vi.mocked(axios.get).mockResolvedValue({ data: { ...status, lastSuccessfulDrill } });
+    }
+
+    function drillCard(wrapper: Awaited<ReturnType<typeof mountExpanded>>) {
+      const card = wrapper.findAll('.info-card')
+        .find(c => c.find('.info-card-label').text() === 'Last restore drill');
+      expect(card).toBeDefined();
+      return card!;
+    }
+
+    it('shows the drill date and the backup filename it restored', async () => {
+      mockDrill(drill);
+
+      const card = drillCard(await mountExpanded());
+
+      expect(card.find('.info-card-value').text()).toBe(
+        DateTime.fromISO(drill.date).toLocaleString(DateTime.DATETIME_MED),
+      );
+      const meta = card.findAll('.info-card-meta').map(m => m.text());
+      expect(meta).toEqual([drill.backupFilename]);
+      expect(card.find('.info-card-empty').exists()).toBe(false);
+    });
+
+    it('says no drill has passed when there is none', async () => {
+      mockDrill(null);
+
+      const card = drillCard(await mountExpanded());
+
+      expect(card.find('.info-card-empty').text()).toBe('No restore drill has passed yet');
+      expect(card.find('.info-card-value').exists()).toBe(false);
+    });
+
+    it('notes that some checks were skipped on a weakened pass', async () => {
+      mockDrill({ ...drill, checksSkipped: true });
+
+      const card = drillCard(await mountExpanded());
+
+      const meta = card.findAll('.info-card-meta').map(m => m.text());
+      expect(meta).toEqual([drill.backupFilename, 'Some checks were skipped']);
+    });
+
+    it('sits directly after the last backup card', async () => {
+      mockDrill(drill);
+
+      const wrapper = await mountExpanded();
+
+      const labels = wrapper.findAll('.info-grid .info-card-label').map(l => l.text());
+      const lastBackup = labels.indexOf('Last Backup');
+      expect(lastBackup).toBeGreaterThanOrEqual(0);
+      expect(labels[lastBackup + 1]).toBe('Last restore drill');
+    });
+
+    it('renders the filename as text, not markup', async () => {
+      mockDrill({ ...drill, backupFilename: '<b>evil</b>.sql.gz' });
+
+      const card = drillCard(await mountExpanded());
+
+      expect(card.find('b').exists()).toBe(false);
+      expect(card.find('.info-card-meta').text()).toBe('<b>evil</b>.sql.gz');
+    });
   });
 });
