@@ -14,6 +14,8 @@
     "legend_calendar_creation": "Creación de calendario",
     "label_calendar_name": "Nombre del calendario",
     "label_calendar_title": "Título del calendario",
+    "label_calendar_description": "Descripción (opcional)",
+    "label_web_address": "Dirección web:",
     "calendar_title_placeholder": "Mi calendario comunitario",
     "calendar_title_help": "Un título legible para tu calendario",
     "guide_link": "Cómo crear un calendario",
