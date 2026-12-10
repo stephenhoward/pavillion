@@ -9,7 +9,7 @@ export interface PasswordValidationResult {
 /**
  * Minimum required password length
  */
-const MIN_PASSWORD_LENGTH = 8;
+export const MIN_PASSWORD_LENGTH = 8;
 
 /**
  * Check if password contains letters (a-z, A-Z)
