@@ -8,6 +8,8 @@ import {
   getPendingMigrations,
   getExecutedMigrations,
   clearMigrationSessionTimeouts,
+  listMigrationNames,
+  MIGRATIONS_TABLE,
 } from '@/server/common/migrations/runner';
 
 /**
@@ -39,6 +41,29 @@ describe('Migration Runner', () => {
   afterEach(async () => {
     // Close the database connection
     await sequelize.close();
+  });
+
+  describe('Shared migration names and table', () => {
+    it('should list the same names the runner discovers', async () => {
+      const pending = await getPendingMigrations(sequelize, testMigrationsDir);
+
+      expect(listMigrationNames(testMigrationsDir)).toEqual(pending);
+    });
+
+    it('should list the repository migrations the runner knows', async () => {
+      const repoMigrations = path.resolve(__dirname, '../../../../../migrations');
+      const known = (await createMigrationRunner(sequelize, repoMigrations).pending()).map((m) => m.name);
+
+      expect(listMigrationNames(repoMigrations)).toEqual(known);
+    });
+
+    it('should record executed migrations in the exported table', async () => {
+      await runMigrations(sequelize, testMigrationsDir);
+
+      const [rows] = await sequelize.query(`SELECT name FROM "${MIGRATIONS_TABLE}"`);
+
+      expect((rows as { name: string }[]).map((r) => r.name).sort()).toEqual(listMigrationNames(testMigrationsDir));
+    });
   });
 
   describe('Migration Discovery and Ordering', () => {
