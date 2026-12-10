@@ -118,6 +118,7 @@ const state = reactive({
   passwordError: '',
   invite_code: route.query.code || '',
   codeValidated: false,
+  email: undefined,
   password: '',
   password2: '',
   invitationAccepted: false,
@@ -136,6 +137,7 @@ async function checkInvitationCode() {
     const response = await authn.check_invite_token(state.invite_code);
     if ( response.valid ) {
       state.codeValidated = true;
+      state.email = response.email;
     }
     else {
       state.codeValidated = false;
@@ -207,7 +209,7 @@ async function setPassword() {
 
   state.form_error = '';
   try {
-    const response = await authn.accept_invitation(state.invite_code, state.password);
+    const response = await authn.accept_invitation(state.invite_code, state.password, state.email);
 
     // Handle enhanced response with calendar information
     if (response && response.calendars && response.calendars.length > 0) {

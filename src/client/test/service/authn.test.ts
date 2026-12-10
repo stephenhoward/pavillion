@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import sinon from 'sinon';
 import axios from 'axios';
 
-import AuthenticationService, { currentAccountId } from '@/client/service/authn';
+import AuthenticationService, { ACCOUNT_CREATED_NOTICE, currentAccountId } from '@/client/service/authn';
 import { SessionExpiredError } from '@/common/exceptions/authentication';
 import { EmptyValueError } from '@/common/exceptions/base';
 import { CURRENT_CALENDAR_STORAGE_KEY } from '@/client/service/current-calendar-storage';
@@ -237,6 +237,88 @@ describe('Invitation Management', () => {
     axios_delete.rejects(error);
 
     await expect(authentication.revoke_invitation('inv-123')).rejects.toThrow('Request failed with status 404');
+  });
+});
+
+describe('accept_invitation', () => {
+  it('stores the JWT, sets lastKnownEmail and returns signedIn: true on a 2xx with a JWT', async () => {
+    const authentication = makeAuth();
+    sandbox.stub(authentication, '_refresh_login');
+    const axios_post = sandbox.stub(axios, 'post');
+    axios_post.resolves({ status: 200, data: { jwt: fake_jwt } });
+
+    const result = await authentication.accept_invitation('code-1', 'Password-1!', 'invitee@example.com');
+
+    expect(result).toEqual({ signedIn: true });
+    expect(authentication.localStore.getItem('jwt')).toBe(fake_jwt);
+    expect(authentication.localStore.getItem('jw_token')).toBeTruthy();
+    expect(authentication.lastKnownEmail).toBe('invitee@example.com');
+    expect(axios_post.firstCall.args[0]).toBe('/api/v1/invitations/code-1');
+    expect(axios_post.firstCall.args[1]).toEqual({ password: 'Password-1!' });
+  });
+
+  it('returns signedIn: false without throwing and leaves no token on a 2xx without a JWT', async () => {
+    const authentication = makeAuth();
+    sandbox.stub(authentication, '_refresh_login');
+    sandbox.stub(axios, 'post').resolves({ status: 200, data: {} });
+
+    const result = await authentication.accept_invitation('code-1', 'Password-1!', 'invitee@example.com');
+
+    expect(result).toEqual({ signedIn: false });
+    expect(authentication.localStore.getItem('jwt')).toBeFalsy();
+    expect(authentication.localStore.getItem('jw_token')).toBeFalsy();
+    expect(authentication.lastKnownEmail).toBeNull();
+  });
+
+  it('throws on a non-2xx response', async () => {
+    const authentication = makeAuth();
+    const error = new axios.AxiosError('Bad request', '400', undefined, undefined, {
+      status: 400,
+      data: { error: 'Failed to accept invitation', errorName: 'InvitationAcceptanceError' },
+      statusText: 'Bad Request',
+      headers: {},
+      config: {} as any,
+    } as any);
+    sandbox.stub(axios, 'post').rejects(error);
+
+    await expect(authentication.accept_invitation('code-1', 'Password-1!', 'invitee@example.com')).rejects.toBe(error);
+    expect(authentication.localStore.getItem('jwt')).toBeFalsy();
+    expect(authentication.lastKnownEmail).toBeNull();
+  });
+
+  it('exports the account-created notice value the accept and sign-in pages share', () => {
+    expect(ACCOUNT_CREATED_NOTICE).toBe('account_created');
+  });
+
+  it('encodes the invitation code into a single path segment', async () => {
+    const authentication = makeAuth();
+    sandbox.stub(authentication, '_refresh_login');
+    const axios_post = sandbox.stub(axios, 'post').resolves({ status: 200, data: { jwt: fake_jwt } });
+
+    await authentication.accept_invitation('../auth/x?y', 'Password-1!', 'invitee@example.com');
+
+    expect(axios_post.firstCall.args[0]).toBe('/api/v1/invitations/..%2Fauth%2Fx%3Fy');
+  });
+});
+
+describe('check_invite_token', () => {
+  it('returns the response data unchanged, including the invited email', async () => {
+    const authentication = makeAuth();
+    const data = { valid: true, email: 'invitee@example.com' };
+    sandbox.stub(axios, 'get').resolves({ status: 200, data });
+
+    const result = await authentication.check_invite_token('code-1');
+
+    expect(result).toEqual({ valid: true, email: 'invitee@example.com' });
+  });
+
+  it('encodes the invitation code into a single path segment', async () => {
+    const authentication = makeAuth();
+    const axios_get = sandbox.stub(axios, 'get').resolves({ status: 200, data: { valid: true, email: 'a@b.c' } });
+
+    await authentication.check_invite_token('../auth/x?y');
+
+    expect(axios_get.firstCall.args[0]).toBe('/api/v1/invitations/..%2Fauth%2Fx%3Fy');
   });
 });
 

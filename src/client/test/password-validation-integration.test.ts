@@ -32,8 +32,8 @@ describe('Password Validation Integration', () => {
       });
 
       const defaultAuthn = {
-        check_invite_token: vi.fn().mockResolvedValue({ valid: true }),
-        accept_invitation: vi.fn().mockResolvedValue({ calendars: [] }),
+        check_invite_token: vi.fn().mockResolvedValue({ valid: true, email: 'invitee@example.com' }),
+        accept_invitation: vi.fn().mockResolvedValue({ signedIn: true }),
       };
 
       const wrapper = mountComponent(AcceptInvite, router, {
@@ -99,9 +99,9 @@ describe('Password Validation Integration', () => {
     });
 
     it('should accept valid passwords', async () => {
-      const acceptInvitationMock = vi.fn().mockResolvedValue({ calendars: [] });
+      const acceptInvitationMock = vi.fn().mockResolvedValue({ signedIn: true });
       const { wrapper, router } = mountAcceptInvite({
-        check_invite_token: vi.fn().mockResolvedValue({ valid: true }),
+        check_invite_token: vi.fn().mockResolvedValue({ valid: true, email: 'invitee@example.com' }),
         accept_invitation: acceptInvitationMock,
       });
 
@@ -110,6 +110,7 @@ describe('Password Validation Integration', () => {
       // Set state to show password form with a code
       (wrapper.vm as any).state.codeValidated = true;
       (wrapper.vm as any).state.invite_code = 'valid-code';
+      (wrapper.vm as any).state.email = 'invitee@example.com';
       await wrapper.vm.$nextTick();
 
       // Enter a valid password (letters + numbers, 8+ chars)
@@ -125,7 +126,7 @@ describe('Password Validation Integration', () => {
       await wrapper.vm.$nextTick();
 
       // API should have been called since validation passed
-      expect(acceptInvitationMock).toHaveBeenCalledWith('valid-code', 'password123');
+      expect(acceptInvitationMock).toHaveBeenCalledWith('valid-code', 'password123', 'invitee@example.com');
     });
   });
 

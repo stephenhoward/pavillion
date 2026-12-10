@@ -3,8 +3,15 @@ import request from 'supertest';
 import sinon from 'sinon';
 import { randomBytes, randomUUID } from 'crypto';
 import { DateTime } from 'luxon';
+import { EventEmitter } from 'events';
 
 import AccountInvitationEntity from '@/server/accounts/entity/account_invitation';
+import AccountService from '@/server/accounts/service/account';
+import CalendarInterface from '@/server/calendar/interface';
+import { AccountEntity } from '@/server/common/entity/account';
+import ConfigurationInterface from '@/server/configuration/interface';
+import EmailInterface from '@/server/email/interface';
+import SetupInterface from '@/server/setup/interface';
 import logger from '@/server/common/helper/logger';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 
@@ -47,9 +54,10 @@ describe('Invitation accept flow (integration)', () => {
   });
 
   /**
-   * Seeds an unexpired invitation with no calendar and returns its code.
+   * Seeds an unexpired invitation and returns its code. Without a calendar
+   * it is an admin invitation; with one it invites a calendar editor.
    */
-  async function seedInvitation(email: string): Promise<string> {
+  async function seedInvitation(email: string, calendarId?: string): Promise<string> {
     const code = randomBytes(16).toString('hex');
     await AccountInvitationEntity.create({
       id: randomUUID(),
@@ -57,8 +65,23 @@ describe('Invitation accept flow (integration)', () => {
       email,
       message: 'join us',
       invitation_code: code,
+      calendar_id: calendarId ?? null,
     });
     return code;
+  }
+
+  /**
+   * Creates an account with no roles for the given email.
+   */
+  async function createAccount(email: string): Promise<void> {
+    const configurationInterface = new ConfigurationInterface();
+    const accountService = new AccountService(
+      new EventEmitter(),
+      configurationInterface,
+      new SetupInterface(configurationInterface),
+      new EmailInterface(),
+    );
+    await accountService._setupAccount(email, 'Existing-pw!1');
   }
 
   /**
@@ -143,6 +166,121 @@ describe('Invitation accept flow (integration)', () => {
       expect(expired.status).toBe(404);
       expect(unknown.status).toBe(404);
       expect(loggedAny([email, 'quiet-expired@example.com', code, expiredCode, unknownCode])).toBe(false);
+    });
+  });
+
+  describe('POST /api/v1/invitations/:code', () => {
+    const password = 'Accepted-pw!1';
+
+    it('returns exactly { jwt } with Cache-Control: no-store for an admin invitation', async () => {
+      const code = await seedInvitation('admin-invitee@example.com');
+
+      const response = await request(env.app)
+        .post(`/api/v1/invitations/${code}`)
+        .send({ password });
+
+      expect(response.status).toBe(200);
+      expect(Object.keys(response.body)).toEqual(['jwt']);
+      expect(typeof response.body.jwt).toBe('string');
+      expect(response.body.jwt.length).toBeGreaterThan(0);
+      expect(response.headers['cache-control']).toBe('no-store');
+    });
+
+    it('returns exactly { jwt } with Cache-Control: no-store for a calendar-owner invitation', async () => {
+      const inviter = await AccountEntity.findByPk(inviterId);
+      const calendar = await new CalendarInterface(new EventEmitter())
+        .createCalendar(inviter!.toModel(), `acceptcal${randomBytes(4).toString('hex')}`);
+      const code = await seedInvitation('calendar-invitee@example.com', calendar.id);
+
+      const response = await request(env.app)
+        .post(`/api/v1/invitations/${code}`)
+        .send({ password });
+
+      expect(response.status).toBe(200);
+      expect(Object.keys(response.body)).toEqual(['jwt']);
+      expect(typeof response.body.jwt).toBe('string');
+      expect(response.body.jwt.length).toBeGreaterThan(0);
+      expect(response.headers['cache-control']).toBe('no-store');
+    });
+
+    it('returns 400 with no JWT when an accepted invitation is replayed', async () => {
+      const code = await seedInvitation('replayed@example.com');
+      const first = await request(env.app)
+        .post(`/api/v1/invitations/${code}`)
+        .send({ password });
+      expect(first.status).toBe(200);
+
+      const replay = await request(env.app)
+        .post(`/api/v1/invitations/${code}`)
+        .send({ password });
+
+      expect(replay.status).toBe(400);
+      expect(replay.body).toEqual({
+        error: 'Failed to accept invitation',
+        errorName: 'InvitationAcceptanceError',
+      });
+      expect(replay.body).not.toHaveProperty('jwt');
+      expect(replay.headers['cache-control']).toBe('no-store');
+    });
+
+    it('returns 400 with no JWT and no email when an account already exists for the invitation email', async () => {
+      await createAccount('existing@example.com');
+      const sameCode = await seedInvitation('existing@example.com');
+      const variantCode = await seedInvitation('Existing@Example.COM');
+
+      for (const code of [sameCode, variantCode]) {
+        const response = await request(env.app)
+          .post(`/api/v1/invitations/${code}`)
+          .send({ password });
+
+        expect(response.status).toBe(400);
+        expect(response.body).toEqual({
+          error: 'Failed to accept invitation',
+          errorName: 'InvitationAcceptanceError',
+        });
+        expect(response.headers['cache-control']).toBe('no-store');
+        expect(response.text.toLowerCase()).not.toContain('existing@example.com');
+      }
+    });
+
+    it('returns 400 with Cache-Control: no-store when the password field fails validation', async () => {
+      const code = await seedInvitation('no-password@example.com');
+
+      const response = await request(env.app)
+        .post(`/api/v1/invitations/${code}`)
+        .send({});
+
+      expect(response.status).toBe(400);
+      expect(response.body).not.toHaveProperty('jwt');
+      expect(response.headers['cache-control']).toBe('no-store');
+    });
+
+    it('accepts, replays and refuses without logging the email or the code', async () => {
+      const acceptedEmail = 'logged-accept@example.com';
+      const existingEmail = 'logged-existing@example.com';
+      await createAccount(existingEmail);
+      const acceptedCode = await seedInvitation(acceptedEmail);
+      const existingCode = await seedInvitation(existingEmail);
+      const variantCode = await seedInvitation('Logged-Existing@Example.com');
+      const loggedAny = spyOnLogs();
+
+      const accepted = await request(env.app).post(`/api/v1/invitations/${acceptedCode}`).send({ password });
+      const replayed = await request(env.app).post(`/api/v1/invitations/${acceptedCode}`).send({ password });
+      const existing = await request(env.app).post(`/api/v1/invitations/${existingCode}`).send({ password });
+      const variant = await request(env.app).post(`/api/v1/invitations/${variantCode}`).send({ password });
+
+      expect(accepted.status).toBe(200);
+      expect(replayed.status).toBe(400);
+      expect(existing.status).toBe(400);
+      expect(variant.status).toBe(400);
+      expect(loggedAny([
+        acceptedEmail,
+        existingEmail,
+        'Logged-Existing@Example.com',
+        acceptedCode,
+        existingCode,
+        variantCode,
+      ])).toBe(false);
     });
   });
 

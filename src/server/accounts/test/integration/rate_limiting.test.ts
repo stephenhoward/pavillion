@@ -486,6 +486,9 @@ describeOrSkip('Account Application Rate Limiting Integration Tests', () => {
       expect(realPost.body.error).toBe(
         'Too many invitation-accept requests from this IP, please try again later.',
       );
+      // The no-store middleware sits ahead of the limiter, so the 429 is
+      // uncacheable too.
+      expect(realPost.headers['cache-control']).toBe('no-store');
 
       await realEnv.cleanup();
     });
