@@ -56,7 +56,7 @@ function createCalendar(): Calendar {
   return calendar;
 }
 
-const mountSettings = async (pinia: Pinia, startPath = '/') => {
+const mountSettings = async (pinia: Pinia, startPath = '/', attachTo?: Element) => {
   const router: Router = createRouter({ history: createMemoryHistory(), routes });
   await router.push(startPath);
   await router.isReady();
@@ -64,6 +64,7 @@ const mountSettings = async (pinia: Pinia, startPath = '/') => {
   const wrapper = mountComponent(CalendarSettings, router, {
     pinia,
     props: { calendarId: CALENDAR_ID },
+    attachTo,
     stubs: {
       LoadingMessage: { template: '<div />' },
       ImageUpload: { template: '<div />' },
@@ -245,9 +246,11 @@ describe('CalendarSettings — extended features section', () => {
 
     it('says the payment is pending, not that it succeeded, while the gate is still closed', async () => {
       mockReturn('complete', { gateOpens: false });
+      const focusedBefore = document.activeElement;
 
-      ({ wrapper } = await mountSettings(pinia, `/?session_id=${SESSION_ID}`));
+      ({ wrapper } = await mountSettings(pinia, `/?session_id=${SESSION_ID}`, document.body));
 
+      expect(document.activeElement).toBe(focusedBefore);
       const pendingKey = 'calendars:settings.extended_features_payment_pending';
       expect(i18next.exists(pendingKey)).toBe(true);
       expect(wrapper.find('[role="status"]').text()).toBe(i18next.t(pendingKey));
@@ -255,6 +258,41 @@ describe('CalendarSettings — extended features section', () => {
         .not.toBe(i18next.t('calendars:settings.extended_features_enabled_success'));
       expect(wrapper.find('.alert--error').exists()).toBe(false);
       expect(wrapper.text()).not.toContain('Extended Features');
+    });
+
+    it('keeps the pending message on screen rather than clearing it on a timer', async () => {
+      // It is the only sign the payment is still being confirmed, so it must
+      // not vanish before the owner has read it (WCAG 2.2.1).
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        mockReturn('complete', { gateOpens: false });
+
+        ({ wrapper } = await mountSettings(pinia, `/?session_id=${SESSION_ID}`));
+        await vi.advanceTimersByTimeAsync(60_000);
+
+        expect(wrapper.find('[role="status"]').text())
+          .toBe(i18next.t('calendars:settings.extended_features_payment_pending'));
+      }
+      finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('clears the enabled message on the usual timer', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        mockReturn('complete');
+
+        ({ wrapper } = await mountSettings(pinia, `/?session_id=${SESSION_ID}`));
+        expect(wrapper.find('.alert--success').exists()).toBe(true);
+
+        await vi.advanceTimersByTimeAsync(60_000);
+
+        expect(wrapper.find('.alert--success').exists()).toBe(false);
+      }
+      finally {
+        vi.useRealTimers();
+      }
     });
 
     it('says the plan could not be confirmed when the session expired', async () => {

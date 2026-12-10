@@ -744,13 +744,20 @@ const disableExtendedFeatures = async () => {
 // A complete session is not yet an open gate: the provider's confirmation can
 // reach the server after the owner does. Success is claimed only once the
 // re-read gate is granted; until then the page says the payment is pending.
+//
+// The pending message is not put on a timer: it is the only sign the payment
+// is still being confirmed, so it stays until the owner leaves or reloads
+// (WCAG 2.2.1). The success message clears as every other report here does.
 useCheckoutReturn(async (outcome) => {
   if (outcome === 'success') {
     await refreshFundingAccess();
-    state.success = extendedFeaturesAccess.value === 'granted'
-      ? t('extended_features_enabled_success')
-      : t('extended_features_payment_pending');
-    clearMessages();
+    if (extendedFeaturesAccess.value === 'granted') {
+      state.success = t('extended_features_enabled_success');
+      clearMessages();
+    }
+    else {
+      state.success = t('extended_features_payment_pending');
+    }
     return;
   }
   state.error = t('extended_features_checkout_error');
