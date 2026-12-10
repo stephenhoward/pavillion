@@ -2,7 +2,9 @@ import { expect, describe, it, afterEach } from 'vitest';
 import { createMemoryHistory, createRouter, Router } from 'vue-router';
 import { RouteRecordRaw } from 'vue-router';
 import sinon from 'sinon';
+import { flushPromises } from '@vue/test-utils';
 
+import { ACCOUNT_CREATED_NOTICE } from '@/client/service/authn';
 import { mountComponent } from '@/client/test/lib/vue';
 import Login from '@/client/components/logged_out/login.vue';
 import LoginForm from '@/client/components/logged_out/LoginForm.vue';
@@ -19,13 +21,19 @@ const routes: RouteRecordRaw[] = [
   { path: '/policy', component: {}, name: 'instance-policy' },
 ];
 
-const mountLoginView = async (settings: Record<string, any> = {}, queryEmail?: string) => {
+const mountLoginView = async (
+  settings: Record<string, any> = {},
+  query?: string | Record<string, string>,
+) => {
   const router: Router = createRouter({
     history: createMemoryHistory(),
     routes: routes,
   });
-  if (queryEmail !== undefined) {
-    await router.push({ path: '/login', query: { email: queryEmail } });
+  if (query !== undefined) {
+    await router.push({
+      path: '/login',
+      query: typeof query === 'string' ? { email: query } : query,
+    });
   }
   else {
     await router.push('/login');
@@ -111,6 +119,39 @@ describe('Login Route View', () => {
     await wrapper.vm.$nextTick();
 
     expect(pushStub.calledWith('/calendar')).toBe(true);
+  });
+});
+
+describe('Login Account Created Notice', () => {
+
+  it('shows the account-created status, prefills the email, and strips email and notice from the URL', async () => {
+    const { wrapper, router } = await mountLoginView({}, {
+      email: 'new@example.com',
+      notice: ACCOUNT_CREATED_NOTICE,
+      keep: 'yes',
+    });
+    await flushPromises();
+
+    const notice = wrapper.find('.alert.alert--success[role="status"]');
+    expect(notice.exists()).toBe(true);
+    expect(notice.text()).toBe('Your account was created. Sign in to continue.');
+
+    const emailInput = wrapper.find('input[type="email"]');
+    expect((emailInput.element as HTMLInputElement).value).toBe('new@example.com');
+    expect(wrapper.findComponent(LoginForm).props('initialEmail')).toBe('new@example.com');
+
+    expect(router.currentRoute.value.query).toEqual({ keep: 'yes' });
+  });
+
+  it('shows no status message for an unknown notice value', async () => {
+    const { wrapper } = await mountLoginView({}, {
+      email: 'new@example.com',
+      notice: 'something_else',
+    });
+    await flushPromises();
+
+    expect(wrapper.find('[role="status"]').exists()).toBe(false);
+    expect(wrapper.find('.alert--success').exists()).toBe(false);
   });
 });
 

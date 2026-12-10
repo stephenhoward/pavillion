@@ -1,5 +1,6 @@
 {
   "login": {
+    "success_account_created": "Tu cuenta se ha creado. Inicia sesión para continuar.",
     "title": "Iniciar sesión en tu cuenta",
     "login_button": "Iniciar sesión",
     "email": "correo electrónico",
