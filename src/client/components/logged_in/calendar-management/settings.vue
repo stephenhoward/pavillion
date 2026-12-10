@@ -189,35 +189,28 @@
         </div>
 
         <!--
-          Extended Features.
+          Extended Features: rendered only while the gate is open.
 
-          The whole section is hidden while the gate answer is unknown. An
-          unreadable funding state is not an uncovered one, and this is the
-          site where that mattered: the old chain tested three status values
-          and let everything else — including the empty initial value — fall
-          through to the upsell branch, so a failed read structurally rendered
-          as "your community owes money". There are only three states here now
-          and the third renders nothing.
+          A closed gate is shown where the gated feature is used — the Widget
+          page's funding upsell (widget-domains.vue), where the owner meets
+          embedding — not here. A new calendar's first visit to General should
+          not open with a funding ask. An unknown gate renders nothing either:
+          an unreadable funding state is not an uncovered one.
+
+          No standing "these features need funding" line under the heading: on
+          an instance that does not charge at all every gate is open, and the
+          badge below is the whole truth.
+
+          What the calendar may do comes from the feature gate; the badge
+          wording comes from the display status, which is the only thing that
+          vocabulary decides.
         -->
-        <div v-if="extendedFeaturesAccess !== 'unknown'" class="setting-card">
-          <h2 ref="extendedFeaturesHeading" class="setting-label" tabindex="-1">
+        <div v-if="extendedFeaturesAccess === 'granted'" class="setting-card">
+          <h2 class="setting-label">
             {{ t('extended_features_label') }}
           </h2>
 
-          <!--
-            No standing "these features need funding" line under the heading.
-            It would repeat the upsell card's own pitch in the denied state,
-            and contradict the granted one on an instance that does not charge
-            at all — where every gate is open and the badge below is the whole
-            truth. Each state says its own piece instead.
-          -->
-
-          <!--
-            Granted. What the calendar may do comes from the feature gate; the
-            badge wording comes from the display status, which is the only
-            thing that vocabulary decides.
-          -->
-          <div v-if="extendedFeaturesAccess === 'granted'" class="setting-extended-status">
+          <div class="setting-extended-status">
             <span class="setting-badge setting-badge--enabled">
               {{ t(extendedFeaturesBadgeKey) }}
             </span>
@@ -255,18 +248,6 @@
               </div>
             </template>
           </div>
-
-          <!--
-            Denied. The card re-checks the gate before it shows anything, so it
-            stays mounted rather than sitting in a v-else: it reports
-            `plan-started` after the refresh that opens the gate, and an
-            unmounted component's emit is dropped.
-          -->
-          <FundingUpsellCard
-            :calendarId="props.calendarId"
-            :feature="EXTENDED_FEATURE"
-            @plan-started="onUpsellPlanStarted"
-          />
         </div>
       </div>
     </div>
@@ -282,7 +263,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, computed, nextTick, onMounted } from 'vue';
+import { reactive, ref, computed, onMounted } from 'vue';
 import { useTranslation } from 'i18next-vue';
 import i18next from 'i18next';
 import iso6391 from 'iso-639-1-dir';
@@ -303,7 +284,6 @@ import ImageAltEditor from '@/client/components/common/media/ImageAltEditor.vue'
 import { clearImageAlt } from '@/client/components/common/media/image-alt';
 import LanguageTabSelector from '@/client/components/common/language-tab-selector.vue';
 import LanguagePicker from '@/client/components/common/language-picker.vue';
-import FundingUpsellCard from '@/client/components/common/FundingUpsellCard.vue';
 import { useFundingAccess } from '@/client/composables/useFundingAccess';
 import { useCheckoutReturn } from '@/client/composables/useCheckoutReturn';
 
@@ -334,7 +314,6 @@ const {
 // Local calendar clone for translatable content editing
 const localCalendar = ref<Calendar | null>(null);
 const contentLangTabs = ref<InstanceType<typeof LanguageTabSelector> | null>(null);
-const extendedFeaturesHeading = ref<HTMLElement | null>(null);
 
 // Component state
 const state = reactive<{
@@ -364,7 +343,7 @@ const state = reactive<{
 });
 
 /**
- * The registry key this section gates on and hands to the upsell card.
+ * The registry key this section gates on.
  *
  * Annotated so that the string is checked against `FUNDING_GATED_FEATURES`
  * here, in the script, rather than only where it is consumed: a renamed or
@@ -759,40 +738,26 @@ const disableExtendedFeatures = async () => {
   }
 };
 
-/**
- * Report a funding plan started from the upsell card. The card has already
- * re-read the gate, so the section has switched to its granted state by the
- * time this runs.
- */
-const onPlanStarted = () => {
-  state.success = t('extended_features_enabled_success');
-  clearMessages();
-};
-
-/**
- * The same report for a plan the owner acted on here. The upsell card that held
- * focus has gone, so focus moves to the section heading rather than to <body>.
- */
-const onUpsellPlanStarted = async () => {
-  onPlanStarted();
-  await nextTick();
-  extendedFeaturesHeading.value?.focus();
-};
-
 // This leaf is the Stripe return URL. A redirect-based payment method lands
 // here with ?session_id= and the funding sheet closed, so confirm it here.
+//
+// A complete session is not yet an open gate: the provider's confirmation can
+// reach the server after the owner does. Success is claimed only once the
+// re-read gate is granted; until then the page says the payment is pending.
 useCheckoutReturn(async (outcome) => {
   if (outcome === 'success') {
     await refreshFundingAccess();
-    onPlanStarted();
+    state.success = extendedFeaturesAccess.value === 'granted'
+      ? t('extended_features_enabled_success')
+      : t('extended_features_payment_pending');
+    clearMessages();
     return;
   }
   state.error = t('extended_features_checkout_error');
   clearMessages();
 });
 
-// Load settings and funding status when component mounts. The instance name
-// the upsell needs is the card's own business, not this screen's.
+// Load settings and funding status when component mounts.
 onMounted(() => {
   loadSettings();
   ensureFundingLoaded();
