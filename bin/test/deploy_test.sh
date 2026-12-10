@@ -490,8 +490,12 @@ assert_eq "4" "$exit_code" "health-check timeout exits with code 4"
 # rows for images that keep only a digest, sizes in bytes from image
 # inspect, `compose config --images app` listing app's dependency first)
 # were taken from Docker 20.10 with the classic (overlay2) image store; every
-# value — ids, digests, repository names, sizes — is synthetic. The shim
-# models one output shape and does not claim to tell image stores apart.
+# value — ids, digests, repository names, sizes — is synthetic. Writing
+# `containerd` to the state's `store` file switches in the one difference
+# that matters here, seen on Docker 29 with the containerd image store: an
+# image that loses its last tag in a repository loses that repository's
+# digests with it, so it has no references and `image ls <repository>`
+# no longer lists it.
 
 DOCKER_SHIM="${_MKTEMP_ROOT}/docker-shim"
 cat > "$DOCKER_SHIM" <<'SHIM'
@@ -504,6 +508,8 @@ cat > "$DOCKER_SHIM" <<'SHIM'
 #   pull_plan      ref|image id|size|digest ref, applied by `compose pull`
 #   fail           keys that make a call fail: pull, up, ps, inspect,
 #                  image_ls, tag, rm:<arg>
+#   labels         image id|org.opencontainers.image.source value (optional)
+#   store          `containerd` to model the containerd image store (optional)
 #   calls          every call, its arguments joined by '|'
 set -u
 S="$SHIM_STATE"
@@ -559,6 +565,29 @@ add_ref() {
   set_refs "$1" "${refs:+${refs},}$2"
 }
 
+containerd_store() { [[ "$(cat "$S/store" 2>/dev/null)" == containerd ]]; }
+
+# move_ref <ref>: drop the tag <ref> from whichever image holds it. Under the
+# containerd store, an image left with no tag in that repository also loses
+# the repository's digests.
+move_ref() {
+  local holder refs r repo out=""
+  holder=$(find_image "$1") || holder=""
+  drop_ref "$1"
+  [[ -n "$holder" ]] && containerd_store || return 0
+  repo=$(ref_repo "$1")
+  refs=$(field "$holder" 3)
+  for r in ${refs//,/ }; do
+    [[ "$r" != *@* && "$(ref_repo "$r")" == "$repo" ]] && return 0
+  done
+  for r in ${refs//,/ }; do
+    [[ "$r" == *@* && "$(ref_repo "$r")" == "$repo" ]] || out="${out:+${out},}${r}"
+  done
+  set_refs "$holder" "$out"
+}
+
+label_of() { awk -F'|' -v id="$1" '$1 == id { print $2 }' "$S/labels" 2>/dev/null; }
+
 in_use() { awk -F'|' -v id="$1" '$2 == id { found = 1 } END { exit !found }' "$S/containers"; }
 
 json_refs() {
@@ -573,7 +602,7 @@ json_refs() {
 
 image_inspect() {
   local format="$1"; shift
-  local rc=0 ref id out
+  local rc=0 ref id out label
   for ref in "$@"; do
     if ! id=$(find_image "$ref"); then
       echo "Error: No such image: ${ref}" >&2
@@ -585,6 +614,8 @@ image_inspect() {
     out="${out//\{\{.Size\}\}/$(field "$id" 2)}"
     out="${out//\{\{json .RepoTags\}\}/$(json_refs tags "$(field "$id" 3)")}"
     out="${out//\{\{json .RepoDigests\}\}/$(json_refs digests "$(field "$id" 3)")}"
+    label=$(label_of "$id")
+    out="${out//\{\{index .Config.Labels \"org.opencontainers.image.source\"\}\}/${label:-<no value>}}"
     echo "$out"
   done
   return "$rc"
@@ -619,6 +650,38 @@ image_ls() {
     elif [[ -n "$digest" ]]; then
       echo "${short} <none>"
     fi
+  done < "$S/images"
+}
+
+# image_ls_filtered <args...>: `image ls --filter dangling=true
+# --filter label=<key>=<value> --format ...` — untagged images whose source
+# label is <value>.
+image_ls_filtered() {
+  fails image_ls && { echo "image ls failed" >&2; exit 1; }
+  local want="" dangling="" a
+  while [[ $# -gt 0 ]]; do
+    a="$1"; shift
+    case "$a" in
+      --filter)
+        case "$1" in
+          dangling=true) dangling=1 ;;
+          label=org.opencontainers.image.source=*) want="${1#label=org.opencontainers.image.source=}" ;;
+          *) echo "unsupported filter: $1" >&2; exit 1 ;;
+        esac
+        shift
+        ;;
+      --format) shift ;;
+    esac
+  done
+  [[ -n "$dangling" && -n "$want" ]] || { echo "unsupported image ls" >&2; exit 1; }
+  local id size refs r short tagged
+  while IFS='|' read -r id size refs; do
+    [[ -n "$id" ]] || continue
+    tagged=""
+    for r in ${refs//,/ }; do [[ "$r" == *@* ]] || tagged=1; done
+    [[ -z "$tagged" && "$(label_of "$id")" == "$want" ]] || continue
+    short="${id#sha256:}"
+    echo "${short:0:12} <none>"
   done < "$S/images"
 }
 
@@ -675,7 +738,7 @@ compose() {
       local ref id size digest
       while IFS='|' read -r ref id size digest; do
         [[ -n "$ref" ]] || continue
-        drop_ref "$ref"
+        move_ref "$ref"
         if find_image "$id" >/dev/null; then
           add_ref "$id" "$ref"
         else
@@ -703,14 +766,14 @@ case "${1:-}" in
   image)
     case "${2:-}" in
       inspect) shift 2; [[ "$1" == --format ]] && shift; f="$1"; shift; image_inspect "$f" "$@" ;;
-      ls) image_ls "$3" ;;
+      ls) if [[ "${3:-}" == --filter ]]; then shift 2; image_ls_filtered "$@"; else image_ls "$3"; fi ;;
       rm) image_rm "$3" ;;
     esac
     ;;
   tag)
     fails tag && { echo "Error response from daemon: tag failed" >&2; exit 1; }
     id=$(find_image "$2") || { echo "Error: No such image: $2" >&2; exit 1; }
-    drop_ref "$3"
+    move_ref "$3"
     add_ref "$id" "$3"
     ;;
 esac
@@ -755,6 +818,9 @@ image_ws() {
 
 # add_image <ws> <n> <refs> — refs comma-separated.
 add_image() { printf '%s|%s|%s\n' "$(img_id "$2")" "$IMG_SIZE" "$3" >> "$1/state/images"; }
+# label_image <ws> <n> <source> — image n's org.opencontainers.image.source.
+label_image() { printf '%s|%s\n' "$(img_id "$2")" "$3" >> "$1/state/labels"; }
+APP_SOURCE="https://git.example.test/pavillion"
 # add_container <ws> <n> <image n> <config image> <running|exited> <service>
 add_container() {
   printf '%s|%s|%s|%s|%s\n' "$(ctr_id "$2")" "$(img_id "$3")" "$4" "$5" "$6" >> "$1/state/containers"
@@ -1015,17 +1081,79 @@ assert_contains "$output" "no images removed" "short id: cleanup aborts with a w
 assert_eq "yes" "$(has_image "$ws" 4)" "short id: nothing is removed"
 assert_safe_calls "$ws" "$APP_REPO" "short id"
 
-echo "test: a running image with no tag or digest in the repository is not tagged :previous"
+echo "test: a running image with no tag or digest at all is tagged :previous"
 ws=$(image_ws "$APP_REPO" latest)
 add_image "$ws" 2 ""
 add_container "$ws" 2 2 "${APP_REPO}:latest" running app
 plan_pull "$ws" "${APP_REPO}:latest" 3
 output=$(deploy_images "$ws")
-assert_eq "0" "${output##*EXIT:}" "untagged running image: deploy exits 0"
-assert_contains "$output" "not tagging it previous" "untagged running image: tagging is skipped with a warning"
-assert_eq "" "$(grep -F '|tag|' "${ws}/state/calls" || true)" "untagged running image: no tag call"
-assert_eq "yes" "$(has_image "$ws" 2)" "untagged running image: it is not removed"
-assert_safe_calls "$ws" "$APP_REPO" "untagged running image"
+assert_eq "0" "${output##*EXIT:}" "unreferenced running image: deploy exits 0"
+assert_eq "${APP_REPO}:previous" "$(refs_of "$ws" 2)" "unreferenced running image: it is tagged :previous"
+assert_eq "0" "$(count_lines "$output" "not tagging it previous")" "unreferenced running image: no skip warning"
+assert_safe_calls "$ws" "$APP_REPO" "unreferenced running image"
+
+echo "test: a running image referenced only outside the repository is not tagged :previous"
+ws=$(image_ws "$APP_REPO" latest)
+add_image "$ws" 2 "mirror.example.test/pavillion:latest"
+add_container "$ws" 2 2 "${APP_REPO}:latest" running app
+plan_pull "$ws" "${APP_REPO}:latest" 3
+output=$(deploy_images "$ws")
+assert_eq "0" "${output##*EXIT:}" "foreign running image: deploy exits 0"
+assert_contains "$output" "referenced only outside ${APP_REPO}; not tagging it previous" "foreign running image: tagging is skipped with a warning"
+assert_eq "" "$(grep -F '|tag|' "${ws}/state/calls" || true)" "foreign running image: no tag call"
+assert_eq "yes" "$(has_image "$ws" 2)" "foreign running image: it is not removed"
+assert_safe_calls "$ws" "$APP_REPO" "foreign running image"
+
+echo "test: under the containerd image store, upgrades keep :previous and remove orphaned application images"
+ws=$(image_ws "$APP_REPO" main)
+echo containerd > "${ws}/state/store"
+add_image "$ws" 1 "${APP_REPO}:main,${APP_REPO}@$(img_digest 1)"
+add_container "$ws" 1 1 "${APP_REPO}:main" running app
+add_image "$ws" 4 ""
+add_image "$ws" 5 ""
+add_image "$ws" 6 ""
+add_image "$ws" 7 "${APP_REPO}@$(img_digest 7),other.example.test/pavillion@$(img_digest 7)"
+for n in 1 2 3 4 7; do label_image "$ws" "$n" "$APP_SOURCE"; done
+label_image "$ws" 5 "https://git.example.test/other"
+plan_pull "$ws" "${APP_REPO}:main" 2
+output=$(deploy_images "$ws")
+assert_eq "0" "${output##*EXIT:}" "containerd first upgrade exits 0"
+assert_eq "${APP_REPO}:previous" "$(refs_of "$ws" 1)" "containerd: the replaced image, left with no references by the pull, is tagged :previous"
+assert_eq "0" "$(count_lines "$output" "not tagging it previous")" "containerd: tagging is not skipped"
+assert_eq "no" "$(has_image "$ws" 4)" "containerd: an untagged image with the application's source label is removed"
+assert_eq "yes" "$(has_image "$ws" 5)" "containerd: an untagged image with another source label is kept"
+assert_eq "yes" "$(has_image "$ws" 6)" "containerd: an untagged image with no source label is kept"
+assert_eq "yes" "$(has_image "$ws" 7)" "containerd: an untagged image also referenced by another repository is kept"
+assert_eq "yes" "$(has_image "$ws" 9)" "containerd: the database image is untouched"
+assert_eq "yes" "$(has_image "$ws" 8)" "containerd: another repository's image is untouched"
+assert_contains "$output" "Removed 1 old application images, reclaimed 400.0 MB" "containerd: the orphan is counted"
+assert_safe_calls "$ws" "$APP_REPO" "containerd first upgrade" "$(img_id 4)" "$(img_id 7)"
+: > "${ws}/state/calls"
+plan_pull "$ws" "${APP_REPO}:main" 3
+output=$(deploy_images "$ws")
+assert_eq "0" "${output##*EXIT:}" "containerd second upgrade exits 0"
+assert_eq "no" "$(has_image "$ws" 1)" "containerd: the image :previous moved off is removed"
+assert_eq "${APP_REPO}:previous" "$(refs_of "$ws" 2)" "containerd: :previous moves to the image the second upgrade replaced"
+assert_eq "yes" "$(tagged "$ws" 3 "${APP_REPO}:main")" "containerd: the running image keeps the configured tag"
+assert_contains "$output" "Removed 1 old application images, reclaimed 400.0 MB" "containerd: the second upgrade removes one image"
+assert_safe_calls "$ws" "$APP_REPO" "containerd second upgrade" "$(img_id 1)" "$(img_id 7)"
+
+echo "test: a configured image without a usable source label lists no untagged images"
+for variant in none invalid; do
+  ws=$(image_ws "$APP_REPO" main)
+  echo containerd > "${ws}/state/store"
+  add_image "$ws" 1 "${APP_REPO}:main,${APP_REPO}@$(img_digest 1)"
+  add_container "$ws" 1 1 "${APP_REPO}:main" running app
+  add_image "$ws" 4 ""
+  label_image "$ws" 4 "$APP_SOURCE"
+  [[ "$variant" == invalid ]] && label_image "$ws" 2 'https://git.example.test/pavillion x'
+  plan_pull "$ws" "${APP_REPO}:main" 2
+  output=$(deploy_images "$ws")
+  assert_eq "0" "${output##*EXIT:}" "${variant} source label: deploy exits 0"
+  assert_eq "yes" "$(has_image "$ws" 4)" "${variant} source label: the untagged image is kept"
+  assert_eq "" "$(grep -F -- '--filter' "${ws}/state/calls" || true)" "${variant} source label: no filtered listing is made"
+  assert_safe_calls "$ws" "$APP_REPO" "${variant} source label"
+done
 
 echo "test: a removal Docker refuses warns and the deploy exits 0"
 ws=$(failing_ws)
