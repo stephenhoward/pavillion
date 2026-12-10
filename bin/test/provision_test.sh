@@ -39,21 +39,39 @@ done
 
 # run_provision <deploy_exit_code> <args...>
 # Runs provision.sh's main() with every host step stubbed and a deploy.sh stub
-# that exits with <deploy_exit_code>. Prints combined output then EXIT:<code>.
+# that exits with <deploy_exit_code>. The stub prints the arguments and
+# COMPOSE_PROFILES it was given and writes an .env that sets no
+# COMPOSE_PROFILES; that .env is printed, each line prefixed "env: ", when the
+# run ends. app_dir is local to this function, which runs inside $(...), so
+# the file has to be read here rather than by the caller. Prints combined
+# output then EXIT:<code>.
 run_provision() {
   local deploy_exit="$1"
   shift
   local app_dir
   app_dir="$(mktemp_dir)"
   mkdir -p "${app_dir}/bin"
-  printf '#!/bin/sh\necho "deploy stub ran"\nexit %s\n' "$deploy_exit" > "${app_dir}/bin/deploy.sh"
+  cat > "${app_dir}/bin/deploy.sh" <<EOF
+#!/bin/sh
+echo "deploy stub ran"
+echo "deploy stub args: \$*"
+echo "deploy stub profiles=[\${COMPOSE_PROFILES:-}]"
+echo "PAVILLION_STUB_ENV=1" > "${app_dir}/.env"
+exit ${deploy_exit}
+EOF
   chmod +x "${app_dir}/bin/deploy.sh"
 
   (
     PATH="${STUB_BIN}:${PATH}"
+    unset COMPOSE_PROFILES
     # shellcheck source=../provision.sh
     source "${PROVISION}"
     APP_DIR="${app_dir}"
+    # An EXIT trap keeps the subshell's exit status and runs on both main's
+    # exit and its return. The path is expanded now: by the time an exit from
+    # inside main runs the trap, run_provision's locals are gone.
+    # shellcheck disable=SC2064
+    trap "if [ -f '${app_dir}/.env' ]; then sed 's/^/env: /' '${app_dir}/.env'; fi" EXIT
     preflight() { :; }
     configure_locale() { :; }
     create_deploy_user() { :; }
@@ -65,7 +83,7 @@ run_provision() {
     install_webhook() { :; }
     clone_repo() { :; }
     create_runtime_directories() { :; }
-    configure_staging() { :; }
+    configure_staging() { echo "configure_staging stub ran"; }
     # su - <user> -c <command>
     su() { bash -c "$4"; }
     hostname() { echo "203.0.113.10"; }
@@ -89,6 +107,48 @@ fi
 assert_contains "$output" "Deploy had errors" "the deploy warning is printed"
 assert_absent "$output" "Deploy script completed" "no deploy success line after a failed deploy"
 assert_absent "$output" "Provisioning Complete" "no completion banner after a failed deploy"
+assert_absent "$output" "HTTPS for" "a failed deploy does not claim the app is running"
+
+echo "test: --standalone passes the profile and the domain to deploy.sh"
+output=$(run_provision 0 --standalone --domain=events.example.org)
+assert_contains "$output" "deploy stub args: --non-interactive --domain=events.example.org" "deploy.sh gets --domain"
+assert_contains "$output" "deploy stub profiles=[standalone]" "deploy.sh gets COMPOSE_PROFILES=standalone"
+
+echo "test: without --standalone, deploy.sh gets no profile"
+output=$(run_provision 0 --domain=events.example.org)
+assert_contains "$output" "deploy stub args: --non-interactive --domain=events.example.org" "deploy.sh gets --domain"
+assert_contains "$output" "deploy stub profiles=[]" "deploy.sh gets no COMPOSE_PROFILES"
+
+echo "test: provisioning leaves .env to deploy.sh"
+output=$(run_provision 0 --standalone --domain=events.example.org)
+assert_contains "$output" "env: PAVILLION_STUB_ENV=1" "the .env deploy.sh wrote is read back"
+assert_absent "$output" "env: COMPOSE_PROFILES=" "provision.sh does not append COMPOSE_PROFILES to .env"
+
+echo "test: deploy.sh exiting 5 says the app runs but HTTPS is not served"
+output=$(run_provision 5 --standalone --domain=events.example.org)
+exit_code="${output##*EXIT:}"
+assert_eq "1" "$exit_code" "provisioning exits 1"
+assert_contains "$output" "The app is running, but HTTPS for events.example.org is not served yet" "the running-but-not-HTTPS message is printed"
+assert_absent "$output" "Deploy had errors" "the generic deploy warning is not printed"
+assert_absent "$output" "Provisioning Complete" "no completion banner"
+assert_absent "$output" "Deploy script completed" "no deploy success line"
+assert_absent "$output" "staging webhook" "no staging line without --staging"
+
+echo "test: with --staging, deploy.sh exiting 5 says the webhook still needs setting up"
+output=$(run_provision 0 --staging --standalone --domain=events.example.org)
+assert_contains "$output" "configure_staging stub ran" "control: a successful staging deploy configures staging"
+output=$(run_provision 5 --staging --standalone --domain=events.example.org)
+exit_code="${output##*EXIT:}"
+assert_eq "1" "$exit_code" "provisioning exits 1"
+assert_contains "$output" "The staging webhook was not configured because HTTPS is not served yet" "the staging line is printed"
+assert_absent "$output" "configure_staging stub ran" "configure_staging is not called"
+assert_absent "$output" "Provisioning Complete" "no completion banner"
+
+echo "test: deploy.sh exiting 1 keeps the generic failure path"
+output=$(run_provision 1 --standalone --domain=events.example.org)
+exit_code="${output##*EXIT:}"
+assert_eq "1" "$exit_code" "provisioning exits 1"
+assert_contains "$output" "bin/deploy.sh failed." "the deploy error is printed"
 
 echo "test: a successful deploy prints the next steps the guide gives"
 output=$(run_provision 0 --standalone --domain=events.example.org)

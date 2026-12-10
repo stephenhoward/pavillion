@@ -16,7 +16,8 @@
 # Flags:
 #   --staging              Enable staging mode (webhook listener, auto-deploy)
 #   --standalone           Enable the bundled standalone Caddy reverse proxy
-#                          (writes COMPOSE_PROFILES=standalone to .env)
+#                          (passes COMPOSE_PROFILES=standalone to bin/deploy.sh,
+#                          which records it in .env)
 #   --domain=<value>       Domain name for the instance (required when piped)
 #   --repo=<url>           Git repository URL (default: GitHub repo)
 #
@@ -482,25 +483,21 @@ run_deploy() {
     compose_profiles="COMPOSE_PROFILES=standalone "
   fi
 
-  # Checked explicitly: run_deploy is called on the left of `||`, where set -e
-  # does not apply, so an unchecked failure here would fall through to the
-  # success line below.
-  if ! su - "${DEPLOY_USER}" -c "cd ${APP_DIR} && ${compose_profiles}./bin/deploy.sh --non-interactive --domain=$(printf '%q' "${DOMAIN}")"; then
+  # deploy.sh's exit status is returned unchanged: 5 means the app is running
+  # but the bundled proxy does not serve the domain yet, which main reports
+  # differently from any other failure. su - -c passes the status through.
+  # Checked explicitly: run_deploy is called in a condition, where set -e does
+  # not apply, so an unchecked failure would fall through to the success line.
+  local rc=0
+  su - "${DEPLOY_USER}" -c "cd ${APP_DIR} && ${compose_profiles}./bin/deploy.sh --non-interactive --domain=$(printf '%q' "${DOMAIN}")" || rc=$?
+  if [ "$rc" -eq 5 ]; then
+    return 5
+  fi
+  if [ "$rc" -ne 0 ]; then
     print_error "bin/deploy.sh failed."
-    return 1
+    return "$rc"
   fi
   print_success "Deploy script completed"
-
-  # Persist COMPOSE_PROFILES to .env so future docker compose calls (operator
-  # running 'docker compose ps', subsequent deploy.sh runs) also see it. .env
-  # is created during the install path above, so this append is safe to do
-  # after run_deploy succeeds.
-  if [ "$STANDALONE_MODE" = true ]; then
-    if ! grep -qE '^COMPOSE_PROFILES=' "${APP_DIR}/.env" 2>/dev/null; then
-      echo "COMPOSE_PROFILES=standalone" >> "${APP_DIR}/.env"
-      print_success "Persisted COMPOSE_PROFILES=standalone to ${APP_DIR}/.env"
-    fi
-  fi
 }
 
 # --- Configure staging auto-deploy ------------------------------------------
@@ -660,8 +657,19 @@ main() {
   clone_repo || print_warning "Clone had errors — see above. Complete manually if needed."
   create_runtime_directories
   # A failed deploy ends provisioning: the summary below says the app is
-  # running, which would not be true.
-  if ! run_deploy; then
+  # running and reachable, which would not be true. Exit 5 from deploy.sh
+  # means the app is up but the proxy does not serve HTTPS yet; deploy.sh has
+  # already said why.
+  local deploy_rc=0
+  run_deploy || deploy_rc=$?
+  if [ "$deploy_rc" -eq 5 ]; then
+    print_warning "The app is running, but HTTPS for ${DOMAIN} is not served yet — see the message above."
+    if [ "$STAGING_MODE" = true ]; then
+      print_warning "The staging webhook was not configured because HTTPS is not served yet; it still needs to be set up once HTTPS works."
+    fi
+    exit 1
+  fi
+  if [ "$deploy_rc" -ne 0 ]; then
     print_warning "Deploy had errors — see above. Complete manually if needed."
     exit 1
   fi
