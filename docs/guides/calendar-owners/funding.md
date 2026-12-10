@@ -20,12 +20,12 @@ Today there is one extended feature: [embedding your calendar on your own websit
 
 To start a funding plan for a calendar, you need to be the calendar owner. Someone with editor-only permissions will just see a note that this is an owner choice.
 
-1. Open **Settings → Calendar → General** with the calendar selected, and find the **Extended Features** section. The **Allowed Domain** section of the Widget screen offers the same thing.
+1. Open **Settings → Calendar → Widget** with the calendar selected, and find the **Allowed Domain** section.
 2. Click <Btn>Contribute to enable</Btn>.
 3. Choose monthly or yearly, or your amount on a pay-what-you-can instance, and confirm your contribution.
 4. Enter your payment details in the form that appears.
 
-The Extended Features section changes to show the calendar as enabled once your payment is confirmed. The plan is linked to your account, and covers whichever calendars you have added to the plan.
+Once your payment is confirmed, the offer goes away and the calendar's **General** page shows an **Extended Features** section marking the calendar as enabled. Some payment methods send you to another site to approve the payment and then bring you back to the **General** page. It tells you extended features are enabled, or, if the payment hasn't been confirmed yet, that they turn on as soon as it is. The plan is linked to your account, and covers whichever calendars you have added to the plan.
 
 ::: tip <Lightbulb /> Monthly or yearly.
 Pick the cycle you want to stay on. There's no switch between them in Pavillion: changing means cancelling, waiting for the plan to end, and starting a new one.
@@ -33,11 +33,11 @@ Pick the cycle you want to stay on. There's no switch between them in Pavillion:
 
 ## Cover another calendar
 
-Open the new calendar's **Extended Features** section. Instead of the offer to start a plan, you'll see what this calendar would add to your plan for your billing cycle. Click <Btn>Add this calendar to your plan</Btn>, and the calendar is covered straight away.
+Open the new calendar's **Widget** page and find the **Allowed Domain** section. Instead of the offer to start a plan, you'll see what this calendar would add to your plan for your billing cycle. Click <Btn>Add this calendar to your plan</Btn>, and the calendar is covered straight away.
 
 You aren't charged anything on the day. The new total starts at your next renewal, so the calendar is covered until then at no extra cost.
 
-To stop covering a calendar, use <Btn>Disable extended features</Btn> in the same section. It stays covered until the end of the current billing period, and your total drops at the next renewal.
+To stop covering a calendar, use <Btn>Disable extended features</Btn> in the **Extended Features** section of its **General** page. It stays covered until the end of the current billing period, and your total drops at the next renewal.
 
 ## Manage your plan
 
