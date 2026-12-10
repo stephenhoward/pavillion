@@ -41,8 +41,12 @@ const ZERO_WIDTH_RE = /[\u200B-\u200D\u2060\uFEFF]/g;
 // eslint-disable-next-line no-control-regex
 const CONTROL_RE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g;
 
-/** A run of the tab/newline characters kept by {@link CONTROL_RE}. */
-const LINE_BREAK_RUN_RE = /[\t\n]+/g;
+/**
+ * A run of the tab/newline characters kept by {@link CONTROL_RE}, plus
+ * U+2028 (LINE SEPARATOR) and U+2029 (PARAGRAPH SEPARATOR), which clients
+ * that honour them render as line breaks.
+ */
+const LINE_BREAK_RUN_RE = /[\t\n\u2028\u2029]+/g;
 
 /**
  * Reduces arbitrary, possibly hostile text to plain text: no markup, no
@@ -63,7 +67,7 @@ const LINE_BREAK_RUN_RE = /[\t\n]+/g;
  * 3. Strip HTML tags using a well-tested library
  * 4. Remove bidi controls, zero-width characters, and C0/C1 controls other
  *    than tab and newline
- * 5. Collapse runs of tabs and newlines to a single space
+ * 5. Collapse runs of tabs, newlines, U+2028 and U+2029 to a single space
  *
  * Ordinary spaces are left as they are: this normalizes away what cannot be
  * seen, not the author's spacing. Callers decide about trimming and length.

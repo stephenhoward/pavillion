@@ -81,6 +81,22 @@ describe('toPlainText', () => {
     expect(toPlainText('Alice\r\nBob')).toBe('Alice Bob');
   });
 
+  it('should collapse a U+2028 line separator to a single space', () => {
+    expect(toPlainText('Alice\u2028Bob')).toBe('Alice Bob');
+  });
+
+  it('should collapse a U+2029 paragraph separator to a single space', () => {
+    expect(toPlainText('Alice\u2029Bob')).toBe('Alice Bob');
+  });
+
+  it('should collapse a mixed run of line breaks, separators and tabs to one space', () => {
+    expect(toPlainText('Alice\n\u2028\t\u2029\r\nBob')).toBe('Alice Bob');
+  });
+
+  it('should leave no U+2028 or U+2029 in the output', () => {
+    expect(toPlainText('\u2028<b>a</b>\u2029&#x2028;b')).not.toMatch(/[\u2028\u2029]/);
+  });
+
   // ---------------------------------------------------------------------------
   // Ordinary text is left alone
   // ---------------------------------------------------------------------------
