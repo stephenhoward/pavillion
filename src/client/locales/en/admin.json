@@ -267,7 +267,10 @@
     "healthy": "Healthy",
     "disk_unavailable": "Disk monitoring not configured",
     "disk_usage_used": "used",
-    "disk_measured": "Measured {{when}}"
+    "disk_measured": "Measured {{when}}",
+    "last_restore_drill": "Last restore drill",
+    "no_drill_passed": "No restore drill has passed yet",
+    "drill_checks_skipped": "Some checks were skipped"
   },
   "accounts": {
     "page_subtitle": "Manage users, review applications, and send invitations",

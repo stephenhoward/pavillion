@@ -225,6 +225,19 @@ onMounted(() => {
           <div v-else class="info-card-empty">{{ t("no_backups") }}</div>
         </div>
 
+        <!-- Last Restore Drill -->
+        <div class="info-card">
+          <div class="info-card-label">{{ t("last_restore_drill") }}</div>
+          <div v-if="status.lastSuccessfulDrill" class="info-card-content">
+            <div class="info-card-value">{{ formatAbsoluteTime(status.lastSuccessfulDrill.date) }}</div>
+            <div class="info-card-meta">{{ status.lastSuccessfulDrill.backupFilename }}</div>
+            <div v-if="status.lastSuccessfulDrill.checksSkipped" class="info-card-meta">
+              {{ t("drill_checks_skipped") }}
+            </div>
+          </div>
+          <div v-else class="info-card-empty">{{ t("no_drill_passed") }}</div>
+        </div>
+
         <!-- Next Backup -->
         <div class="info-card">
           <div class="info-card-label">{{ t("next_backup") }}</div>
@@ -268,8 +281,6 @@ onMounted(() => {
 </template>
 
 <style scoped lang="scss">
-@use '../../assets/style/tokens/breakpoints' as *;
-
 .status-panel {
   background: var(--pav-color-surface-primary);
   border: 1px solid var(--pav-border-color-light);
@@ -471,14 +482,15 @@ onMounted(() => {
 
     .info-grid {
       display: grid;
-      grid-template-columns: 1fr;
+      // Justified divergence: no size token sits near 13rem (the spacing
+      // scale stops at --pav-space-32, 8rem, and --pav-settings-tree-width
+      // belongs to the settings tree). 13rem keeps a card's date and label on
+      // one line; min() lets one card fill a container narrower than that.
+      grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
       gap: var(--pav-space-3);
 
-      @include pav-container(sm) {
-        grid-template-columns: repeat(3, 1fr);
-      }
-
       .info-card {
+        min-width: 0;
         background: var(--pav-color-surface-secondary);
         border-radius: var(--pav-border-radius-md);
         padding: var(--pav-space-4);
@@ -502,6 +514,7 @@ onMounted(() => {
         .info-card-meta {
           font-size: var(--pav-font-size-2xs);
           color: var(--pav-color-text-muted);
+          overflow-wrap: anywhere;
         }
 
         .info-card-empty {

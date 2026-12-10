@@ -267,7 +267,10 @@
     "healthy": "En bonne santé",
     "disk_unavailable": "Surveillance du disque non configurée",
     "disk_usage_used": "utilisé",
-    "disk_measured": "Mesuré {{when}}"
+    "disk_measured": "Mesuré {{when}}",
+    "last_restore_drill": "Dernier exercice de restauration",
+    "no_drill_passed": "Aucun exercice de restauration n’a encore réussi",
+    "drill_checks_skipped": "Certaines vérifications ont été ignorées"
   },
   "accounts": {
     "page_subtitle": "Gérez les utilisateurs, examinez les demandes et envoyez des invitations",
