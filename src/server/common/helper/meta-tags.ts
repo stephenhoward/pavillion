@@ -171,19 +171,23 @@ export function parseEventPageParams(path: string): EventPageParams | null {
   return result;
 }
 
+const HTML_ENTITIES: Record<string, string> = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&#x27;': "'",
+  '&#x2F;': '/',
+  '&nbsp;': ' ',
+};
+
 /**
  * Decodes common HTML entities to their character equivalents.
  */
 function decodeHtmlEntities(text: string): string {
-  return text
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&#x27;/g, "'")
-    .replace(/&#x2F;/g, '/')
-    .replace(/&nbsp;/g, ' ');
+  // One pass, so a decoded '&' is never re-read as the start of another entity.
+  return text.replace(/&(?:amp|lt|gt|quot|#39|#x27|#x2F|nbsp);/g, (entity) => HTML_ENTITIES[entity]);
 }
 
 /**
@@ -472,8 +476,9 @@ export async function buildEventMetaTags(
 ): Promise<MetaTagData | null> {
   const TIMEOUT_MS = 2000;
 
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<null>((resolve) => {
-    setTimeout(() => resolve(null), TIMEOUT_MS);
+    timer = setTimeout(() => resolve(null), TIMEOUT_MS);
   });
 
   try {
@@ -485,6 +490,9 @@ export async function buildEventMetaTags(
   catch (err) {
     logger.warn({ err, params }, 'Failed to build event meta tags');
     return null;
+  }
+  finally {
+    clearTimeout(timer);
   }
 }
 
