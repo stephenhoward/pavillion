@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref, inject, computed } from 'vue';
+import { ref, inject, computed, onMounted } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useTranslation } from 'i18next-vue';
 import i18next from 'i18next';
 import LoginForm from './LoginForm.vue';
 import PolicyLink from '@/client/components/common/PolicyLink.vue';
+import { ACCOUNT_CREATED_NOTICE } from '@/client/service/authn';
 
 const router = useRouter();
 const route = useRoute();
@@ -15,15 +16,26 @@ const { t } = useTranslation('authentication', {
 
 const settings = computed(() => site_config.settings());
 
-const initialEmail = computed(() =>
-  typeof route.query.email === 'string' ? route.query.email : undefined,
-);
+// Captured once from the query so the prefill and notice survive the URL
+// strip in onMounted below.
+const initialEmail = typeof route.query.email === 'string' ? route.query.email : undefined;
+const showAccountCreated = route.query.notice === ACCOUNT_CREATED_NOTICE;
 
 // Local reactive email, seeded from the initial query-param value. Kept in
 // sync with LoginForm's <input> via the @update:email emit so the secondary
 // router-links (register / apply / forgot-password) can propagate the live
 // typed value through their ?email= query params.
-const email = ref<string>(initialEmail.value ?? '');
+const email = ref<string>(initialEmail ?? '');
+
+// Drop email and notice from the address (no history entry) so neither the
+// address nor a reload repeats them; other query keys survive.
+onMounted(() => {
+  if (!('email' in route.query) && !('notice' in route.query)) {
+    return;
+  }
+  const { email: _email, notice: _notice, ...rest } = route.query;
+  router.replace({ query: rest });
+});
 
 const registrationMode = computed(() => settings.value.registrationMode);
 
@@ -57,6 +69,12 @@ function onLoginSuccess() {
   <div class="welcome-card">
     <div class="welcome-card-main">
       <h2>{{ t('title') }}</h2>
+
+      <div v-if="showAccountCreated"
+           class="alert alert--success account-created-notice"
+           role="status">
+        {{ t('success_account_created') }}
+      </div>
 
       <LoginForm :initial-email="initialEmail"
                  @update:email="(v) => email = v"
@@ -112,6 +130,10 @@ function onLoginSuccess() {
 </template>
 
 <style scoped lang="scss">
+.account-created-notice {
+  margin-block-end: var(--pav-space-6);
+}
+
 .secondary-actions {
   display: flex;
   flex-direction: column;

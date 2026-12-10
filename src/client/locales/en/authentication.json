@@ -1,5 +1,6 @@
 {
   "login": {
+    "success_account_created": "Your account was created. Sign in to continue.",
     "title": "Sign in to your account",
     "login_button": "Sign in",
     "email": "email",
