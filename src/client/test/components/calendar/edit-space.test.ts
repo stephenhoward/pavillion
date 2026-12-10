@@ -176,6 +176,25 @@ describe('EditSpaceView', () => {
         focus.mockRestore();
         scrollBy.mockRestore();
       });
+
+      it('refocuses the error container when a repeated validation error has the same message', async () => {
+        const wrapper = await createWrapper();
+        const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus');
+        HTMLElement.prototype.scrollIntoView = vi.fn();
+        const errorFocusCount = () => focusSpy.mock.instances.filter(
+          (el) => (el as HTMLElement).getAttribute('role') === 'alert',
+        ).length;
+
+        await wrapper.find('form').trigger('submit');
+        await flushPromises();
+        expect(errorFocusCount()).toBe(1);
+
+        await wrapper.find('form').trigger('submit');
+        await flushPromises();
+        expect(errorFocusCount()).toBe(2);
+
+        focusSpy.mockRestore();
+      });
     });
 
     it('treats whitespace-only names as empty for validation', async () => {

@@ -136,8 +136,11 @@ function hasAtLeastOneName(): boolean {
   return languages.value.some((l: string) => (nameByLang[l] ?? '').trim().length > 0);
 }
 
-function handleSave() {
+async function handleSave() {
   state.error = '';
+  // Let the error watcher observe the cleared value, so a repeated identical
+  // validation error still counts as a change and is revealed and refocused.
+  await nextTick();
 
   if (!hasAtLeastOneName()) {
     state.error = t('error_name_required');
