@@ -1434,8 +1434,10 @@ main_ws() {
 }
 
 # upgrade_ws <local.yaml domain or ""> [.env line ...] -> stdout: a main_ws
-# whose .env holds every manifest secret followed by the given lines, and
-# whose config/local.yaml sets that domain (no file when it is empty).
+# whose .env (mode 600, as install leaves it) holds every manifest secret
+# followed by the given lines, and whose config/local.yaml sets that domain
+# (no domain: key when it is empty). Both files exist, as on every working
+# install, so main detects upgrade mode.
 upgrade_ws() {
   local domain="$1"
   shift
@@ -1446,8 +1448,11 @@ upgrade_ws() {
     echo "CALENDAR_IMPORT_HMAC_SECRET=existing"
     if [[ $# -gt 0 ]]; then printf '%s\n' "$@"; fi
   } > "${ws}/.env"
+  chmod 600 "${ws}/.env"
   if [[ -n "$domain" ]]; then
     printf '# Pavillion Local Configuration\ndomain: "%s"\n' "$domain" > "${ws}/config/local.yaml"
+  else
+    printf '# Pavillion Local Configuration\n' > "${ws}/config/local.yaml"
   fi
   echo "$ws"
 }
@@ -1491,6 +1496,34 @@ composed_up() { if grep -q 'compose up' "$1/docker.log"; then echo yes; else ech
 # warn_lines <output> -> stdout: the run's [WARN] lines.
 warn_lines() { printf '%s\n' "$1" | grep -F '[WARN]' || true; }
 
+# file_mode <path> -> stdout: the file's permission bits, e.g. 600.
+file_mode() {
+  if [[ "$(uname)" == "Darwin" ]]; then stat -f "%Lp" "$1"; else stat -c "%a" "$1"; fi
+}
+
+# assert_private_files <ws> <label>: .env and every file in secrets/ are
+# mode 600.
+assert_private_files() {
+  local ws="$1" label="$2" path loose=""
+  for path in "${ws}/.env" "${ws}/secrets/"*; do
+    [[ -e "$path" ]] || continue
+    [[ "$(file_mode "$path")" == 600 ]] || loose="${loose} ${path#"${ws}/"}:$(file_mode "$path")"
+  done
+  assert_eq "" "$loose" "${label}: .env and secrets/ files are mode 600"
+}
+
+# wrote_nothing <ws> -> "yes" if the run left no .env, .deploy-state,
+# config/local.yaml or file in secrets/ (setup_workspace creates the
+# directory itself) and never reached docker compose up.
+wrote_nothing() {
+  if [[ ! -e "$1/.env" && ! -e "$1/.deploy-state" && ! -e "$1/config/local.yaml" \
+    && -z "$(ls -A "$1/secrets")" && "$(composed_up "$1")" == no ]]; then
+    echo yes
+  else
+    echo no
+  fi
+}
+
 echo "test: install with --domain writes DOMAIN to .env and the domain to config/local.yaml"
 ws=$(main_ws)
 output=$(deploy_main "$ws" -- --domain=events.example.org)
@@ -1503,6 +1536,7 @@ assert_eq "yes" "$(sed 's|events\.example\.org|pavillion.example.org|g' "${ws}/c
   "config/local.yaml differs from the example only where the placeholder domain was"
 assert_eq "DOMAIN=events.example.org" "$(grep '^DOMAIN=' "${ws}/env_at_up" || true)" "DOMAIN is in .env before docker compose up"
 assert_eq "" "$(grep '^COMPOSE_PROFILES=' "${ws}/.env" || true)" "without the standalone profile, COMPOSE_PROFILES is not written"
+assert_private_files "$ws" "install"
 
 echo "test: install with COMPOSE_PROFILES=standalone in the environment records the profile"
 ws=$(main_ws)
@@ -1519,8 +1553,9 @@ assert_eq "1" "${output##*EXIT:}" "an uppercase --domain exits 1"
 assert_contains "$output" "lowercase hostname such as events.example.org" "the error names the accepted form"
 assert_contains "$output" "--domain" "the error names where the value came from"
 assert_eq "no" "$([[ -f "${ws}/config/local.yaml" ]] && echo yes || echo no)" "no config/local.yaml is written"
-assert_eq "" "$(grep '^DOMAIN=' "${ws}/.env" || true)" "no DOMAIN is written to .env"
+assert_eq "" "$(grep '^DOMAIN=' "${ws}/.env" 2>/dev/null || true)" "no DOMAIN is written to .env"
 assert_eq "no" "$(composed_up "$ws")" "an invalid --domain never reaches docker compose up"
+assert_eq "yes" "$(wrote_nothing "$ws")" "an invalid --domain writes no secret, .env or .deploy-state"
 
 echo "test: an existing .env DOMAIN wins over a different --domain"
 ws=$(main_ws)
@@ -1541,6 +1576,7 @@ assert_eq "0" "${output##*EXIT:}" "backfill upgrade exits 0"
 assert_eq "DOMAIN=events.example.org" "$(tail -n1 "${ws}/.env")" "DOMAIN is appended as the last line of .env"
 assert_contains "$output" "DOMAIN=events.example.org" "the backfill is logged"
 assert_eq "DOMAIN=events.example.org" "$(grep '^DOMAIN=' "${ws}/env_at_up" | tail -n1)" "DOMAIN is in .env before docker compose up"
+assert_private_files "$ws" "backfill upgrade"
 
 echo "test: upgrade with standalone active and an empty DOMAIN backfills it"
 for empty_line in 'DOMAIN=' 'DOMAIN=""' 'DOMAIN= # set me'; do
@@ -1634,6 +1670,197 @@ output=$(deploy_main "$ws" -- --skip-git-pull --domain=other.example.org)
 assert_eq "0" "${output##*EXIT:}" "upgrade with a differing --domain exits 0"
 assert_contains "$(warn_lines "$output")" "other.example.org" "a warning names the --domain value"
 assert_eq "yes" "$(files_unchanged "$ws")" ".env and config/local.yaml are byte-identical"
+
+# ---- incomplete install, finished on re-run ----
+
+echo "test: detect_mode is upgrade only when both .env and config/local.yaml exist"
+ws_detect=$(mktemp_dir)
+mkdir -p "${ws_detect}/config"
+# A config/local.yaml of "dir" is the empty directory Docker creates when
+# docker compose up runs before the file exists: it counts as present.
+while IFS='|' read -r has_env has_yaml expected; do
+  rm -rf "${ws_detect}/.env" "${ws_detect}/config/local.yaml"
+  if [[ "$has_env" == yes ]]; then printf 'JWT_SECRET=x\n' > "${ws_detect}/.env"; fi
+  if [[ "$has_yaml" == yes ]]; then printf 'domain: "events.example.org"\n' > "${ws_detect}/config/local.yaml"; fi
+  if [[ "$has_yaml" == dir ]]; then mkdir "${ws_detect}/config/local.yaml"; fi
+  assert_eq "$expected" "$(with_deploy "$ws_detect" detect_mode)" \
+    "detect_mode: .env ${has_env}, config/local.yaml ${has_yaml} -> ${expected}"
+done <<'TABLE'
+no|no|install
+yes|no|install
+no|yes|install
+yes|yes|upgrade
+yes|dir|upgrade
+TABLE
+
+echo "test: an install refuses a config/local.yaml that is a directory, before writing anything"
+ws=$(main_ws)
+mkdir "${ws}/config/local.yaml"
+output=$(deploy_main "$ws" -- --domain=events.example.org)
+assert_eq "1" "${output##*EXIT:}" "a directory at config/local.yaml exits 1"
+assert_contains "$output" "config/local.yaml is a directory" "the error says config/local.yaml is a directory"
+assert_eq "" "$(printf '%s\n' "$output" | grep -F "Created config/local.yaml" || true)" "the run does not claim to have created config/local.yaml"
+assert_eq "no" "$([[ -e "${ws}/.env" || -e "${ws}/.deploy-state" ]] && echo yes || echo no)" \
+  "no .env or .deploy-state is written"
+assert_eq "" "$(ls -A "${ws}/secrets")" "no secret file is written"
+assert_eq "no" "$(composed_up "$ws")" "the run never reaches docker compose up"
+
+echo "test: an upgrade refuses a config/local.yaml that is a directory"
+ws=$(upgrade_ws "")
+rm -f "${ws}/config/local.yaml"
+mkdir "${ws}/config/local.yaml"
+cp "${ws}/.env" "${ws}/saved.env"
+output=$(deploy_main "$ws")
+assert_eq "1" "${output##*EXIT:}" "a directory at config/local.yaml with .env present exits 1"
+assert_contains "$output" "config/local.yaml is a directory" "the error says config/local.yaml is a directory"
+assert_eq "yes" "$(cmp -s "${ws}/.env" "${ws}/saved.env" && echo yes || echo no)" ".env is byte-identical"
+assert_eq "no" "$(composed_up "$ws")" "the run never reaches docker compose up"
+
+echo "test: write_local_yaml refuses a directory at config/local.yaml"
+ws=$(main_ws)
+mkdir "${ws}/config/local.yaml"
+output=$(with_deploy "$ws" write_local_yaml events.example.org 2>&1; echo "EXIT:$?")
+assert_eq "1" "${output##*EXIT:}" "write_local_yaml returns 1"
+assert_contains "$output" "config/local.yaml is a directory" "write_local_yaml says why"
+assert_eq "" "$(printf '%s\n' "$output" | grep -F "Created config/local.yaml" || true)" "write_local_yaml does not claim success"
+
+echo "test: an install whose stored .env DOMAIN cannot be copied writes nothing and exits non-zero"
+ws=$(main_ws)
+printf 'DOMAIN=https://events.example.org\n' > "${ws}/.env"
+chmod 600 "${ws}/.env"
+cp "${ws}/.env" "${ws}/saved.env"
+output=$(deploy_main "$ws")
+assert_eq "3" "${output##*EXIT:}" "an unstorable stored DOMAIN exits 3"
+assert_contains "$output" "is not a bare hostname" "the error explains the stored DOMAIN"
+assert_eq "yes" "$(cmp -s "${ws}/.env" "${ws}/saved.env" && echo yes || echo no)" ".env is byte-identical"
+assert_eq "no" "$([[ -e "${ws}/.deploy-state" || -e "${ws}/config/local.yaml" ]] && echo yes || echo no)" \
+  "no .deploy-state or config/local.yaml is written"
+assert_eq "" "$(ls -A "${ws}/secrets")" "no secret file is written"
+assert_eq "no" "$(composed_up "$ws")" "the run never reaches docker compose up"
+
+echo "test: an install that cannot resolve a domain writes nothing and exits 1"
+ws=$(main_ws)
+output=$(deploy_main "$ws")
+assert_eq "1" "${output##*EXIT:}" "a non-interactive install without --domain exits 1"
+assert_contains "$output" "--domain" "the error names --domain"
+assert_eq "yes" "$(wrote_nothing "$ws")" "no .env, .deploy-state, secret file or config/local.yaml is written"
+for answer in '' 'Events.example.org'; do
+  ws=$(main_ws)
+  output=$( (unset DOMAIN APP_PORT COMPOSE_PROFILES BACKUP_HOST_DIR PAVILLION_IMAGE_TAG
+    cd "$ws" && printf '%s\n' "$answer" | DEPLOY_FORCE_INTERACTIVE=1 PATH="${ws}/shim:${PATH}" \
+      bash bin/deploy.sh --health-timeout=3 2>&1; echo "EXIT:$?") || true)
+  assert_eq "1" "${output##*EXIT:}" "prompted answer '${answer}' exits 1"
+  assert_eq "yes" "$(wrote_nothing "$ws")" "prompted answer '${answer}' writes nothing"
+done
+
+# add_openssl_shim <ws>: a deterministic openssl in <ws>/shim, so two
+# workspaces generate the same secrets and their end states can be compared.
+add_openssl_shim() {
+  cat > "$1/shim/openssl" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  "rand -base64 32") echo "ZGV0ZXJtaW5pc3RpYy1iYXNlNjQtc2VjcmV0LXZhbHVl" ;;
+  "rand -hex 32") echo "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" ;;
+  *) exit 1 ;;
+esac
+EOF
+  chmod +x "$1/shim/openssl"
+}
+
+# install_ws -> stdout: a main_ws with the deterministic openssl shim.
+install_ws() {
+  local ws
+  ws=$(main_ws)
+  add_openssl_shim "$ws"
+  echo "$ws"
+}
+
+# same_install <ws a> <ws b> -> "yes" if the two have the same .env lines
+# (in any order: two paths may append in different orders, which means
+# nothing to Compose or env_get for distinct keys), the same files in
+# secrets/ and the same config/local.yaml.
+same_install() {
+  if [[ "$(sort "$1/.env")" == "$(sort "$2/.env")" ]] \
+    && diff -r "$1/secrets" "$2/secrets" >/dev/null \
+    && cmp -s "$1/config/local.yaml" "$2/config/local.yaml"; then
+    echo yes
+  else
+    echo no
+  fi
+}
+
+echo "test: an interrupted install finishes on re-run with the end state of one clean run"
+clean=$(install_ws)
+output=$(deploy_main "$clean" -- --domain=events.example.org)
+assert_eq "0" "${output##*EXIT:}" "the clean install exits 0"
+assert_private_files "$clean" "clean install"
+
+retry=$(install_ws)
+output=$(deploy_main "$retry")
+assert_eq "1" "${output##*EXIT:}" "a run with no domain stops with exit 1"
+output=$(deploy_main "$retry" -- --domain=events.example.org)
+assert_eq "0" "${output##*EXIT:}" "the re-run after a missing domain exits 0"
+assert_eq "yes" "$(same_install "$clean" "$retry")" "stopped before .env: the re-run matches a clean install"
+assert_private_files "$retry" "retry after a missing domain"
+
+retry=$(install_ws)
+mv "${retry}/config/local.yaml.example" "${retry}/local.yaml.example.aside"
+output=$(deploy_main "$retry" -- --domain=events.example.org)
+assert_eq "1" "${output##*EXIT:}" "a run with no config/local.yaml.example stops with exit 1"
+assert_eq "DOMAIN=events.example.org" "$(grep '^DOMAIN=' "${retry}/.env" || true)" \
+  "the stopped run had written DOMAIN to .env"
+assert_eq "no" "$([[ -e "${retry}/config/local.yaml" ]] && echo yes || echo no)" \
+  "the stopped run wrote no config/local.yaml"
+mv "${retry}/local.yaml.example.aside" "${retry}/config/local.yaml.example"
+cp "${retry}/.env" "${retry}/stopped.env"
+output=$(deploy_main "$retry" -- --domain=events.example.org)
+assert_eq "0" "${output##*EXIT:}" "the re-run after a missing example exits 0"
+assert_contains "$output" "Detected mode: install" "a .env without config/local.yaml is detected as install"
+assert_eq "$(cat "${retry}/stopped.env")" "$(cat "${retry}/.env")" "the re-run appends nothing to a complete .env"
+assert_eq "yes" "$(same_install "$clean" "$retry")" "stopped after .env: the re-run matches a clean install"
+assert_eq "yes" "$(composed_up "$retry")" "the re-run reaches docker compose up"
+assert_private_files "$retry" "retry after a missing example"
+
+echo "test: a re-run without --domain after a stop past .env takes the domain from .env"
+retry=$(install_ws)
+mv "${retry}/config/local.yaml.example" "${retry}/local.yaml.example.aside"
+output=$(deploy_main "$retry" -- --domain=events.example.org)
+assert_eq "1" "${output##*EXIT:}" "a run with no config/local.yaml.example stops with exit 1"
+mv "${retry}/local.yaml.example.aside" "${retry}/config/local.yaml.example"
+output=$(deploy_main "$retry")
+assert_eq "0" "${output##*EXIT:}" "the re-run without --domain exits 0"
+assert_eq 'domain: "events.example.org"' "$(grep '^domain:' "${retry}/config/local.yaml" || true)" \
+  "config/local.yaml carries the domain stored in .env"
+assert_eq "yes" "$(same_install "$clean" "$retry")" "the re-run without --domain matches a clean install"
+assert_private_files "$retry" "retry without --domain"
+
+echo "test: an older version's failed run (every secret, no DOMAIN, no config/local.yaml) finishes on re-run"
+ws=$(main_ws)
+{
+  cat "${FIXTURES}/env_complete"
+  echo "CALENDAR_IMPORT_HMAC_SECRET=existing"
+} > "${ws}/.env"
+chmod 600 "${ws}/.env"
+while IFS='=' read -r name value; do
+  secret_file="${ws}/secrets/$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]').txt"
+  printf '%s' "$value" > "$secret_file"
+  chmod 600 "$secret_file"
+done < "${ws}/.env"
+cp "${ws}/.env" "${ws}/saved.env"
+cp -R "${ws}/secrets" "${ws}/saved.secrets"
+output=$(deploy_main "$ws" -- --domain=events.example.org)
+assert_eq "0" "${output##*EXIT:}" "the re-run exits 0"
+assert_contains "$output" "Detected mode: install" "the half-finished install is detected as install"
+assert_eq "$(cat "${ws}/saved.env")" "$(head -n "$(wc -l < "${ws}/saved.env")" "${ws}/.env")" \
+  "every existing .env line stays in place, in order"
+assert_eq "DOMAIN=events.example.org" "$(tail -n +"$(( $(wc -l < "${ws}/saved.env") + 1 ))" "${ws}/.env")" \
+  "only DOMAIN is appended"
+assert_eq "yes" "$(diff -r "${ws}/saved.secrets" "${ws}/secrets" >/dev/null && echo yes || echo no)" \
+  "no secret file is regenerated"
+assert_eq 'domain: "events.example.org"' "$(grep '^domain:' "${ws}/config/local.yaml" || true)" \
+  "config/local.yaml is written with the domain"
+assert_eq "yes" "$(composed_up "$ws")" "the re-run reaches docker compose up"
+assert_private_files "$ws" "older version's failed run"
 
 # ---- health port and proxy check ----
 
