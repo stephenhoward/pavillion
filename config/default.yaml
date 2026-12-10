@@ -205,6 +205,12 @@ rateLimit:
     byAccount:
       windowMs: 900000  # 15 minutes in milliseconds
       max: 10  # 10 requests per account per 15 minutes
+  checkoutSessionStatus:
+    byAccount:
+      windowMs: 900000  # 15 minutes in milliseconds
+      # The client makes one status request per checkout (it does not poll);
+      # each request costs one or two payment-provider calls.
+      max: 30  # 30 requests per account per 15 minutes
   fundingPlanChange:
     byAccount:
       windowMs: 900000  # 15 minutes in milliseconds

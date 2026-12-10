@@ -229,6 +229,21 @@ export const limitCheckoutSessionByAccount: RequestHandler = isRateLimitEnabled(
   : noOpMiddleware;
 
 /**
+ * Checkout session status rate limiter for authenticated users.
+ * Limits: 30 requests per account per 15 minutes (default config).
+ * Each status request makes one or two payment-provider calls on the
+ * instance's credentials. Kept separate from the creation limiter so an
+ * owner who used up their creation budget can still confirm a paid session.
+ */
+export const limitCheckoutSessionStatusByAccount: RequestHandler = isRateLimitEnabled()
+  ? createAccountRateLimiter(
+    config.get<number>('rateLimit.checkoutSessionStatus.byAccount.max'),
+    config.get<number>('rateLimit.checkoutSessionStatus.byAccount.windowMs'),
+    'checkout-session-status',
+  )
+  : noOpMiddleware;
+
+/**
  * Calendar follow rate limiter for authenticated users.
  * Limits: 30 requests per account per 15 minutes (default config).
  * POST and DELETE /social/follows share this one bucket. A same-instance
