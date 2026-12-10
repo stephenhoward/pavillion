@@ -300,6 +300,34 @@ describe('Setup Component', () => {
     });
   });
 
+  describe('Help text association', () => {
+    it('associates the site title and registration mode help lines with their controls', async () => {
+      const { wrapper } = await mountSetup();
+
+      const titleHelp = wrapper.find('#setup-site-title-description');
+      const modeHelp = wrapper.find('#setup-registration-mode-description');
+      expect(titleHelp.exists()).toBe(true);
+      expect(modeHelp.exists()).toBe(true);
+      expect(wrapper.find('#setup-site-title').attributes('aria-describedby')).toBe('setup-site-title-description');
+      expect(wrapper.find('#setup-registration-mode').attributes('aria-describedby')).toBe('setup-registration-mode-description');
+    });
+
+    it('keeps the site title help and adds the error when the site title is invalid', async () => {
+      const { wrapper } = await mountSetup();
+
+      await wrapper.find('input#setup-token').setValue('0123456789abcdef0123456789abcdef');
+      await wrapper.find('input[type="email"]').setValue('admin@example.com');
+      await wrapper.find('input#setup-password').setValue('password123');
+      await wrapper.find('input#setup-password-confirm').setValue('password123');
+      await wrapper.find('form').trigger('submit.prevent');
+      await flushPromises();
+
+      expect(wrapper.find('#setup-site-title').attributes('aria-invalid')).toBe('true');
+      expect(wrapper.find('#setup-site-title').attributes('aria-describedby'))
+        .toBe('setup-site-title-description setup-error');
+    });
+  });
+
   describe('API Error Handling', () => {
     it('should display error when validation fails', async () => {
       const mockSetupService = {
