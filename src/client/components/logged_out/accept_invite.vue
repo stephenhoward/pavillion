@@ -6,39 +6,9 @@
 
     <router-link
       class="forgot"
-      :to="{ name: 'login', query: { email: state.email }}"
+      :to="{ name: 'login' }"
     >
       {{ t("go_login") }}
-    </router-link>
-  </div>
-
-  <!-- Success State -->
-  <div v-else-if="state.invitationAccepted" class="welcome-card">
-    <SuccessState>
-      <h3 class="success-heading">{{ t('invitation_accepted_title') }}</h3>
-      <p class="success-message">{{ t('invitation_accepted_description') }}</p>
-
-      <!-- Calendar access information -->
-      <div
-        v-if="state.calendarAccess && state.calendarAccess.length"
-        class="calendar-access-info"
-      >
-        <h4>{{ t('calendar_access_granted_title') }}</h4>
-        <ul class="calendar-list">
-          <li
-            v-for="calendar in state.calendarAccess"
-            :key="calendar.calendarId"
-            class="calendar-item"
-          >
-            <strong>{{ calendar.calendarName }}</strong>
-            <span class="invited-by">{{ t('invited_by', { email: calendar.invitedBy }) }}</span>
-          </li>
-        </ul>
-      </div>
-    </SuccessState>
-
-    <router-link class="forgot" to="/auth/login">
-      {{ t('continue_to_login') }}
     </router-link>
   </div>
 
@@ -55,19 +25,37 @@
     <ErrorAlert id="accept-invite-error" :error="state.passwordError ? translateError(state.passwordError) : (state.form_error ? translateError(state.form_error) : '')" />
 
     <div class="form-stack">
-      <label for="invite-password" class="sr-only">{{ t('password_placeholder') }}</label>
-      <input
-        type="password"
-        id="invite-password"
-        class="auth-field"
-        :placeholder="t('password_placeholder')"
-        v-model="state.password"
-        @blur="validatePasswordField"
-        :aria-invalid="(state.passwordError || state.form_error) ? 'true' : 'false'"
-        :aria-describedby="(state.passwordError || state.form_error) ? 'accept-invite-error' : undefined"
-        autocomplete="new-password"
-        required
-      />
+      <div class="form-field">
+        <label for="invite-email">{{ t('email_label') }}</label>
+        <input
+          type="email"
+          id="invite-email"
+          class="auth-field"
+          :value="state.email"
+          readonly
+          autocomplete="username"
+          dir="ltr"
+        />
+      </div>
+
+      <div class="form-field">
+        <label for="invite-password" class="sr-only">{{ t('password_placeholder') }}</label>
+        <input
+          type="password"
+          id="invite-password"
+          class="auth-field"
+          :placeholder="t('password_placeholder')"
+          v-model="state.password"
+          @blur="validatePasswordField"
+          :aria-invalid="(state.passwordError || state.form_error) ? 'true' : 'false'"
+          :aria-describedby="(state.passwordError || state.form_error) ? 'accept-invite-password-rules accept-invite-error' : 'accept-invite-password-rules'"
+          autocomplete="new-password"
+          required
+        />
+        <p id="accept-invite-password-rules" class="auth-field__help">
+          {{ t('password_rules_help', { min: MIN_PASSWORD_LENGTH }) }}
+        </p>
+      </div>
 
       <label for="invite-password2" class="sr-only">{{ t('password2_placeholder') }}</label>
       <input
@@ -100,9 +88,9 @@
 import { inject, onBeforeMount, reactive } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useTranslation } from 'i18next-vue';
-import { validatePassword } from '@/common/validation/password';
+import { validatePassword, MIN_PASSWORD_LENGTH } from '@/common/validation/password';
+import { ACCOUNT_CREATED_NOTICE } from '@/client/service/authn';
 import ErrorAlert from './error-alert.vue';
-import SuccessState from './success-state.vue';
 
 const router = useRouter();
 const route = useRoute();
@@ -118,11 +106,9 @@ const state = reactive({
   passwordError: '',
   invite_code: route.query.code || '',
   codeValidated: false,
-  email: undefined,
+  email: '',
   password: '',
   password2: '',
-  invitationAccepted: false,
-  calendarAccess: [],
 });
 
 onBeforeMount(async () => {
@@ -209,17 +195,14 @@ async function setPassword() {
 
   state.form_error = '';
   try {
-    const response = await authn.accept_invitation(state.invite_code, state.password, state.email);
+    const { signedIn } = await authn.accept_invitation(state.invite_code, state.password, state.email);
 
-    // Handle enhanced response with calendar information
-    if (response && response.calendars && response.calendars.length > 0) {
-      state.calendarAccess = response.calendars;
-      state.invitationAccepted = true;
+    // replace, not push: Back must not return to a used invitation.
+    if ( signedIn ) {
+      router.replace('/calendar');
     }
     else {
-      // For admin invitations or invitations without calendar context,
-      // go directly to login as before
-      router.push('/auth/login');
+      router.replace({ name: 'login', query: { email: state.email, notice: ACCOUNT_CREATED_NOTICE } });
     }
   }
   catch (error) {
@@ -257,84 +240,15 @@ async function setPassword() {
   gap: 1.5rem; /* 24px */
 }
 
-.success-heading {
-  text-align: center;
-}
-
-.success-message {
-  font-size: 1.125rem; /* 18px */
-  color: var(--pav-color-stone-600);
-  text-align: center;
-
-  @media (prefers-color-scheme: dark) {
-    color: var(--pav-color-stone-300);
-  }
-}
-
-.calendar-access-info {
-  margin-top: 1.5rem; /* 24px */
-  padding: 1.5rem; /* 24px */
-  background-color: var(--pav-color-stone-100);
-  border-radius: 1rem; /* 16px - rounded-2xl */
-
-  @media (prefers-color-scheme: dark) {
-    background-color: var(--pav-color-stone-800);
-  }
-
-  h4 {
-    margin: 0 0 1rem 0;
-    font-size: 1rem; /* 16px */
-    font-weight: var(--pav-font-weight-medium);
-    color: var(--pav-color-stone-800);
-    text-align: center;
-
-    @media (prefers-color-scheme: dark) {
-      color: var(--pav-color-stone-200);
-    }
-  }
-}
-
-.calendar-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.calendar-item {
+.form-field {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
-  padding: 1rem; /* 16px */
-  margin-bottom: 0.75rem; /* 12px */
-  background-color: white;
-  border: 1px solid var(--pav-color-stone-200);
-  border-radius: 0.75rem; /* 12px - rounded-xl */
+  gap: 0.5rem; /* 8px */
 
-  @media (prefers-color-scheme: dark) {
-    background-color: var(--pav-color-stone-700);
-    border-color: var(--pav-color-stone-600);
-  }
-
-  strong {
+  label:not(.sr-only) {
+    font-size: 1rem; /* 16px */
     font-weight: var(--pav-font-weight-medium);
-    color: var(--pav-color-stone-900);
-
-    @media (prefers-color-scheme: dark) {
-      color: var(--pav-color-stone-100);
-    }
-  }
-
-  .invited-by {
-    font-size: 0.875rem; /* 14px */
-    color: var(--pav-color-stone-600);
-
-    @media (prefers-color-scheme: dark) {
-      color: var(--pav-color-stone-400);
-    }
-  }
-
-  &:last-child {
-    margin-bottom: 0;
+    color: var(--pav-text-primary);
   }
 }
 </style>

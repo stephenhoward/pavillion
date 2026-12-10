@@ -2,6 +2,7 @@ import { expect, describe, it, vi, beforeEach, afterEach } from 'vitest';
 import { createMemoryHistory, createRouter, Router } from 'vue-router';
 import { RouteRecordRaw } from 'vue-router';
 import sinon from 'sinon';
+import { flushPromises } from '@vue/test-utils';
 
 import { mountComponent } from '@/client/test/lib/vue';
 import AcceptInvite from '@/client/components/logged_out/accept_invite.vue';
@@ -118,15 +119,16 @@ describe('Password Validation Integration', () => {
       await wrapper.find('#invite-password2').setValue('password123');
       await wrapper.vm.$nextTick();
 
-      // Stub the router push to prevent navigation errors
-      sandbox.stub(router, 'push');
+      // Stub the router replace: /calendar is not in this file's route table
+      const replace = sandbox.stub(router, 'replace');
 
       // Submit the form
       await wrapper.find('form').trigger('submit.prevent');
-      await wrapper.vm.$nextTick();
+      await flushPromises();
 
       // API should have been called since validation passed
       expect(acceptInvitationMock).toHaveBeenCalledWith('valid-code', 'password123', 'invitee@example.com');
+      expect(replace.calledOnceWithExactly('/calendar')).toBe(true);
     });
   });
 
