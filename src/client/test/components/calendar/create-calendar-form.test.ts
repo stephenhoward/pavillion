@@ -257,6 +257,25 @@ describe('CreateCalendarForm submission', () => {
     wrapper.unmount();
   });
 
+  it('sends no description when it is left empty or only whitespace', async () => {
+    const untouched = await createWrapper();
+    await untouched.wrapper.find('#calendar-name').setValue('community-events');
+    await untouched.wrapper.find('form').trigger('submit');
+    await flushPromises();
+    untouched.wrapper.unmount();
+
+    const blank = await createWrapper();
+    await blank.wrapper.find('#calendar-name').setValue('community-events');
+    await blank.wrapper.find('#calendar-description').setValue('   \n  ');
+    await blank.wrapper.find('form').trigger('submit');
+    await flushPromises();
+    blank.wrapper.unmount();
+
+    expect(createStub.callCount).toBe(2);
+    expect(createStub.firstCall.args[2]).toBeUndefined();
+    expect(createStub.secondCall.args[2]).toBeUndefined();
+  });
+
   it('creates the calendar once when Enter is pressed in the name field', async () => {
     const { wrapper } = await createWrapper();
 
