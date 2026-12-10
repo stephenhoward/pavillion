@@ -97,6 +97,32 @@ describe('BlockedInstances', () => {
 
     expect(wrapper.find('.error-message').exists()).toBe(true);
     expect(wrapper.find('.error-message').text()).toContain('blocked_instances.load_error');
+    expect(wrapper.find('.error-message').text()).toContain('"error":"Network error"');
+  });
+
+  it('should translate the required indicator label', () => {
+    const indicator = wrapper.find('.required-indicator');
+    expect(indicator.attributes('aria-label')).toBe('blocked_instances.form.required_aria');
+  });
+
+  it('should hide decorative icons from assistive technology', () => {
+    const icons = wrapper.findAll('svg');
+    expect(icons.length).toBeGreaterThan(0);
+    icons.forEach((icon) => expect(icon.attributes('aria-hidden')).toBe('true'));
+  });
+
+  it('should keep alert regions mounted and help text described', () => {
+    expect(wrapper.find('#domain-error[role="alert"]').exists()).toBe(true);
+    expect(wrapper.find('#reason-error[role="alert"]').exists()).toBe(true);
+    expect(wrapper.find('#domain-help').exists()).toBe(true);
+    expect(wrapper.find('#domain-input').attributes('aria-describedby')).toBe('domain-help');
+  });
+
+  it('should describe inputs by both error and help when invalid', async () => {
+    await wrapper.find('.block-form').trigger('submit');
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find('#reason-input').attributes('aria-describedby')).toBe('reason-error reason-help');
+    expect(wrapper.find('#reason-help').exists()).toBe(true);
   });
 
   it('should render the block form', async () => {
