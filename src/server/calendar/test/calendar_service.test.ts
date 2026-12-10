@@ -770,7 +770,7 @@ describe('Calendar Ownership and Editor Permissions', () => {
       isOwnerStub.resolves(true);
       memberCreateStub.resolves({} as any);
 
-      const result = await service.grantEditAccess(owner, 'cal-id', 'user-id');
+      const result = await service.grantEditAccess(owner, 'cal-id', new Account('user-id'), { notify: 'email' });
       expect(result).toBeInstanceOf(CalendarEditor);
       expect(memberCreateStub.called).toBe(true);
       expect(mockSendEmailStub.called).toBe(true);
@@ -783,8 +783,8 @@ describe('Calendar Ownership and Editor Permissions', () => {
       getCalendarStub.resolves(calendar);
       isOwnerStub.resolves(false);
 
-      await expect(service.grantEditAccess(nonOwner, 'cal-id', 'owner-id'))
-        .rejects.toThrow('Permission denied: only calendar owner can grant edit access');
+      await expect(service.grantEditAccess(nonOwner, 'cal-id', new Account('owner-id'), { notify: 'email' }))
+        .rejects.toThrow('Only calendar owner can grant editor access');
     });
 
     it('should succeed for admin even if not owner', async () => {
@@ -795,7 +795,7 @@ describe('Calendar Ownership and Editor Permissions', () => {
       getCalendarStub.resolves(calendar);
       memberCreateStub.resolves({} as any);
 
-      const result = await service.grantEditAccess(admin, 'cal-id', 'user-id');
+      const result = await service.grantEditAccess(admin, 'cal-id', new Account('user-id'), { notify: 'email' });
       expect(result).toBeInstanceOf(CalendarEditor);
       expect(memberCreateStub.called).toBe(true);
       expect(mockSendEmailStub.called).toBe(true);

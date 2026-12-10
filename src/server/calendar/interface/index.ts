@@ -8,7 +8,7 @@ import { EventCategory } from '@/common/model/event_category';
 import { EventCategoryAssignmentModel } from '@/common/model/event_category_assignment';
 import { EventSeries } from '@/common/model/event_series';
 import AccountInvitation from '@/common/model/invitation';
-import CalendarService, { AdminCalendarListFilters, AdminCalendarListResult, ReservedUrlNameCollision } from '../service/calendar';
+import CalendarService, { GrantEditAccessOptions, AdminCalendarListFilters, AdminCalendarListResult, ReservedUrlNameCollision } from '../service/calendar';
 import EventService from '../service/events';
 import LocationService from '../service/locations';
 import CategoryService from '../service/categories';
@@ -642,8 +642,8 @@ export default class CalendarInterface {
     return this.calendarService.grantEditAccessByEmail(grantingAccount, calendarId, email, message);
   }
 
-  async grantEditAccess(grantingAccount: Account, calendarId: string, editorAccountId: string): Promise<CalendarEditor> {
-    return this.calendarService.grantEditAccess(grantingAccount, calendarId, editorAccountId);
+  async grantEditAccess(grantingAccount: Account, calendarId: string, editorAccount: Account, options: GrantEditAccessOptions): Promise<CalendarEditor> {
+    return this.calendarService.grantEditAccess(grantingAccount, calendarId, editorAccount, options);
   }
 
   async removeEditAccess(revokingAccount: Account, calendarId: string, editorAccountId: string): Promise<boolean> {

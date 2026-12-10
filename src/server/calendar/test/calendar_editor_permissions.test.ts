@@ -4,6 +4,7 @@ import sinon from 'sinon';
 
 import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
+import { CalendarEditor } from '@/common/model/calendar_editor';
 import CalendarService from '@/server/calendar/service/calendar';
 import { CalendarMemberEntity } from '@/server/calendar/entity/calendar_member';
 import { CALENDAR_BUS_EVENTS } from '@/server/calendar/events/types';
@@ -36,7 +37,7 @@ describe('CalendarService - Editor Permissions', () => {
     sandbox.restore();
   });
 
-  describe('grantEditorAccess', () => {
+  describe('grantEditAccess', () => {
     it('should create CalendarMemberEntity editor record', async () => {
       // Stub getCalendar to return test calendar
       sandbox.stub(service, 'getCalendar').resolves(calendar);
@@ -53,7 +54,7 @@ describe('CalendarService - Editor Permissions', () => {
         granted_by: ownerAccount.id,
       } as any);
 
-      await service.grantEditorAccess(ownerAccount, calendar.id, editorAccount);
+      await service.grantEditAccess(ownerAccount, calendar.id, editorAccount, { notify: 'email_and_in_app' });
 
       expect(createStub.calledOnce).toBe(true);
       expect(createStub.firstCall.args[0]).toMatchObject({
@@ -70,7 +71,7 @@ describe('CalendarService - Editor Permissions', () => {
 
       // editorAccount trying to grant access (not the owner)
       await expect(
-        service.grantEditorAccess(editorAccount, calendar.id, new Account('some-other-user-id')),
+        service.grantEditAccess(editorAccount, calendar.id, new Account('some-other-user-id'), { notify: 'email_and_in_app' }),
       ).rejects.toThrow();
     });
 
@@ -78,7 +79,7 @@ describe('CalendarService - Editor Permissions', () => {
       sandbox.stub(service, 'getCalendar').resolves(null);
 
       await expect(
-        service.grantEditorAccess(ownerAccount, 'nonexistent-calendar', editorAccount),
+        service.grantEditAccess(ownerAccount, 'nonexistent-calendar', editorAccount, { notify: 'email_and_in_app' }),
       ).rejects.toThrow();
     });
 
@@ -87,7 +88,7 @@ describe('CalendarService - Editor Permissions', () => {
 
       // Owner trying to add themselves as editor (they're already owner)
       await expect(
-        service.grantEditorAccess(ownerAccount, calendar.id, ownerAccount),
+        service.grantEditAccess(ownerAccount, calendar.id, ownerAccount, { notify: 'email_and_in_app' }),
       ).rejects.toThrow();
     });
   });
@@ -267,14 +268,40 @@ describe('CalendarService - Editor Permissions', () => {
       busService = new CalendarService(undefined, undefined, eventBus);
     });
 
-    it('should emit calendar:editor:invited when grantEditorAccess succeeds', async () => {
+    it('should not emit calendar:editor:invited when notify is email', async () => {
+      sandbox.stub(busService, 'getCalendar').resolves(calendar);
+      sandbox.stub(busService, 'isCalendarOwner').resolves(true);
+      sandbox.stub(CalendarMemberEntity, 'create').resolves({} as any);
+      const emailStub = sandbox.stub(busService as unknown as { sendEditorNotificationEmail: () => Promise<void> }, 'sendEditorNotificationEmail').resolves();
+
+      const emitSpy = sandbox.spy(eventBus, 'emit');
+
+      await busService.grantEditAccess(ownerAccount, calendar.id, editorAccount, { notify: 'email' });
+
+      expect(emailStub.calledOnce).toBe(true);
+      expect(emitSpy.calledWith(CALENDAR_BUS_EVENTS.EDITOR_INVITED)).toBe(false);
+    });
+
+    it('should return the created CalendarEditor', async () => {
+      sandbox.stub(busService, 'getCalendar').resolves(calendar);
+      sandbox.stub(busService, 'isCalendarOwner').resolves(true);
+      sandbox.stub(CalendarMemberEntity, 'create').resolves({} as any);
+
+      const result = await busService.grantEditAccess(ownerAccount, calendar.id, editorAccount, { notify: 'email' });
+
+      expect(result).toBeInstanceOf(CalendarEditor);
+      expect(result.id).toBe(editorAccount.id);
+      expect(result.calendarId).toBe(calendar.id);
+    });
+
+    it('should emit calendar:editor:invited when grantEditAccess succeeds', async () => {
       sandbox.stub(busService, 'getCalendar').resolves(calendar);
       sandbox.stub(busService, 'isCalendarOwner').resolves(true);
       sandbox.stub(CalendarMemberEntity, 'create').resolves({} as any);
 
       const emitSpy = sandbox.spy(eventBus, 'emit');
 
-      await busService.grantEditorAccess(ownerAccount, calendar.id, editorAccount);
+      await busService.grantEditAccess(ownerAccount, calendar.id, editorAccount, { notify: 'email_and_in_app' });
 
       expect(emitSpy.calledWith(
         CALENDAR_BUS_EVENTS.EDITOR_INVITED,
@@ -286,14 +313,14 @@ describe('CalendarService - Editor Permissions', () => {
       )).toBe(true);
     });
 
-    it('should NOT emit calendar:editor:invited when grantEditorAccess fails permission check', async () => {
+    it('should NOT emit calendar:editor:invited when grantEditAccess fails permission check', async () => {
       sandbox.stub(busService, 'getCalendar').resolves(calendar);
       sandbox.stub(busService, 'isCalendarOwner').resolves(false);
 
       const emitSpy = sandbox.spy(eventBus, 'emit');
 
       await expect(
-        busService.grantEditorAccess(editorAccount, calendar.id, new Account('some-other-id')),
+        busService.grantEditAccess(editorAccount, calendar.id, new Account('some-other-id'), { notify: 'email_and_in_app' }),
       ).rejects.toThrow();
 
       expect(emitSpy.calledWith(CALENDAR_BUS_EVENTS.EDITOR_INVITED)).toBe(false);
@@ -380,7 +407,7 @@ describe('CalendarService - Editor Permissions', () => {
       expect(emitSpy.calledWith(CALENDAR_BUS_EVENTS.EDITOR_REVOKED)).toBe(false);
     });
 
-    it('should not throw when grantEditorAccess is called without an eventBus', async () => {
+    it('should not throw when grantEditAccess is called without an eventBus', async () => {
       // Use the default service (no eventBus) — emit must be guarded so the
       // production path doesn't depend on a configured bus.
       sandbox.stub(service, 'getCalendar').resolves(calendar);
@@ -388,8 +415,8 @@ describe('CalendarService - Editor Permissions', () => {
       sandbox.stub(CalendarMemberEntity, 'create').resolves({} as any);
 
       await expect(
-        service.grantEditorAccess(ownerAccount, calendar.id, editorAccount),
-      ).resolves.toBeUndefined();
+        service.grantEditAccess(ownerAccount, calendar.id, editorAccount, { notify: 'email_and_in_app' }),
+      ).resolves.toBeInstanceOf(CalendarEditor);
     });
   });
 });

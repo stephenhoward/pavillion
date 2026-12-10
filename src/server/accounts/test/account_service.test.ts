@@ -969,7 +969,8 @@ describe('acceptAccountInvite', () => {
     expect(mockCalendarInterface.grantEditAccess.calledWith(
       inviterAccount,
       'test-calendar-id',
-      testAccount.id,
+      sinon.match({ id: testAccount.id }),
+      { notify: 'email' },
     )).toBe(true);
   });
 
@@ -1083,12 +1084,14 @@ describe('acceptAccountInvite', () => {
     expect(mockCalendarInterface.grantEditAccess.calledWith(
       inviter1,
       'calendar-1',
-      testAccount.id,
+      sinon.match({ id: testAccount.id }),
+      { notify: 'email' },
     )).toBe(true);
     expect(mockCalendarInterface.grantEditAccess.calledWith(
       inviter2,
       'calendar-2',
-      testAccount.id,
+      sinon.match({ id: testAccount.id }),
+      { notify: 'email' },
     )).toBe(true);
 
     // Every invitation is settled (two granted, one with no calendar), so all are removed
