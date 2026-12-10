@@ -182,6 +182,10 @@ export default class BackupService {
    *
    * Format: pavillion_YYYYMMDD_HHMMSS_<type>.dump
    *
+   * scripts/restore-drill.sh depends on this format: its dump-fresh check reads
+   * the dump's age from the filename, so a change here must keep matching the
+   * drill's DUMP_FILENAME_PATTERN (asserted in backup.test.ts).
+   *
    * @param timestamp - Timestamp for backup
    * @param type - Backup type
    * @returns Filename

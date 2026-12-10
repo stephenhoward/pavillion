@@ -45,6 +45,28 @@
 #                             scripts/backup.sh already documents. If the
 #                             container is not running the outcome is not
 #                             recorded and the drill's verdict is unaffected.
+#   PAVILLION_DRILL_MAX_DUMP_AGE_DAYS
+#                             The drilled dump may be at most this many days
+#                             old, read from the time in its filename. Default:
+#                             3, which tolerates one or two missed nightly
+#                             backups. 0 skips the check; set it to 0 to drill a
+#                             dump whose filename is not BackupService's
+#                             pavillion_YYYYMMDD_HHMMSS_<type>.dump. At most
+#                             3650; a larger value is rejected, not clamped.
+#   PAVILLION_DRILL_MAX_EVENT_AGE_DAYS
+#                             The newest event in the dump may have been created
+#                             at most this many days before the dump was taken,
+#                             read from the time in its filename. Default: 365,
+#                             wide enough for a quiet instance. 0 skips the
+#                             check; like the dump-age window, set it to 0 to
+#                             drill a dump whose filename is not BackupService's.
+#                             At most 3650; a larger value is rejected, not
+#                             clamped.
+#
+# Skipped checks: a window of 0 prints SKIP for its check instead of PASS, and a
+# passing drill with skipped checks is recorded with the detail
+# "skipped: <check names>", so a pass with a check switched off is never
+# recorded as an unqualified one.
 #
 # Examples:
 #   ./scripts/restore-drill.sh
@@ -53,7 +75,8 @@
 #
 # Exit codes:
 #   0  every check passed and the scratch container was torn down
-#   1  a check failed, or a prerequisite was missing; the reason is on stderr
+#   1  a check failed, a prerequisite was missing, or another drill holds the
+#      lock; the reason is on stderr
 #   3  every check passed, but the scratch container could not be removed. The
 #      backup is fine; the host is not. A container holding a full unencrypted
 #      copy of the production database is still running and needs removing by
@@ -86,6 +109,20 @@
 #     history, and never echoed. Verification connects over the container's
 #     unix socket, which needs no password at all.
 #
+# Unattended runs. The drill is meant to run on a schedule, so it also:
+#   - Takes an exclusive, non-blocking lock before anything else, on
+#     /run/lock/pavillion-restore-drill.lock, or /var/lock/ where /run/lock is
+#     absent. A second drill started while one is running exits 1 with "another
+#     restore drill is running" rather than waiting. The lock needs flock from
+#     util-linux; without it the drill exits 1 rather than run unlocked. A lock
+#     path that is a symlink is refused, not opened.
+#   - Labels its scratch container pavillion.restore-drill=1, and before
+#     starting it removes (docker rm -fv) every container carrying that label
+#     whose name starts with pavillion-restore-drill- — scratch containers an
+#     earlier drill left behind after a reboot, a SIGKILL or an exit 3 — naming
+#     each one it removes. The lock is what makes this safe: no other drill can
+#     be running, so nothing it matches is live.
+#
 # Not covered: media. Pavillion's backup system runs pg_dump only and produces
 # no media archive, so a passing drill says nothing about whether media is
 # backed up. Media backup is an operator-owned volume snapshot documented
@@ -113,11 +150,27 @@ MIGRATIONS_DIR="${PAVILLION_MIGRATIONS_DIR:-${REPO_ROOT}/migrations}"
 # the same thing. Not to be confused with CONTAINER_NAME below, which is the
 # throwaway scratch database.
 WORKER_CONTAINER="${PAVILLION_CONTAINER:-pavillion-worker}"
+# How many days old the drilled dump may be. 0 skips the dump-fresh check.
+MAX_DUMP_AGE_DAYS="${PAVILLION_DRILL_MAX_DUMP_AGE_DAYS:-3}"
+# How many days before the dump the newest event may have been created. 0 skips
+# the recent-events check.
+MAX_EVENT_AGE_DAYS="${PAVILLION_DRILL_MAX_EVENT_AGE_DAYS:-365}"
 
 # Upper bound on PAVILLION_DRILL_TIMEOUT. An hour is far longer than any real
 # postgres start-up and short enough that a mistyped value cannot leave a
 # container holding a copy of production alive overnight.
 DRILL_TIMEOUT_MAX=3600
+
+# Upper bound on every day-window setting. Ten years is past any window that
+# still means something; the cap exists so the value has a known size before it
+# reaches arithmetic, not to second-guess the operator.
+DRILL_DAY_WINDOW_MAX=3650
+
+# The filename BackupService writes (generateFilename in
+# src/server/housekeeping/service/backup.ts): pavillion_YYYYMMDD_HHMMSS_<type>.dump.
+# backup.test.ts asserts a generated name matches this, so the two cannot drift
+# apart silently.
+DUMP_FILENAME_PATTERN='^pavillion_([0-9]{8})_([0-9]{6})_[a-z]+\.dump$'
 
 # The scratch database name. Deliberately not the production database name, so
 # a mistyped connection string cannot resolve to anything real.
@@ -126,6 +179,15 @@ SCRATCH_DB="restore_drill"
 # Tables whose emptiness in a live instance's backup means the dump is not
 # what the operator thinks it is.
 CORE_TABLES=(account calendar event)
+
+# Every scratch container is created with this label and named with this
+# prefix. The leaked-container sweep removes only containers carrying both, so
+# neither alone can make it touch a container the drill did not create.
+DRILL_CONTAINER_LABEL="pavillion.restore-drill=1"
+DRILL_CONTAINER_PREFIX="pavillion-restore-drill-"
+
+# The lock file's name, inside /run/lock or, where that is absent, /var/lock.
+DRILL_LOCK_NAME="pavillion-restore-drill.lock"
 
 CONTAINER_NAME=""
 _CLEANED_UP=0
@@ -216,6 +278,118 @@ on_signal() {
   err "Interrupted. Removing the drill container."
   cleanup_drill
   exit 130
+}
+
+# Prints the lock file path: inside the run-lock directory when it exists,
+# otherwise inside the var-lock one. The directories are arguments so the choice
+# is testable; main passes /run/lock and /var/lock.
+drill_lock_path() {
+  local run_lock_dir="$1" var_lock_dir="$2"
+  if [[ -d "${run_lock_dir}" ]]; then
+    echo "${run_lock_dir}/${DRILL_LOCK_NAME}"
+  else
+    echo "${var_lock_dir}/${DRILL_LOCK_NAME}"
+  fi
+}
+
+# Takes the exclusive drill lock for the rest of the process's life, or fails.
+#
+# The drill is scheduled, so two runs can overlap — a slow restore still going
+# when the next one fires, or an operator's manual run landing on a scheduled
+# one. Overlapping drills hold two full copies of production at once, and the
+# second's leaked-container sweep would remove the first's live container. So a
+# second drill refuses to start rather than queueing: -n, never a blocking wait.
+#
+# Fails closed when flock is missing. A drill that ran unlocked would make the
+# sweep unsafe, and the host that lacks flock (macOS, a minimal image) is not the
+# drill's target, so the cost is a stated error on a host that was never going
+# to run it on a schedule.
+#
+# A lock path that is a symlink is refused before it is opened, because opening
+# follows the link and would create or open a file of whoever planted it. Any
+# other path that exists but is not a regular file is refused too: opening a
+# FIFO blocks until something opens its other end, which would hang a scheduled
+# drill without a word, and a directory or device is no lock file.
+#
+# These checks are made before the open, not by it, so a symlink or FIFO planted
+# between the check and the open is still followed or waited on — run as root,
+# that can create a file anywhere the link points. Linux's fs.protected_symlinks
+# and fs.protected_fifos close that window in a sticky world-writable directory
+# like /run/lock; the checks here do not.
+#
+# The file is created only when absent, then opened read-only, which flock
+# accepts. Under fs.protected_regular even root cannot open for writing a file
+# another user created in sticky /run/lock, so an open-for-append would let one
+# manual run by a docker-group user break every later scheduled root run.
+#
+# fd 9 rather than an allocated descriptor: `exec {fd}>` needs bash 4.1, and the
+# shell tests run on macOS's bash 3.2. The lock is released when the process
+# exits, however it exits, so no trap is needed to drop it.
+acquire_drill_lock() {
+  local lockfile="$1"
+  if ! command -v flock >/dev/null 2>&1; then
+    err "Error: flock is not on PATH. The drill takes an exclusive lock so two drills"
+    err "       never overlap, and will not run without one. Install util-linux."
+    return 1
+  fi
+  if [[ -L "${lockfile}" ]]; then
+    err "Error: the drill lock ${lockfile} is a symlink. Refusing to open it."
+    err "       Remove it and run the drill again."
+    return 1
+  fi
+  if [[ -e "${lockfile}" && ! -f "${lockfile}" ]]; then
+    err "Error: the drill lock ${lockfile} is not a regular file. Refusing to open it."
+    err "       Remove it and run the drill again."
+    return 1
+  fi
+  if [[ ! -e "${lockfile}" ]] && ! : >>"${lockfile}"; then
+    err "Error: could not create the drill lock ${lockfile}."
+    return 1
+  fi
+  if ! exec 9<"${lockfile}"; then
+    err "Error: could not open the drill lock ${lockfile}."
+    return 1
+  fi
+  if ! flock -n 9; then
+    err "Error: another restore drill is running (it holds ${lockfile})."
+    return 1
+  fi
+  return 0
+}
+
+# Keeps the names in a container listing that carry the drill's prefix. Anchored
+# at the start, so a name that merely contains the prefix is not the drill's.
+filter_drill_container_names() {
+  normalize_list "$1" | LC_ALL=C grep -e "^${DRILL_CONTAINER_PREFIX}" || true
+}
+
+# Removes scratch containers an earlier drill left behind: a host reboot, a
+# SIGKILL, or a teardown that exited 3. Each holds a full unencrypted copy of
+# production, and a scheduled drill would otherwise add one per failure.
+#
+# A container is removed only when it carries the drill's label AND its name has
+# the drill's prefix. Safe only because main() holds the drill lock first: no
+# other drill can be running, so every matching container is a leftover rather
+# than a live run's. -v takes the anonymous PGDATA volume with it, as in
+# cleanup_drill. A removal that fails is warned about and does not fail the
+# drill; this run's own container is unaffected by it.
+sweep_leaked_drill_containers() {
+  local listing names name
+  listing=$(docker ps -a --filter "label=${DRILL_CONTAINER_LABEL}" --format '{{.Names}}' 2>/dev/null) || listing=""
+  names=$(filter_drill_container_names "${listing}")
+  if [[ -z "${names}" ]]; then
+    return 0
+  fi
+  while IFS= read -r name; do
+    if docker rm --force --volumes "${name}" >/dev/null 2>&1; then
+      echo "Removed a scratch container left by an earlier drill: ${name}"
+    else
+      err "WARNING: could not remove ${name}, a scratch container left by an earlier drill."
+      err "         It may hold a full copy of a restored database. Remove it with:"
+      err "           docker rm -fv ${name}"
+    fi
+  done <<< "${names}"
+  return 0
 }
 
 # Appends this drill's verdict to the instance's durable drill log.
@@ -478,6 +652,169 @@ evaluate_core_table_counts() {
   return 0
 }
 
+# Decides whether the restored database holds at least one admin account. An
+# instance restored without one boots but cannot be administered, so a dump
+# that lost its admin role rows is not one the operator can stand back up.
+#
+# Takes the result of a count(*) and, like evaluate_core_table_counts, proves it
+# is a positive integer rather than testing for the string 0: an empty or
+# unparseable count — a query that failed with its stderr discarded — fails.
+evaluate_admin_present() {
+  local count="$1"
+  if [[ "${count}" =~ ^[1-9][0-9]*$ ]]; then
+    return 0
+  fi
+  if [[ "${count}" == "0" ]]; then
+    err "FAIL: admin account present: the restored database has no admin account."
+    err "      An instance restored from this dump could not be administered."
+  else
+    err "FAIL: admin account present: the admin accounts could not be counted."
+  fi
+  return 1
+}
+
+# Decides whether the dump holds recently created events. Returns 0 for a pass,
+# 1 for a fail and 2 when the window is 0 and the check is skipped, matching
+# evaluate_dump_age.
+#
+# The age is measured from the newest event's creation to the dump's own time,
+# not to now: a fresh dump of an instance whose event table stopped growing a
+# year ago is what this catches — a backup of a stale or wrong database — while
+# an old dump of a busy instance is the dump-fresh check's business.
+#
+# Fails closed like evaluate_dump_age: an empty newest-event epoch (max() over
+# an empty table is NULL, which psql -At prints as nothing, and a failed query
+# leaves the same) or an unreadable dump epoch is a failure. Each epoch is
+# bounded to 12 digits before it reaches arithmetic, and the window is skipped
+# before either epoch is read, because 0 is the setting for a foreign dump whose
+# filename does not parse.
+#
+# Messages carry the check name and an age in days, never a timestamp.
+evaluate_event_recency() {
+  local newest_event_epoch="$1" dump_epoch="$2" max_days="$3" age age_days
+
+  if [[ ! "${max_days}" =~ ^[0-9]{1,4}$ ]]; then
+    err "FAIL: recent events: the age limit is not a whole number of days."
+    return 1
+  fi
+  max_days=$((10#${max_days}))
+  if (( max_days == 0 )); then
+    return 2
+  fi
+
+  if [[ ! "${newest_event_epoch}" =~ ^[0-9]{1,12}$ ]]; then
+    err "FAIL: recent events: the restored database has no event with a readable creation time."
+    return 1
+  fi
+  if [[ ! "${dump_epoch}" =~ ^[0-9]{1,12}$ ]]; then
+    err "FAIL: recent events: the dump's date could not be read from its filename."
+    err "      To drill a dump from elsewhere, set PAVILLION_DRILL_MAX_EVENT_AGE_DAYS=0."
+    return 1
+  fi
+
+  age=$(( 10#${dump_epoch} - 10#${newest_event_epoch} ))
+  if (( age > max_days * 86400 )); then
+    age_days=$(( (age + 86399) / 86400 ))
+    err "FAIL: recent events: the newest event is ${age_days} days older than the dump, past the ${max_days}-day limit."
+    err "      A live instance's backup should hold recently created events."
+    return 1
+  fi
+  return 0
+}
+
+# Builds the detail recorded for a pass that skipped checks. The "skipped:"
+# prefix is a contract: the server reads a pass whose detail starts with it as a
+# pass with checks skipped. Names are joined with ", " because they are
+# multi-word and would run together space-joined.
+skipped_detail() {
+  local joined="" name
+  for name in "$@"; do
+    joined+="${joined:+, }${name}"
+  done
+  printf 'skipped: %s\n' "${joined}"
+}
+
+# Prints the UTC epoch encoded in a BackupService dump filename, or prints
+# nothing and returns 1 when the name is not in that form or does not hold a
+# real date and time. The time is read as UTC: BackupService stamps it in the
+# container's zone, UTC by default, and an offset of hours does not matter
+# against a window measured in days.
+#
+# GNU date first, because the drill's target is a Linux host; BSD date second,
+# because the shell tests run on macOS, where -d is an illegal option and fails
+# rather than misreading the string. If neither converts it, the caller's check
+# fails closed on the empty result.
+parse_dump_epoch() {
+  local filename="$1" ymd hms epoch
+  if [[ ! "${filename}" =~ ${DUMP_FILENAME_PATTERN} ]]; then
+    return 1
+  fi
+  ymd="${BASH_REMATCH[1]}"
+  hms="${BASH_REMATCH[2]}"
+  epoch=$(date -u -d "${ymd:0:4}-${ymd:4:2}-${ymd:6:2} ${hms:0:2}:${hms:2:2}:${hms:4:2}" +%s 2>/dev/null) \
+    || epoch=$(date -u -j -f '%Y%m%d%H%M%S' "${ymd}${hms}" +%s 2>/dev/null) \
+    || return 1
+  if [[ ! "${epoch}" =~ ^[0-9]+$ ]]; then
+    return 1
+  fi
+  echo "${epoch}"
+}
+
+# Decides whether the drilled dump is recent enough. Returns 0 for a pass, 1 for
+# a fail and 2 when the window is 0 and the check is skipped, so the caller can
+# show a skip as a skip rather than as a pass.
+#
+# Without this check a scheduled drill, which always picks the newest dump, would
+# keep passing against an ever-older one after backups stopped, and the last
+# successful drill would read as healthy.
+#
+# "now" is an argument so the decision is pure. Like evaluate_core_table_counts it
+# fails closed: an empty or non-numeric epoch means the dump's age is unknown, and
+# an unknown age is a failure rather than a pass. Each epoch is bounded to 12
+# digits before it reaches arithmetic, for the same wrap reason as the timeout.
+# The window is skipped before the dump's epoch is read, because 0 is the setting
+# for a foreign dump whose filename does not parse.
+#
+# Messages carry the check name and an age in days, never the filename.
+evaluate_dump_age() {
+  local dump_epoch="$1" now_epoch="$2" max_days="$3" age age_days
+
+  if [[ ! "${max_days}" =~ ^[0-9]{1,4}$ ]]; then
+    err "FAIL: dump fresh: the age limit is not a whole number of days."
+    return 1
+  fi
+  max_days=$((10#${max_days}))
+  if (( max_days == 0 )); then
+    return 2
+  fi
+
+  if [[ ! "${dump_epoch}" =~ ^[0-9]{1,12}$ ]]; then
+    err "FAIL: dump fresh: the dump's age could not be read from its filename."
+    err "      The drill reads it from BackupService's pavillion_YYYYMMDD_HHMMSS_<type>.dump form."
+    err "      To drill a dump from elsewhere, set PAVILLION_DRILL_MAX_DUMP_AGE_DAYS=0."
+    return 1
+  fi
+  if [[ ! "${now_epoch}" =~ ^[0-9]{1,12}$ ]]; then
+    err "FAIL: dump fresh: the current time could not be read."
+    return 1
+  fi
+
+  age=$(( 10#${now_epoch} - 10#${dump_epoch} ))
+  # A day of slack for a container zone ahead of UTC. Past that, a dump dated in
+  # the future would pass for as long as the clock or the name stayed wrong.
+  if (( age < -86400 )); then
+    err "FAIL: dump fresh: the dump is dated more than a day in the future. Check the host clock."
+    return 1
+  fi
+  if (( age > max_days * 86400 )); then
+    age_days=$(( (age + 86399) / 86400 ))
+    err "FAIL: dump fresh: the dump is ${age_days} days old, past the ${max_days}-day limit."
+    err "      Check that scheduled backups are still running."
+    return 1
+  fi
+  return 0
+}
+
 # Reduces pg_restore's own output to the part that is safe to print.
 #
 # What this guarantees: the operator sees which pg_restore operation failed —
@@ -685,6 +1022,9 @@ s/^.*$/pg_restore: error: [redacted]/
 # container can exist — but that is incidental protection resting on a rule
 # documented nowhere in this script, and it evaporates the moment the order of
 # those two steps changes. So the sibling gets the sibling's guard.
+#
+# The day windows reach arithmetic in their evaluate_* checks just as the timeout
+# does, so each gets the timeout's guard through validate_day_window.
 validate_drill_settings() {
   if [[ ! "${DRILL_TIMEOUT}" =~ ^[0-9]+$ ]]; then
     err "Error: PAVILLION_DRILL_TIMEOUT must be a whole number of seconds: ${DRILL_TIMEOUT}"
@@ -704,6 +1044,8 @@ validate_drill_settings() {
     err "       The scratch container holds a full copy of production while it waits."
     return 1
   fi
+  validate_day_window PAVILLION_DRILL_MAX_DUMP_AGE_DAYS "${MAX_DUMP_AGE_DAYS}" || return 1
+  validate_day_window PAVILLION_DRILL_MAX_EVENT_AGE_DAYS "${MAX_EVENT_AGE_DAYS}" || return 1
   if [[ -z "${DRILL_IMAGE}" ]]; then
     err "Error: PAVILLION_DRILL_IMAGE is empty. Set it to a Postgres image reference."
     return 1
@@ -714,6 +1056,24 @@ validate_drill_settings() {
   fi
   if [[ "${WORKER_CONTAINER}" == -* ]]; then
     err "Error: PAVILLION_CONTAINER must be a container name, not an option: ${WORKER_CONTAINER}"
+    return 1
+  fi
+  return 0
+}
+
+# Validates one day-window setting, in the timeout check's style: digits only,
+# the digit count bounded before any comparison (bash arithmetic is 64-bit and
+# wraps), and a too-large value rejected rather than clamped. 0 is valid and
+# disables the window's check. Called from validate_drill_settings, so it runs
+# before any container starts.
+validate_day_window() {
+  local name="$1" value="$2"
+  if [[ ! "${value}" =~ ^[0-9]+$ ]]; then
+    err "Error: ${name} must be a whole number of days: ${value}"
+    return 1
+  fi
+  if (( ${#value} > 4 )) || (( 10#${value} > DRILL_DAY_WINDOW_MAX )); then
+    err "Error: ${name} must be at most ${DRILL_DAY_WINDOW_MAX} days: ${value}"
     return 1
   fi
   return 0
@@ -780,7 +1140,9 @@ wait_for_scratch_db() {
 
 main() {
   local requested="" listing backup mount_spec expected applied present counts restore_output
-  local -a failures=()
+  local dump_epoch dump_age_status admin_count newest_event_epoch event_recency_status
+  local pass_detail=""
+  local -a failures=() skipped=()
 
   case "${1:-}" in
     --help|-h)
@@ -797,6 +1159,10 @@ main() {
       ;;
   esac
 
+  # Before anything else the drill does, so an overlapping run stops here with
+  # nothing started. Held until the process exits.
+  acquire_drill_lock "$(drill_lock_path /run/lock /var/lock)" || return 1
+
   if ! command -v docker >/dev/null 2>&1; then
     err "Error: docker is not on PATH. The drill needs Docker to create its scratch database."
     return 1
@@ -806,12 +1172,16 @@ main() {
 
   mount_spec=$(backup_mount_spec) || return 1
 
+  # Under the lock and before this run's own container exists, so everything it
+  # can match is a leftover.
+  sweep_leaked_drill_containers
+
   # The trap is installed before the container is created so that an interrupt
   # during docker run still tears down whatever was started.
   trap on_exit EXIT
   trap on_signal INT TERM
 
-  CONTAINER_NAME="pavillion-restore-drill-$$-${RANDOM}"
+  CONTAINER_NAME="${DRILL_CONTAINER_PREFIX}$$-${RANDOM}"
 
   # Generated per run, exported so docker run can take it by name. It is never
   # written to a command line, so it cannot appear in `ps` output or in shell
@@ -841,6 +1211,7 @@ main() {
     --detach \
     --rm \
     --name "${CONTAINER_NAME}" \
+    --label "${DRILL_CONTAINER_LABEL}" \
     --network none \
     --cap-drop ALL \
     --cap-add DAC_OVERRIDE \
@@ -915,11 +1286,23 @@ main() {
 
   echo "Checking the restored database..."
 
+  # Read from the filename, not the restored data, so it needs no query. It sits
+  # with the other checks rather than failing early so one run reports every
+  # failed check together.
+  dump_epoch=$(parse_dump_epoch "${backup}") || dump_epoch=""
+  dump_age_status=0
+  evaluate_dump_age "${dump_epoch}" "$(date -u +%s)" "${MAX_DUMP_AGE_DAYS}" || dump_age_status=$?
+  case "${dump_age_status}" in
+    0) echo "  PASS  dump fresh" ;;
+    2) echo "  SKIP  dump fresh"; skipped+=("dump fresh") ;;
+    *) failures+=("dump fresh") ;;
+  esac
+
   # stderr is left visible on this query alone: it has no fallback value, so its
   # own error text is the operator's only diagnosis. What it can print is psql's
   # connection and syntax diagnostics for a query whose result set is table
   # names from the catalog — unlike pg_restore's COPY failures, there is no row
-  # value for the server to quote back here. The two queries below suppress
+  # value for the server to quote back here. Every query below suppresses
   # stderr because each falls back to a value the checks treat as a failure.
   if ! present=$(drill_psql "${SCRATCH_DB}" \
     "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename;"); then
@@ -955,6 +1338,27 @@ main() {
     failures+=("core tables non-empty")
   fi
 
+  # Both are fixed SQL literals returning one aggregate each — a count and an
+  # epoch — so no row value of the dump leaves the scratch container. 'admin' is
+  # the role literal the accounts service queries for.
+  admin_count=$(drill_psql "${SCRATCH_DB}" "SELECT count(*) FROM account_role WHERE role = 'admin';" 2>/dev/null) || admin_count=""
+  if evaluate_admin_present "${admin_count}"; then
+    echo "  PASS  admin account present"
+  else
+    failures+=("admin account present")
+  fi
+
+  # "createdAt" must stay double-quoted: unquoted, Postgres folds it to
+  # createdat and the query errors.
+  newest_event_epoch=$(drill_psql "${SCRATCH_DB}" 'SELECT EXTRACT(EPOCH FROM max("createdAt"))::bigint FROM event;' 2>/dev/null) || newest_event_epoch=""
+  event_recency_status=0
+  evaluate_event_recency "${newest_event_epoch}" "${dump_epoch}" "${MAX_EVENT_AGE_DAYS}" || event_recency_status=$?
+  case "${event_recency_status}" in
+    0) echo "  PASS  recent events" ;;
+    2) echo "  SKIP  recent events"; skipped+=("recent events") ;;
+    *) failures+=("recent events") ;;
+  esac
+
   echo ""
   echo "Row counts:"
   while IFS='|' read -r table count; do
@@ -965,9 +1369,10 @@ main() {
   echo ""
   if (( ${#failures[@]} > 0 )); then
     err "RESTORE DRILL FAILED: ${#failures[@]} check(s) failed: ${failures[*]}"
-    # failures[@] holds only this script's own fixed literals — "schema present",
-    # "migrations consistent", "core tables non-empty" — so the recorded reason is
-    # the same verdict printed above and carries nothing from the dump.
+    # failures[@] holds only this script's own fixed literals — "dump fresh",
+    # "schema present", "migrations consistent", "core tables non-empty",
+    # "admin account present", "recent events" — so the recorded reason is the
+    # same verdict printed above and carries nothing from the dump.
     record_drill_result "${backup}" fail "failed checks: ${failures[*]}"
     return 1
   fi
@@ -980,7 +1385,14 @@ main() {
   # Recorded here rather than in the EXIT trap, so a teardown that leaks the
   # scratch container (exit 3) still records the pass it earned: a container the
   # host could not remove is a host fact, not a fact about the backup.
-  record_drill_result "${backup}" pass
+  #
+  # A pass with skipped checks says so in its detail, built from skipped[@],
+  # which like failures[@] holds only fixed check names. The length guard is for
+  # bash before 4.4, where expanding an empty array under set -u aborts.
+  if (( ${#skipped[@]} > 0 )); then
+    pass_detail=$(skipped_detail "${skipped[@]}")
+  fi
+  record_drill_result "${backup}" pass "${pass_detail}"
   return 0
 }
 
