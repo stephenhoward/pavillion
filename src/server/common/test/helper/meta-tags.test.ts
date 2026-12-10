@@ -396,6 +396,41 @@ describe('MetaTags Helper', () => {
       expect(result!.description).toBe('Bold text & more');
     });
 
+    it('decodes an encoded entity once, so &amp;lt; previews as the literal &lt;', async () => {
+      const iface = createMockInterface();
+      const calendar = createMockCalendar();
+      const event = createMockEvent({ description: 'Use &amp;lt; for less-than' });
+
+      (iface.current!.getCalendarByName as sinon.SinonStub).resolves(calendar);
+      (iface.current!.getEventById as sinon.SinonStub).resolves(event);
+
+      const params = { calendarUrlName: 'my-calendar', eventId: 'event-uuid-1' };
+      const result = await buildEventMetaTags(iface, params, 'en', baseUrl);
+
+      expect(result!.description).toBe('Use &lt; for less-than');
+    });
+
+    it('leaves no timeout timer pending after the build resolves', async () => {
+      vi.useFakeTimers();
+      try {
+        const iface = createMockInterface();
+        const calendar = createMockCalendar();
+        const event = createMockEvent();
+
+        (iface.current!.getCalendarByName as sinon.SinonStub).resolves(calendar);
+        (iface.current!.getEventById as sinon.SinonStub).resolves(event);
+
+        const params = { calendarUrlName: 'my-calendar', eventId: 'event-uuid-1' };
+        const result = await buildEventMetaTags(iface, params, 'en', baseUrl);
+
+        expect(result).not.toBeNull();
+        expect(vi.getTimerCount()).toBe(0);
+      }
+      finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('should strip HTML tags from description', async () => {
       const iface = createMockInterface();
       const calendar = createMockCalendar();
