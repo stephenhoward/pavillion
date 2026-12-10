@@ -159,12 +159,13 @@ export default class CalendarService {
   }
 
   /**
-   * Create a new calendar with the given name and optional title
+   * Create a new calendar with the given name, optional title and optional description
    * @param urlName The URL name for the calendar
    * @param title Optional display title for the calendar
+   * @param description Optional description, sent beside the title; blank is not sent
    * @returns Promise<Calendar> The newly created calendar
    */
-  async createCalendar(urlName: string, title?: string): Promise<Calendar> {
+  async createCalendar(urlName: string, title?: string, description?: string): Promise<Calendar> {
     if (!urlName || urlName.trim() === '') {
       throw new EmptyValueError('urlName is empty');
     }
@@ -176,6 +177,12 @@ export default class CalendarService {
       if (title && title.trim()) {
         const content = calendar.content('en');
         content.name = title.trim();
+      }
+
+      // Set calendar description in the same content as the title if provided
+      if (description && description.trim()) {
+        const content = calendar.content('en');
+        content.description = description.trim();
       }
 
       const createdCalendar = await ModelService.createModel(

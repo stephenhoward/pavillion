@@ -145,6 +145,31 @@ describe('createCalendar', () => {
     expect(calendarArg.content('en').name).toBe(title);
   });
 
+  it('should send trimmed description beside the title in English content', async () => {
+    mockCreateModel.resolves({ id: 'cal1', urlName: 'test-calendar' });
+
+    await service.createCalendar('test-calendar', 'My Test Calendar', '  Events in the park  ');
+
+    const body = mockCreateModel.firstCall.args[0].toObject();
+    expect(body.content.en.name).toBe('My Test Calendar');
+    expect(body.content.en.description).toBe('Events in the park');
+  });
+
+  it('should send the same body as without a description when the description is blank', async () => {
+    mockCreateModel.resolves({ id: 'cal1', urlName: 'test-calendar' });
+
+    await service.createCalendar('test-calendar', 'My Test Calendar');
+    await service.createCalendar('test-calendar', 'My Test Calendar', '   ');
+    await service.createCalendar('test-calendar', undefined, '');
+
+    const withoutDescription = mockCreateModel.firstCall.args[0].toObject();
+    const blankDescription = mockCreateModel.secondCall.args[0].toObject();
+    const noTitleBlankDescription = mockCreateModel.thirdCall.args[0].toObject();
+    expect(blankDescription).toEqual(withoutDescription);
+    expect(blankDescription.content.en.description).toBe('');
+    expect(noTitleBlankDescription.content).toEqual({});
+  });
+
   it('should throw EmptyValueError when url name is empty', async () => {
     // Act & Assert
     await expect(service.createCalendar('')).rejects.toThrow(EmptyValueError);
