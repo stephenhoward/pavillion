@@ -127,21 +127,26 @@
             :placeholder="t('site_title_placeholder')"
             v-model="state.siteTitle"
             :aria-invalid="invalidField === 'siteTitle' ? 'true' : 'false'"
-            :aria-describedby="invalidField === 'siteTitle' ? 'setup-error' : undefined"
+            :aria-describedby="invalidField === 'siteTitle' ? 'setup-site-title-description setup-error' : 'setup-site-title-description'"
             required
           />
-          <div class="auth-field__help">{{ t('site_title_description') }}</div>
+          <div id="setup-site-title-description" class="auth-field__help">{{ t('site_title_description') }}</div>
         </div>
 
         <div class="form-field">
           <label for="setup-registration-mode">{{ t('registration_mode_label') }}</label>
-          <select id="setup-registration-mode" v-model="state.registrationMode" required>
+          <select
+            id="setup-registration-mode"
+            v-model="state.registrationMode"
+            aria-describedby="setup-registration-mode-description"
+            required
+          >
             <option value="open">{{ t('registration_mode_open') }}</option>
             <option value="apply">{{ t('registration_mode_apply') }}</option>
             <option value="invitation">{{ t('registration_mode_invitation') }}</option>
             <option value="closed">{{ t('registration_mode_closed') }}</option>
           </select>
-          <div class="auth-field__help">{{ t('registration_mode_description') }}</div>
+          <div id="setup-registration-mode-description" class="auth-field__help">{{ t('registration_mode_description') }}</div>
         </div>
 
         <div class="button-group">
