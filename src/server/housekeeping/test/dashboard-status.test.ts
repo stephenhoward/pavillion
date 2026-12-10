@@ -8,6 +8,7 @@ import HousekeepingInterface from '@/server/housekeeping/interface';
 import EmailInterface from '@/server/email/interface';
 import AccountsInterface from '@/server/accounts/interface';
 import DiskSnapshotService, { BACKUP_PATH_STAT_KEY } from '@/server/housekeeping/service/disk-snapshot';
+import DrillService from '@/server/housekeeping/service/drill';
 import { BackupEntity } from '@/server/housekeeping/entity/backup';
 import { Account } from '@/common/model/account';
 import ExpressHelper from '@/server/common/helper/express';
@@ -149,6 +150,49 @@ describe('Housekeeping Dashboard Status', () => {
         freeBytes: '25000000000',
         measuredAt: '2026-01-13T03:00:00.000Z',
       });
+    });
+
+    it('should return the last successful restore drill', async () => {
+      sandbox.stub(BackupEntity, 'findOne').resolves(null);
+      sandbox.stub(BackupEntity, 'count').resolves(0);
+      sandbox.stub(DrillService.prototype, 'getLastSuccessful').resolves({
+        id: 'drill-id',
+        backupFilename: 'pavillion_20260113_020000_scheduled.dump',
+        ranAt: new Date('2026-01-14T04:30:00Z'),
+        passed: true,
+        detail: 'skipped: application checks',
+      });
+
+      stubDiskSnapshot(sandbox, 50.0);
+
+      const testApp = createAppWithAuth(true);
+
+      const response = await request(testApp)
+        .get('/api/v1/admin/housekeeping/status')
+        .expect(200);
+
+      expect(response.body).toHaveProperty('lastSuccessfulDrill');
+      expect(response.body.lastSuccessfulDrill).toEqual({
+        date: '2026-01-14T04:30:00.000Z',
+        backupFilename: 'pavillion_20260113_020000_scheduled.dump',
+        checksSkipped: true,
+      });
+    });
+
+    it('should return a null last drill when no drill has passed', async () => {
+      sandbox.stub(BackupEntity, 'findOne').resolves(null);
+      sandbox.stub(BackupEntity, 'count').resolves(0);
+      sandbox.stub(DrillService.prototype, 'getLastSuccessful').resolves(null);
+
+      stubDiskSnapshot(sandbox, 50.0);
+
+      const testApp = createAppWithAuth(true);
+
+      const response = await request(testApp)
+        .get('/api/v1/admin/housekeeping/status')
+        .expect(200);
+
+      expect(response.body).toHaveProperty('lastSuccessfulDrill', null);
     });
 
     it('should require admin authentication', async () => {
