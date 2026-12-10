@@ -648,8 +648,9 @@
   "blocked_instances": {
     "subtitle": "Manage blocked ActivityPub instances for federation control",
     "loading": "Loading blocked instances...",
-    "load_error": "Failed to load blocked instances",
+    "load_error": "Failed to load blocked instances: {{error}}",
     "form": {
+      "required_aria": "required",
       "title": "Block New Instance",
       "domain_label": "Instance Domain",
       "domain_placeholder": "example.com",

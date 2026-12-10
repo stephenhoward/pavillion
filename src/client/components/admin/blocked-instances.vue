@@ -154,7 +154,7 @@ function formatDate(dateString: string): string {
 
     <!-- Error State -->
     <div v-else-if="moderationStore.blockingError && !state.errorMessage" class="error-message">
-      <p>{{ t('load_error') }}: {{ moderationStore.blockingError }}</p>
+      <p>{{ t('load_error', { error: moderationStore.blockingError }) }}</p>
     </div>
 
     <!-- Main Content -->
@@ -163,6 +163,7 @@ function formatDate(dateString: string): string {
       <div role="status" aria-live="polite">
         <div v-if="state.successMessage" class="message message-success">
           <svg class="message-icon"
+               aria-hidden="true"
                width="20"
                height="20"
                viewBox="0 0 24 24"
@@ -177,6 +178,7 @@ function formatDate(dateString: string): string {
         </div>
         <div v-if="state.errorMessage" class="message message-error">
           <svg class="message-icon"
+               aria-hidden="true"
                width="20"
                height="20"
                viewBox="0 0 24 24"
@@ -221,15 +223,14 @@ function formatDate(dateString: string): string {
                 :placeholder="t('form.domain_placeholder')"
                 :disabled="state.isBlocking"
                 :aria-invalid="!!state.validationErrors.domain"
-                :aria-describedby="state.validationErrors.domain ? 'domain-error' : 'domain-help'"
+                :aria-describedby="state.validationErrors.domain ? 'domain-error domain-help' : 'domain-help'"
               />
-              <p v-if="state.validationErrors.domain"
-                 id="domain-error"
+              <p id="domain-error"
                  class="error-text"
                  role="alert">
                 {{ state.validationErrors.domain }}
               </p>
-              <p v-else id="domain-help" class="help-text">
+              <p id="domain-help" class="help-text">
                 {{ t('form.domain_help') }}
               </p>
             </div>
@@ -238,7 +239,7 @@ function formatDate(dateString: string): string {
             <div class="form-group">
               <label for="reason-input" class="form-label">
                 {{ t('form.reason_label') }}
-                <span class="required-indicator" aria-label="required">*</span>
+                <span class="required-indicator" :aria-label="t('form.required_aria')">*</span>
               </label>
               <textarea
                 id="reason-input"
@@ -251,15 +252,14 @@ function formatDate(dateString: string): string {
                 required
                 aria-required="true"
                 :aria-invalid="!!state.validationErrors.reason"
-                :aria-describedby="state.validationErrors.reason ? 'reason-error' : 'reason-help'"
+                :aria-describedby="state.validationErrors.reason ? 'reason-error reason-help' : 'reason-help'"
               />
-              <p v-if="state.validationErrors.reason"
-                 id="reason-error"
+              <p id="reason-error"
                  class="error-text"
                  role="alert">
                 {{ state.validationErrors.reason }}
               </p>
-              <p v-else id="reason-help" class="help-text">
+              <p id="reason-help" class="help-text">
                 {{ t('form.reason_help') }}
               </p>
             </div>
@@ -289,6 +289,7 @@ function formatDate(dateString: string): string {
 
         <div v-if="!moderationStore.hasBlockedInstances" class="empty-state">
           <svg class="empty-icon"
+               aria-hidden="true"
                width="48"
                height="48"
                viewBox="0 0 24 24"

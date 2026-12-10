@@ -648,8 +648,9 @@
   "blocked_instances": {
     "subtitle": "Gestiona las instancias de ActivityPub bloqueadas para el control de la federación",
     "loading": "Cargando instancias bloqueadas...",
-    "load_error": "Error al cargar las instancias bloqueadas",
+    "load_error": "Error al cargar las instancias bloqueadas: {{error}}",
     "form": {
+      "required_aria": "obligatorio",
       "title": "Bloquear nueva instancia",
       "domain_label": "Dominio de la instancia",
       "domain_placeholder": "ejemplo.com",
