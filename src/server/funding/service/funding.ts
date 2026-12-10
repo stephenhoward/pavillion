@@ -1,6 +1,6 @@
 import { EventEmitter } from 'events';
 import { v4 as uuidv4 } from 'uuid';
-import { Op, Transaction } from 'sequelize';
+import { Op, Transaction, UniqueConstraintError } from 'sequelize';
 import config from 'config';
 import { resolveInstanceName } from '@/server/common/helper/instance-name';
 import {
@@ -29,6 +29,7 @@ import { emitAfterTx } from '@/server/common/helper/emit-after-tx';
 import { ProviderFactory } from '@/server/funding/service/provider/factory';
 import {
   WebhookEvent,
+  PaymentProviderAdapter,
   ProviderSubscription,
   ProviderTransientError,
   CreateCheckoutSessionParams,
@@ -93,6 +94,22 @@ interface LiveSubscriptionTerms {
   billingCycle: BillingCycle;
   amount: number;
 }
+
+/**
+ * What processCheckoutCompleted did with a completed checkout: 'duplicate'
+ * when the account already held a plan and the new subscription was
+ * cancelled, 'handled' otherwise (created, already created, or nothing to
+ * create)
+ */
+type CheckoutCompletionOutcome = 'duplicate' | 'handled';
+
+/**
+ * What the checkout completion's transaction decided
+ */
+type CheckoutCompletionWrite =
+  | { kind: 'created'; plan: FundingPlan }
+  | { kind: 'exists' }
+  | { kind: 'duplicate'; keptPlanId: string };
 
 /**
  * Service for managing funding operations
@@ -1243,16 +1260,15 @@ export default class FundingService {
     // Only once a plan has finalized to 'cancelled' does it stop counting, and
     // a fresh checkout is then the way back.
     //
-    // What this gate actually provides is the common case, and no more. It is
-    // an unlocked read one or more HTTP round trips before the only site that
-    // creates a plan (processCheckoutCompleted), and `funding_plan` carries no
-    // unique constraint on account_id, provider_subscription_id or
-    // provider_event_id to catch what slips past. Two plans on one account are
-    // still reachable through concurrent creation for a single subscription,
-    // two checkout sessions paid in parallel, or a session opened before the
-    // existing plan's state changed. Closing those needs a database-level
-    // constraint and a decision about what to do with the loser; pv-ez63 owns
-    // it.
+    // This read is the fast path: it answers 409 before a provider session is
+    // created, which is all an unlocked read one or more HTTP round trips
+    // ahead of plan creation can do. The guarantee is the database's — the
+    // unique indexes on funding_plan allow one unended plan per account and
+    // one plan per provider subscription. A completion that slips past this
+    // read (two sessions paid in parallel, or a session opened before the
+    // existing plan's state changed) is handled by processCheckoutCompleted:
+    // the plan already held is kept, and the later subscription is cancelled
+    // at the provider.
     const existingPlan = await FundingPlanEntity.findOne({
       where: { account_id: accountId, status: { [Op.ne]: 'cancelled' } },
     });
@@ -2322,40 +2338,92 @@ export default class FundingService {
    * retrieves subscription details from the provider, re-validates calendar
    * ownership, and allocates funding to validated calendars.
    *
+   * Every lost race ends in a defined outcome:
+   *  - the subscription already has a plan (webhook and session return both
+   *    completing it): nothing more is written;
+   *  - the provider already reports the subscription cancelled: nothing is
+   *    created, since a plan for it would open its allocations as live
+   *    coverage behind an ended subscription;
+   *  - the account already holds a different unended plan: a duplicate
+   *    checkout, see handleDuplicateCheckout;
+   *  - the insert hits a funding_plan unique index (a concurrent completion
+   *    committed between our reads and our insert): the transaction wrote
+   *    nothing, so the completion runs once more and reaches one of the
+   *    outcomes above. A second violation propagates, so an unrelated
+   *    constraint fails as it always has.
+   *
    * @param event - Webhook event with checkout session data
    * @param providerConfigId - Provider configuration ID
+   * @returns 'duplicate' when the completion was a duplicate checkout (so the
+   *   session-return caller can tell the customer), 'handled' otherwise
    * @private
    */
-  private async processCheckoutCompleted(event: WebhookEvent, providerConfigId: string): Promise<void> {
+  private async processCheckoutCompleted(event: WebhookEvent, providerConfigId: string): Promise<CheckoutCompletionOutcome> {
+    try {
+      return await this.completeCheckoutOnce(event, providerConfigId);
+    }
+    catch (error) {
+      // Only the completion's transaction writes, and it rolled back whole.
+      if (error instanceof UniqueConstraintError) {
+        return this.completeCheckoutOnce(event, providerConfigId);
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * One pass of processCheckoutCompleted
+   *
+   * @param event - Webhook event with checkout session data
+   * @param providerConfigId - Provider configuration ID
+   * @returns The completion's outcome
+   * @private
+   */
+  private async completeCheckoutOnce(event: WebhookEvent, providerConfigId: string): Promise<CheckoutCompletionOutcome> {
     if (!event.subscriptionId || !event.customerId || !event.accountId) {
-      return;
+      return 'handled';
     }
 
-    // Idempotency: check if a FundingPlan already exists for this provider subscription
+    // Idempotency: check if a FundingPlan already exists for this provider
+    // subscription. Keyed on the subscription alone, as its unique index is: a
+    // plan whose provider config was since deleted (provider_config_id set
+    // NULL) still owns the subscription.
     const existingPlan = await FundingPlanEntity.findOne({
-      where: {
-        provider_subscription_id: event.subscriptionId,
-        provider_config_id: providerConfigId,
-      },
+      where: { provider_subscription_id: event.subscriptionId },
     });
 
     if (existingPlan) {
-      return;
+      return 'handled';
     }
 
     // Validate accountId from metadata
     if (!isValidUUID(event.accountId)) {
-      return;
+      return 'handled';
     }
 
     // Retrieve subscription details from the provider for amount/currency/period
     const providerEntity = await ProviderConfigEntity.findByPk(providerConfigId);
     if (!providerEntity) {
-      return;
+      return 'handled';
     }
 
     const adapter = ProviderFactory.getAdapter(providerEntity);
     const providerSubscription = await adapter.getSubscription(event.subscriptionId);
+
+    // An ended subscription never becomes a plan. This also stops a redelivered
+    // duplicate completion — whose subscription handleDuplicateCheckout
+    // cancelled — from turning into a plan once the kept plan has ended. If
+    // the account holds another plan, this was a duplicate (most likely
+    // cancelled by the other of the webhook and the session return), and the
+    // caller is told so; nothing is written and no provider call is made.
+    if (providerSubscription.status === 'cancelled') {
+      const heldPlan = await FundingPlanEntity.findOne({
+        where: { account_id: event.accountId, status: { [Op.ne]: 'cancelled' } },
+      });
+      return heldPlan && heldPlan.provider_subscription_id !== event.subscriptionId
+        ? 'duplicate'
+        : 'handled';
+    }
 
     // Determine billing cycle from provider subscription period
     const periodMs = providerSubscription.currentPeriodEnd.getTime()
@@ -2371,11 +2439,11 @@ export default class FundingService {
       }
       catch {
         // Invalid JSON in calendarIds metadata, skip calendar allocation
-        return;
+        return 'handled';
       }
 
       if (!Array.isArray(calendarIds)) {
-        return;
+        return 'handled';
       }
 
       // Filter to only valid UUIDs
@@ -2397,23 +2465,37 @@ export default class FundingService {
     const settings = ownedCalendarIds.length > 0 ? await this.getSettings() : null;
 
     // Wrap all mutations in a transaction to prevent orphaned records
-    const fundingPlan = await db.transaction(async (t: Transaction): Promise<FundingPlan | null> => {
+    const outcome = await db.transaction(async (t: Transaction): Promise<CheckoutCompletionWrite> => {
       // Re-run the idempotency check under the plan row lock: the webhook and
       // the session-return path both reach here for the same subscription, and
       // the unlocked pre-transaction check cannot see the other's uncommitted
       // row. Locking the existing row (when there is one) also serialises this
       // path against a concurrent allocation change or cancel on that plan.
       const lockedExisting = await FundingPlanEntity.findOne({
-        where: {
-          provider_subscription_id: event.subscriptionId,
-          provider_config_id: providerConfigId,
-        },
+        where: { provider_subscription_id: event.subscriptionId },
         transaction: t,
         lock: Transaction.LOCK.UPDATE,
       });
 
       if (lockedExisting) {
-        return null;
+        return { kind: 'exists' };
+      }
+
+      // The plan the account already holds, whatever its status (DEC-022: it
+      // is the account's plan, and a suspended plan's way back is the billing
+      // portal, never a second plan). Its subscription differs from this one,
+      // or the read above would have found it, so this completion is a
+      // duplicate checkout. Locked to serialise against cancel, resume and
+      // add on that plan; a concurrent insert has no row to lock, and the
+      // account index catches that instead.
+      const heldPlan = await FundingPlanEntity.findOne({
+        where: { account_id: event.accountId, status: { [Op.ne]: 'cancelled' } },
+        transaction: t,
+        lock: Transaction.LOCK.UPDATE,
+      });
+
+      if (heldPlan) {
+        return { kind: 'duplicate', keptPlanId: heldPlan.id };
       }
 
       // Create local FundingPlan record
@@ -2454,14 +2536,14 @@ export default class FundingService {
         // plan closes whatever allocation was still open for the same calendar
         // under an earlier one.
         //
-        // Belt and braces, but load-bearing when it fires. A plan that went
-        // `suspended` keeps its allocations open (it may yet be revived). The
-        // checkout gate refuses a new plan while one is suspended, but a
-        // checkout can still complete past it — a session opened before the
-        // suspension, or one of the races the gate's comment lists — and
-        // without this close it would present the unique index on
-        // (calendar_id) WHERE end_time IS NULL with a second open row. The
-        // webhook would then fail, and the provider would retry it forever.
+        // Belt and braces. A completion reaching this point holds no other
+        // unended plan — a held one, suspended included, makes it a duplicate
+        // checkout above — so an open allocation under an earlier plan can
+        // only be legacy data: a cancelled plan whose allocations were never
+        // closed. Without this close such a row would present the unique
+        // index on (calendar_id) WHERE end_time IS NULL with a second open
+        // row. The webhook would then fail, and the provider would retry it
+        // forever.
         //
         // addCalendarToFundingPlan carries the matching close for the same
         // reason. The two must stay symmetric: every path that opens an
@@ -2495,16 +2577,63 @@ export default class FundingService {
         }
       }
 
-      return plan;
+      return { kind: 'created', plan };
     });
 
-    if (!fundingPlan) {
-      return;
+    if (outcome.kind === 'duplicate') {
+      await this.handleDuplicateCheckout(adapter, event.subscriptionId, outcome.keptPlanId);
+      return 'duplicate';
     }
 
-    this.eventBus.emit('funding:plan:created', {
-      fundingPlan: fundingPlan,
+    if (outcome.kind === 'created') {
+      this.eventBus.emit('funding:plan:created', {
+        fundingPlan: outcome.plan,
+      });
+    }
+
+    return 'handled';
+  }
+
+  /**
+   * Cancel a duplicate checkout's subscription at the provider
+   *
+   * The rule, until DEC-022 records it: a later checkout completion for an
+   * account that already holds an unended plan is cancelled at the provider;
+   * it never becomes a plan, and the operator refunds its payment by hand.
+   *
+   * The account never held the duplicate as a plan, so nothing is written for
+   * it — no funding_plan row, no funding_event row (its funding_plan_id would
+   * point at nothing), no allocation — and no funding:plan:* event is emitted,
+   * so no lifecycle email follows. Pavillion makes no refund call.
+   *
+   * Runs after the completion's transaction commits, because it calls the
+   * provider. A failed cancel propagates: the webhook answers 500 and the
+   * provider's redelivery runs these steps again. The immediate cancel
+   * creates no new invoice.
+   *
+   * @param adapter - Adapter for the checkout's provider
+   * @param subscriptionId - The duplicate's subscription, from the verified
+   *   webhook event or checkout session; never the kept plan's
+   * @param keptPlanId - Id of the plan the account already holds
+   * @private
+   */
+  private async handleDuplicateCheckout(
+    adapter: PaymentProviderAdapter,
+    subscriptionId: string,
+    keptPlanId: string,
+  ): Promise<void> {
+    // Keyed on the subscription, never the account, so two duplicates on one
+    // account never share a key.
+    await adapter.cancelSubscription(subscriptionId, true, {
+      idempotencyKey: buildProviderIdempotencyKey('duplicate-cancel', subscriptionId),
     });
+
+    // Ids only (DEC-004): the kept plan's id resolves to its account for an
+    // operator who needs it. Quoted by the funding setup guide.
+    logger.error(
+      { subscriptionId, keptPlanId },
+      'Cancelled a duplicate checkout for an account that already holds a funding plan; refund its first payment by hand',
+    );
   }
 
   /**

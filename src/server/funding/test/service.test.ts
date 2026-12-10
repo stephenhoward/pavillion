@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, beforeAll, vi } from 'vitest';
 import sinon from 'sinon';
 import { EventEmitter } from 'events';
-import { Op } from 'sequelize';
+import { Op, UniqueConstraintError } from 'sequelize';
 import db from '@/server/common/entity/db';
 import FundingService, { MIN_PWYC_AMOUNT, MAX_PWYC_AMOUNT } from '@/server/funding/service/funding';
 import { FundingSettingsEntity } from '@/server/funding/entity/funding_settings';
@@ -34,11 +34,15 @@ import logger from '@/server/common/helper/logger';
 // The funding service's domain logger is created at import, so the warning it
 // raises can only be observed by replacing createLogger. The default export
 // stays real: logError writes through it, and tests below stub it directly.
-const { fundingLogWarn, fundingLogInfo } = vi.hoisted(() => ({ fundingLogWarn: vi.fn(), fundingLogInfo: vi.fn() }));
+const { fundingLogWarn, fundingLogInfo, fundingLogError } = vi.hoisted(() => ({
+  fundingLogWarn: vi.fn(),
+  fundingLogInfo: vi.fn(),
+  fundingLogError: vi.fn(),
+}));
 
 vi.mock('@/server/common/helper/logger', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/server/common/helper/logger')>()),
-  createLogger: () => ({ info: fundingLogInfo, warn: fundingLogWarn, error: vi.fn(), debug: vi.fn() }),
+  createLogger: () => ({ info: fundingLogInfo, warn: fundingLogWarn, error: fundingLogError, debug: vi.fn() }),
 }));
 
 const HOUR = 60 * 60 * 1000;
@@ -3172,6 +3176,262 @@ describe('FundingService', () => {
     });
   });
 
+  describe('checkout completion for an account that may already hold a plan', () => {
+    const period = {
+      currentPeriodStart: new Date('2026-01-01T00:00:00Z'),
+      currentPeriodEnd: new Date('2026-02-01T00:00:00Z'),
+    };
+
+    let accountId: string;
+    let providerConfigId: string;
+    let adapter: {
+      getSubscription: sinon.SinonStub;
+      cancelSubscription: sinon.SinonStub;
+    };
+    let planCreated: sinon.SinonSpy;
+
+    const providerSubscription = (status: FundingPlan['status']) => ({
+      ...period,
+      status,
+      amount: 1000000,
+      currency: 'USD',
+      cancelAt: null,
+    });
+
+    const checkoutEvent = (subscriptionId: string, calendarIds: string[] = []): WebhookEvent => ({
+      eventId: `evt_${uuidv4()}`,
+      eventType: 'checkout.session.completed',
+      subscriptionId,
+      customerId: 'cus_held',
+      accountId,
+      calendarIds: JSON.stringify(calendarIds),
+      rawPayload: {},
+    });
+
+    /** Drive the completion directly, so its outcome can be read. */
+    const completeCheckout = (event: WebhookEvent): Promise<'duplicate' | 'handled'> =>
+      (service as any).processCheckoutCompleted(event, providerConfigId);
+
+    async function seedPlan(status: FundingPlan['status'], subscriptionId = `sub_${uuidv4()}`) {
+      return FundingPlanEntity.create({
+        id: uuidv4(),
+        account_id: accountId,
+        provider_config_id: providerConfigId,
+        provider_subscription_id: subscriptionId,
+        provider_customer_id: 'cus_held',
+        status,
+        billing_cycle: 'monthly',
+        amount: 1000000,
+        currency: 'USD',
+        current_period_start: period.currentPeriodStart,
+        current_period_end: period.currentPeriodEnd,
+      });
+    }
+
+    const plansOfAccount = () => FundingPlanEntity.findAll({ where: { account_id: accountId } });
+
+    beforeEach(async () => {
+      fundingLogError.mockClear();
+      accountId = uuidv4();
+      await AccountEntity.create({
+        id: accountId,
+        email: `${accountId}@pavillion.dev`,
+        password_hash: 'hash',
+        status: 'active',
+        languages: 'en',
+      } as any);
+
+      const providerModel = new ProviderConfig(uuidv4(), 'stripe');
+      providerModel.enabled = true;
+      providerModel.displayName = 'Credit Card';
+      const providerEntity = ProviderConfigEntity.fromModel(providerModel);
+      await providerEntity.save();
+      providerConfigId = providerEntity.id;
+
+      // Reads and the one write the duplicate path may make: any other
+      // provider call, a refund included, would fail on this literal.
+      adapter = {
+        getSubscription: sandbox.stub().resolves(providerSubscription('active')),
+        cancelSubscription: sandbox.stub().resolves(),
+      };
+      sandbox.stub(ProviderFactory, 'getAdapter').returns(adapter as any);
+      mockCalendarInterface.isCalendarOwnerById.resolves(true);
+
+      planCreated = sandbox.spy();
+      eventBus.on('funding:plan:created', planCreated);
+    });
+
+    it('should keep the held plan and cancel a second checkout for the account', async () => {
+      const first = `sub_${uuidv4()}`;
+      const second = `sub_${uuidv4()}`;
+      const secondEvent = checkoutEvent(second);
+
+      await service.processWebhookEvent(checkoutEvent(first), providerConfigId);
+      await service.processWebhookEvent(secondEvent, providerConfigId);
+
+      const plans = await plansOfAccount();
+      expect(plans).toHaveLength(1);
+      expect(plans[0].provider_subscription_id).toBe(first);
+
+      expect(adapter.cancelSubscription.calledOnce).toBe(true);
+      const [cancelledId, immediate, options] = adapter.cancelSubscription.firstCall.args;
+      expect(cancelledId).toBe(second);
+      expect(immediate).toBe(true);
+      expect(options.idempotencyKey).toMatch(new RegExp(`^pavillion:duplicate-cancel:${second}:`));
+
+      expect(await FundingEventEntity.count({ where: { provider_event_id: secondEvent.eventId } })).toBe(0);
+      expect(planCreated.callCount).toBe(1);
+      expect(planCreated.firstCall.args[0].fundingPlan.providerSubscriptionId).toBe(first);
+    });
+
+    it.each(['active', 'past_due', 'suspended'] as const)(
+      'should keep a held %s plan and report the new checkout a duplicate',
+      async (status) => {
+        const held = await seedPlan(status);
+        const calendarId = uuidv4();
+        const duplicate = `sub_${uuidv4()}`;
+
+        const outcome = await completeCheckout(checkoutEvent(duplicate, [calendarId]));
+
+        expect(outcome).toBe('duplicate');
+        const plans = await plansOfAccount();
+        expect(plans.map((p) => p.id)).toEqual([held.id]);
+        expect(plans[0].status).toBe(status);
+        expect(adapter.cancelSubscription.calledOnceWith(duplicate, true)).toBe(true);
+        expect(await CalendarFundingPlanEntity.count({ where: { calendar_id: calendarId } })).toBe(0);
+        expect(planCreated.called).toBe(false);
+      },
+    );
+
+    it('should answer the webhook normally for a duplicate checkout', async () => {
+      await seedPlan('active');
+
+      await expect(
+        service.processWebhookEvent(checkoutEvent(`sub_${uuidv4()}`), providerConfigId),
+      ).resolves.toBeUndefined();
+    });
+
+    it('should create the plan when the account\'s only earlier plans are cancelled', async () => {
+      await seedPlan('cancelled');
+      await seedPlan('cancelled');
+      const fresh = `sub_${uuidv4()}`;
+
+      const outcome = await completeCheckout(checkoutEvent(fresh));
+
+      expect(outcome).toBe('handled');
+      const created = await FundingPlanEntity.findOne({ where: { provider_subscription_id: fresh } });
+      expect(created?.status).toBe('active');
+      expect(await plansOfAccount()).toHaveLength(3);
+      expect(adapter.cancelSubscription.called).toBe(false);
+      expect(planCreated.calledOnce).toBe(true);
+    });
+
+    it('should create nothing for a subscription the provider already reports cancelled', async () => {
+      adapter.getSubscription.resolves(providerSubscription('cancelled'));
+      const calendarId = uuidv4();
+
+      const outcome = await completeCheckout(checkoutEvent(`sub_${uuidv4()}`, [calendarId]));
+
+      expect(outcome).toBe('handled');
+      expect(await plansOfAccount()).toHaveLength(0);
+      expect(await CalendarFundingPlanEntity.count({ where: { calendar_id: calendarId } })).toBe(0);
+      expect(adapter.cancelSubscription.called).toBe(false);
+      expect(planCreated.called).toBe(false);
+    });
+
+    it('should report a duplicate whose subscription the provider already cancelled', async () => {
+      // The webhook cancelled the duplicate first; the session return then
+      // finds it cancelled and must still tell the customer it was a duplicate.
+      const held = await seedPlan('active');
+      adapter.getSubscription.resolves(providerSubscription('cancelled'));
+
+      const outcome = await completeCheckout(checkoutEvent(`sub_${uuidv4()}`));
+
+      expect(outcome).toBe('duplicate');
+      expect((await plansOfAccount()).map((p) => p.id)).toEqual([held.id]);
+      expect(adapter.cancelSubscription.called).toBe(false);
+    });
+
+    it('should propagate a failed provider cancel and create no plan', async () => {
+      const held = await seedPlan('active');
+      adapter.cancelSubscription.rejects(new Error('provider unavailable'));
+
+      await expect(
+        service.processWebhookEvent(checkoutEvent(`sub_${uuidv4()}`), providerConfigId),
+      ).rejects.toThrow('provider unavailable');
+
+      expect((await plansOfAccount()).map((p) => p.id)).toEqual([held.id]);
+      expect(fundingLogError).not.toHaveBeenCalled();
+    });
+
+    it('should log a cancelled duplicate once with only its subscription id and the kept plan id', async () => {
+      const held = await seedPlan('active');
+      const duplicate = `sub_${uuidv4()}`;
+
+      await completeCheckout(checkoutEvent(duplicate));
+
+      expect(fundingLogError).toHaveBeenCalledTimes(1);
+      expect(fundingLogError.mock.calls[0][0]).toEqual({ subscriptionId: duplicate, keptPlanId: held.id });
+    });
+
+    it.each([
+      ['the same subscription', true, false],
+      ['the same subscription, with a calendar', true, true],
+      ['another subscription', false, false],
+    ])('should leave one plan when a racing completion for %s wins the insert', async (_label, sameSubscription, withCalendar) => {
+      const winnerSubscription = `sub_${uuidv4()}`;
+      const winner = await seedPlan('active', winnerSubscription);
+      const calendarId = uuidv4();
+      if (withCalendar) {
+        await CalendarFundingPlanEntity.create({
+          id: uuidv4(),
+          funding_plan_id: winner.id,
+          calendar_id: calendarId,
+          amount: 1000000,
+          end_time: null,
+        });
+      }
+      const loserSubscription = sameSubscription ? winnerSubscription : `sub_${uuidv4()}`;
+
+      // The first pass reads before the winner commits: the unlocked
+      // idempotency read, the locked re-check and the held-plan read all see
+      // nothing. The re-run reads for real.
+      const findOne = sandbox.stub(FundingPlanEntity, 'findOne');
+      findOne.callThrough();
+      findOne.onCall(0).resolves(null);
+      findOne.onCall(1).resolves(null);
+      findOne.onCall(2).resolves(null);
+
+      const outcome = await completeCheckout(
+        checkoutEvent(loserSubscription, withCalendar ? [calendarId] : []),
+      );
+
+      expect(outcome).toBe(sameSubscription ? 'handled' : 'duplicate');
+      expect((await FundingPlanEntity.findAll({ where: { account_id: accountId } })).map((p) => p.id))
+        .toEqual([winner.id]);
+      expect(adapter.cancelSubscription.called).toBe(!sameSubscription);
+      if (!sameSubscription) {
+        expect(adapter.cancelSubscription.firstCall.args[0]).toBe(loserSubscription);
+      }
+      const open = await CalendarFundingPlanEntity.findAll({
+        where: { calendar_id: calendarId, end_time: { [Op.is]: null as any } },
+      });
+      expect(open.map((a) => a.funding_plan_id)).toEqual(withCalendar ? [winner.id] : []);
+      expect(planCreated.called).toBe(false);
+    });
+
+    it('should propagate a second unique violation on the re-run', async () => {
+      const save = sandbox.stub(FundingPlanEntity.prototype, 'save')
+        .rejects(new UniqueConstraintError({ message: 'unique violation' }));
+
+      await expect(completeCheckout(checkoutEvent(`sub_${uuidv4()}`)))
+        .rejects.toBeInstanceOf(UniqueConstraintError);
+
+      expect(save.callCount).toBe(2);
+      expect(adapter.getSubscription.callCount).toBe(2);
+    });
+  });
+
   describe('getBillingPortalUrl', () => {
     const accountId = uuidv4();
     const providerConfigId = uuidv4();
@@ -3411,10 +3671,7 @@ describe('FundingService', () => {
       // Verify processCheckoutCompleted was entered by checking the idempotency query
       expect(findOneStub.calledOnce).toBe(true);
       expect(findOneStub.firstCall.args[0]).toEqual({
-        where: {
-          provider_subscription_id: 'sub_eager_123',
-          provider_config_id: providerConfigId,
-        },
+        where: { provider_subscription_id: 'sub_eager_123' },
       });
     });
 
