@@ -33,6 +33,20 @@
     "branchConcurrentLimit": 0,
     "labels": ["security"]
   },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": [
+        "Keeps the off-host S3 suite's MinIO and mc image digests fresh in setup.sh.",
+        "Chainguard's free tier publishes only 'latest', so the tag is tracked and the digest pinned."
+      ],
+      "managerFilePatterns": ["/^src/server/housekeeping/test/offsite-s3/setup\\.sh$/"],
+      "matchStrings": [
+        "readonly \\w+_IMAGE='(?<depName>[^:@']+):(?<currentValue>[^@']+)@(?<currentDigest>sha256:[a-f0-9]{64})'"
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ],
   "packageRules": [
     {
       "matchManagers": ["github-actions"],
