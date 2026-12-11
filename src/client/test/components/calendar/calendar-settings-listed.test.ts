@@ -13,9 +13,8 @@ import { Calendar, CalendarContent } from '@/common/model/calendar';
 /**
  * Whether the calendar appears on the instance's public calendar list.
  *
- * The control reflects the stored value, saves the new value on its own when
- * changed, and goes back to the stored value when the save fails, so the
- * screen never claims the calendar is off the list while it is still on it.
+ * The control reflects the stored value and toggles from its label. Saving
+ * it is the Save bar's job, covered in calendar-settings-save.test.ts.
  */
 
 const SETTINGS_TRANSLATIONS = {
@@ -113,24 +112,8 @@ describe('CalendarSettings — listed on the calendar list', () => {
     wrapper.unmount();
   });
 
-  it('saves only the listed flag when the owner unchecks it', async () => {
-    const update = stubScreenLoads(createCalendar(true));
-
-    const wrapper = mountSettings();
-    await flushPromises();
-
-    await wrapper.find('#listed').setValue(false);
-    await flushPromises();
-
-    expect(update).toHaveBeenCalledTimes(1);
-    expect(update.mock.calls[0]).toEqual(['calendar-123', { listed: false }]);
-    expect((wrapper.find('#listed').element as HTMLInputElement).checked).toBe(false);
-
-    wrapper.unmount();
-  });
-
   it('toggles when its label is activated', async () => {
-    const update = stubScreenLoads(createCalendar(false));
+    stubScreenLoads(createCalendar(false));
 
     const wrapper = mountSettings();
     await flushPromises();
@@ -139,24 +122,7 @@ describe('CalendarSettings — listed on the calendar list', () => {
     await wrapper.find('label[for="listed"]').trigger('click');
     await flushPromises();
 
-    expect(update).toHaveBeenCalledWith('calendar-123', { listed: true });
-
-    wrapper.unmount();
-  });
-
-  it('puts the checkbox back and shows an error when the save fails', async () => {
-    const update = stubScreenLoads(createCalendar(true));
-    update.mockRejectedValue(new Error('network'));
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-
-    const wrapper = mountSettings();
-    await flushPromises();
-
-    await wrapper.find('#listed').setValue(false);
-    await flushPromises();
-
     expect((wrapper.find('#listed').element as HTMLInputElement).checked).toBe(true);
-    expect(wrapper.find('.alert--error').exists()).toBe(true);
 
     wrapper.unmount();
   });

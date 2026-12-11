@@ -49,7 +49,6 @@
                 class="setting-input"
                 v-model="localCalendar.content(currentLanguage).name"
                 :placeholder="t('calendar_title_placeholder')"
-                @blur="saveSettings"
               />
             </div>
 
@@ -64,7 +63,6 @@
                 v-model="localCalendar.content(currentLanguage).description"
                 :placeholder="t('calendar_description_placeholder')"
                 rows="3"
-                @blur="saveSettings"
               />
             </div>
 
@@ -89,7 +87,6 @@
             aria-describedby="defaultDateRange-help"
             class="setting-select"
             v-model="state.defaultDateRange"
-            @change="saveSettings"
           >
             <option v-if="state.defaultDateRange === ''" value="">
               {{ t('default_date_range_instance') }}
@@ -117,8 +114,7 @@
               type="checkbox"
               class="setting-checkbox"
               aria-describedby="listed-help"
-              :checked="state.listed"
-              @change="saveListed"
+              v-model="state.listed"
             />
           </div>
           <p id="listed-help" class="input-description">{{ t('listed_help') }}</p>
@@ -158,32 +154,17 @@
             calendar, so it follows the language tab chosen in the content card
             above rather than carrying a selector of its own — the editor's own
             textarea label names that language, which is what keeps it
-            unambiguous this far from the tabs. The image itself is stored the
-            moment it is uploaded; its description is content and saves with the
-            rest of the calendar's content.
-
-            This screen has no Save button: every field here persists on the
-            event that ends the author's interaction with it. The editor's
-            equivalent of that event is focus leaving the *component*, not any
-            one of its controls, because it holds three focusable controls and
-            moving between them is still interaction — hence the wrapper, whose
-            element is a stable `currentTarget` for the bubbled `focusout`
-            regardless of what the child renders as its root.
-
-            That save holds `isSavingAlt` rather than the screen-wide
-            `isSaving`, and this editor is its only reader: a save fired by
-            focus leaving a control must not disable the control focus is
-            arriving at, or the browser drops focus to <body>.
+            unambiguous this far from the tabs. Its description is content and
+            is sent with the rest of the calendar's content when the owner
+            taps Save.
           -->
           <div
             v-if="state.defaultEventImage && localCalendar"
             class="default-image-alt"
-            @focusout="handleAltFocusOut"
           >
             <ImageAltEditor
               :model="localCalendar"
               :language="currentLanguage"
-              :disabled="state.isSavingAlt"
             />
           </div>
         </div>
@@ -250,6 +231,24 @@
           </div>
         </div>
       </div>
+
+      <!--
+        Every control above edits local state only; this Save sends all of it
+        in one request. Extended Features is not a setting of this calendar
+        and keeps its own immediate actions.
+
+        The status and the error are siblings, both always mounted so that
+        assistive technology announces their text when it changes; nesting the
+        alert in the status would re-announce every status change as an alert.
+        The button is never disabled while saving — that would drop focus.
+      -->
+      <div class="save-bar">
+        <div class="save-bar__status" role="status">{{ saveStatusText }}</div>
+        <div class="save-bar__error" role="alert">{{ saveErrorText }}</div>
+        <button type="button" class="btn btn--primary" @click="saveSettings">
+          {{ t('save_button') }}
+        </button>
+      </div>
     </div>
   </div>
 
@@ -263,7 +262,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, computed, onMounted } from 'vue';
+import { reactive, ref, computed, watch, nextTick, onMounted } from 'vue';
 import { useTranslation } from 'i18next-vue';
 import i18next from 'i18next';
 import iso6391 from 'iso-639-1-dir';
@@ -273,10 +272,12 @@ import { Calendar, CalendarContent, DEFAULT_DATE_RANGES } from '@/common/model/c
 import type { DefaultDateRange } from '@/common/model/calendar';
 import type { Media } from '@/common/model/media';
 import type { FundingGatedFeature } from '@/common/model/funding-plan';
+import { ValidationError } from '@/common/exceptions/base';
 import CalendarService from '@/client/service/calendar';
 import FundingService from '@/client/service/funding';
 import type { UploadResult } from '@/client/service/media';
 import { useLanguageManagement } from '@/client/composables/useLanguageManagement';
+import { useUnsavedChanges } from '@/client/composables/useUnsavedChanges';
 import LoadingMessage from '@/client/components/common/loading_message.vue';
 import ImageUpload from '@/client/components/common/media/image-upload.vue';
 import EventImage from '@/client/components/common/media/event-image.vue';
@@ -315,11 +316,20 @@ const {
 const localCalendar = ref<Calendar | null>(null);
 const contentLangTabs = ref<InstanceType<typeof LanguageTabSelector> | null>(null);
 
+/** Why the last Save failed: the request did not go through, or the server refused a value. */
+type SaveFailure = 'request' | 'invalid';
+
 // Component state
 const state = reactive<{
   isLoading: boolean;
   isSaving: boolean;
-  isSavingAlt: boolean;
+  /** Set by a failed Save; cleared by the next Save attempt or the next edit. */
+  saveFailed: SaveFailure | null;
+  /** Whether a Save has confirmed the screen matches the server since load. */
+  hasSavedOnce: boolean;
+  /** Blanks the status for one frame so an unchanged text is announced again. */
+  reannounce: boolean;
+  /** Load errors and Extended Features messages. Save outcomes go to the save bar. */
   error: string;
   success: string;
   /** Empty while the calendar has no window of its own and uses the instance default. */
@@ -327,17 +337,21 @@ const state = reactive<{
   /** Whether the calendar appears on the instance's public calendar list. */
   listed: boolean;
   defaultEventImage: Media | null;
+  defaultEventImageId: string | null;
   isDisabling: boolean;
   showDisableConfirm: boolean;
 }>({
   isLoading: false,
   isSaving: false,
-  isSavingAlt: false,
+  saveFailed: null,
+  hasSavedOnce: false,
+  reannounce: false,
   error: '',
   success: '',
   defaultDateRange: '',
   listed: true,
   defaultEventImage: null,
+  defaultEventImageId: null,
   isDisabling: false,
   showDisableConfirm: false,
 });
@@ -456,6 +470,7 @@ const loadSettings = async () => {
       state.defaultDateRange = calendar.defaultDateRange || '';
       state.listed = calendar.listed;
       state.defaultEventImage = calendar.defaultEventImage || null;
+      state.defaultEventImageId = calendar.defaultEventImage?.id ?? null;
 
       // Re-seed the composable's `languages` so its `availableLanguages`
       // computed (used by the picker modal) excludes the languages this
@@ -476,6 +491,14 @@ const loadSettings = async () => {
   }
   finally {
     state.isLoading = false;
+  }
+
+  if (localCalendar.value) {
+    // After the first render: the template creates an empty row for the
+    // language it shows if the calendar has none, and that row belongs to the
+    // loaded state rather than being an edit.
+    await nextTick();
+    savedState.value = currentSettingsState();
   }
 };
 
@@ -514,127 +537,180 @@ const buildContentPayload = ({ dropImageAlt = false } = {}) => {
   return contentPayload;
 };
 
+/** One language's translated content, as the settings request carries it. */
+type SettingsContent = { name: string; description: string; imageAlt: string };
+
 /**
- * Send the calendar's settings and report the outcome on the screen.
- *
- * Which busy flag is held for the duration is the caller's business, not this
- * function's — see `saveSettings` and `saveAltText`.
+ * The settings state: everything Save sends, in the shape it is sent.
  */
-const persistSettings = async () => {
+type SettingsState = {
+  /** Keyed by language code; `null` for a language removed since load. */
+  content: Record<string, SettingsContent | null>;
+  defaultDateRange: DefaultDateRange | '';
+  listed: boolean;
+  defaultEventImageId: string | null;
+};
+
+/**
+ * The settings state as the screen holds it now.
+ *
+ * @returns {SettingsState} The live settings state
+ */
+const currentSettingsState = (): SettingsState => ({
+  content: buildContentPayload(),
+  defaultDateRange: state.defaultDateRange,
+  listed: state.listed,
+  defaultEventImageId: state.defaultEventImageId,
+});
+
+/**
+ * Serializes a settings state for comparison.
+ *
+ * A `null` language counts as absent, so a Save that removed a language
+ * matches the screen afterwards even though the model still carries the
+ * removal. Languages are sorted so the order rows were added in is not a
+ * difference.
+ *
+ * @param {SettingsState} s - The settings state to serialize
+ * @returns {string} A string equal for equal settings
+ */
+const settingsSnapshot = (s: SettingsState): string => {
+  const content = Object.entries(s.content)
+    .filter(([, c]) => c !== null)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([language, c]) => ({
+      language,
+      name: c?.name || '',
+      description: c?.description || '',
+      imageAlt: c?.imageAlt || '',
+    }));
+  return JSON.stringify({
+    content,
+    defaultDateRange: s.defaultDateRange,
+    listed: s.listed,
+    defaultEventImageId: s.defaultEventImageId,
+  });
+};
+
+/**
+ * The last settings state the server accepted.
+ *
+ * Written in two places only: at the end of the load, and by `markSaved`.
+ * Null until the load completes, so the screen never reads as unsaved while
+ * it is still arriving.
+ */
+const savedState = ref<SettingsState | null>(null);
+
+const liveSnapshot = computed(() => (localCalendar.value ? settingsSnapshot(currentSettingsState()) : null));
+
+const hasUnsavedChanges = computed(() => (
+  savedState.value !== null
+  && liveSnapshot.value !== null
+  && liveSnapshot.value !== settingsSnapshot(savedState.value)
+));
+
+// The leave guard reads the composable's flag; it follows this screen's own.
+const { isDirty } = useUnsavedChanges();
+watch(hasUnsavedChanges, (unsaved) => {
+  isDirty.value = unsaved;
+}, { immediate: true });
+
+// An edit answers a failed Save: the error has been read and acted on.
+watch(liveSnapshot, () => {
+  state.saveFailed = null;
+});
+
+/**
+ * Records a successful Save.
+ *
+ * @param {SettingsState} sent - The settings state captured when the request
+ *   was sent; anything changed while it was in flight stays unsaved
+ */
+const markSaved = (sent: SettingsState) => {
+  savedState.value = sent;
+  state.hasSavedOnce = true;
+};
+
+/**
+ * What the bar's status says. Derived, never stored, so it cannot read
+ * "All changes saved" beside unsaved text or a failure.
+ */
+const saveStatusText = computed(() => {
+  if (state.reannounce) return '';
+  if (state.isSaving) return t('status_saving');
+  if (hasUnsavedChanges.value) return t('status_unsaved');
+  if (state.saveFailed) return '';
+  if (state.hasSavedOnce) return t('status_saved');
+  return '';
+});
+
+const saveErrorText = computed(() => {
+  switch (state.saveFailed) {
+    case 'invalid':
+      return t('error_saving_invalid');
+    case 'request':
+      return t('error_saving_content');
+    default:
+      return '';
+  }
+});
+
+/**
+ * Save the screen's settings.
+ *
+ * Content is always sent: the server replaces `imageAlt` rather than patching
+ * it, so every language travels on every Save. The other three settings are
+ * sent only when they differ from what was last saved, which keeps a date
+ * range the owner never chose from being sent — while it is unset the public
+ * site falls back to the instance default.
+ *
+ * A tap while a Save is in flight is ignored here rather than by disabling the
+ * button, which would drop focus. A failure reverts nothing; the next Save
+ * computes its payload afresh against `savedState` and so retries every change.
+ */
+const saveSettings = async () => {
+  const saved = savedState.value;
+  if (state.isSaving || !saved) return;
+  state.saveFailed = null;
+
+  const sent = currentSettingsState();
+  if (settingsSnapshot(sent) === settingsSnapshot(saved)) {
+    // Nothing to send, but a tap is never silent. A polite region announces
+    // only a change of text, so an unchanged status is blanked for a frame.
+    const before = saveStatusText.value;
+    state.hasSavedOnce = true;
+    if (saveStatusText.value === before) {
+      state.reannounce = true;
+      requestAnimationFrame(() => {
+        state.reannounce = false;
+      });
+    }
+    return;
+  }
+
+  const payload: Parameters<CalendarService['updateCalendarSettings']>[1] = { content: sent.content };
+  if (sent.defaultDateRange !== saved.defaultDateRange && sent.defaultDateRange !== '') {
+    payload.defaultDateRange = sent.defaultDateRange;
+  }
+  if (sent.listed !== saved.listed) {
+    payload.listed = sent.listed;
+  }
+  if (sent.defaultEventImageId !== saved.defaultEventImageId) {
+    payload.defaultEventImageId = sent.defaultEventImageId;
+  }
+
+  state.isSaving = true;
   try {
-    state.error = '';
-    state.success = '';
-
-    // The window is sent only once the owner has chosen one. While it is unset
-    // the public site falls back to the instance default, and sending a value
-    // here on an unrelated save would replace that fallback with a choice the
-    // owner never made.
-    await calendarService.updateCalendarSettings(props.calendarId, {
-      ...(state.defaultDateRange ? { defaultDateRange: state.defaultDateRange } : {}),
-      content: buildContentPayload(),
-    });
-
-    state.success = t('save_success');
-    clearMessages();
+    await calendarService.updateCalendarSettings(props.calendarId, payload);
+    markSaved(sent);
   }
   catch (error) {
     console.error('Error saving settings:', error);
-    state.error = t('error_saving');
-    clearMessages();
-  }
-};
-
-/**
- * Save calendar settings, as triggered by one of this screen's own fields.
- */
-const saveSettings = async () => {
-  state.isSaving = true;
-  try {
-    await persistSettings();
+    state.saveFailed = error instanceof ValidationError ? 'invalid' : 'request';
   }
   finally {
     state.isSaving = false;
   }
-};
-
-/**
- * Save the same settings, but on behalf of the alt editor.
- *
- * The request is identical; only the flag differs, and the flag is the point.
- * This save is triggered by focus *leaving* a control, so whatever it disables
- * is disabled at the moment focus is in flight. A control disabled while focus
- * is moving to it ends up disabled and unfocused, and the browser falls back to
- * `document.body` — a keyboard author Shift+Tabbing out of the editor onto
- * "Remove default image" would lose their place and have to tab from the top.
- * `state.isSavingAlt` is therefore read by the alt editor alone, which is the
- * one control this save must not leave focusable-but-stale.
- */
-const saveAltText = async () => {
-  state.isSavingAlt = true;
-  try {
-    await persistSettings();
-  }
-  finally {
-    state.isSavingAlt = false;
-  }
-};
-
-/**
- * Save the listed setting when the owner changes it.
- *
- * Sent on its own rather than through `persistSettings`: it is one flag, and
- * nothing else on the screen changed. The checkbox is not disabled while the
- * request is in flight, because disabling the focused control drops focus to
- * <body>. A failed save puts the checkbox back, so the screen never shows the
- * calendar off the list while it is still on it.
- *
- * @param {Event} event - The checkbox's change event
- */
-const saveListed = async (event: Event) => {
-  const listed = (event.target as HTMLInputElement).checked;
-  const previous = state.listed;
-  state.listed = listed;
-  state.isSaving = true;
-  try {
-    state.error = '';
-    state.success = '';
-    await calendarService.updateCalendarSettings(props.calendarId, { listed });
-    state.success = t('save_success');
-    clearMessages();
-  }
-  catch (error) {
-    console.error('Error saving listed setting:', error);
-    state.listed = previous;
-    (event.target as HTMLInputElement).checked = previous;
-    state.error = t('error_saving');
-    clearMessages();
-  }
-  finally {
-    state.isSaving = false;
-  }
-};
-
-/**
- * Persist the alt editor's work when focus leaves it.
- *
- * `focusout` rather than `blur` because only the former bubbles, and the event
- * is worth intercepting only when focus lands outside the editor: it holds two
- * radios and a textarea, and a save between them would flip
- * `state.isSavingAlt`, which is bound to the editor's `disabled` prop —
- * disabling the control the author was moving to and taking their focus with
- * it.
- *
- * `relatedTarget` is null when focus leaves the document altogether (tabbing to
- * browser chrome, clicking dead space), which is the author finishing with the
- * editor and so does save.
- *
- * @param {FocusEvent} event - The bubbled focusout
- */
-const handleAltFocusOut = (event: FocusEvent) => {
-  const next = event.relatedTarget;
-  const editor = event.currentTarget;
-  if (next instanceof Node && editor instanceof Node && editor.contains(next)) return;
-  saveAltText();
 };
 
 /**
@@ -649,6 +725,10 @@ const handleAddLanguage = (language: string) => {
 
 /**
  * Handle default image upload completion
+ *
+ * Still saved at once, unlike every other setting here, and reported in the
+ * top message area. It leaves `savedState` alone — `markSaved` is its only
+ * writer — so the screen reads as unsaved until Save resends the same image.
  */
 const handleDefaultImageUpload = async (results: UploadResult[]) => {
   const successResult = results.find((r) => r.success && r.media);
@@ -665,6 +745,7 @@ const handleDefaultImageUpload = async (results: UploadResult[]) => {
 
     // Update local state with the response; image may be null while processing
     state.defaultEventImage = updatedCalendar.defaultEventImage || successResult.media;
+    state.defaultEventImageId = successResult.media.id;
     state.success = t('save_success');
     clearMessages();
   }
@@ -697,6 +778,7 @@ const removeDefaultImage = async () => {
     });
 
     state.defaultEventImage = null;
+    state.defaultEventImageId = null;
 
     if (localCalendar.value) {
       clearImageAlt(localCalendar.value);

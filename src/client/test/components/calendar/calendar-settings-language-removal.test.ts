@@ -153,9 +153,7 @@ describe('CalendarSettings — language removal wiring', () => {
     await wrapper.find('.remove-translation-link').trigger('click');
     await flushPromises();
 
-    // The title input saves on blur; after the removal it shows the
-    // surviving language.
-    await wrapper.find('input.setting-input').trigger('blur');
+    await wrapper.find('.save-bar button').trigger('click');
     await flushPromises();
 
     expect(updateSpy).toHaveBeenCalledTimes(1);

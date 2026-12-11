@@ -220,7 +220,8 @@ describe('CalendarSettings — default image alt text', () => {
     const wrapper = mountSettings();
     await flushPromises();
 
-    await wrapper.find('#calendarTitle-en').trigger('blur');
+    await wrapper.find('.image-alt-editor textarea').setValue('A market at dusk');
+    await wrapper.find('.save-bar button').trigger('click');
     await flushPromises();
 
     expect(updateSpy).toHaveBeenCalledWith('calendar-123', expect.objectContaining({
@@ -228,7 +229,7 @@ describe('CalendarSettings — default image alt text', () => {
         // The Spanish row has no alt text and is sent all the same: the server
         // replaces imageAlt rather than patching it, so an omitted language
         // would silently clear whatever is stored for it.
-        en: { name: 'My Calendar', description: 'A calendar', imageAlt: 'A crowded street fair' },
+        en: { name: 'My Calendar', description: 'A calendar', imageAlt: 'A market at dusk' },
         es: { name: 'Mi Calendario', description: 'Un calendario', imageAlt: '' },
       },
     }));
@@ -257,163 +258,6 @@ describe('CalendarSettings — default image alt text', () => {
         es: { name: 'Mi Calendario', description: 'Un calendario', imageAlt: '' },
       },
     });
-
-    wrapper.unmount();
-  });
-});
-
-/**
- * The screen has no Save button, so the alt editor persists on focus leaving
- * it. What makes that safe is the `relatedTarget` check: the editor holds two
- * radios and a textarea, and saving between them would disable the control the
- * author is moving to.
- */
-describe('CalendarSettings — saving the default image alt text', () => {
-  /**
-   * Dispatches a real bubbling focusout. `trigger()` cannot stand in for it:
-   * the whole decision the screen makes here reads `relatedTarget`, which only
-   * a constructed FocusEvent carries.
-   *
-   * @param {Element} from - The control focus is leaving
-   * @param {EventTarget | null} relatedTarget - What receives focus, or null
-   *   when focus leaves the document entirely
-   */
-  function focusOut(from: Element, relatedTarget: EventTarget | null): void {
-    from.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget }));
-  }
-
-  it('does not save while focus moves between the editor\'s own controls', async () => {
-    stubScreenLoads(createCalendar({ altEn: 'A crowded street fair' }));
-    const updateSpy = vi.spyOn(CalendarService.prototype, 'updateCalendarSettings')
-      .mockResolvedValue(createCalendar({ altEn: 'A crowded street fair' }));
-
-    const wrapper = mountSettings();
-    await flushPromises();
-
-    const editor = wrapper.find('.image-alt-editor');
-    const radio = editor.findAll('input[type="radio"]')[1].element;
-    const textarea = editor.find('textarea').element;
-
-    focusOut(radio, textarea);
-    await flushPromises();
-
-    // A save here would set isSaving, which disables the editor — taking the
-    // author's focus away mid-interaction.
-    expect(updateSpy).not.toHaveBeenCalled();
-    expect(textarea.disabled).toBe(false);
-
-    wrapper.unmount();
-  });
-
-  it('saves the alt text when focus leaves the editor', async () => {
-    stubScreenLoads(createCalendar({ altEn: 'A crowded street fair' }));
-    const updateSpy = vi.spyOn(CalendarService.prototype, 'updateCalendarSettings')
-      .mockResolvedValue(createCalendar({ altEn: 'A market at dusk' }));
-
-    const wrapper = mountSettings();
-    await flushPromises();
-
-    const textarea = wrapper.find('.image-alt-editor textarea');
-    await textarea.setValue('A market at dusk');
-
-    focusOut(textarea.element, wrapper.find('#calendarTitle-en').element);
-    await flushPromises();
-
-    expect(updateSpy).toHaveBeenCalledWith('calendar-123', expect.objectContaining({
-      content: {
-        en: { name: 'My Calendar', description: 'A calendar', imageAlt: 'A market at dusk' },
-        es: { name: 'Mi Calendario', description: 'Un calendario', imageAlt: '' },
-      },
-    }));
-
-    wrapper.unmount();
-  });
-
-  it('saves when focus leaves the document entirely', async () => {
-    stubScreenLoads(createCalendar({ altEn: 'A crowded street fair' }));
-    const updateSpy = vi.spyOn(CalendarService.prototype, 'updateCalendarSettings')
-      .mockResolvedValue(createCalendar({ altEn: 'A crowded street fair' }));
-
-    const wrapper = mountSettings();
-    await flushPromises();
-
-    const textarea = wrapper.find('.image-alt-editor textarea');
-    await textarea.setValue('A market at dusk');
-
-    // Tabbing to browser chrome, or clicking dead space: nothing receives
-    // focus, and the author is still done with the editor.
-    focusOut(textarea.element, null);
-    await flushPromises();
-
-    expect(updateSpy).toHaveBeenCalledWith('calendar-123', expect.objectContaining({
-      content: expect.objectContaining({
-        en: { name: 'My Calendar', description: 'A calendar', imageAlt: 'A market at dusk' },
-      }),
-    }));
-
-    wrapper.unmount();
-  });
-
-  it('leaves the control focus is moving to enabled while the save runs', async () => {
-    stubScreenLoads(createCalendar({ altEn: 'A crowded street fair' }));
-
-    // Held open so the assertions land mid-save, which is the only moment the
-    // defect exists: the flag is set and cleared inside one focusout.
-    let finishSave: (calendar: Calendar) => void = () => {};
-    vi.spyOn(CalendarService.prototype, 'updateCalendarSettings')
-      .mockImplementation(() => new Promise((resolve) => {
-        finishSave = resolve as (calendar: Calendar) => void;
-      }));
-
-    const wrapper = mountSettings();
-    await flushPromises();
-
-    // "Remove default image" is what a Shift+Tab out of the editor reaches.
-    const removeButton = wrapper.find('.remove-image-btn');
-    const textarea = wrapper.find('.image-alt-editor textarea');
-
-    focusOut(textarea.element, removeButton.element);
-    await flushPromises();
-
-    // The editor itself is disabled, so the save is genuinely in flight...
-    expect((textarea.element as HTMLTextAreaElement).disabled).toBe(true);
-
-    // ...and the button focus is moving to is not. Disabling it here would
-    // leave it both disabled and unfocused, and the browser falls back to
-    // <body>: the author loses their place and tabs from the top again.
-    expect((removeButton.element as HTMLButtonElement).disabled).toBe(false);
-
-    finishSave(createCalendar({ altEn: 'A crowded street fair' }));
-    await flushPromises();
-
-    expect((textarea.element as HTMLTextAreaElement).disabled).toBe(false);
-
-    wrapper.unmount();
-  });
-
-  it('saves the Decorative choice once focus leaves the editor', async () => {
-    stubScreenLoads(createCalendar({ altEn: 'A crowded street fair', altEs: 'Una feria concurrida' }));
-    const updateSpy = vi.spyOn(CalendarService.prototype, 'updateCalendarSettings')
-      .mockResolvedValue(createCalendar({ withImage: true }));
-
-    const wrapper = mountSettings();
-    await flushPromises();
-
-    const editor = wrapper.find('.image-alt-editor');
-    const decorative = editor.findAll('input[type="radio"]')[0];
-    await decorative.trigger('change');
-
-    focusOut(decorative.element, wrapper.find('#calendarTitle-en').element);
-    await flushPromises();
-
-    // Decorative is the absence of alt text in every language, not a flag, so
-    // what has to reach the server is the cleared value for each of them.
-    expect(updateSpy).toHaveBeenCalledWith('calendar-123', expect.objectContaining({
-      content: {
-        en: { name: 'My Calendar', description: 'A calendar', imageAlt: '' },
-        es: { name: 'Mi Calendario', description: 'Un calendario', imageAlt: '' },
-      },
-    }));
 
     wrapper.unmount();
   });
