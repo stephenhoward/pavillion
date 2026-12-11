@@ -1,5 +1,5 @@
 import { ref, nextTick } from 'vue';
-import type { Router, NavigationGuardNext, RouteLocationNormalized } from 'vue-router';
+import type { Router, RouteLocationNormalized } from 'vue-router';
 import { CalendarEvent } from '@/common/model/events';
 
 /**
@@ -11,7 +11,10 @@ export function useUnsavedChanges() {
   const snapshotReady = ref(false);
   const showUnsavedChangesDialog = ref(false);
   const originalEventSnapshot = ref<string | null>(null);
+  // Navigation handleBack held back; confirmLeave runs it.
   const pendingNavigation = ref<(() => void) | null>(null);
+  // Resolver for the route guard's promise; vue-router is waiting on it.
+  let resolvePendingGuard: ((leave: boolean) => void) | null = null;
 
   /**
    * Create a snapshot of the current event state for comparison
@@ -132,15 +135,30 @@ export function useUnsavedChanges() {
   };
 
   /**
+   * Answer the route guard's pending promise, if there is one
+   * @returns Whether a guard was waiting
+   */
+  const settlePendingGuard = (leave: boolean): boolean => {
+    const resolve = resolvePendingGuard;
+    resolvePendingGuard = null;
+    resolve?.(leave);
+    return resolve !== null;
+  };
+
+  /**
    * Confirm leaving with unsaved changes
    */
   const confirmLeave = () => {
     showUnsavedChangesDialog.value = false;
     isDirty.value = false; // Reset dirty state to allow navigation
 
-    if (pendingNavigation.value) {
-      pendingNavigation.value();
-      pendingNavigation.value = null;
+    const navigate = pendingNavigation.value;
+    pendingNavigation.value = null;
+
+    // vue-router completes a guarded navigation itself; only handleBack's
+    // has to be started here.
+    if (!settlePendingGuard(true)) {
+      navigate?.();
     }
   };
 
@@ -150,31 +168,35 @@ export function useUnsavedChanges() {
   const cancelLeave = () => {
     showUnsavedChangesDialog.value = false;
     pendingNavigation.value = null;
+    settlePendingGuard(false);
   };
 
   /**
-   * Setup navigation guard to check for unsaved changes
-   * Call this function with onBeforeRouteLeave from the component
+   * Navigation guard to check for unsaved changes
+   * Call this function with onBeforeRouteLeave from the component, returning its result
+   *
+   * When there are unsaved changes the returned promise waits for the owner's
+   * choice, so vue-router completes or cancels the original navigation.
    */
   const setupNavigationGuard = (
-    to: RouteLocationNormalized,
-    from: RouteLocationNormalized,
-    next: NavigationGuardNext,
-  ) => {
-    if (isDirty.value && !showUnsavedChangesDialog.value) {
-      // Show confirmation dialog and block navigation
-      showUnsavedChangesDialog.value = true;
-      pendingNavigation.value = () => next();
-      next(false);
+    _to: RouteLocationNormalized,
+    _from: RouteLocationNormalized,
+  ): boolean | Promise<boolean> => {
+    // A newer navigation replaces the one the dialog was opened for.
+    const superseded = settlePendingGuard(false);
+
+    if (!isDirty.value) {
+      return true;
     }
-    else if (showUnsavedChangesDialog.value) {
-      // Already showing dialog, block navigation
-      next(false);
+    if (showUnsavedChangesDialog.value && !superseded) {
+      // The dialog is already asking about a handleBack navigation
+      return false;
     }
-    else {
-      // No unsaved changes, allow navigation
-      next();
-    }
+
+    showUnsavedChangesDialog.value = true;
+    return new Promise<boolean>((resolve) => {
+      resolvePendingGuard = resolve;
+    });
   };
 
   return {
