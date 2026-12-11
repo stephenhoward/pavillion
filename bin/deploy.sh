@@ -2,16 +2,24 @@
 # bin/deploy.sh — Pavillion's single entry point for install, upgrade, and redeploy.
 #
 # Modes (auto-detected):
-#   install   — no .env present. Generates all secrets, prompts for domain,
-#               creates config/local.yaml, writes DOMAIN to .env, writes
-#               COMPOSE_PROFILES=standalone to .env when the shell enables
-#               that profile and .env does not set COMPOSE_PROFILES, then
-#               runs docker compose up.
-#   upgrade   — .env present. Optionally git pulls, generates any missing
-#               'regenerable' secrets, prompts (or bails) for missing
-#               'stable' secrets, runs docker compose pull + up. With the
-#               standalone profile active and no DOMAIN in .env, appends
-#               DOMAIN from config/local.yaml; nothing else is written.
+#   install   — .env or config/local.yaml absent: a first install, or one
+#               that stopped before writing config/local.yaml. Resolves and
+#               checks the domain first and, if it cannot, exits non-zero
+#               having written nothing (exit 1 when no domain is given); a
+#               config/local.yaml that is a directory is refused the same
+#               way. Then generates the secrets .env lacks, writes DOMAIN
+#               to .env, writes COMPOSE_PROFILES=standalone to .env when the
+#               shell enables that profile and .env does not set
+#               COMPOSE_PROFILES, creates config/local.yaml, and runs docker
+#               compose up. Re-running the same command finishes a stopped
+#               install; a value already written is never regenerated.
+#   upgrade   — .env and config/local.yaml both present (a config/local.yaml
+#               directory is refused, exit 1). Optionally git pulls,
+#               generates any missing 'regenerable' secrets, prompts (or
+#               bails) for missing 'stable' secrets, runs docker compose
+#               pull + up. With the standalone profile active and no DOMAIN
+#               in .env, appends DOMAIN from config/local.yaml; nothing else
+#               is written.
 #
 # Flags:
 #   --non-interactive
@@ -163,8 +171,13 @@ parse_args() {
   fi
 }
 
+# detect_mode -> stdout: upgrade when both .env and config/local.yaml exist,
+# install otherwise. Compose bind-mounts config/local.yaml into app and
+# worker, so every working install has it; without it, install has not
+# finished. Any entry at that path counts, so the empty directory Docker
+# creates when compose up ran first does not send every run back to install.
 detect_mode() {
-  if [[ -f "$ENV_FILE" ]]; then
+  if [[ -f "$ENV_FILE" && -e "${REPO_ROOT}/config/local.yaml" ]]; then
     echo "upgrade"
   else
     echo "install"
@@ -551,14 +564,27 @@ prompt_domain() {
   echo "$response"
 }
 
+# require_local_yaml_not_directory: return 1, with the remedy, when
+# config/local.yaml is a directory — what Docker creates for the bind mount
+# when docker compose up runs before the file exists. Writes nothing.
+require_local_yaml_not_directory() {
+  local target="${REPO_ROOT}/config/local.yaml"
+  [[ -d "$target" ]] || return 0
+  log_error "config/local.yaml is a directory, not a file. Docker creates one when docker compose up"
+  log_error "  runs before config/local.yaml exists. Remove it (rmdir ${target}) and re-run bin/deploy.sh."
+  return 1
+}
+
 # write_local_yaml <domain>: copy config/local.yaml.example to
 # config/local.yaml with the placeholder domain substituted. Leaves any
-# existing config/local.yaml untouched (warns), and errors if the example
-# file is missing.
+# existing config/local.yaml file untouched (warns), and errors if the path
+# is a directory, the example file is missing or the copy fails.
 write_local_yaml() {
   local domain="$1"
   local example="${REPO_ROOT}/config/local.yaml.example"
   local target="${REPO_ROOT}/config/local.yaml"
+
+  require_local_yaml_not_directory || return 1
 
   if [[ -f "$target" ]]; then
     log_warn "config/local.yaml already exists. Leaving it untouched."
@@ -572,7 +598,10 @@ write_local_yaml() {
 
   # Substitute the placeholder domain. Use | as the sed delimiter to avoid
   # conflict with domains containing slashes.
-  sed "s|pavillion.example.org|${domain}|g" "$example" > "$target"
+  if ! sed "s|pavillion.example.org|${domain}|g" "$example" > "$target"; then
+    log_error "Could not write config/local.yaml at ${target}"
+    return 1
+  fi
   # Mode 600, like .env and secrets/: operators put SMTP and database
   # credentials in this file. The container reads it through the :ro bind
   # mount as uid 1001, which provision.sh pins the host deploy user to, so
@@ -668,23 +697,24 @@ require_storable_domain() {
   return 3
 }
 
-# write_install_domain: write INSTANCE_DOMAIN to whichever of
-# config/local.yaml and .env lacks it. A stored value about to be copied
-# must pass require_storable_domain.
+# require_install_domain_storable: return 3 when INSTANCE_DOMAIN is about to
+# be copied to .env or config/local.yaml and fails require_storable_domain.
+# Writes nothing, so run_install can check before its first write.
+require_install_domain_storable() {
+  if env_value_set "$ENV_FILE" DOMAIN && [[ -f "${REPO_ROOT}/config/local.yaml" ]]; then
+    return 0
+  fi
+  require_storable_domain "$INSTANCE_DOMAIN" "$INSTANCE_DOMAIN_SOURCE"
+}
+
+# write_install_domain: append INSTANCE_DOMAIN to .env unless .env already
+# sets a non-empty DOMAIN.
 write_install_domain() {
-  local needs_env=0
-  local needs_yaml=0
-  env_value_set "$ENV_FILE" DOMAIN || needs_env=1
-  [[ -f "${REPO_ROOT}/config/local.yaml" ]] || needs_yaml=1
-  if [[ $needs_env -eq 1 || $needs_yaml -eq 1 ]]; then
-    require_storable_domain "$INSTANCE_DOMAIN" "$INSTANCE_DOMAIN_SOURCE" || return $?
+  if env_value_set "$ENV_FILE" DOMAIN; then
+    return 0
   fi
-  write_local_yaml "$INSTANCE_DOMAIN" || return $?
-  if [[ $needs_env -eq 1 ]]; then
-    env_append "$ENV_FILE" DOMAIN "$INSTANCE_DOMAIN"
-    log_success "Wrote DOMAIN=${INSTANCE_DOMAIN} to .env"
-  fi
-  return 0
+  env_append "$ENV_FILE" DOMAIN "$INSTANCE_DOMAIN"
+  log_success "Wrote DOMAIN=${INSTANCE_DOMAIN} to .env"
 }
 
 # write_install_profiles: when the shell environment enables the standalone
@@ -735,18 +765,25 @@ require_proxy_domain() {
   require_storable_domain "$INSTANCE_DOMAIN" "$INSTANCE_DOMAIN_SOURCE"
 }
 
-# run_install: first-install flow. Resolves all (missing) secrets, then the
-# domain, and writes it to config/local.yaml and .env, recording a
-# standalone profile given in the shell.
+# run_install: install flow, also the one that finishes an install an
+# earlier run left incomplete. It asks first and writes second: the domain is
+# resolved and checked before any file is written, so a run that has no
+# usable domain leaves nothing behind. Then, in this order, the missing
+# secrets, DOMAIN and COMPOSE_PROFILES in .env, and config/local.yaml last —
+# so a run stopped before config/local.yaml has already stored the domain in
+# .env, and the re-run recovers it without --domain. Every step writes only
+# what is absent; nothing already written is regenerated.
 run_install() {
-  log_info "First-install mode. Generating secrets, configuring local.yaml."
-
-  # Resolve all secrets (on first install, all will be missing and generated).
-  resolve_missing || return $?
+  log_info "Install mode. Writing whatever secrets, settings and config/local.yaml are missing."
 
   resolve_instance_domain install || return $?
-  write_install_domain || return $?
+  require_install_domain_storable || return $?
+  require_local_yaml_not_directory || return $?
+
+  resolve_missing || return $?
+  write_install_domain
   write_install_profiles
+  write_local_yaml "$INSTANCE_DOMAIN" || return $?
 
   log_success "Install phase complete."
   return 0
@@ -1403,6 +1440,7 @@ main() {
   if [[ "$mode" == "install" ]]; then
     run_install || exit $?
   else
+    require_local_yaml_not_directory || exit $?
     run_git_pull || exit $?
     resolve_missing || exit $?
     resolve_instance_domain || exit $?
