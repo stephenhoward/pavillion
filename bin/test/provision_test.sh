@@ -177,6 +177,23 @@ for bad in 'x.org;touch /tmp/pv-injected' 'a b.org' '$(id).org' 'Events.Example.
   assert_absent "$output" "Server Provisioning" "no step banner is printed for '${bad}'"
 done
 
+echo "test: create_runtime_directories creates media storage and leaves backups to deploy.sh"
+runtime_app_dir="$(mktemp_dir)"
+output=$(
+  exec 2>&1
+  PATH="${STUB_BIN}:${PATH}"
+  # shellcheck source=../provision.sh
+  source "${PROVISION}"
+  APP_DIR="${runtime_app_dir}"
+  # A test run need not be root, where the real chown to uid 1001 fails.
+  chown() { :; }
+  create_runtime_directories
+)
+assert_eq "0" "$?" "create_runtime_directories succeeds"
+assert_eq "storage" "$(ls -A "${runtime_app_dir}")" "storage/ is the only directory created"
+assert_eq "media" "$(ls -A "${runtime_app_dir}/storage" 2>/dev/null)" "storage/media is created"
+assert_absent "$output" "backups" "no line claims a backups directory"
+
 echo "test: every apt-get call runs non-interactively"
 apt_calls=$(grep -cE '^[^#]*apt-get ' "${PROVISION}")
 noninteractive_calls=$(grep -cE '^[^#]*DEBIAN_FRONTEND=noninteractive apt-get ' "${PROVISION}")

@@ -30,7 +30,7 @@
 #   6. Adds deploy user to docker group
 #   7. Creates application directory at /opt/pavillion
 #   8. Clones the repo
-#   9. Creates runtime directories (backups, media storage) with container-user ownership
+#   9. Creates the media storage directory with container-user ownership
 #  10. Runs bin/deploy.sh to bring up the stack
 #  11. (Staging) Configures webhook auto-deploy
 #
@@ -364,12 +364,9 @@ create_app_directory() {
   print_success "Created ${APP_DIR} (owned by ${DEPLOY_USER})"
 }
 
-# --- Create runtime directories (between clone and docker compose up) --------
+# --- Create runtime directories (after clone) --------------------------------
 #
-# These must be created BEFORE bin/deploy.sh runs `docker compose up`, because
-# docker-compose.yml bind-mounts /opt/pavillion/backups into the container. If
-# the path doesn't exist, Docker auto-creates it as root:root and the worker
-# (uid 1001) can't write backup files until something fixes the ownership.
+# The backups directory is not created here: bin/deploy.sh creates it.
 
 create_runtime_directories() {
   print_step "Creating runtime directories"
@@ -377,12 +374,6 @@ create_runtime_directories() {
   # The container's pavillion user is hardcoded to uid/gid 1001 in the
   # Dockerfile, so runtime directories that the container writes to must be
   # chowned to 1001:1001 on the host.
-
-  # Backups: bind-mounted into the container at /backups via docker-compose.yml.
-  mkdir -p "${APP_DIR}/backups"
-  chown 1001:1001 "${APP_DIR}/backups"
-  chmod 750 "${APP_DIR}/backups"
-  print_success "Created ${APP_DIR}/backups (owned by container user uid 1001)"
 
   # Media storage: used directly by bare-metal deployments. Docker installs use
   # the named 'pavillion-media' volume managed by Docker, but we still create
@@ -451,8 +442,8 @@ clone_repo() {
   require_valid_domain
 
   # The empty-directory check must run before create_runtime_directories,
-  # otherwise the runtime subdirs (backups/, storage/) make ${APP_DIR}
-  # non-empty and the clone is silently skipped.
+  # otherwise the storage/ it creates makes ${APP_DIR} non-empty and the clone
+  # is skipped.
   if [ "$(ls -A "${APP_DIR}" 2>/dev/null)" ]; then
     print_warning "${APP_DIR} is not empty, skipping clone."
     return 0
@@ -651,9 +642,7 @@ main() {
     install_webhook
   fi
 
-  # Clone, then create runtime dirs, then deploy. Runtime dirs MUST exist
-  # before `docker compose up` runs so Docker doesn't auto-create the
-  # /opt/pavillion/backups bind-mount target as root.
+  # Clone before creating runtime dirs: clone_repo skips a non-empty APP_DIR.
   clone_repo || print_warning "Clone had errors — see above. Complete manually if needed."
   create_runtime_directories
   # A failed deploy ends provisioning: the summary below says the app is
