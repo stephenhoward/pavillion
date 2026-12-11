@@ -8,8 +8,8 @@ import { startTestServer, TestEnvironment } from './helpers/test-server';
  *
  * Tests the complete calendar management lifecycle:
  * - Create a new calendar with name and title
- * - Edit calendar title (auto-save on blur)
- * - Edit calendar description (auto-save on blur)
+ * - Edit calendar title (saved from the Save bar)
+ * - Edit calendar description (saved from the Save bar)
  *
  * Uses isolated test server with in-memory database for true test isolation.
  * Tests run serially within this file to share the same test server instance.
@@ -113,36 +113,17 @@ test.describe('Calendar CRUD Workflow', () => {
       await loginAsAdmin(page, env.baseURL);
     });
 
-    test('should edit calendar title with auto-save on blur', async ({ page }) => {
+    test('should save an edited description from the Save bar', async ({ page }) => {
       // Open the calendar's General page (owner only)
-      await gotoSettings(page, env.baseURL, calendarLeaf('test_calendar', 'general'));
+      const general = calendarLeaf('test_calendar', 'general');
+      await gotoSettings(page, env.baseURL, general);
 
-      // Find the title input on the page
-      const titleInput = page.getByRole('main').locator('input[id^="calendarTitle"]');
-      await expect(titleInput).toBeVisible({ timeout: 5000 });
-
-      // Clear and type a new title
-      const newTitle = `Updated Title ${Date.now()}`;
-      await titleInput.clear();
-      await titleInput.fill(newTitle);
-
-      // Trigger auto-save by blurring
-      await titleInput.blur();
-
-      // Wait for success message
-      const successAlert = page.getByRole('main').locator('.alert--success');
-      await expect(successAlert).toBeVisible({ timeout: 5000 });
-
-      // Verify the input still holds the new value
-      await expect(titleInput).toHaveValue(newTitle);
-    });
-
-    test('should edit calendar description with auto-save on blur', async ({ page }) => {
-      // Open the calendar's General page
-      await gotoSettings(page, env.baseURL, calendarLeaf('test_calendar', 'general'));
+      const main = page.getByRole('main');
+      const saveBar = main.locator('.save-bar');
+      const saveStatus = saveBar.getByRole('status');
 
       // Find the description textarea
-      const descriptionTextarea = page.getByRole('main').locator('textarea[id^="calendarDescription"]');
+      const descriptionTextarea = main.locator('textarea[id^="calendarDescription"]');
       await expect(descriptionTextarea).toBeVisible({ timeout: 5000 });
 
       // Clear and type a new description
@@ -150,34 +131,44 @@ test.describe('Calendar CRUD Workflow', () => {
       await descriptionTextarea.clear();
       await descriptionTextarea.fill(newDescription);
 
-      // Trigger auto-save by blurring
-      await descriptionTextarea.blur();
+      // Save from the bar
+      await saveBar.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(saveStatus).toHaveText('All changes saved', { timeout: 5000 });
 
-      // Wait for success message
-      const successAlert = page.getByRole('main').locator('.alert--success');
-      await expect(successAlert).toBeVisible({ timeout: 5000 });
+      // Reload the page; the URL is still the General page
+      await page.reload();
+      await expect(page).toHaveURL(env.baseURL + general.path);
 
-      // Verify the textarea still holds the new value
-      await expect(descriptionTextarea).toHaveValue(newDescription);
+      // Verify the description persisted
+      const descriptionAfterReload = page.getByRole('main').locator('textarea[id^="calendarDescription"]');
+      await expect(descriptionAfterReload).toBeVisible({ timeout: 5000 });
+      await expect(descriptionAfterReload).toHaveValue(newDescription);
     });
 
-    test('should persist edited title after page reload', async ({ page }) => {
+    test('should save an edited title from the Save bar and keep it after reload', async ({ page }) => {
       // Open the calendar's General page
       const general = calendarLeaf('test_calendar', 'general');
       await gotoSettings(page, env.baseURL, general);
 
+      const main = page.getByRole('main');
+      const saveBar = main.locator('.save-bar');
+      const saveStatus = saveBar.getByRole('status');
+
       // Update the title
-      const titleInput = page.getByRole('main').locator('input[id^="calendarTitle"]');
+      const titleInput = main.locator('input[id^="calendarTitle"]');
       await expect(titleInput).toBeVisible({ timeout: 5000 });
 
       const persistedTitle = `Persisted Title ${Date.now()}`;
       await titleInput.clear();
       await titleInput.fill(persistedTitle);
-      await titleInput.blur();
 
-      // Wait for save to complete
-      const successAlert = page.getByRole('main').locator('.alert--success');
-      await expect(successAlert).toBeVisible({ timeout: 5000 });
+      // Leaving the field no longer saves it
+      await titleInput.blur();
+      await expect(saveStatus).toHaveText('Unsaved changes');
+
+      // Save from the bar
+      await saveBar.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(saveStatus).toHaveText('All changes saved', { timeout: 5000 });
 
       // Reload the page; the URL is still the General page
       await page.reload();
