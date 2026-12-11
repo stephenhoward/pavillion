@@ -1060,10 +1060,16 @@ ensure_backup_dir() {
     return 1
   fi
 
-  # Created at its final mode, so it is never more open than that; setgid
-  # makes each dump inherit the directory's group.
-  if ! mkdir -m 2750 -- "$dir"; then
+  # Created at 750, so it is never more open than its final mode. Setgid, which
+  # makes each dump inherit the directory's group, needs its own chmod: the
+  # uutils mkdir of Ubuntu 26.04 silently drops it from -m.
+  if ! mkdir -m 750 -- "$dir"; then
     log_error "Could not create the backups directory ${dir}."
+    return 1
+  fi
+  if ! chmod 2750 "$dir"; then
+    log_error "Could not set the mode of the backups directory ${dir} to 2750."
+    discard_backup_dir "$dir"
     return 1
   fi
   local gid="${SUDO_GID:-$(id -g)}"

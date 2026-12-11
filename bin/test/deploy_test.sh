@@ -396,6 +396,10 @@ assert_eq "0" "$exit_code" "--skip-git-pull bypasses the pull and the dirty-tree
 #     `group` SHIM_GROUP; exits 2 (not found) when that is unset.
 #   chown: logs the call to the docker log, so the two can be ordered, and
 #     exits SHIM_CHOWN_EXIT (default 0) without changing ownership.
+#   mkdir: the real one, except that SHIM_MKDIR_NO_SETGID=1 makes -m drop the
+#     setuid/setgid/sticky digit, as the uutils mkdir of Ubuntu 26.04 does.
+#   chmod: the real one, except that setting mode 2750 exits SHIM_CHMOD_EXIT
+#     instead, when that is set.
 #   curl: logs every call; an https:// URL (the proxy check) exits
 #     SHIM_PROXY_EXIT, an http:// URL (the health poll) SHIM_HEALTH_EXIT,
 #     both 0 by default.
@@ -447,6 +451,20 @@ EOF
 #!/usr/bin/env bash
 echo "chown \$*" >> "${docker_log}"
 exit "\${SHIM_CHOWN_EXIT:-0}"
+EOF
+  cat > "${ws}/shim/mkdir" <<EOF
+#!/usr/bin/env bash
+if [[ -n "\${SHIM_MKDIR_NO_SETGID:-}" && "\${1:-}" == -m && "\${2:-}" =~ ^[0-7]{4}\$ ]]; then
+  mode="\${2:1}"
+  shift 2
+  set -- -m "\$mode" "\$@"
+fi
+exec "$(command -v mkdir)" "\$@"
+EOF
+  cat > "${ws}/shim/chmod" <<EOF
+#!/usr/bin/env bash
+if [[ -n "\${SHIM_CHMOD_EXIT:-}" && "\${1:-}" == 2750 ]]; then exit "\${SHIM_CHMOD_EXIT}"; fi
+exec "$(command -v chmod)" "\$@"
 EOF
   cat > "${ws}/shim/curl" <<EOF
 #!/usr/bin/env bash
@@ -2163,6 +2181,12 @@ assert_eq "2750" "$(full_mode "${ws}/backups")" "the backups directory is mode 2
 assert_eq "" "$(ls -A "${ws}/backups")" "the backups directory is empty"
 assert_eq "" "$(warn_lines "$output")" "no account or group is shared, so nothing is warned about"
 
+echo "test: the directory is setgid even where mkdir -m drops that bit"
+ws_setgid=$(missing_backups_ws)
+output=$(deploy_main "$ws_setgid" SHIM_MKDIR_NO_SETGID=1 -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "the run exits 0"
+assert_eq "2750" "$(full_mode "${ws_setgid}/backups")" "the backups directory is mode 2750"
+
 echo "test: neither root nor uid 1001: the worker's own image does the chown, hardened"
 assert_eq "pull run-chown run-write-test up " "$(docker_steps "$ws")" "the order is pull, chown, write test, up"
 chown_call=$(grep -F -- '--entrypoint chown' "${ws}/docker.log" || true)
@@ -2215,7 +2239,7 @@ assert_eq "no" "$(exists "${ws}/backups")" "<repo>/backups is not"
 assert_eq "BACKUP_HOST_DIR=${ws}/dumps/" "$(grep '^BACKUP_HOST_DIR=' "${ws}/.env" || true)" \
   "the shell's path is recorded, so a later plain run binds the same directory"
 
-echo "test: a failed chown or write test removes the directory and never starts the stack"
+echo "test: a failed chmod, chown or write test removes the directory and never starts the stack"
 while IFS='|' read -r uid failure message; do
   ws=$(missing_backups_ws)
   output=$(deploy_main "$ws" "SHIM_UID=${uid}" "$failure" -- --skip-git-pull)
@@ -2227,6 +2251,7 @@ while IFS='|' read -r uid failure message; do
   assert_eq "0" "${output##*EXIT:}" "[${failure}] the next run, with the fault gone, exits 0"
   assert_eq "2750" "$(full_mode "${ws}/backups")" "[${failure}] and creates the directory"
 done <<'TABLE'
+4242|SHIM_CHMOD_EXIT=1|mode
 4242|SHIM_RUN_CHOWN_EXIT=1|owner
 0|SHIM_CHOWN_EXIT=1|owner
 4242|SHIM_RUN_WRITE_EXIT=1|write
