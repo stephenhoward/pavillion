@@ -15,6 +15,7 @@ assert_contains "$output" "deploy.sh" "help output mentions the script name"
 assert_contains "$output" "--non-interactive" "help output mentions --non-interactive"
 assert_contains "$output" "--skip-git-pull" "help output lists --skip-git-pull"
 assert_contains "$output" "--domain" "help output lists --domain"
+assert_contains "$output" "BACKUP_HOST_DIR" "help output documents BACKUP_HOST_DIR"
 assert_contains "$output" "--health-timeout" "help output lists --health-timeout, the flag after the settings text"
 assert_contains "$output" "never sourced or evaled" "help output states the .env parsing rule"
 
@@ -37,6 +38,14 @@ setup_workspace() {
   if [[ -n "$env_fixture" ]]; then
     cp "${env_fixture}" "${ws}/.env"
   fi
+}
+
+# use_existing_backup_dir <ws>: create <ws>/backups and point the .env's
+# BACKUP_HOST_DIR at it, so a run that reaches docker finds the directory in
+# place and creates nothing.
+use_existing_backup_dir() {
+  mkdir "$1/backups"
+  printf 'BACKUP_HOST_DIR=%s\n' "$1/backups" >> "$1/.env"
 }
 
 echo "test: --diff-only reports missing secret names"
@@ -371,13 +380,22 @@ assert_eq "0" "$exit_code" "--skip-git-pull bypasses the pull and the dirty-tree
 # ---- docker / health-check tests (using shims) ----
 
 # write_deploy_shims <ws> <docker log> <curl log>: install logging docker and
-# curl shims in <ws>/shim. The heredocs are unquoted so the paths are
-# interpolated into the shims themselves.
+# curl shims in <ws>/shim, and id, getent and chown shims so that no case
+# depends on the account the tests run as. The heredocs are unquoted so the
+# paths are interpolated into the shims themselves.
 #   docker: logs every call; on `compose up` copies .env to <ws>/env_at_up;
 #     answers `compose logs ... caddy` with the file SHIM_CADDY_LOG names,
 #     `compose config --images` with postgres then the application image (as
-#     real Compose lists them), and `volume inspect` with a failure (no
-#     volume). Everything else succeeds silently.
+#     real Compose lists them; postgres alone when SHIM_NO_WORKER_IMAGE is
+#     set), and `volume inspect` with a failure (no volume). A `run` whose
+#     entrypoint is chown exits SHIM_RUN_CHOWN_EXIT, and one whose entrypoint
+#     is sh (the write test) SHIM_RUN_WRITE_EXIT, both 0 by default.
+#     Everything else succeeds silently.
+#   id: uid SHIM_UID (default 4242), gid 4243, user name operator.
+#   getent: `passwd 1001` prints SHIM_PASSWD_1001, `passwd` SHIM_PASSWD and
+#     `group` SHIM_GROUP; exits 2 (not found) when that is unset.
+#   chown: logs the call to the docker log, so the two can be ordered, and
+#     exits SHIM_CHOWN_EXIT (default 0) without changing ownership.
 #   curl: logs every call; an https:// URL (the proxy check) exits
 #     SHIM_PROXY_EXIT, an http:// URL (the health poll) SHIM_HEALTH_EXIT,
 #     both 0 by default.
@@ -393,11 +411,42 @@ case "\${1:-} \${2:-}" in
   "compose logs")
     if [[ " \$* " == *" caddy "* && -n "\${SHIM_CADDY_LOG:-}" ]]; then cat "\${SHIM_CADDY_LOG}"; fi ;;
   "compose config")
-    printf 'postgres:17\nghcr.io/stephenhoward/pavillion:latest\n' ;;
+    echo 'postgres:17'
+    if [[ -z "\${SHIM_NO_WORKER_IMAGE:-}" ]]; then echo 'ghcr.io/stephenhoward/pavillion:latest'; fi ;;
   "volume inspect")
     exit 1 ;;
+  "run "*)
+    case " \$* " in
+      *" --entrypoint chown "*) exit "\${SHIM_RUN_CHOWN_EXIT:-0}" ;;
+      *" --entrypoint sh "*)    exit "\${SHIM_RUN_WRITE_EXIT:-0}" ;;
+    esac ;;
 esac
 exit 0
+EOF
+  cat > "${ws}/shim/id" <<EOF
+#!/usr/bin/env bash
+case "\${1:-}" in
+  -u)  echo "\${SHIM_UID:-4242}" ;;
+  -g)  echo 4243 ;;
+  -un) echo operator ;;
+  *)   exit 1 ;;
+esac
+EOF
+  cat > "${ws}/shim/getent" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  "passwd 1001") entry="\${SHIM_PASSWD_1001:-}" ;;
+  passwd)        entry="\${SHIM_PASSWD:-}" ;;
+  "group "*)     entry="\${SHIM_GROUP:-}" ;;
+  *)             exit 1 ;;
+esac
+[[ -n "\$entry" ]] || exit 2
+echo "\$entry"
+EOF
+  cat > "${ws}/shim/chown" <<EOF
+#!/usr/bin/env bash
+echo "chown \$*" >> "${docker_log}"
+exit "\${SHIM_CHOWN_EXIT:-0}"
 EOF
   cat > "${ws}/shim/curl" <<EOF
 #!/usr/bin/env bash
@@ -410,12 +459,13 @@ for arg in "\$@"; do
 done
 exit 0
 EOF
-  chmod +x "${ws}/shim/docker" "${ws}/shim/curl"
+  chmod +x "${ws}/shim/"*
 }
 
 echo "test: docker ops call the expected commands (shim)"
 tmp4=$(mktemp_dir)
 setup_workspace "$tmp4" "${FIXTURES}/env_complete"
+use_existing_backup_dir "$tmp4"
 cp "${SCRIPT_DIR}/../deploy-manifest.tsv" "${tmp4}/bin/"
 # Per-test workspace paths for shim state. Keeping these inside ${tmp4} (as
 # opposed to a fixed /tmp path) avoids cross-talk between parallel CI runs and
@@ -799,6 +849,7 @@ image_ws() {
   local repo="$1" tag="$2" ws
   ws=$(mktemp_dir)
   setup_workspace "$ws" "${FIXTURES}/env_complete"
+  use_existing_backup_dir "$ws"
   mkdir -p "${ws}/shim" "${ws}/state"
   cp "$DOCKER_SHIM" "${ws}/shim/docker"
   printf '#!/usr/bin/env bash\nexit 0\n' > "${ws}/shim/curl"
@@ -833,7 +884,7 @@ deploy_images() {
   local ws="$1"
   shift
   (
-    unset PAVILLION_IMAGE_TAG APP_PORT
+    unset PAVILLION_IMAGE_TAG APP_PORT BACKUP_HOST_DIR
     cd "$ws" && env "$@" PATH="${ws}/shim:${PATH}" SHIM_STATE="${ws}/state" \
       bash bin/deploy.sh --non-interactive --docker-only --health-timeout=3 2>&1
     echo "EXIT:$?"
@@ -1383,6 +1434,7 @@ TABLE
 echo "test: an exported DOMAIN reaches child processes unchanged"
 tmp5=$(mktemp_dir)
 setup_workspace "$tmp5" "${FIXTURES}/env_complete"
+use_existing_backup_dir "$tmp5"
 mkdir -p "${tmp5}/shim"
 cat > "${tmp5}/shim/docker" <<EOF
 #!/usr/bin/env bash
@@ -1434,10 +1486,11 @@ main_ws() {
 }
 
 # upgrade_ws <local.yaml domain or ""> [.env line ...] -> stdout: a main_ws
-# whose .env (mode 600, as install leaves it) holds every manifest secret
-# followed by the given lines, and whose config/local.yaml sets that domain
-# (no domain: key when it is empty). Both files exist, as on every working
-# install, so main detects upgrade mode.
+# whose .env (mode 600, as install leaves it) holds every manifest secret and
+# the BACKUP_HOST_DIR of an existing directory, followed by the given lines,
+# and whose config/local.yaml sets that domain (no domain: key when it is
+# empty). Both files exist, as on every working install, so main detects
+# upgrade mode.
 upgrade_ws() {
   local domain="$1"
   shift
@@ -1446,8 +1499,9 @@ upgrade_ws() {
   {
     cat "${FIXTURES}/env_complete"
     echo "CALENDAR_IMPORT_HMAC_SECRET=existing"
-    if [[ $# -gt 0 ]]; then printf '%s\n' "$@"; fi
   } > "${ws}/.env"
+  use_existing_backup_dir "$ws"
+  if [[ $# -gt 0 ]]; then printf '%s\n' "$@" >> "${ws}/.env"; fi
   chmod 600 "${ws}/.env"
   if [[ -n "$domain" ]]; then
     printf '# Pavillion Local Configuration\ndomain: "%s"\n' "$domain" > "${ws}/config/local.yaml"
@@ -1470,7 +1524,7 @@ deploy_main() {
   done
   if [[ $# -gt 0 ]]; then shift; fi
   (
-    unset DOMAIN APP_PORT COMPOSE_PROFILES BACKUP_HOST_DIR PAVILLION_IMAGE_TAG
+    unset DOMAIN APP_PORT COMPOSE_PROFILES BACKUP_HOST_DIR PAVILLION_IMAGE_TAG SUDO_USER SUDO_GID
     cd "$ws" && env ${envs[@]+"${envs[@]}"} PATH="${ws}/shim:${PATH}" \
       bash bin/deploy.sh --non-interactive --health-timeout=3 "$@" 2>&1
     echo "EXIT:$?"
@@ -1513,11 +1567,11 @@ assert_private_files() {
 }
 
 # wrote_nothing <ws> -> "yes" if the run left no .env, .deploy-state,
-# config/local.yaml or file in secrets/ (setup_workspace creates the
+# config/local.yaml, backups directory or file in secrets/ (setup_workspace creates the
 # directory itself) and never reached docker compose up.
 wrote_nothing() {
   if [[ ! -e "$1/.env" && ! -e "$1/.deploy-state" && ! -e "$1/config/local.yaml" \
-    && -z "$(ls -A "$1/secrets")" && "$(composed_up "$1")" == no ]]; then
+    && ! -e "$1/backups" && -z "$(ls -A "$1/secrets")" && "$(composed_up "$1")" == no ]]; then
     echo yes
   else
     echo no
@@ -1777,10 +1831,10 @@ install_ws() {
 
 # same_install <ws a> <ws b> -> "yes" if the two have the same .env lines
 # (in any order: two paths may append in different orders, which means
-# nothing to Compose or env_get for distinct keys), the same files in
-# secrets/ and the same config/local.yaml.
+# nothing to Compose or env_get for distinct keys; each workspace's own path
+# reads <ws>), the same files in secrets/ and the same config/local.yaml.
 same_install() {
-  if [[ "$(sort "$1/.env")" == "$(sort "$2/.env")" ]] \
+  if [[ "$(sed "s|$1|<ws>|g" "$1/.env" | sort)" == "$(sed "s|$2|<ws>|g" "$2/.env" | sort)" ]] \
     && diff -r "$1/secrets" "$2/secrets" >/dev/null \
     && cmp -s "$1/config/local.yaml" "$2/config/local.yaml"; then
     echo yes
@@ -1794,6 +1848,8 @@ clean=$(install_ws)
 output=$(deploy_main "$clean" -- --domain=events.example.org)
 assert_eq "0" "${output##*EXIT:}" "the clean install exits 0"
 assert_private_files "$clean" "clean install"
+assert_eq "BACKUP_HOST_DIR=${clean}/backups" "$(grep '^BACKUP_HOST_DIR=' "${clean}/.env" || true)" \
+  "the clean install writes BACKUP_HOST_DIR once"
 
 retry=$(install_ws)
 output=$(deploy_main "$retry")
@@ -1818,6 +1874,9 @@ assert_eq "0" "${output##*EXIT:}" "the re-run after a missing example exits 0"
 assert_contains "$output" "Detected mode: install" "a .env without config/local.yaml is detected as install"
 assert_eq "$(cat "${retry}/stopped.env")" "$(cat "${retry}/.env")" "the re-run appends nothing to a complete .env"
 assert_eq "yes" "$(same_install "$clean" "$retry")" "stopped after .env: the re-run matches a clean install"
+assert_eq "BACKUP_HOST_DIR=${retry}/backups" "$(grep '^BACKUP_HOST_DIR=' "${retry}/.env" || true)" \
+  "the re-run leaves one BACKUP_HOST_DIR"
+assert_eq "yes" "$([[ -d "${retry}/backups" ]] && echo yes || echo no)" "the re-run creates the backups directory"
 assert_eq "yes" "$(composed_up "$retry")" "the re-run reaches docker compose up"
 assert_private_files "$retry" "retry after a missing example"
 
@@ -1853,8 +1912,9 @@ assert_eq "0" "${output##*EXIT:}" "the re-run exits 0"
 assert_contains "$output" "Detected mode: install" "the half-finished install is detected as install"
 assert_eq "$(cat "${ws}/saved.env")" "$(head -n "$(wc -l < "${ws}/saved.env")" "${ws}/.env")" \
   "every existing .env line stays in place, in order"
-assert_eq "DOMAIN=events.example.org" "$(tail -n +"$(( $(wc -l < "${ws}/saved.env") + 1 ))" "${ws}/.env")" \
-  "only DOMAIN is appended"
+assert_eq "DOMAIN=events.example.org"$'\n'"BACKUP_HOST_DIR=${ws}/backups" \
+  "$(tail -n +"$(( $(wc -l < "${ws}/saved.env") + 1 ))" "${ws}/.env")" \
+  "only DOMAIN and BACKUP_HOST_DIR are appended"
 assert_eq "yes" "$(diff -r "${ws}/saved.secrets" "${ws}/secrets" >/dev/null && echo yes || echo no)" \
   "no secret file is regenerated"
 assert_eq 'domain: "events.example.org"' "$(grep '^domain:' "${ws}/config/local.yaml" || true)" \
@@ -1989,5 +2049,298 @@ assert_contains "$output" "DOMAIN=localhost is a local-development setup" "the s
 ws=$(upgrade_ws localhost.example.org COMPOSE_PROFILES=standalone DOMAIN=localhost.example.org)
 output=$(deploy_main "$ws" SHIM_PROXY_EXIT=60 -- --skip-git-pull --health-timeout=1)
 assert_eq "5" "${output##*EXIT:}" "only the exact name localhost is exempt"
+
+# ---- backups directory ----
+
+# full_mode <path> -> stdout: the mode with its setuid/setgid/sticky digit,
+# e.g. 2750. Plain %Lp on macOS leaves that digit out.
+full_mode() {
+  if [[ "$(uname)" == "Darwin" ]]; then stat -f '%Mp%Lp' "$1"; else stat -c '%a' "$1"; fi
+}
+
+# exists <path> -> "yes" if anything, a dangling symlink included, is there.
+exists() { if [[ -e "$1" || -L "$1" ]]; then echo yes; else echo no; fi; }
+
+# dir_listing <dir> -> stdout: its mode, its entries and every file's checksum.
+dir_listing() {
+  full_mode "$1"
+  ls -lA "$1"
+  find "$1" -type f -exec cksum {} + | sort
+}
+
+# docker_steps <ws> -> stdout: the ordered steps of the run, from docker.log.
+docker_steps() {
+  local line
+  while IFS= read -r line; do
+    case "$line" in
+      "docker compose pull"*)              echo pull ;;
+      "docker compose up"*)                echo up ;;
+      "docker run "*"--entrypoint chown "*) echo run-chown ;;
+      "docker run "*"--entrypoint sh "*)    echo run-write-test ;;
+      "docker run "*)                       echo run-other ;;
+      "chown "*)                            echo chown ;;
+    esac
+  done < "$1/docker.log" | tr '\n' ' '
+}
+
+# missing_backups_ws [.env line ...] -> stdout: an upgrade_ws whose
+# BACKUP_HOST_DIR, <ws>/backups, does not exist.
+missing_backups_ws() {
+  local ws
+  ws=$(upgrade_ws "" "$@")
+  rmdir "${ws}/backups"
+  echo "$ws"
+}
+
+# deploy_default_backups <ws> <default dir> [NAME=value ...] -> stdout: a full
+# upgrade run of <ws> with no BACKUP_HOST_DIR, then EXIT:<code>. deploy.sh is
+# sourced so its DEFAULT_BACKUP_HOST_DIR can name a path the test owns.
+deploy_default_backups() {
+  local ws="$1" default_dir="$2"
+  shift 2
+  grep -v '^BACKUP_HOST_DIR=' "${ws}/.env" > "${ws}/stripped.env"
+  cat "${ws}/stripped.env" > "${ws}/.env"
+  rm "${ws}/stripped.env"
+  (
+    unset DOMAIN APP_PORT COMPOSE_PROFILES BACKUP_HOST_DIR PAVILLION_IMAGE_TAG SUDO_USER SUDO_GID
+    while [[ $# -gt 0 ]]; do export "$1"; shift; done
+    export PATH="${ws}/shim:${PATH}"
+    cd "$ws"
+    # shellcheck source=../deploy.sh
+    source "${ws}/bin/deploy.sh"
+    DEFAULT_BACKUP_HOST_DIR="$default_dir"
+    main --non-interactive --health-timeout=3 --skip-git-pull
+  ) 2>&1 && echo "EXIT:0" || echo "EXIT:$?"
+}
+
+echo "test: validate_backup_host_dir accepts a plain absolute path"
+ws_paths=$(mktemp_dir)
+mkdir "${ws_paths}/target"
+ln -s "${ws_paths}/target" "${ws_paths}/link"
+while IFS='|' read -r value expected label; do
+  assert_eq "$expected" "$(outcome with_deploy "$ws_helpers" validate_backup_host_dir "$value")" "validate_backup_host_dir: ${label}"
+done <<TABLE
+/srv/pavillion-2/back_ups.d|yes|accepts letters, digits and _ . / -
+/srv/pavillion/backups/|yes|accepts a trailing slash
+${ws_paths}/target|yes|accepts an existing directory
+${ws_paths}/link/sub|yes|accepts a symlink above the final component
+backups|no|rejects a relative path
+./backups|no|rejects a dot-relative path
+/srv/back:ups|no|rejects a colon
+/srv/back ups|no|rejects a space
+/srv/back,ups|no|rejects a comma
+/srv/../backups|no|rejects a .. component
+/srv/backups/..|no|rejects a final .. component
+/srv/./backups|no|rejects a . component
+/srv//backups|no|rejects //
+/|no|rejects the filesystem root
+${ws_paths}/link|no|rejects a symlink
+${ws_paths}/link/|no|rejects a symlink with a trailing slash
+|no|rejects empty input
+TABLE
+
+echo "test: an unusable BACKUP_HOST_DIR exits 1 before any compose pull"
+ws=$(upgrade_ws "")
+ln -s "${ws}/backups" "${ws}/link"
+for bad in 'backups' '/srv/back:ups' '/srv/back ups' '/srv/../backups' '/srv//backups' "${ws}/link"; do
+  : > "${ws}/docker.log"
+  output=$(deploy_main "$ws" "BACKUP_HOST_DIR=${bad}" -- --skip-git-pull)
+  assert_eq "1" "${output##*EXIT:}" "[${bad}] exits 1"
+  errors=$(printf '%s\n' "$output" | grep -F '[ERROR]' || true)
+  assert_contains "$errors" "BACKUP_HOST_DIR='${bad}'" "[${bad}] the error names the variable and value"
+  assert_contains "$errors" "absolute path" "[${bad}] the error names the accepted form"
+  assert_eq "" "$(grep 'compose pull' "${ws}/docker.log" || true)" "[${bad}] docker compose pull never runs"
+done
+
+echo "test: an install creates <repo>/backups and records it as BACKUP_HOST_DIR"
+ws=$(main_ws)
+output=$(deploy_main "$ws" -- --domain=events.example.org)
+assert_eq "0" "${output##*EXIT:}" "the install exits 0"
+assert_eq "BACKUP_HOST_DIR=${ws}/backups" "$(grep '^BACKUP_HOST_DIR=' "${ws}/env_at_up" || true)" \
+  "BACKUP_HOST_DIR is in .env, once, before docker compose up"
+assert_eq "yes" "$([[ -d "${ws}/backups" ]] && echo yes || echo no)" "the backups directory exists"
+assert_eq "2750" "$(full_mode "${ws}/backups")" "the backups directory is mode 2750"
+assert_eq "" "$(ls -A "${ws}/backups")" "the backups directory is empty"
+assert_eq "" "$(warn_lines "$output")" "no account or group is shared, so nothing is warned about"
+
+echo "test: neither root nor uid 1001: the worker's own image does the chown, hardened"
+assert_eq "pull run-chown run-write-test up " "$(docker_steps "$ws")" "the order is pull, chown, write test, up"
+chown_call=$(grep -F -- '--entrypoint chown' "${ws}/docker.log" || true)
+write_call=$(grep -F -- '--entrypoint sh' "${ws}/docker.log" || true)
+assert_contains "$chown_call" " ghcr.io/stephenhoward/pavillion:latest 1001:4243 /b" \
+  "the chown runs in the application image compose resolved for worker, to 1001:<gid>"
+assert_contains "$chown_call" "--user 0 " "the chown runs as root"
+assert_contains "$chown_call" "--cap-add CHOWN" "the chown keeps only the CHOWN capability"
+assert_contains "$write_call" "--user 1001 " "the write test runs as the container user"
+assert_contains "$write_call" "ghcr.io/stephenhoward/pavillion:latest -c touch /b/.write-test && rm /b/.write-test" \
+  "the write test creates and removes a file"
+assert_eq "" "$(printf '%s\n' "$write_call" | grep -F -- '--cap-add' || true)" "the write test adds no capability"
+for call in "$chown_call" "$write_call"; do
+  for flag in "--rm" "--network none" "--cap-drop ALL" "--security-opt no-new-privileges" "--read-only" \
+    "--mount type=bind,src=${ws}/backups,dst=/b"; do
+    assert_contains "$call" "${flag} " "the $([[ "$call" == "$chown_call" ]] && echo chown || echo 'write test') run passes ${flag}"
+  done
+done
+assert_contains "$(cat "${ws}/docker.log")" "compose config --images worker" "the image comes from the worker service"
+
+echo "test: a re-run leaves the directory the first run created alone"
+before=$(dir_listing "${ws}/backups")
+: > "${ws}/docker.log"
+output=$(deploy_main "$ws" -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "the re-run exits 0"
+assert_eq "pull up " "$(docker_steps "$ws")" "no chown or docker run follows"
+assert_eq "$before" "$(dir_listing "${ws}/backups")" "the directory is unchanged"
+
+echo "test: root and uid 1001 chown the directory directly"
+for uid in 0 1001; do
+  ws=$(missing_backups_ws)
+  output=$(deploy_main "$ws" "SHIM_UID=${uid}" -- --skip-git-pull)
+  assert_eq "0" "${output##*EXIT:}" "[uid ${uid}] exits 0"
+  assert_eq "pull chown run-write-test up " "$(docker_steps "$ws")" "[uid ${uid}] plain chown, then the write test, no docker run chown"
+  assert_eq "chown 1001:4243 ${ws}/backups" "$(grep '^chown ' "${ws}/docker.log" || true)" "[uid ${uid}] chown gets 1001:<gid>"
+done
+
+echo "test: under sudo the directory's group is the operator's"
+ws=$(missing_backups_ws)
+output=$(deploy_main "$ws" SHIM_UID=0 SUDO_USER=operator SUDO_GID=5001 -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "a sudo run exits 0"
+assert_eq "chown 1001:5001 ${ws}/backups" "$(grep '^chown ' "${ws}/docker.log" || true)" "SUDO_GID is the group"
+
+echo "test: BACKUP_HOST_DIR from the shell decides where an install puts backups"
+ws=$(main_ws)
+output=$(deploy_main "$ws" "BACKUP_HOST_DIR=${ws}/dumps/" -- --domain=events.example.org)
+assert_eq "0" "${output##*EXIT:}" "the install exits 0"
+assert_eq "2750" "$(full_mode "${ws}/dumps")" "the shell's path is created"
+assert_eq "no" "$(exists "${ws}/backups")" "<repo>/backups is not"
+assert_eq "BACKUP_HOST_DIR=${ws}/dumps/" "$(grep '^BACKUP_HOST_DIR=' "${ws}/.env" || true)" \
+  "the shell's path is recorded, so a later plain run binds the same directory"
+
+echo "test: a failed chown or write test removes the directory and never starts the stack"
+while IFS='|' read -r uid failure message; do
+  ws=$(missing_backups_ws)
+  output=$(deploy_main "$ws" "SHIM_UID=${uid}" "$failure" -- --skip-git-pull)
+  assert_eq "1" "${output##*EXIT:}" "[${failure}] exits 1"
+  assert_contains "$(printf '%s\n' "$output" | grep -F '[ERROR]' || true)" "$message" "[${failure}] the error says what failed"
+  assert_eq "no" "$(exists "${ws}/backups")" "[${failure}] the directory is removed"
+  assert_eq "no" "$(composed_up "$ws")" "[${failure}] docker compose up never runs"
+  output=$(deploy_main "$ws" "SHIM_UID=${uid}" -- --skip-git-pull)
+  assert_eq "0" "${output##*EXIT:}" "[${failure}] the next run, with the fault gone, exits 0"
+  assert_eq "2750" "$(full_mode "${ws}/backups")" "[${failure}] and creates the directory"
+done <<'TABLE'
+4242|SHIM_RUN_CHOWN_EXIT=1|owner
+0|SHIM_CHOWN_EXIT=1|owner
+4242|SHIM_RUN_WRITE_EXIT=1|write
+0|SHIM_RUN_WRITE_EXIT=1|write
+TABLE
+
+echo "test: an unknown worker image stops before anything is created"
+ws=$(missing_backups_ws)
+output=$(deploy_main "$ws" SHIM_NO_WORKER_IMAGE=1 -- --skip-git-pull)
+assert_eq "1" "${output##*EXIT:}" "no application image exits 1"
+assert_contains "$output" "docker compose config --images worker" "the error names the lookup that failed"
+assert_eq "no" "$(exists "${ws}/backups")" "no directory is created"
+assert_eq "pull " "$(docker_steps "$ws")" "no container runs, postgres's image included"
+
+echo "test: a missing parent under the install tree exits 1"
+ws=$(missing_backups_ws)
+output=$(deploy_main "$ws" "BACKUP_HOST_DIR=${ws}/nested/backups" -- --skip-git-pull)
+assert_eq "1" "${output##*EXIT:}" "a missing parent exits 1"
+assert_contains "$output" "${ws}/nested" "the error names the missing parent"
+assert_eq "no" "$(exists "${ws}/nested")" "nothing is created"
+
+echo "test: an existing backups directory is left alone on upgrade"
+for contents in files empty; do
+  ws=$(upgrade_ws events.example.org DOMAIN=events.example.org)
+  default_dir="${ws}/old-backups"
+  mkdir "$default_dir"
+  if [[ "$contents" == files ]]; then
+    printf 'dump one' > "${default_dir}/pavillion_20260315_020000_scheduled.dump"
+    printf 'dump two' > "${default_dir}/pavillion_20260316_020000_scheduled.dump"
+  fi
+  chmod 750 "$default_dir"
+  before=$(dir_listing "$default_dir")
+  grep -v '^BACKUP_HOST_DIR=' "${ws}/.env" > "${ws}/expected.env"
+  # Every condition that warns about a new directory is set.
+  output=$(deploy_default_backups "$ws" "$default_dir" SHIM_PASSWD_1001=pavillion:x:1001:1001::/home/pavillion:/bin/bash \
+    SHIM_GROUP=staff:x:4243:operator,alice)
+  assert_eq "0" "${output##*EXIT:}" "[${contents}] the upgrade exits 0"
+  assert_eq "pull up " "$(docker_steps "$ws")" "[${contents}] no chown or docker run"
+  assert_eq "$before" "$(dir_listing "$default_dir")" "[${contents}] mode, file list and contents are unchanged"
+  assert_eq "" "$(warn_lines "$output")" "[${contents}] nothing is warned about"
+  assert_eq "" "$(printf '%s\n' "$output" | grep -iF 'backup' || true)" "[${contents}] nothing is said about backups"
+  assert_eq "yes" "$(cmp -s "${ws}/.env" "${ws}/expected.env" && echo yes || echo no)" "[${contents}] no BACKUP_HOST_DIR is added to .env"
+done
+
+echo "test: a default path that is a symlink to a larger disk keeps working"
+ws=$(upgrade_ws "")
+mkdir "${ws}/larger-disk"
+ln -s "${ws}/larger-disk" "${ws}/linked-backups"
+output=$(deploy_default_backups "$ws" "${ws}/linked-backups")
+assert_eq "0" "${output##*EXIT:}" "the rule on BACKUP_HOST_DIR does not bind the default path"
+assert_eq "pull up " "$(docker_steps "$ws")" "no chown or docker run"
+
+echo "test: a missing backups path outside the install tree exits 3 and creates nothing"
+outside=$(mktemp_dir)
+ws=$(upgrade_ws "")
+cp "${ws}/.env" "${ws}/saved.env"
+mkdir "${ws}-old"
+ln -s "$outside" "${ws}/escape"
+# No parent at all; an existing parent; a sibling sharing the install tree's
+# name as a prefix; a symlink inside the tree that leads out of it.
+while IFS='|' read -r missing label; do
+  : > "${ws}/docker.log"
+  output=$(deploy_default_backups "$ws" "$missing")
+  assert_eq "3" "${output##*EXIT:}" "[${label}] exits 3"
+  assert_contains "$output" "BACKUP_HOST_DIR=${ws}/backups" "[${label}] the instructions name a BACKUP_HOST_DIR to set"
+  assert_contains "$output" "$missing" "[${label}] the instructions name the missing directory"
+  assert_eq "no" "$(exists "$missing")" "[${label}] nothing is created"
+  assert_eq "pull " "$(docker_steps "$ws")" "[${label}] no container runs and docker compose up never does"
+done <<TABLE
+${outside}/opt/pavillion/backups|no parent
+${outside}/backups|parent exists
+${ws}-old/backups|name prefix
+${ws}/escape/backups|symlinked parent
+TABLE
+cp "${ws}/saved.env" "${ws}/.env"
+output=$(deploy_main "$ws" "BACKUP_HOST_DIR=${outside}/backups" -- --skip-git-pull)
+assert_eq "3" "${output##*EXIT:}" "an explicit BACKUP_HOST_DIR outside the tree exits 3 too"
+assert_eq "no" "$(exists "${outside}/backups")" "and is not created"
+
+echo "test: creating the directory warns when other accounts can read dumps"
+uid_warning="account 'alice'"
+while IFS='|' read -r sets expect label; do
+  ws=$(missing_backups_ws)
+  output=$(deploy_main "$ws" "$sets" -- --skip-git-pull)
+  assert_eq "0" "${output##*EXIT:}" "[${label}] a warning never fails the run"
+  if [[ -n "$expect" ]]; then
+    assert_contains "$(warn_lines "$output")" "$expect" "[${label}] the warning names who can read them"
+  else
+    assert_eq "" "$(warn_lines "$output")" "[${label}] no warning"
+  fi
+done <<TABLE
+SHIM_PASSWD_1001=alice:x:1001:1001::/home/alice:/bin/bash|${uid_warning}|uid 1001 is another account
+SHIM_PASSWD_1001=operator:x:1001:1001::/home/operator:/bin/bash||uid 1001 is the operator
+SHIM_GROUP=users:x:4243:operator,bob,carol|bob, carol|shared group
+SHIM_GROUP=operator:x:4243:operator||the operator's own group
+SHIM_PASSWD=dave:x:1500:4243::/home/dave:/bin/bash|dave|shared primary group
+SHIM_PASSWD=daemon:x:7:4243::/:/sbin/nologin||a system account's primary group
+TABLE
+
+echo "test: a clone path BACKUP_HOST_DIR cannot hold refuses the install until .env names another"
+ws=$(main_ws)
+mv "$ws" "${ws} clone"
+ws="${ws} clone"
+add_deploy_shims "$ws"
+output=$(deploy_main "$ws" -- --domain=events.example.org)
+assert_eq "1" "${output##*EXIT:}" "a clone path with a space exits 1"
+assert_contains "$output" "BACKUP_HOST_DIR" "the error names BACKUP_HOST_DIR"
+assert_contains "$output" "${ws}/.env" "the error says where to set it"
+assert_eq "yes" "$(wrote_nothing "$ws")" "nothing is written"
+elsewhere=$(mktemp_dir)
+printf 'BACKUP_HOST_DIR=%s\n' "$elsewhere" > "${ws}/.env"
+output=$(deploy_main "$ws" -- --domain=events.example.org)
+assert_eq "0" "${output##*EXIT:}" "the same command completes with a valid BACKUP_HOST_DIR in .env"
+assert_eq "BACKUP_HOST_DIR=${elsewhere}" "$(grep '^BACKUP_HOST_DIR=' "${ws}/.env" || true)" "the operator's value is the only one"
+assert_eq "yes" "$(composed_up "$ws")" "the run reaches docker compose up"
 
 report_results
