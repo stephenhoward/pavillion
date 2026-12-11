@@ -20,8 +20,9 @@
 #               generates any missing 'regenerable' secrets, prompts (or
 #               bails) for missing 'stable' secrets, runs docker compose
 #               pull + up. With the standalone profile active and no DOMAIN
-#               in .env, appends DOMAIN from config/local.yaml; nothing else
-#               is written to .env.
+#               in .env, appends DOMAIN from config/local.yaml. Appends
+#               BACKUP_HOST_DIR in the one case "Backups directory" names;
+#               nothing else is written to .env.
 #
 # Flags:
 #   --non-interactive
@@ -60,8 +61,18 @@
 # Backups directory:
 #   The worker writes database dumps to the host directory BACKUP_HOST_DIR
 #   (shell, then .env; default /opt/pavillion/backups). An install that has
-#   none appends BACKUP_HOST_DIR=<this repository>/backups to .env. Between
-#   the pull and the start, every run makes sure the directory exists:
+#   none appends BACKUP_HOST_DIR=<this repository>/backups to .env. The
+#   worker reaches it through the Docker volume pavillion-backups, which keeps
+#   the path it was created with. Between the pull and the start, every run
+#   checks that volume; this script never removes it:
+#   - BACKUP_HOST_DIR is set and the volume points somewhere else: the run
+#     exits 3, saying how to remove the volume.
+#   - BACKUP_HOST_DIR is not set and the volume exists: the volume is the
+#     operator's, and neither it nor the directory is checked. The exception
+#     is a volume pointing at the default path when nothing is there, which
+#     an older version's failed run leaves: BACKUP_HOST_DIR=<this
+#     repository>/backups is appended to .env and the rule above applies.
+#   Then it makes sure the directory exists:
 #   - It exists: it is left exactly as it is.
 #   - It is missing and inside this repository: it is created with mode 2750,
 #     owned by uid 1001 (the container user) and the operator's group (under
@@ -81,7 +92,8 @@
 #   3  safety check failed (dirty tree, wrong directory,
 #      PAVILLION_IMAGE_TAG=previous, the standalone profile active with no
 #      usable domain, a missing backups directory outside this repository,
-#      etc.)
+#      a pavillion-backups volume that points somewhere other than
+#      BACKUP_HOST_DIR, etc.)
 #   4  docker compose up succeeded but /health never returned 200
 #   5  the app is healthy, but with the standalone profile active the
 #      bundled proxy never served https://<domain>/health with a valid
@@ -922,6 +934,9 @@ require_app_port() {
 # the pavillion-backups volume does not bind.
 DEFAULT_BACKUP_HOST_DIR="/opt/pavillion/backups"
 
+# The volume's name, fixed in docker-compose.yml.
+BACKUP_VOLUME="pavillion-backups"
+
 # The uid of the image's pavillion user, which the worker runs as.
 CONTAINER_UID=1001
 
@@ -1087,6 +1102,72 @@ ensure_backup_dir() {
   log_success "Created the backups directory ${dir}"
   warn_backup_dir_readers "$gid"
   return 0
+}
+
+# backup_volume_device -> stdout: the host path, or other device, the existing
+# backups volume binds, without a trailing slash; empty for a volume that binds
+# none. Fails when there is no such volume.
+backup_volume_device() {
+  local device
+  device=$(docker volume inspect "$BACKUP_VOLUME" --format '{{ index .Options "device" }}' 2>/dev/null) || return 1
+  printf '%s\n' "${device%/}"
+}
+
+# record_backup_host_dir_for_stale_volume <device>: with no BACKUP_HOST_DIR,
+# recognize the volume an older version's failed run left — bound to the
+# default path, with nothing there for it to bind — and append
+# BACKUP_HOST_DIR=<this repository>/backups to .env, as an install does.
+# Exits 1 for that repository path failing validate_backup_host_dir, and
+# writes nothing for any other volume, or when .env sets a BACKUP_HOST_DIR
+# that the shell exports empty.
+record_backup_host_dir_for_stale_volume() {
+  local default="${DEFAULT_BACKUP_HOST_DIR%/}"
+  if [[ "$1" != "$default" || -e "$default" || -L "$default" ]] || env_value_set "$ENV_FILE" BACKUP_HOST_DIR; then
+    return 0
+  fi
+  local dir="${REPO_ROOT}/backups"
+  require_backup_host_dir "$dir" || return $?
+  env_append "$ENV_FILE" BACKUP_HOST_DIR "$dir" || return 1
+  log_info "Added BACKUP_HOST_DIR=${dir} to .env: the ${BACKUP_VOLUME} volume points at ${default}, which does not exist."
+}
+
+# require_backup_volume_device <device> <dir>: return 3, with the check and
+# the fix, when the backups volume binds <device> and not <dir>. Removing a
+# volume is left to the operator: this script cannot tell what else uses it.
+require_backup_volume_device() {
+  local device="$1" dir="${2%/}"
+  [[ "$device" != "$dir" ]] || return 0
+  local removal="Removing it does not delete the files in ${device}."
+  if [[ -z "$device" ]]; then
+    removal="It is not bound to a directory, so removing it deletes any backups it holds: copy them out first."
+  fi
+  log_error "The Docker volume ${BACKUP_VOLUME} points at ${device:-no host path}, but BACKUP_HOST_DIR is ${dir}."
+  log_error "  A volume keeps the path it was created with, so backups would not go to ${dir}."
+  log_error "  Confirm that nothing but this instance's worker uses the volume:"
+  log_error "    docker ps -a --filter volume=${BACKUP_VOLUME}"
+  log_error "  If the worker is listed, remove its container first: docker compose rm --stop --force worker"
+  log_error "  Then remove the volume. ${removal}"
+  log_error "    docker volume rm ${BACKUP_VOLUME}"
+  log_error "  Then re-run bin/deploy.sh."
+  return 3
+}
+
+# prepare_backups: get the backups volume and directory ready for the start.
+# With no volume yet, only the directory needs to exist. With one, it must
+# bind BACKUP_HOST_DIR (exit 3). With one and no BACKUP_HOST_DIR, the volume
+# is one the operator set up — NFS, another disk, a cloud driver — and is
+# left alone, unless record_backup_host_dir_for_stale_volume sets the key.
+prepare_backups() {
+  local device dir
+  if device=$(backup_volume_device); then
+    if [[ -z "$(resolve_setting BACKUP_HOST_DIR "")" ]]; then
+      record_backup_host_dir_for_stale_volume "$device" || return $?
+    fi
+    dir=$(resolve_setting BACKUP_HOST_DIR "")
+    [[ -n "$dir" ]] || return 0
+    require_backup_volume_device "$device" "$dir" || return $?
+  fi
+  ensure_backup_dir
 }
 
 # poll_health <timeout_seconds>: poll the app's /health on the address
@@ -1600,9 +1681,9 @@ prune_app_images() {
 
 # run_docker: refuse a malformed APP_PORT, an unusable BACKUP_HOST_DIR and a
 # standalone deploy without a usable domain, then pull, tag the replaced image
-# for rollback, make sure the backups directory exists, up, poll /health,
-# check the bundled proxy (standalone only), and only after all of that
-# succeeds remove old application images.
+# for rollback, refuse a stale backups volume, make sure the backups directory
+# exists, up, poll /health, check the bundled proxy (standalone only), and only
+# after all of that succeeds remove old application images.
 run_docker() {
   DEPLOY_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   require_app_port || return $?
@@ -1617,7 +1698,7 @@ run_docker() {
   if (( cleanup )) && ! tag_rollback_image; then
     cleanup=0
   fi
-  ensure_backup_dir || return $?
+  prepare_backups || return $?
   run_docker_up || return 1
   poll_health "$HEALTH_TIMEOUT" || return $?
   check_proxy "$HEALTH_TIMEOUT" || return $?

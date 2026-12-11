@@ -387,10 +387,11 @@ assert_eq "0" "$exit_code" "--skip-git-pull bypasses the pull and the dirty-tree
 #     answers `compose logs ... caddy` with the file SHIM_CADDY_LOG names,
 #     `compose config --images` with postgres then the application image (as
 #     real Compose lists them; postgres alone when SHIM_NO_WORKER_IMAGE is
-#     set), and `volume inspect` with a failure (no volume). A `run` whose
-#     entrypoint is chown exits SHIM_RUN_CHOWN_EXIT, and one whose entrypoint
-#     is sh (the write test) SHIM_RUN_WRITE_EXIT, both 0 by default.
-#     Everything else succeeds silently.
+#     set), and `volume inspect` with SHIM_VOLUME_DEVICE, which may be empty,
+#     or a failure (no volume) when that is unset. A `run` whose entrypoint is
+#     chown exits SHIM_RUN_CHOWN_EXIT, and one whose entrypoint is sh (the
+#     write test) SHIM_RUN_WRITE_EXIT, both 0 by default. Everything else
+#     succeeds silently.
 #   id: uid SHIM_UID (default 4242), gid 4243, user name operator.
 #   getent: `passwd 1001` prints SHIM_PASSWD_1001, `passwd` SHIM_PASSWD and
 #     `group` SHIM_GROUP; exits 2 (not found) when that is unset.
@@ -418,7 +419,8 @@ case "\${1:-} \${2:-}" in
     echo 'postgres:17'
     if [[ -z "\${SHIM_NO_WORKER_IMAGE:-}" ]]; then echo 'ghcr.io/stephenhoward/pavillion:latest'; fi ;;
   "volume inspect")
-    exit 1 ;;
+    if [[ -z "\${SHIM_VOLUME_DEVICE+set}" ]]; then exit 1; fi
+    echo "\${SHIM_VOLUME_DEVICE}" ;;
   "run "*)
     case " \$* " in
       *" --entrypoint chown "*) exit "\${SHIM_RUN_CHOWN_EXIT:-0}" ;;
@@ -830,6 +832,7 @@ compose() {
 case "${1:-}" in
   compose) shift; compose "$@" ;;
   inspect) shift; [[ "$1" == --format ]] && shift; f="$1"; shift; container_inspect "$f" "$@" ;;
+  volume) exit 1 ;;
   ps) fails ps && { echo "ps failed" >&2; exit 1; }; cut -d'|' -f1 "$S/containers" | grep -v '^$' || true ;;
   image)
     case "${2:-}" in
@@ -925,7 +928,7 @@ count_lines() { printf '%s\n' "$1" | grep -c -- "$2" || true; }
 # The shared check every image case runs: each docker call is one of the
 # allowlisted subcommands; every `image rm` has exactly one, non-empty,
 # expected argument; every `tag` targets exactly <repo>:previous; and no call
-# forces, touches a volume, or prunes.
+# forces, prunes, or touches a volume beyond inspecting pavillion-backups.
 assert_safe_calls() {
   local ws="$1" repo="$2" label="$3"
   shift 3
@@ -935,6 +938,7 @@ assert_safe_calls() {
   while IFS= read -r line; do
     [[ -n "$line" ]] || continue
     case "$line" in
+      'docker|volume|inspect|pavillion-backups|'*) continue ;;
       *--force*|*'|-f|'*|*'|-f'|*volume*|*'system|prune'*|*'image|prune'*|*'down|-v'*)
         problems="${problems} forbidden:[${line}]" ;;
     esac
@@ -1457,7 +1461,7 @@ mkdir -p "${tmp5}/shim"
 cat > "${tmp5}/shim/docker" <<EOF
 #!/usr/bin/env bash
 echo "DOMAIN=\${DOMAIN-<unset>}" >> "${tmp5}/docker_env.log"
-exit 0
+[[ "\${1:-}" != volume ]]   # no volume exists
 EOF
 printf '#!/usr/bin/env bash\nexit 0\n' > "${tmp5}/shim/curl"
 chmod +x "${tmp5}/shim/docker" "${tmp5}/shim/curl"
@@ -2093,6 +2097,7 @@ docker_steps() {
     case "$line" in
       "docker compose pull"*)              echo pull ;;
       "docker compose up"*)                echo up ;;
+      "docker volume inspect "*)            echo volume-inspect ;;
       "docker run "*"--entrypoint chown "*) echo run-chown ;;
       "docker run "*"--entrypoint sh "*)    echo run-write-test ;;
       "docker run "*)                       echo run-other ;;
@@ -2188,7 +2193,8 @@ assert_eq "0" "${output##*EXIT:}" "the run exits 0"
 assert_eq "2750" "$(full_mode "${ws_setgid}/backups")" "the backups directory is mode 2750"
 
 echo "test: neither root nor uid 1001: the worker's own image does the chown, hardened"
-assert_eq "pull run-chown run-write-test up " "$(docker_steps "$ws")" "the order is pull, chown, write test, up"
+assert_eq "pull volume-inspect run-chown run-write-test up " "$(docker_steps "$ws")" \
+  "the order is pull, volume inspect, chown, write test, up"
 chown_call=$(grep -F -- '--entrypoint chown' "${ws}/docker.log" || true)
 write_call=$(grep -F -- '--entrypoint sh' "${ws}/docker.log" || true)
 assert_contains "$chown_call" " ghcr.io/stephenhoward/pavillion:latest 1001:4243 /b" \
@@ -2212,7 +2218,7 @@ before=$(dir_listing "${ws}/backups")
 : > "${ws}/docker.log"
 output=$(deploy_main "$ws" -- --skip-git-pull)
 assert_eq "0" "${output##*EXIT:}" "the re-run exits 0"
-assert_eq "pull up " "$(docker_steps "$ws")" "no chown or docker run follows"
+assert_eq "pull volume-inspect up " "$(docker_steps "$ws")" "no chown or docker run follows"
 assert_eq "$before" "$(dir_listing "${ws}/backups")" "the directory is unchanged"
 
 echo "test: root and uid 1001 chown the directory directly"
@@ -2220,7 +2226,7 @@ for uid in 0 1001; do
   ws=$(missing_backups_ws)
   output=$(deploy_main "$ws" "SHIM_UID=${uid}" -- --skip-git-pull)
   assert_eq "0" "${output##*EXIT:}" "[uid ${uid}] exits 0"
-  assert_eq "pull chown run-write-test up " "$(docker_steps "$ws")" "[uid ${uid}] plain chown, then the write test, no docker run chown"
+  assert_eq "pull volume-inspect chown run-write-test up " "$(docker_steps "$ws")" "[uid ${uid}] plain chown, then the write test, no docker run chown"
   assert_eq "chown 1001:4243 ${ws}/backups" "$(grep '^chown ' "${ws}/docker.log" || true)" "[uid ${uid}] chown gets 1001:<gid>"
 done
 
@@ -2264,7 +2270,7 @@ output=$(deploy_main "$ws" SHIM_NO_WORKER_IMAGE=1 -- --skip-git-pull)
 assert_eq "1" "${output##*EXIT:}" "no application image exits 1"
 assert_contains "$output" "docker compose config --images worker" "the error names the lookup that failed"
 assert_eq "no" "$(exists "${ws}/backups")" "no directory is created"
-assert_eq "pull " "$(docker_steps "$ws")" "no container runs, postgres's image included"
+assert_eq "pull volume-inspect " "$(docker_steps "$ws")" "no container runs, postgres's image included"
 
 echo "test: a missing parent under the install tree exits 1"
 ws=$(missing_backups_ws)
@@ -2289,7 +2295,7 @@ for contents in files empty; do
   output=$(deploy_default_backups "$ws" "$default_dir" SHIM_PASSWD_1001=pavillion:x:1001:1001::/home/pavillion:/bin/bash \
     SHIM_GROUP=staff:x:4243:operator,alice)
   assert_eq "0" "${output##*EXIT:}" "[${contents}] the upgrade exits 0"
-  assert_eq "pull up " "$(docker_steps "$ws")" "[${contents}] no chown or docker run"
+  assert_eq "pull volume-inspect up " "$(docker_steps "$ws")" "[${contents}] no chown or docker run"
   assert_eq "$before" "$(dir_listing "$default_dir")" "[${contents}] mode, file list and contents are unchanged"
   assert_eq "" "$(warn_lines "$output")" "[${contents}] nothing is warned about"
   assert_eq "" "$(printf '%s\n' "$output" | grep -iF 'backup' || true)" "[${contents}] nothing is said about backups"
@@ -2302,7 +2308,7 @@ mkdir "${ws}/larger-disk"
 ln -s "${ws}/larger-disk" "${ws}/linked-backups"
 output=$(deploy_default_backups "$ws" "${ws}/linked-backups")
 assert_eq "0" "${output##*EXIT:}" "the rule on BACKUP_HOST_DIR does not bind the default path"
-assert_eq "pull up " "$(docker_steps "$ws")" "no chown or docker run"
+assert_eq "pull volume-inspect up " "$(docker_steps "$ws")" "no chown or docker run"
 
 echo "test: a missing backups path outside the install tree exits 3 and creates nothing"
 outside=$(mktemp_dir)
@@ -2319,7 +2325,7 @@ while IFS='|' read -r missing label; do
   assert_contains "$output" "BACKUP_HOST_DIR=${ws}/backups" "[${label}] the instructions name a BACKUP_HOST_DIR to set"
   assert_contains "$output" "$missing" "[${label}] the instructions name the missing directory"
   assert_eq "no" "$(exists "$missing")" "[${label}] nothing is created"
-  assert_eq "pull " "$(docker_steps "$ws")" "[${label}] no container runs and docker compose up never does"
+  assert_eq "pull volume-inspect " "$(docker_steps "$ws")" "[${label}] no container runs and docker compose up never does"
 done <<TABLE
 ${outside}/opt/pavillion/backups|no parent
 ${outside}/backups|parent exists
@@ -2367,5 +2373,107 @@ output=$(deploy_main "$ws" -- --domain=events.example.org)
 assert_eq "0" "${output##*EXIT:}" "the same command completes with a valid BACKUP_HOST_DIR in .env"
 assert_eq "BACKUP_HOST_DIR=${elsewhere}" "$(grep '^BACKUP_HOST_DIR=' "${ws}/.env" || true)" "the operator's value is the only one"
 assert_eq "yes" "$(composed_up "$ws")" "the run reaches docker compose up"
+
+# ---- stale pavillion-backups volume ----
+
+# assert_stale_volume_refusal <ws> <output> <device> <dir> <label>: the run
+# exited 3 naming the volume's device and the configured directory, gave the
+# check and the fix, and neither removed the volume nor started the stack.
+assert_stale_volume_refusal() {
+  local ws="$1" output="$2" device="$3" dir="$4" label="$5" errors
+  errors=$(printf '%s\n' "$output" | grep -F '[ERROR]' || true)
+  assert_eq "3" "${output##*EXIT:}" "[${label}] exits 3"
+  assert_contains "$errors" "$device" "[${label}] the error names the volume's path"
+  assert_contains "$errors" "$dir" "[${label}] the error names the configured path"
+  assert_contains "$errors" "docker ps -a --filter volume=pavillion-backups" "[${label}] the error gives the in-use check"
+  assert_contains "$errors" "docker volume rm pavillion-backups" "[${label}] the error gives the fix"
+  assert_eq "" "$(grep -F 'volume rm' "${ws}/docker.log" || true)" "[${label}] the script removes no volume"
+  assert_eq "pull volume-inspect " "$(docker_steps "$ws")" "[${label}] no container runs and docker compose up never does"
+}
+
+echo "test: BACKUP_HOST_DIR set and a pavillion-backups volume bound elsewhere exits 3"
+for source in .env shell; do
+  ws=$(missing_backups_ws)
+  dir="${ws}/backups"
+  envs=(SHIM_VOLUME_DEVICE=/opt/pavillion/backups)
+  if [[ "$source" == shell ]]; then
+    dir="${ws}/dumps"
+    envs+=("BACKUP_HOST_DIR=${dir}")
+  fi
+  output=$(deploy_main "$ws" "${envs[@]}" -- --skip-git-pull)
+  assert_stale_volume_refusal "$ws" "$output" /opt/pavillion/backups "$dir" "key in ${source}"
+  assert_contains "$output" "does not delete the files" "[key in ${source}] the error says the files survive removing the volume"
+  assert_eq "no" "$(exists "$dir")" "[key in ${source}] no directory is created"
+done
+assert_contains "$(cat "${ws}/docker.log")" "docker volume inspect pavillion-backups --format {{ index .Options \"device\" }}" \
+  "the device is read from the volume's options"
+
+echo "test: a pavillion-backups volume that is not a bind is never described as safe to remove"
+ws=$(upgrade_ws "")
+output=$(deploy_main "$ws" SHIM_VOLUME_DEVICE= -- --skip-git-pull)
+assert_stale_volume_refusal "$ws" "$output" "no host path" "${ws}/backups" "no device"
+assert_contains "$output" "deletes any backups" "the error says removing it deletes the backups it holds"
+assert_eq "" "$(printf '%s\n' "$output" | grep -F 'does not delete' || true)" "and never says they survive"
+
+echo "test: BACKUP_HOST_DIR set and a volume bound to it proceeds"
+for slash in "" "/"; do
+  ws=$(missing_backups_ws)
+  output=$(deploy_main "$ws" "SHIM_VOLUME_DEVICE=${ws}/backups${slash}" -- --skip-git-pull)
+  assert_eq "0" "${output##*EXIT:}" "[device ending '${slash}'] exits 0"
+  assert_eq "pull volume-inspect run-chown run-write-test up " "$(docker_steps "$ws")" \
+    "[device ending '${slash}'] the directory is created and the stack starts"
+done
+ws=$(missing_backups_ws)
+output=$(deploy_main "$ws" "SHIM_VOLUME_DEVICE=${ws}/backups" "BACKUP_HOST_DIR=${ws}/backups/" -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "a trailing slash on BACKUP_HOST_DIR is no mismatch either"
+
+echo "test: no BACKUP_HOST_DIR and a volume that is the operator's is left alone"
+# A volume bound to the default path counts as the operator's while that path
+# exists; one bound anywhere else always does.
+for case in nfs other-path default-exists; do
+  ws=$(upgrade_ws "")
+  rmdir "${ws}/backups"
+  default_dir="${ws}/default-backups"
+  case "$case" in
+    nfs)            device=":/share" ;;
+    other-path)     device="/mnt/dumps" ;;
+    default-exists) device="$default_dir"; mkdir "$default_dir" ;;
+  esac
+  grep -v '^BACKUP_HOST_DIR=' "${ws}/.env" > "${ws}/expected.env"
+  output=$(deploy_default_backups "$ws" "$default_dir" "SHIM_VOLUME_DEVICE=${device}")
+  assert_eq "0" "${output##*EXIT:}" "[${case}] the upgrade exits 0"
+  assert_eq "pull volume-inspect up " "$(docker_steps "$ws")" "[${case}] the stack starts and nothing else runs"
+  assert_eq "no" "$(exists "${ws}/backups")" "[${case}] no backups directory is created"
+  assert_eq "$([[ "$case" == default-exists ]] && echo yes || echo no)" "$(exists "$default_dir")" \
+    "[${case}] the default path is left as it was"
+  assert_eq "yes" "$(cmp -s "${ws}/.env" "${ws}/expected.env" && echo yes || echo no)" "[${case}] .env is unchanged"
+done
+
+echo "test: no BACKUP_HOST_DIR and a volume left by an older failed run outside /opt is refused with the key recorded"
+ws=$(missing_backups_ws)
+default_dir="${ws}-default/backups"
+output=$(deploy_default_backups "$ws" "$default_dir" "SHIM_VOLUME_DEVICE=${default_dir}/")
+assert_stale_volume_refusal "$ws" "$output" "$default_dir" "${ws}/backups" "older failed run"
+assert_eq "BACKUP_HOST_DIR=${ws}/backups" "$(grep '^BACKUP_HOST_DIR=' "${ws}/.env" || true)" "BACKUP_HOST_DIR is recorded in .env, once"
+assert_contains "$(printf '%s\n' "$output" | grep -F '[INFO]' || true)" "BACKUP_HOST_DIR=${ws}/backups" "the run says what it recorded"
+assert_eq "no" "$(exists "${ws}/backups")" "no directory is created yet"
+: > "${ws}/docker.log"
+output=$(deploy_main "$ws" -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "once the volume is gone, the next run exits 0"
+assert_eq "2750" "$(full_mode "${ws}/backups")" "and creates the directory, as a clean install does"
+
+echo "test: the same state where the default path is this repository's backups finishes in one run"
+ws=$(missing_backups_ws)
+output=$(deploy_default_backups "$ws" "${ws}/backups" "SHIM_VOLUME_DEVICE=${ws}/backups")
+assert_eq "0" "${output##*EXIT:}" "the run exits 0"
+assert_eq "BACKUP_HOST_DIR=${ws}/backups" "$(grep '^BACKUP_HOST_DIR=' "${ws}/.env" || true)" "BACKUP_HOST_DIR is recorded in .env"
+assert_eq "2750" "$(full_mode "${ws}/backups")" "the directory is created"
+
+echo "test: an .env that sets BACKUP_HOST_DIR keeps it when the shell exports it empty"
+ws=$(missing_backups_ws)
+cp "${ws}/.env" "${ws}/saved.env"
+output=$(deploy_main "$ws" BACKUP_HOST_DIR= SHIM_VOLUME_DEVICE=/opt/pavillion/backups -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "an empty exported key counts as unset, so the volume is left alone"
+assert_eq "yes" "$(cmp -s "${ws}/.env" "${ws}/saved.env" && echo yes || echo no)" ".env is unchanged"
 
 report_results
