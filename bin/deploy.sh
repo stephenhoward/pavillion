@@ -10,16 +10,18 @@
 #               way. Then generates the secrets .env lacks, writes DOMAIN
 #               to .env, writes COMPOSE_PROFILES=standalone to .env when the
 #               shell enables that profile and .env does not set
-#               COMPOSE_PROFILES, creates config/local.yaml, and runs docker
-#               compose up. Re-running the same command finishes a stopped
-#               install; a value already written is never regenerated.
+#               COMPOSE_PROFILES, writes BACKUP_HOST_DIR to .env (see
+#               "Backups directory"), creates config/local.yaml, and runs
+#               docker compose up. Re-running the same command finishes a
+#               stopped install; a value already written is never
+#               regenerated.
 #   upgrade   — .env and config/local.yaml both present (a config/local.yaml
 #               directory is refused, exit 1). Optionally git pulls,
 #               generates any missing 'regenerable' secrets, prompts (or
 #               bails) for missing 'stable' secrets, runs docker compose
 #               pull + up. With the standalone profile active and no DOMAIN
 #               in .env, appends DOMAIN from config/local.yaml; nothing else
-#               is written.
+#               is written to .env.
 #
 # Flags:
 #   --non-interactive
@@ -55,14 +57,31 @@
 #   the domain is required, and a stored one may not contain a scheme,
 #   port, path or whitespace.
 #
+# Backups directory:
+#   The worker writes database dumps to the host directory BACKUP_HOST_DIR
+#   (shell, then .env; default /opt/pavillion/backups). An install that has
+#   none appends BACKUP_HOST_DIR=<this repository>/backups to .env. Between
+#   the pull and the start, every run makes sure the directory exists:
+#   - It exists: it is left exactly as it is.
+#   - It is missing and inside this repository: it is created with mode 2750,
+#     owned by uid 1001 (the container user) and the operator's group (under
+#     sudo, the group of the user who ran it), and checked by writing to it
+#     as that user. If that fails, it is removed and the run exits 1.
+#   - It is missing and outside this repository: nothing is created and the
+#     run exits 3, saying how to create it or set BACKUP_HOST_DIR.
+#   BACKUP_HOST_DIR must be an absolute path of letters, digits and _ . / -
+#   and may not be a symlink; any other value exits 1.
+#
 # Exit codes:
 #   0  success (including "nothing to do")
 #   1  generic failure, including an invalid --domain or prompted domain,
-#      or an APP_PORT that is not a port or address:port
+#      an APP_PORT that is not a port or address:port, an unusable
+#      BACKUP_HOST_DIR, or a backups directory that could not be created
 #   2  missing 'stable' secret in non-interactive mode
 #   3  safety check failed (dirty tree, wrong directory,
 #      PAVILLION_IMAGE_TAG=previous, the standalone profile active with no
-#      usable domain, etc.)
+#      usable domain, a missing backups directory outside this repository,
+#      etc.)
 #   4  docker compose up succeeded but /health never returned 200
 #   5  the app is healthy, but with the standalone profile active the
 #      bundled proxy never served https://<domain>/health with a valid
@@ -377,6 +396,17 @@ domain_storable() {
     [[ "$value" != *"$ch"* ]] || return 1
   done
   return 0
+}
+
+# validate_backup_host_dir <value>: an absolute path of letters, digits and
+# _ . / - with no // and no '.' or '..' component, whose final component is
+# not a symlink, since chown and docker's --mount both follow one. A trailing
+# slash is dropped before that check: [ -L link/ ] is false.
+validate_backup_host_dir() {
+  local path_re='^/[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./-]+$'
+  [[ "$1" =~ $path_re ]] || return 1
+  [[ "$1" != *//* && "$1/" != */./* && "$1/" != */../* ]] || return 1
+  [[ ! -L "${1%/}" ]]
 }
 
 # write_secret_file <name> <value>
@@ -765,24 +795,40 @@ require_proxy_domain() {
   require_storable_domain "$INSTANCE_DOMAIN" "$INSTANCE_DOMAIN_SOURCE"
 }
 
+# write_install_backup_host_dir: append BACKUP_HOST_DIR to .env unless .env
+# already sets it — the shell's value when it has one, so a later run without
+# it binds the same directory, or this repository's backups/.
+write_install_backup_host_dir() {
+  if env_value_set "$ENV_FILE" BACKUP_HOST_DIR; then
+    return 0
+  fi
+  local dir
+  dir=$(resolve_setting BACKUP_HOST_DIR "${REPO_ROOT}/backups")
+  env_append "$ENV_FILE" BACKUP_HOST_DIR "$dir"
+  log_success "Wrote BACKUP_HOST_DIR=${dir} to .env"
+}
+
 # run_install: install flow, also the one that finishes an install an
-# earlier run left incomplete. It asks first and writes second: the domain is
-# resolved and checked before any file is written, so a run that has no
-# usable domain leaves nothing behind. Then, in this order, the missing
-# secrets, DOMAIN and COMPOSE_PROFILES in .env, and config/local.yaml last —
-# so a run stopped before config/local.yaml has already stored the domain in
-# .env, and the re-run recovers it without --domain. Every step writes only
-# what is absent; nothing already written is regenerated.
+# earlier run left incomplete. It asks first and writes second: the domain and
+# the backups path are resolved and checked before any file is written, so a
+# run that has no usable one leaves nothing behind. Then, in this order, the
+# missing secrets, DOMAIN, COMPOSE_PROFILES and BACKUP_HOST_DIR in .env, and
+# config/local.yaml last — so a run stopped before config/local.yaml has
+# already stored the domain in .env, and the re-run recovers it without
+# --domain. Every step writes only what is absent; nothing already written is
+# regenerated.
 run_install() {
   log_info "Install mode. Writing whatever secrets, settings and config/local.yaml are missing."
 
   resolve_instance_domain install || return $?
   require_install_domain_storable || return $?
   require_local_yaml_not_directory || return $?
+  require_backup_host_dir "${REPO_ROOT}/backups" || return $?
 
   resolve_missing || return $?
   write_install_domain
   write_install_profiles
+  write_install_backup_host_dir
   write_local_yaml "$INSTANCE_DOMAIN" || return $?
 
   log_success "Install phase complete."
@@ -867,6 +913,180 @@ require_app_port() {
   log_error "  Set APP_PORT (shell or ${ENV_FILE}) to a bare port such as 3000, an address and port"
   log_error "  such as ${APP_PORT_DEFAULT}, or a bracketed IPv6 address and port such as [::1]:3000."
   return 1
+}
+
+# ---- Backups directory ----
+
+# BACKUP_HOST_DIR's default, identical to docker-compose.yml's
+# ${BACKUP_HOST_DIR:-...}. If the two differ, the script prepares a directory
+# the pavillion-backups volume does not bind.
+DEFAULT_BACKUP_HOST_DIR="/opt/pavillion/backups"
+
+# The uid of the image's pavillion user, which the worker runs as.
+CONTAINER_UID=1001
+
+# require_backup_host_dir [default]: return 1, naming the variable and the
+# accepted form, when BACKUP_HOST_DIR as Compose resolves it, or [default] if
+# it is unset, fails validate_backup_host_dir. With neither, return 0: the
+# path is then Compose's own default, which an operator may have replaced
+# with a symlink to a larger disk.
+require_backup_host_dir() {
+  local value
+  value=$(resolve_setting BACKUP_HOST_DIR "${1:-}")
+  [[ -n "$value" ]] || return 0
+  validate_backup_host_dir "$value" && return 0
+  log_error "BACKUP_HOST_DIR='${value}' is not a path the backups volume can use."
+  log_error "  Put a valid BACKUP_HOST_DIR in ${ENV_FILE} (or the shell) and run the same command again:"
+  log_error "  an absolute path such as /srv/pavillion/backups, using only letters, digits and _ . / -,"
+  log_error "  with no '.' or '..' part, no '//', and not itself a symlink."
+  return 1
+}
+
+# require_creatable_backup_dir <dir>: return 0 when the missing <dir> is
+# inside REPO_ROOT and its parent exists, 1 when only the parent is missing,
+# 3 when <dir> is outside. Paths are compared with symlinks resolved, so one
+# inside the tree cannot lead the chown out of it; a parent that cannot be
+# resolved is compared as written.
+require_creatable_backup_dir() {
+  local dir="$1"
+  local root parent
+  root=$(cd -P -- "$REPO_ROOT" && pwd -P) || return 1
+  if parent=$(cd -P -- "$(dirname -- "$dir")" 2>/dev/null && pwd -P); then
+    [[ "${parent%/}/${dir##*/}" == "$root"/* ]] && return 0
+  elif [[ "$dir" == "$REPO_ROOT"/* || "$dir" == "$root"/* ]]; then
+    log_error "Could not create the backups directory ${dir}: $(dirname -- "$dir") does not exist."
+    log_error "  Create it, or change BACKUP_HOST_DIR, and re-run bin/deploy.sh."
+    return 1
+  fi
+  log_error "The backups directory ${dir} does not exist, and bin/deploy.sh only creates one inside ${REPO_ROOT}."
+  log_error "  Either add BACKUP_HOST_DIR=${REPO_ROOT}/backups to ${ENV_FILE}, or create the directory yourself:"
+  log_error "    sudo install -d -m 2750 -o ${CONTAINER_UID} -g \"\$(id -g)\" ${dir}"
+  log_error "  Then re-run bin/deploy.sh."
+  return 3
+}
+
+# worker_image -> stdout: the application image Compose runs worker from.
+# `docker compose config --images worker` also lists the images of worker's
+# dependencies, so the application's is picked out by name.
+worker_image() {
+  local images image
+  images=$(cd "$REPO_ROOT" && docker compose config --images worker) || return 1
+  images=$(printf '%s\n' "$images" | grep -E '/pavillion[:@]') || return 1
+  image="${images%%$'\n'*}"
+  validate_repository "$(image_ref_repository "$image")" || return 1
+  printf '%s\n' "$image"
+}
+
+# backup_dir_container <dir> <docker run argument ...>: run a one-off
+# container that sees nothing but <dir>, mounted at /b, with no network, no
+# capabilities and a read-only root. --mount, unlike -v, fails on a missing
+# source instead of creating it.
+backup_dir_container() {
+  local dir="$1"
+  shift
+  docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --read-only \
+    --mount "type=bind,src=${dir},dst=/b" "$@"
+}
+
+# chown_backup_dir <dir> <gid> <image>: give <dir> to the container user and
+# <gid> — directly as root, or as the container user's own uid (the
+# provisioned deploy user); otherwise through a root container, since an
+# operator who can deploy can already run one and needs no sudo.
+chown_backup_dir() {
+  local dir="$1" gid="$2" image="$3"
+  local uid
+  uid=$(id -u)
+  if [[ "$uid" == 0 || "$uid" == "$CONTAINER_UID" ]]; then
+    chown "${CONTAINER_UID}:${gid}" "$dir"
+  else
+    backup_dir_container "$dir" --user 0 --cap-add CHOWN --entrypoint chown \
+      "$image" "${CONTAINER_UID}:${gid}" /b
+  fi
+}
+
+# discard_backup_dir <dir>: remove the directory this run created and could
+# not finish, so that a re-run does not find it and take it for a working
+# one. Removing it needs write access to its parent only, which creating it
+# did too. Says what to do if even that fails.
+discard_backup_dir() {
+  rmdir -- "$1" && return 0
+  log_error "  Could not remove ${1} either. Remove it before re-running bin/deploy.sh: sudo rm -r ${1}"
+}
+
+# warn_backup_dir_readers <gid>: name the accounts other than the invoking
+# user that can read the database dumps through the new directory's owner or
+# group. Dumps are world-readable files; the directory's mode is what keeps
+# everyone else out. Silent on a host with no getent.
+warn_backup_dir_readers() {
+  local gid="$1"
+  command -v getent >/dev/null || return 0
+  local operator owner members
+  operator="${SUDO_USER:-$(id -un)}"
+  owner=$(getent passwd "$CONTAINER_UID" | cut -d: -f1) || true
+  if [[ -n "$owner" && "$owner" != "$operator" ]]; then
+    log_warn "Database backups are owned by uid ${CONTAINER_UID}, which on this host is the account '${owner}': it can read them."
+  fi
+  # A group's member list leaves out accounts that have it as their primary
+  # group, so those come from passwd; below uid 1000 they are system accounts.
+  members=$({
+    getent group "$gid" | cut -d: -f4 | tr ',' '\n'
+    getent passwd | awk -F: -v gid="$gid" '$4 == gid && $3 >= 1000 { print $1 }'
+  } | grep -vFx -- "$operator" | grep . | sort -u | tr '\n' ' ') || true
+  if [[ -n "$members" ]]; then
+    members="${members% }"
+    log_warn "Database backups are readable by group ${gid}, which other accounts on this host belong to: ${members// /, }."
+  fi
+  return 0
+}
+
+# ensure_backup_dir: make sure the directory the pavillion-backups volume
+# binds exists before the stack starts; docker compose up fails without it.
+# An existing one is never touched. A missing one inside REPO_ROOT is
+# created, handed to the container user and tested by writing to it as that
+# user, or removed again (exit 1). A missing one elsewhere is the operator's
+# to create (exit 3). Runs after the pull, so the worker image is local.
+ensure_backup_dir() {
+  local dir
+  dir=$(resolve_setting BACKUP_HOST_DIR "$DEFAULT_BACKUP_HOST_DIR")
+  dir="${dir%/}"
+  if [[ -e "$dir" || -L "$dir" ]]; then
+    return 0
+  fi
+  require_creatable_backup_dir "$dir" || return $?
+  local image
+  if ! image=$(worker_image); then
+    log_error "Could not tell which image the worker runs (docker compose config --images worker)."
+    log_error "  The backups directory ${dir} was not created."
+    return 1
+  fi
+
+  # Created at 750, so it is never more open than its final mode. Setgid, which
+  # makes each dump inherit the directory's group, needs its own chmod: the
+  # uutils mkdir of Ubuntu 26.04 silently drops it from -m.
+  if ! mkdir -m 750 -- "$dir"; then
+    log_error "Could not create the backups directory ${dir}."
+    return 1
+  fi
+  if ! chmod 2750 "$dir"; then
+    log_error "Could not set the mode of the backups directory ${dir} to 2750."
+    discard_backup_dir "$dir"
+    return 1
+  fi
+  local gid="${SUDO_GID:-$(id -g)}"
+  if ! chown_backup_dir "$dir" "$gid" "$image"; then
+    log_error "Could not set the owner of the backups directory ${dir} to ${CONTAINER_UID}:${gid}."
+    discard_backup_dir "$dir"
+    return 1
+  fi
+  if ! backup_dir_container "$dir" --user "$CONTAINER_UID" --entrypoint sh \
+    "$image" -c 'touch /b/.write-test && rm /b/.write-test'; then
+    log_error "The container user (uid ${CONTAINER_UID}) could not write to the backups directory ${dir}."
+    discard_backup_dir "$dir"
+    return 1
+  fi
+  log_success "Created the backups directory ${dir}"
+  warn_backup_dir_readers "$gid"
+  return 0
 }
 
 # poll_health <timeout_seconds>: poll the app's /health on the address
@@ -1378,13 +1598,15 @@ prune_app_images() {
   return 0
 }
 
-# run_docker: refuse a malformed APP_PORT and a standalone deploy without a
-# usable domain, then pull, tag the replaced image for rollback, up, poll
-# /health, check the bundled proxy (standalone only), and only after all of
-# that succeeds remove old application images.
+# run_docker: refuse a malformed APP_PORT, an unusable BACKUP_HOST_DIR and a
+# standalone deploy without a usable domain, then pull, tag the replaced image
+# for rollback, make sure the backups directory exists, up, poll /health,
+# check the bundled proxy (standalone only), and only after all of that
+# succeeds remove old application images.
 run_docker() {
   DEPLOY_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   require_app_port || return $?
+  require_backup_host_dir || return $?
   require_proxy_domain || return $?
   local cleanup=0
   if app_image_context; then
@@ -1395,6 +1617,7 @@ run_docker() {
   if (( cleanup )) && ! tag_rollback_image; then
     cleanup=0
   fi
+  ensure_backup_dir || return $?
   run_docker_up || return 1
   poll_health "$HEALTH_TIMEOUT" || return $?
   check_proxy "$HEALTH_TIMEOUT" || return $?
