@@ -95,6 +95,18 @@ export class PayPalAdapter implements PaymentProviderAdapter {
   }
 
   /**
+   * Refund a subscription's first payment
+   *
+   * Not implemented: PayPal is inert in v1 (DEC-007).
+   *
+   * @param _subscriptionId - Provider's subscription ID
+   * @throws Error always
+   */
+  async refundSubscriptionFirstPayment(_subscriptionId: string): Promise<void> {
+    throw new Error('refundSubscriptionFirstPayment is not implemented for PayPal');
+  }
+
+  /**
    * PayPal does not support in-place subscription amount updates
    *
    * @returns False

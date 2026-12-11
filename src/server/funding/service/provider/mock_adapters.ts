@@ -49,6 +49,9 @@ export class MockStripeAdapter implements PaymentProviderAdapter {
   /** Recorded calls to updateSubscriptionAmount for test verification */
   updateSubscriptionAmountCalls: UpdateSubscriptionAmountCall[] = [];
 
+  /** Subscription IDs passed to refundSubscriptionFirstPayment, for test verification */
+  refundSubscriptionFirstPaymentCalls: string[] = [];
+
   /** Recorded calls to createCheckoutSession for test verification */
   createCheckoutSessionCalls: CreateCheckoutSessionCall[] = [];
 
@@ -91,6 +94,15 @@ export class MockStripeAdapter implements PaymentProviderAdapter {
    */
   async resumeSubscription(_subscriptionId: string): Promise<void> {
     return Promise.resolve();
+  }
+
+  /**
+   * Refund a subscription's first payment (mock — records the call)
+   *
+   * @param subscriptionId - Provider's subscription ID
+   */
+  async refundSubscriptionFirstPayment(subscriptionId: string): Promise<void> {
+    this.refundSubscriptionFirstPaymentCalls.push(subscriptionId);
   }
 
   /**
@@ -258,6 +270,9 @@ export class MockPayPalAdapter implements PaymentProviderAdapter {
   /** Recorded calls to updateSubscriptionAmount for test verification */
   updateSubscriptionAmountCalls: UpdateSubscriptionAmountCall[] = [];
 
+  /** Subscription IDs passed to refundSubscriptionFirstPayment, for test verification */
+  refundSubscriptionFirstPaymentCalls: string[] = [];
+
   /**
    * Validate provider credentials (mock)
    *
@@ -286,6 +301,15 @@ export class MockPayPalAdapter implements PaymentProviderAdapter {
    */
   async resumeSubscription(_subscriptionId: string): Promise<void> {
     return Promise.resolve();
+  }
+
+  /**
+   * Refund a subscription's first payment (mock — records the call)
+   *
+   * @param subscriptionId - Provider's subscription ID
+   */
+  async refundSubscriptionFirstPayment(subscriptionId: string): Promise<void> {
+    this.refundSubscriptionFirstPaymentCalls.push(subscriptionId);
   }
 
   /**

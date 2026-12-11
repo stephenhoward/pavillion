@@ -198,6 +198,28 @@ export interface PaymentProviderAdapter {
   resumeSubscription(subscriptionId: string, options?: ProviderRequestOptions): Promise<void>;
 
   /**
+   * Refund whatever is still unrefunded of a subscription's first payment
+   *
+   * Finds the subscription's earliest paid invoice — never its latest
+   * invoice, which a later invoice could have replaced — and refunds the
+   * unrefunded remainder of that invoice's charge, never more than the
+   * invoice's own paid amount. No paid invoice, a paid invoice that charged
+   * nothing, or a charge already fully refunded, does nothing. An unpaid
+   * invoice is left alone: the caller cancels the subscription, which then
+   * never collects it.
+   *
+   * Throws when the first paid invoice charged a positive amount but no
+   * refundable charge can be found for it (for example a payment recorded
+   * outside the provider), so the caller learns the money was not returned.
+   *
+   * Safe to repeat: implementations make a second call for the same
+   * subscription refund nothing further. Provider errors propagate.
+   *
+   * @param subscriptionId - Provider's subscription ID
+   */
+  refundSubscriptionFirstPayment(subscriptionId: string): Promise<void>;
+
+  /**
    * Whether the provider supports in-place subscription amount updates
    *
    * Stripe supports updating amounts on existing subscriptions.

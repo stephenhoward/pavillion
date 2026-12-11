@@ -36,6 +36,14 @@ function normalizeWebhookUrl(url: string): string {
 const MAX_IDEMPOTENCY_KEY_LENGTH = 255;
 
 /**
+ * Upper bound on how many paid invoices are read when looking for a
+ * subscription's first one. Stripe lists newest first, so a subscription with
+ * more than this would hide its first invoice; the refund path only runs on a
+ * subscription a few seconds old, which has one.
+ */
+const MAX_SUBSCRIPTION_INVOICES = 1000;
+
+/**
  * Metadata key and value that mark a billing portal configuration as one
  * Pavillion created. Changing the pinned settings below means bumping the
  * version: configurations tagged with an older one are then ignored and a new
@@ -403,6 +411,99 @@ export class StripeAdapter implements PaymentProviderAdapter {
     if (subscription.cancel_at !== null) {
       throw new Error(`Stripe subscription ${subscriptionId} still has a scheduled cancellation after resume`);
     }
+  }
+
+  /**
+   * Refund the unrefunded remainder of a subscription's first payment
+   *
+   * The first payment is the earliest paid invoice by `created`, never
+   * `latest_invoice`: a later invoice can replace that, and Stripe lists
+   * invoices newest first. Under the pinned API version an invoice carries no
+   * top-level charge; its charge is reached through its paid invoice payment,
+   * which names either a PaymentIntent (the usual case for subscriptions,
+   * read through its `latest_charge`) or a bare charge. A paid invoice with
+   * no paid payment, or one whose `amount_paid` is zero, charged nothing (a
+   * zero-amount invoice), so there is nothing to refund. A subscription
+   * invoice is paid by one payment; only the first paid one is refunded.
+   *
+   * The refund is capped at that payment's `amount_paid` as well as at the
+   * charge's unrefunded remainder: a PaymentIntent can pay several invoices,
+   * and only this invoice's share may be returned.
+   *
+   * The idempotency key is deliberately deterministic —
+   * `pavillion:duplicate-refund:<invoiceId>`, with no nonce, unlike
+   * buildProviderIdempotencyKey and bypassing requestOptions. It names one
+   * invoice's one refund rather than one caller's attempt, so a webhook and a
+   * checkout-session return racing on the same duplicate subscription send
+   * the same key and Stripe performs a single refund. After the key expires,
+   * the unrefunded-amount check is what keeps a retry from refunding twice.
+   *
+   * Errors propagate; the caller decides how to report them.
+   *
+   * @param subscriptionId - Stripe subscription ID
+   */
+  async refundSubscriptionFirstPayment(subscriptionId: string): Promise<void> {
+    const paidInvoices = await this.stripe.invoices
+      .list({ subscription: subscriptionId, status: 'paid', limit: 100 })
+      .autoPagingToArray({ limit: MAX_SUBSCRIPTION_INVOICES });
+    if (paidInvoices.length === 0) {
+      return;
+    }
+
+    const firstInvoice = paidInvoices.reduce(
+      (earliest, invoice) => (invoice.created < earliest.created ? invoice : earliest),
+    );
+
+    const payments = await this.stripe.invoicePayments.list({ invoice: firstInvoice.id, status: 'paid' });
+    const invoicePayment = payments.data[0];
+    const amountPaid = invoicePayment?.amount_paid ?? 0;
+    if (!invoicePayment || amountPaid <= 0) {
+      return;
+    }
+
+    const charge = await this.chargeForInvoicePayment(invoicePayment.payment, firstInvoice.id);
+    const refundAmount = Math.min(charge.amount_captured - charge.amount_refunded, amountPaid);
+    if (refundAmount <= 0) {
+      return;
+    }
+
+    await this.stripe.refunds.create({
+      charge: charge.id,
+      amount: refundAmount,
+      reason: 'duplicate',
+    }, { idempotencyKey: `pavillion:duplicate-refund:${firstInvoice.id}` });
+  }
+
+  /**
+   * Resolve the charge behind an invoice payment
+   *
+   * @param payment - The invoice payment's payment reference
+   * @param invoiceId - Invoice the payment belongs to, for error messages
+   * @returns The charge, with its captured and refunded amounts
+   * @throws Error when the payment carries no Stripe charge (a payment record
+   *   made outside Stripe, or a PaymentIntent with no charge)
+   * @private
+   */
+  private async chargeForInvoicePayment(
+    payment: Stripe.InvoicePayment.Payment,
+    invoiceId: string,
+  ): Promise<Stripe.Charge> {
+    if (payment.type === 'charge' && payment.charge) {
+      const chargeId = typeof payment.charge === 'string' ? payment.charge : payment.charge.id;
+      return this.stripe.charges.retrieve(chargeId);
+    }
+
+    if (payment.type === 'payment_intent' && payment.payment_intent) {
+      const intentId = typeof payment.payment_intent === 'string'
+        ? payment.payment_intent
+        : payment.payment_intent.id;
+      const intent = await this.stripe.paymentIntents.retrieve(intentId, { expand: ['latest_charge'] });
+      if (intent.latest_charge && typeof intent.latest_charge !== 'string') {
+        return intent.latest_charge;
+      }
+    }
+
+    throw new Error(`Stripe invoice ${invoiceId} was paid by a ${payment.type} payment with no refundable charge`);
   }
 
   /**
