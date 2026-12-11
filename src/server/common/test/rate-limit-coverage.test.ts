@@ -111,6 +111,9 @@ import {
 // or fan in federation traffic.
 // -----------------------------------------------------------------------------
 const HIGH_ABUSE_RISK_ROUTES: { method: string; path: string }[] = [
+  // Each request makes one or two provider calls on the instance's credentials;
+  // per-account limited by limitCheckoutSessionStatusByAccount.
+  { method: 'GET', path: '/api/funding/v1/checkout-sessions/:sessionId/status' },
   // Account signup (open-registration path) — IP + email limiters.
   { method: 'POST', path: '/api/v1/register' },
   // Application-gated signup path — IP + email limiters.

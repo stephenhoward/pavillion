@@ -3,8 +3,13 @@ import config from 'config';
 import http from 'http';
 import express from 'express';
 import request from 'supertest';
+import { EventEmitter } from 'events';
 
 import { limitFundingWebhookByIp } from '@/server/common/middleware/rate-limiters';
+import AccountService from '@/server/accounts/service/account';
+import ConfigurationInterface from '@/server/configuration/interface';
+import SetupInterface from '@/server/setup/interface';
+import ExpressHelper from '@/server/common/helper/express';
 
 /**
  * Integration tests for funding (Stripe webhook) rate limiting.
@@ -114,5 +119,48 @@ describeOrSkip('Funding Webhook Rate Limiting Integration Tests', () => {
 
       await realEnv.cleanup();
     });
+  });
+});
+
+describeOrSkip('Checkout session status rate limiting (real route)', () => {
+  const statusMax = config.get<number>('rateLimit.checkoutSessionStatus.byAccount.max');
+  const statusPath = '/api/funding/v1/checkout-sessions/not-a-session/status';
+  let env: import('@/server/common/test/lib/test_environment').TestEnvironment;
+  let accountService: AccountService;
+
+  beforeAll(async () => {
+    const { TestEnvironment } = await import('@/server/common/test/lib/test_environment');
+    env = new TestEnvironment();
+    await env.init();
+    accountService = new AccountService(new EventEmitter(), new ConfigurationInterface(), new SetupInterface());
+  });
+
+  afterAll(async () => {
+    await env.cleanup();
+  });
+
+  // A malformed session id is rejected with 400 before any provider lookup,
+  // while the limiter sits ahead of the handler and still counts the request.
+  it('answers 429 to the request after the per-account maximum, keyed per account', async () => {
+    const stamp = Date.now();
+    const { account: accountA } = await accountService._setupAccount(`status-a-${stamp}@pavillion.dev`, 'testpassword123');
+    const { account: accountB } = await accountService._setupAccount(`status-b-${stamp}@pavillion.dev`, 'testpassword123');
+    const tokenA = ExpressHelper.generateJWT(accountA);
+    const tokenB = ExpressHelper.generateJWT(accountB);
+
+    for (let i = 0; i < statusMax; i++) {
+      const response = await env.authGet(tokenA, statusPath);
+      expect(response.status).toBe(400);
+    }
+
+    const limited = await env.authGet(tokenA, statusPath);
+    expect(limited.status).toBe(429);
+    expect(limited.body.errorName).toBe('RateLimitError');
+    expect(limited.headers['ratelimit-limit']).toBe(String(statusMax));
+    expect(limited.headers['ratelimit-remaining']).toBe('0');
+
+    // Account B is a distinct key.
+    const other = await env.authGet(tokenB, statusPath);
+    expect(other.status).toBe(400);
   });
 });

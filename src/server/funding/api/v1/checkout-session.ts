@@ -9,7 +9,7 @@ import {
   InvalidSessionIdError,
   FundingPlanNotFoundError,
 } from '@/common/exceptions/funding';
-import { limitCheckoutSessionByAccount } from '@/server/common/middleware/rate-limiters';
+import { limitCheckoutSessionByAccount, limitCheckoutSessionStatusByAccount } from '@/server/common/middleware/rate-limiters';
 import { logError } from '@/server/common/helper/error-logger';
 import { MAX_CALENDAR_IDS } from '@/server/funding/service/funding';
 
@@ -45,6 +45,7 @@ export default class CheckoutSessionRoutes {
     router.get(
       '/checkout-sessions/:sessionId/status',
       ...ExpressHelper.loggedInOnly,
+      limitCheckoutSessionStatusByAccount,
       this.getSessionStatus.bind(this),
     );
 

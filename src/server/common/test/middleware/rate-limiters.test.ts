@@ -19,6 +19,7 @@ import {
   limitWidgetConfigByAccount,
   limitCalendarFundingPlanByAccount,
   limitCheckoutSessionByAccount,
+  limitCheckoutSessionStatusByAccount,
   limitFundingPlanChangeByAccount,
   limitBillingPortalByAccount,
   limitCalendarFollowByAccount,
@@ -171,6 +172,14 @@ describe('rate-limiters', () => {
       const windowMs = config.get<number>('rateLimit.checkoutSession.byAccount.windowMs');
 
       expect(maxRequests).toBe(10);
+      expect(windowMs).toBe(900000); // 15 minutes
+    });
+
+    it('should use correct config values for checkout session status by account', () => {
+      const maxRequests = config.get<number>('rateLimit.checkoutSessionStatus.byAccount.max');
+      const windowMs = config.get<number>('rateLimit.checkoutSessionStatus.byAccount.windowMs');
+
+      expect(maxRequests).toBe(30);
       expect(windowMs).toBe(900000); // 15 minutes
     });
 
@@ -378,6 +387,11 @@ describe('rate-limiters', () => {
     it('should export limitCheckoutSessionByAccount limiter', () => {
       expect(limitCheckoutSessionByAccount).toBeDefined();
       expect(typeof limitCheckoutSessionByAccount).toBe('function');
+    });
+
+    it('should export limitCheckoutSessionStatusByAccount limiter', () => {
+      expect(limitCheckoutSessionStatusByAccount).toBeDefined();
+      expect(typeof limitCheckoutSessionStatusByAccount).toBe('function');
     });
 
     it('should export limitCalendarFollowByAccount limiter', () => {
@@ -1037,6 +1051,24 @@ describe('rate-limiters', () => {
       const response = await request(app)
         .post('/checkout')
         .send({ data: 'test' });
+
+      expect(response.status).toBe(200);
+
+      if (config.get<boolean>('rateLimit.enabled')) {
+        expect(response.headers['ratelimit-limit']).toBeDefined();
+        expect(response.headers['ratelimit-remaining']).toBeDefined();
+      }
+      else {
+        expect(response.headers['ratelimit-limit']).toBeUndefined();
+      }
+    });
+
+    it('should apply limitCheckoutSessionStatusByAccount limiter to endpoint', async () => {
+      app.get('/checkout/:id/status', addRequestUser, limitCheckoutSessionStatusByAccount, (req, res) => {
+        res.json({ success: true });
+      });
+
+      const response = await request(app).get('/checkout/abc/status');
 
       expect(response.status).toBe(200);
 
