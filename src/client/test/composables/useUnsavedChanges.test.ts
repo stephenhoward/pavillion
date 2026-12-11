@@ -1,5 +1,8 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { nextTick } from 'vue';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import sinon from 'sinon';
+import { defineComponent, nextTick } from 'vue';
+import { flushPromises, mount, VueWrapper } from '@vue/test-utils';
+import { createMemoryHistory, createRouter, onBeforeRouteLeave, RouterView } from 'vue-router';
 import { useUnsavedChanges } from '@/client/composables/useUnsavedChanges';
 import { CalendarEvent, CalendarEventContent, CalendarEventSchedule } from '@/common/model/events';
 import { EventLocation } from '@/common/model/location';
@@ -7,6 +10,7 @@ import { DateTime } from 'luxon';
 import type { Router } from 'vue-router';
 
 describe('useUnsavedChanges', () => {
+  const sandbox = sinon.createSandbox();
   let composable: ReturnType<typeof useUnsavedChanges>;
   let mockEvent: CalendarEvent;
   let mockRouter: Router;
@@ -41,8 +45,8 @@ describe('useUnsavedChanges', () => {
 
     // Create mock router with basic methods
     mockRouter = {
-      back: vi.fn(),
-      push: vi.fn(),
+      back: sandbox.stub(),
+      push: sandbox.stub(),
     } as unknown as Router;
 
     // Mock window.history.length
@@ -50,6 +54,10 @@ describe('useUnsavedChanges', () => {
       value: { length: 2 },
       writable: true,
     });
+  });
+
+  afterEach(() => {
+    sandbox.restore();
   });
 
   describe('initialization', () => {
@@ -254,58 +262,189 @@ describe('useUnsavedChanges', () => {
   });
 
   describe('navigation guard behavior', () => {
-    let mockNext: any;
+    let router: Router;
+    let wrapper: VueWrapper;
 
-    beforeEach(() => {
-      mockNext = vi.fn();
+    const GuardedPage = defineComponent({
+      setup() {
+        onBeforeRouteLeave((to, from) => composable.setupNavigationGuard(to, from));
+      },
+      template: '<div>Guarded</div>',
+    });
+    const PlainPage = defineComponent({ template: '<div>Plain</div>' });
+
+    const currentUrl = () => router.currentRoute.value.fullPath;
+
+    // Start on the guarded page, with two entries behind it in history.
+    beforeEach(async () => {
+      router = createRouter({
+        history: createMemoryHistory(),
+        routes: [
+          { path: '/first', component: PlainPage },
+          { path: '/second', component: PlainPage },
+          { path: '/guarded', component: GuardedPage },
+          { path: '/away', component: PlainPage },
+          { path: '/elsewhere', component: PlainPage },
+        ],
+      });
+      await router.push('/first');
+      await router.push('/second');
+      await router.push('/guarded');
+      wrapper = mount(RouterView, { global: { plugins: [router] } });
+      await flushPromises();
     });
 
-    it('should allow navigation when not dirty', () => {
-      const to = {} as any;
-      const from = {} as any;
+    afterEach(() => {
+      wrapper.unmount();
+    });
 
-      composable.setupNavigationGuard(to, from, mockNext);
+    it('should navigate without a dialog when not dirty', async () => {
+      await router.push('/away');
 
-      expect(mockNext).toHaveBeenCalledWith();
+      expect(currentUrl()).toBe('/away');
       expect(composable.showUnsavedChangesDialog.value).toBe(false);
     });
 
-    it('should block navigation and show dialog when dirty', () => {
+    it('should show the dialog and hold the navigation when dirty', async () => {
       composable.isDirty.value = true;
 
-      const to = {} as any;
-      const from = {} as any;
+      router.push('/away');
+      await flushPromises();
 
-      composable.setupNavigationGuard(to, from, mockNext);
-
-      expect(mockNext).toHaveBeenCalledWith(false);
       expect(composable.showUnsavedChangesDialog.value).toBe(true);
+      expect(currentUrl()).toBe('/guarded');
     });
 
-    it('should store pending navigation callback when blocking', () => {
+    it('should complete the navigation without a second prompt on confirmLeave', async () => {
       composable.isDirty.value = true;
+      router.push('/away');
+      await flushPromises();
 
-      const to = {} as any;
-      const from = {} as any;
-
-      composable.setupNavigationGuard(to, from, mockNext);
-
-      expect(composable.showUnsavedChangesDialog.value).toBe(true);
-
-      // Confirm leave and check that next() is called
       composable.confirmLeave();
-      expect(mockNext).toHaveBeenCalledWith();
+      await flushPromises();
+
+      expect(currentUrl()).toBe('/away');
+      expect(composable.showUnsavedChangesDialog.value).toBe(false);
+
+      // A push stays a push: the guarded page is still the entry behind.
+      router.back();
+      await flushPromises();
+      expect(currentUrl()).toBe('/guarded');
     });
 
-    it('should block navigation when dialog is already showing', () => {
-      composable.showUnsavedChangesDialog.value = true;
+    it('should keep a replace a replace on confirmLeave', async () => {
+      composable.isDirty.value = true;
+      router.replace('/away');
+      await flushPromises();
 
-      const to = {} as any;
-      const from = {} as any;
+      composable.confirmLeave();
+      await flushPromises();
+      expect(currentUrl()).toBe('/away');
 
-      composable.setupNavigationGuard(to, from, mockNext);
+      router.back();
+      await flushPromises();
+      expect(currentUrl()).toBe('/second');
+    });
 
-      expect(mockNext).toHaveBeenCalledWith(false);
+    it('should stay on the page and stay dirty on cancelLeave', async () => {
+      composable.isDirty.value = true;
+      router.push('/away');
+      await flushPromises();
+
+      composable.cancelLeave();
+      await flushPromises();
+
+      expect(currentUrl()).toBe('/guarded');
+      expect(composable.isDirty.value).toBe(true);
+      expect(composable.showUnsavedChangesDialog.value).toBe(false);
+    });
+
+    it('should prompt again for a navigation after cancelLeave', async () => {
+      composable.isDirty.value = true;
+      router.push('/away');
+      await flushPromises();
+      composable.cancelLeave();
+      await flushPromises();
+
+      router.push('/away');
+      await flushPromises();
+      expect(composable.showUnsavedChangesDialog.value).toBe(true);
+
+      composable.confirmLeave();
+      await flushPromises();
+      expect(currentUrl()).toBe('/away');
+    });
+
+    it('should complete Back as a traversal on confirmLeave', async () => {
+      composable.isDirty.value = true;
+      router.back();
+      await flushPromises();
+      expect(composable.showUnsavedChangesDialog.value).toBe(true);
+      expect(currentUrl()).toBe('/guarded');
+
+      composable.confirmLeave();
+      await flushPromises();
+      expect(currentUrl()).toBe('/second');
+
+      router.back();
+      await flushPromises();
+      expect(currentUrl()).toBe('/first');
+    });
+
+    it('should restore the history position when Back is cancelled', async () => {
+      composable.isDirty.value = true;
+      router.back();
+      await flushPromises();
+
+      composable.cancelLeave();
+      await flushPromises();
+      expect(currentUrl()).toBe('/guarded');
+
+      composable.isDirty.value = false;
+      router.back();
+      await flushPromises();
+      expect(currentUrl()).toBe('/second');
+    });
+
+    it('should complete the newer navigation when one arrives while the dialog is open', async () => {
+      composable.isDirty.value = true;
+      router.push('/away');
+      await flushPromises();
+      router.push('/elsewhere');
+      await flushPromises();
+      expect(composable.showUnsavedChangesDialog.value).toBe(true);
+      expect(currentUrl()).toBe('/guarded');
+
+      composable.confirmLeave();
+      await flushPromises();
+
+      expect(currentUrl()).toBe('/elsewhere');
+    });
+
+    it('should go back without a second prompt when handleBack is confirmed', async () => {
+      composable.isDirty.value = true;
+      composable.handleBack(router);
+      expect(composable.showUnsavedChangesDialog.value).toBe(true);
+
+      composable.confirmLeave();
+      await flushPromises();
+
+      expect(currentUrl()).toBe('/second');
+      expect(composable.showUnsavedChangesDialog.value).toBe(false);
+    });
+
+    it('should block other navigations while the handleBack dialog is open', async () => {
+      composable.isDirty.value = true;
+      composable.handleBack(router);
+
+      await router.push('/away');
+
+      expect(currentUrl()).toBe('/guarded');
+      expect(composable.showUnsavedChangesDialog.value).toBe(true);
+
+      composable.confirmLeave();
+      await flushPromises();
+      expect(currentUrl()).toBe('/second');
     });
   });
 
@@ -354,7 +493,7 @@ describe('useUnsavedChanges', () => {
 
       composable.confirmLeave();
 
-      expect(mockRouter.back).toHaveBeenCalled();
+      sinon.assert.calledOnce(mockRouter.back as sinon.SinonStub);
     });
 
     it('should clear pending navigation on confirmLeave', () => {
@@ -364,9 +503,9 @@ describe('useUnsavedChanges', () => {
       composable.confirmLeave();
 
       // Confirming again should not execute navigation
-      vi.clearAllMocks();
+      sandbox.resetHistory();
       composable.confirmLeave();
-      expect(mockRouter.back).not.toHaveBeenCalled();
+      sinon.assert.notCalled(mockRouter.back as sinon.SinonStub);
     });
 
     it('should clear pending navigation on cancelLeave', () => {
@@ -376,9 +515,9 @@ describe('useUnsavedChanges', () => {
       composable.cancelLeave();
 
       // After cancel, confirming should not execute original navigation
-      vi.clearAllMocks();
+      sandbox.resetHistory();
       composable.confirmLeave();
-      expect(mockRouter.back).not.toHaveBeenCalled();
+      sinon.assert.notCalled(mockRouter.back as sinon.SinonStub);
     });
 
     it('should maintain dirty state on cancelLeave', () => {
@@ -435,7 +574,7 @@ describe('useUnsavedChanges', () => {
     it('should navigate back when not dirty', () => {
       composable.handleBack(mockRouter);
 
-      expect(mockRouter.back).toHaveBeenCalled();
+      sinon.assert.calledOnce(mockRouter.back as sinon.SinonStub);
       expect(composable.showUnsavedChangesDialog.value).toBe(false);
     });
 
@@ -445,7 +584,7 @@ describe('useUnsavedChanges', () => {
       composable.handleBack(mockRouter);
 
       expect(composable.showUnsavedChangesDialog.value).toBe(true);
-      expect(mockRouter.back).not.toHaveBeenCalled();
+      sinon.assert.notCalled(mockRouter.back as sinon.SinonStub);
     });
 
     it('should navigate to calendars when history length is 1', () => {
@@ -456,8 +595,8 @@ describe('useUnsavedChanges', () => {
 
       composable.handleBack(mockRouter);
 
-      expect(mockRouter.push).toHaveBeenCalledWith({ name: 'calendars' });
-      expect(mockRouter.back).not.toHaveBeenCalled();
+      sinon.assert.calledOnceWithExactly(mockRouter.push as sinon.SinonStub, { name: 'calendars' });
+      sinon.assert.notCalled(mockRouter.back as sinon.SinonStub);
     });
 
     it('should store correct navigation callback for history.length > 1', () => {
@@ -466,7 +605,7 @@ describe('useUnsavedChanges', () => {
       composable.handleBack(mockRouter);
       composable.confirmLeave();
 
-      expect(mockRouter.back).toHaveBeenCalled();
+      sinon.assert.calledOnce(mockRouter.back as sinon.SinonStub);
     });
 
     it('should store correct navigation callback for history.length = 1', () => {
@@ -480,7 +619,7 @@ describe('useUnsavedChanges', () => {
       composable.handleBack(mockRouter);
       composable.confirmLeave();
 
-      expect(mockRouter.push).toHaveBeenCalledWith({ name: 'calendars' });
+      sinon.assert.calledOnceWithExactly(mockRouter.push as sinon.SinonStub, { name: 'calendars' });
     });
   });
 });

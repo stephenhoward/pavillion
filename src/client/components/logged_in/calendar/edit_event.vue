@@ -1768,9 +1768,7 @@ onBeforeMount(async () => {
 /**
  * Navigation guard to check for unsaved changes
  */
-onBeforeRouteLeave((to, from, next) => {
-  setupNavigationGuard(to, from, next);
-});
+onBeforeRouteLeave((to, from) => setupNavigationGuard(to, from));
 
 // Expose properties for testing
 defineExpose({
