@@ -6,14 +6,17 @@ import { startTestServer, TestEnvironment } from './helpers/test-server';
 /**
  * E2E Tests: Calendar Settings — Extended Features (Funding)
  *
- * Tests the funding workflow in the General page's Extended Features section:
- *   1. When the widget gate is shut, shows the shared funding upsell.
- *   2. Acting on the upsell opens the FundingSheet overlay.
- *   3. When the gate is open, shows the enabled badge with the disable option.
- *   4. When funding is not enabled on the instance, the gate is open and
+ * The General page's Extended Features section appears only while the gate is
+ * open. A closed gate is met where embedding is used, the Widget page:
+ *   1. When the widget gate is shut, General shows nothing about funding.
+ *   2. When the widget gate is shut, the Widget page shows the shared upsell.
+ *   3. Acting on that upsell opens the FundingSheet overlay.
+ *   4. When the gate is open, General shows the enabled badge with the disable
+ *      option.
+ *   5. When funding is not enabled on the instance, the gate is open and
  *      nothing is offered for sale.
- *   5. When the calendar is admin-exempt, shows the admin-exempt badge.
- *   6. When the funding state cannot be read, the section is absent entirely —
+ *   6. When the calendar is admin-exempt, shows the admin-exempt badge.
+ *   7. When the funding state cannot be read, the section is absent entirely —
  *      neither an entitlement nor an upsell.
  *
  * All tests mock the funding API endpoints to control state without
@@ -23,8 +26,8 @@ import { startTestServer, TestEnvironment } from './helpers/test-server';
  * reads its capability from there, never from `status`. A mock that omits it
  * leaves every gate `unknown` and the section renders nothing at all.
  *
- * Locators here are scoped to the General page's main landmark — see
- * `generalLeaf()` below.
+ * Locators here are scoped to the open settings page's main landmark — see
+ * `leafContent()` below.
  */
 
 let env: TestEnvironment;
@@ -96,15 +99,13 @@ async function mockFundingAPIs(page: import('@playwright/test').Page, options: {
 }
 
 /**
- * The calendar's General page — the surface every assertion in this file is
+ * The open settings page — General or Widget — the surface an assertion is
  * about.
  *
- * The funding upsell is one shared, self-gating card placed on both the
- * General and Widget pages. Each page is its own route, so only one of them is
- * mounted at a time; scoping still keeps each assertion about the surface it
- * means.
+ * The funding upsell is one shared, self-gating card placed on the Widget page
+ * only. Scoping keeps each assertion about the page it means.
  */
-function generalLeaf(page: import('@playwright/test').Page) {
+function leafContent(page: import('@playwright/test').Page) {
   return page.getByRole('main');
 }
 
@@ -126,6 +127,13 @@ async function navigateToGeneralLeaf(page: import('@playwright/test').Page, base
   await gotoSettings(page, baseURL, calendarLeaf('test_calendar', 'general'));
 }
 
+/**
+ * Open the test calendar's Widget page.
+ */
+async function navigateToWidgetLeaf(page: import('@playwright/test').Page, baseURL: string) {
+  await gotoSettings(page, baseURL, calendarLeaf('test_calendar', 'widget'));
+}
+
 test.describe('Calendar Settings — Extended Features (Funding)', () => {
   test.beforeAll(async () => {
     env = await startTestServer();
@@ -139,41 +147,59 @@ test.describe('Calendar Settings — Extended Features (Funding)', () => {
     await loginAsAdmin(page, env.baseURL);
   });
 
-  test('shows the funding upsell when the widget gate is shut', async ({ page }) => {
+  test('shows nothing about funding on General when the widget gate is shut', async ({ page }) => {
     await mockFundingAPIs(page, {
       fundingPlansEnabled: true,
       fundingStatus: 'not_covered',
       widgetEmbedding: false,
     });
 
+    // Absence only means something once the gate has been read.
+    const fundingRead = page.waitForResponse('**/api/funding/v1/calendars/*/funding');
     await navigateToGeneralLeaf(page, env.baseURL);
+    await fundingRead;
+    await expect(leafContent(page).locator('.settings-content')).toBeVisible({ timeout: 10000 });
 
-    const upsellAction = generalLeaf(page).locator('.funding-upsell__action');
+    await expect(leafContent(page).getByRole('heading', { name: 'Extended Features' })).toHaveCount(0);
+    await expect(page.locator('.funding-upsell')).toHaveCount(0);
+    await expect(leafContent(page).locator('.setting-badge--enabled')).toHaveCount(0);
+  });
+
+  test('shows the funding upsell on the Widget page when the widget gate is shut', async ({ page }) => {
+    await mockFundingAPIs(page, {
+      fundingPlansEnabled: true,
+      fundingStatus: 'not_covered',
+      widgetEmbedding: false,
+    });
+
+    await navigateToWidgetLeaf(page, env.baseURL);
+
+    const upsellAction = leafContent(page).locator('.funding-upsell__action');
     await expect(upsellAction).toBeVisible({ timeout: 10000 });
 
     // One offer is on screen, and it is this page's.
     await expect(visibleUpsells(page)).toHaveCount(1);
-    await expect(generalLeaf(page).locator('.funding-upsell:visible')).toHaveCount(1);
+    await expect(leafContent(page).locator('.funding-upsell:visible')).toHaveCount(1);
   });
 
-  test('acting on the upsell opens the funding sheet', async ({ page }) => {
+  test('acting on the Widget page upsell opens the funding sheet', async ({ page }) => {
     await mockFundingAPIs(page, {
       fundingPlansEnabled: true,
       fundingStatus: 'not_covered',
       widgetEmbedding: false,
     });
 
-    await navigateToGeneralLeaf(page, env.baseURL);
+    await navigateToWidgetLeaf(page, env.baseURL);
 
-    const upsellAction = generalLeaf(page).locator('.funding-upsell__action');
+    const upsellAction = leafContent(page).locator('.funding-upsell__action');
     await expect(upsellAction).toBeVisible({ timeout: 10000 });
     await expect(visibleUpsells(page)).toHaveCount(1);
     await upsellAction.click();
 
     // FundingSheet dialog should appear (Sheet component uses .sheet-dialog).
-    // The card renders its sheet in place, so the General page's card is the
+    // The card renders its sheet in place, so the Widget page's card is the
     // one that must have opened it.
-    const fundingSheet = generalLeaf(page).locator('.sheet-dialog');
+    const fundingSheet = leafContent(page).locator('.sheet-dialog');
     await expect(fundingSheet).toBeVisible({ timeout: 10000 });
   });
 
@@ -187,11 +213,11 @@ test.describe('Calendar Settings — Extended Features (Funding)', () => {
     await navigateToGeneralLeaf(page, env.baseURL);
 
     // Should show enabled badge
-    const enabledBadge = generalLeaf(page).locator('.setting-badge--enabled');
+    const enabledBadge = leafContent(page).locator('.setting-badge--enabled');
     await expect(enabledBadge).toBeVisible({ timeout: 10000 });
 
     // Should show disable button — a plan is the one source with something to cancel
-    const disableButton = generalLeaf(page).locator('.setting-disable-btn');
+    const disableButton = leafContent(page).locator('.setting-disable-btn');
     await expect(disableButton).toBeVisible();
 
     // An open gate sells nothing anywhere on the page.
@@ -210,7 +236,7 @@ test.describe('Calendar Settings — Extended Features (Funding)', () => {
 
     await navigateToGeneralLeaf(page, env.baseURL);
 
-    const enabledBadge = generalLeaf(page).locator('.setting-badge--enabled');
+    const enabledBadge = leafContent(page).locator('.setting-badge--enabled');
     await expect(enabledBadge).toBeVisible({ timeout: 10000 });
 
     // Deliberately page-wide: the claim is that nothing is offered for sale
@@ -228,7 +254,7 @@ test.describe('Calendar Settings — Extended Features (Funding)', () => {
     await navigateToGeneralLeaf(page, env.baseURL);
 
     // Should show enabled badge (admin-exempt uses same badge style)
-    const enabledBadge = generalLeaf(page).locator('.setting-badge--enabled');
+    const enabledBadge = leafContent(page).locator('.setting-badge--enabled');
     await expect(enabledBadge).toBeVisible({ timeout: 10000 });
 
     await expect(page.locator('.funding-upsell')).toHaveCount(0);
@@ -244,12 +270,12 @@ test.describe('Calendar Settings — Extended Features (Funding)', () => {
 
     await navigateToGeneralLeaf(page, env.baseURL);
 
-    const settingsContent = generalLeaf(page).locator('.settings-content');
+    const settingsContent = leafContent(page).locator('.settings-content');
     await expect(settingsContent).toBeVisible({ timeout: 10000 });
 
     // Page-wide again: an unreadable funding state must not produce an upsell on
     // any surface of the page.
     await expect(page.locator('.funding-upsell')).toHaveCount(0);
-    await expect(generalLeaf(page).locator('.setting-badge--enabled')).toHaveCount(0);
+    await expect(leafContent(page).locator('.setting-badge--enabled')).toHaveCount(0);
   });
 });

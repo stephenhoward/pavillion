@@ -19,13 +19,13 @@ import type { FundingGatedFeature } from '@/common/model/funding-plan';
  * place it, name a feature, and — where the consumer's own action was what the
  * gate refused — retry that action on `plan-started`.
  *
- * Placement: the card hosts the FundingSheet, so each placement is a modal
- * host, not a passive notice. Place it only inside a container that is
- * mutually exclusive with every other placement for the same calendar (the
- * calendar-management tab panels qualify: inactive panels are `hidden`, so one
- * card is visible at a time). A third placement in a persistently visible
- * region would put a second upsell and a second modal host on screen beside
- * the existing one.
+ * Placement: the card has one, the calendar's Widget page
+ * (widget-domains.vue). A closed gate is shown where the gated feature is
+ * used, so General settings renders nothing for it. The card hosts the
+ * FundingSheet, so a placement is a modal host, not a passive notice: any
+ * second placement must sit on a route mutually exclusive with the Widget
+ * page, never in a persistently visible region, or two upsells and two modal
+ * hosts would be on screen at once.
  *
  * The self-gating is the point. `useFundingAccess` distinguishes `granted`,
  * `denied` and `unknown`, and only `denied` is a reason to offer funding —

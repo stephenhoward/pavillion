@@ -14,6 +14,8 @@
     "legend_calendar_creation": "Calendar Creation",
     "label_calendar_name": "Calendar Name",
     "label_calendar_title": "Calendar Title",
+    "label_calendar_description": "Description (optional)",
+    "label_web_address": "Web address:",
     "calendar_title_placeholder": "My Community Calendar",
     "calendar_title_help": "A human-readable title for your calendar",
     "guide_link": "How to create a calendar",
@@ -568,6 +570,7 @@
     "extended_features_disable_success": "Extended features disabled for this calendar.",
     "extended_features_disable_error": "Failed to disable extended features.",
     "extended_features_enabled_success": "Extended features enabled for this calendar.",
+    "extended_features_payment_pending": "Thank you. Extended features turn on as soon as the payment is confirmed.",
     "extended_features_checkout_error": "We couldn't confirm your funding plan. If your payment went through, extended features will turn on shortly; otherwise, please try again."
   },
   "widget": {

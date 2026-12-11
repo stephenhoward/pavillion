@@ -14,6 +14,8 @@
     "legend_calendar_creation": "Création de calendrier",
     "label_calendar_name": "Nom du calendrier",
     "label_calendar_title": "Titre du calendrier",
+    "label_calendar_description": "Description (facultative)",
+    "label_web_address": "Adresse web :",
     "calendar_title_placeholder": "Mon calendrier communautaire",
     "calendar_title_help": "Un titre lisible pour votre calendrier",
     "guide_link": "Comment créer un calendrier",
@@ -568,6 +570,7 @@
     "extended_features_disable_success": "Fonctionnalités étendues désactivées pour ce calendrier.",
     "extended_features_disable_error": "Échec de la désactivation des fonctionnalités étendues.",
     "extended_features_enabled_success": "Fonctionnalités étendues activées pour ce calendrier.",
+    "extended_features_payment_pending": "Merci. Les fonctionnalités étendues seront activées dès que le paiement sera confirmé.",
     "extended_features_checkout_error": "Nous n'avons pas pu confirmer votre plan de financement. Si votre paiement a abouti, les fonctionnalités étendues seront activées sous peu ; sinon, veuillez réessayer."
   },
   "widget": {
