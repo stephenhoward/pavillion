@@ -62,6 +62,31 @@ export interface MigrationResult {
 }
 
 /**
+ * Table in which umzug records executed migrations.
+ */
+export const MIGRATIONS_TABLE = 'SequelizeMeta';
+
+/**
+ * Pattern (relative to the migrations directory) selecting migration files.
+ */
+const MIGRATION_FILE_PATTERN = '*.{js,ts}';
+const MIGRATION_FILE_IGNORE = ['*.d.ts'];
+
+/**
+ * Lists the migrations present in a directory, named as umzug records them in
+ * the migrations table (filename, extension included). Uses the same pattern
+ * and ignore list as the runner.
+ *
+ * @param migrationsPath - The migrations directory
+ * @returns The sorted filenames
+ */
+export function listMigrationNames(migrationsPath: string): string[] {
+  return fs.globSync(MIGRATION_FILE_PATTERN, { cwd: migrationsPath })
+    .filter((name) => !MIGRATION_FILE_IGNORE.some((ignored) => path.matchesGlob(name, ignored)))
+    .sort();
+}
+
+/**
  * Creates and configures the Umzug migration runner.
  *
  * @param sequelize - The Sequelize instance to use for migrations
@@ -79,7 +104,7 @@ export function createMigrationRunner(
 
   return new Umzug({
     migrations: {
-      glob: ['*.{js,ts}', { cwd: migrationsPath, ignore: ['*.d.ts'] }],
+      glob: [MIGRATION_FILE_PATTERN, { cwd: migrationsPath, ignore: MIGRATION_FILE_IGNORE }],
       resolve: ({ name, path: migrationPath, context }) => {
         // Handle both ES modules and CommonJS
         const getModule = async () => {
@@ -110,7 +135,7 @@ export function createMigrationRunner(
       },
     },
     context: sequelize,
-    storage: new SequelizeStorage({ sequelize }),
+    storage: new SequelizeStorage({ sequelize, tableName: MIGRATIONS_TABLE }),
     logger,
   });
 }

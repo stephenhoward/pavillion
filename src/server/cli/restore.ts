@@ -6,7 +6,7 @@
  */
 
 import chalk from 'chalk';
-import * as fs from 'fs';
+import { MIGRATIONS_TABLE, listMigrationNames } from '@/server/common/migrations/runner';
 
 /**
  * Connection settings for the database a restore will overwrite.
@@ -102,16 +102,18 @@ export function restoreUsageError(id: string | undefined, file: string | undefin
  * Builds the pg_restore invocation that prints a dump's migration record as
  * SQL on stdout. It reads only the file: no connection, so no password.
  *
- * `--table` is case-sensitive, and the table is "SequelizeMeta".
+ * `--table` is case-sensitive.
  *
  * @param dumpPath - Path to the dump file
  * @returns The argument array for execFile('pg_restore', ...)
  */
 export function dumpMigrationsInvocation(dumpPath: string): { args: string[] } {
-  return { args: ['--data-only', '--table=SequelizeMeta', '--file=-', '--', dumpPath] };
+  return { args: ['--data-only', `--table=${MIGRATIONS_TABLE}`, '--file=-', '--', dumpPath] };
 }
 
-const SEQUELIZE_META_COPY = /^COPY public\."SequelizeMeta" \(name\) FROM stdin;$/;
+const SEQUELIZE_META_COPY = new RegExp(
+  `^COPY public\\."${MIGRATIONS_TABLE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}" \\(name\\) FROM stdin;$`,
+);
 
 /**
  * Reads the migration names out of the SequelizeMeta COPY block in
@@ -141,16 +143,13 @@ export function parseDumpMigrations(sql: string): string[] | null {
 
 /**
  * Lists the migrations this code ships, named as umzug records them in
- * SequelizeMeta (filename, extension included). Mirrors the runner's glob,
- * `*.{js,ts}` without `*.d.ts`.
+ * SequelizeMeta (filename, extension included), via the runner's own lister.
  *
  * @param dir - The migrations directory
  * @returns The sorted filenames
  */
 export function listCodeMigrations(dir: string): string[] {
-  return fs.readdirSync(dir)
-    .filter((name) => /\.(ts|js)$/.test(name) && !name.endsWith('.d.ts'))
-    .sort();
+  return listMigrationNames(dir);
 }
 
 /**
