@@ -1628,6 +1628,20 @@ const handleRemoveLanguage = (language) => {
 /**
  * Handle save event
  */
+// The control that should receive focus after a failed save, or null when no
+// control is rendered as invalid. The schedule error marks its non-focusable
+// group wrapper invalid, so prefer the first control inside it that is itself
+// marked invalid, else its first control; inputs have no descendants.
+// (This script block is plain JS: no TS generics here.)
+const firstInvalidControl = () => {
+  if (Object.keys(fieldErrors).length === 0) return null;
+  const firstInvalid = document.querySelector('[aria-invalid="true"]');
+  return firstInvalid?.querySelector('[aria-invalid="true"]')
+    ?? firstInvalid?.querySelector('input, select, textarea')
+    ?? firstInvalid
+    ?? null;
+};
+
 const handleSaveEvent = async () => {
   // Only persist urlPrompt when an external URL is actually set; the
   // backend requires both fields to be set together or both cleared.
@@ -1655,27 +1669,23 @@ const handleSaveEvent = async () => {
     recurrenceViews.value.forEach((view) => view?.checkTimeInputs());
   }
   // Move focus to first errored field for keyboard/screen reader users.
-  // The schedule error marks its non-focusable group wrapper invalid, so
-  // focus the first control inside it that is itself marked invalid, else
-  // its first control; inputs have no descendants and are focused directly.
-  // (This script block is plain JS: no TS generics here.)
   await nextTick();
-  if (Object.keys(fieldErrors).length > 0) {
-    const firstInvalid = document.querySelector('[aria-invalid="true"]');
-    const target = firstInvalid?.querySelector('[aria-invalid="true"]')
-      ?? firstInvalid?.querySelector('input, select, textarea')
-      ?? firstInvalid;
-    if (target) {
-      revealBelowHeader(target, pageHeader.value);
-    }
+  const target = firstInvalidControl();
+  if (target) {
+    revealBelowHeader(target, pageHeader.value);
   }
 };
 
 // Reveal and focus each new error below the sticky header. saveEvent clears
 // the error before every attempt, so a repeated failure fires this again.
+// When a field is marked invalid it owns focus (handleSaveEvent moves it
+// there); the error box stays announced through its live region.
 watch(() => editorState.err, async (newError) => {
   if (newError) {
     await nextTick();
+    if (firstInvalidControl()) {
+      return;
+    }
     if (errorContainer.value) {
       revealBelowHeader(errorContainer.value, pageHeader.value);
     }
