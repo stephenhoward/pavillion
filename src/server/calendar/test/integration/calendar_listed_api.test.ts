@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { EventEmitter } from 'events';
 import request from 'supertest';
+import { v4 as uuidv4 } from 'uuid';
 
 import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
@@ -9,7 +10,8 @@ import AccountsInterface from '@/server/accounts/interface';
 import CalendarInterface from '@/server/calendar/interface';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
-import { CalendarEntity } from '@/server/calendar/entity/calendar';
+import { CalendarContentEntity, CalendarEntity } from '@/server/calendar/entity/calendar';
+import { MediaEntity } from '@/server/media/entity/media';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 
 /**
@@ -18,6 +20,9 @@ import { TestEnvironment } from '@/server/common/test/lib/test_environment';
  *
  * Unlisting takes the calendar off that one list. Its own public page stays
  * reachable without login, which these tests check alongside the list.
+ *
+ * The same route saves the rest of the calendar's settings; the last group
+ * covers what a partial and a full save each leave behind.
  */
 describe('Calendar listed setting — HTTP API (integration)', () => {
   let env: TestEnvironment;
@@ -136,13 +141,130 @@ describe('Calendar listed setting — HTTP API (integration)', () => {
     expect(await storedListed()).toBe(true);
   });
 
-  it('leaves listed unchanged when a settings save does not carry it', async () => {
-    await patchSettings(ownerKey, { listed: false });
+  describe('partial and full settings saves', () => {
+    let imageId: string;
 
-    const response = await patchSettings(ownerKey, { defaultDateRange: '1month' });
-    expect(response.status).toBe(200);
-    expect(await storedListed()).toBe(false);
+    // Already approved, so attaching it does not start the upload safety scan.
+    const createImage = async (): Promise<string> => {
+      const media = await MediaEntity.create({
+        id: uuidv4(),
+        calendar_id: calendar.id,
+        sha256: uuidv4(),
+        original_filename: 'default.jpg',
+        mime_type: 'image/jpeg',
+        file_size: 1024,
+        status: 'approved',
+      });
+      return media.id;
+    };
 
-    await patchSettings(ownerKey, { listed: true });
+    const storedSettings = async () => {
+      const entity = await CalendarEntity.findByPk(calendar.id, { include: [CalendarContentEntity] });
+      return {
+        defaultDateRange: entity!.default_date_range,
+        listed: entity!.listed,
+        defaultEventImageId: entity!.default_event_image_id,
+        content: Object.fromEntries(entity!.contentEntities.map((row) => [
+          row.language,
+          { name: row.name, description: row.description, imageAlt: row.image_alt },
+        ])),
+      };
+    };
+
+    const publicCalendar = async () => {
+      const response = await request(env.app).get('/api/public/v1/calendar/listedcalendar');
+      expect(response.status).toBe(200);
+      return response.body;
+    };
+
+    // Every setting starts away from its default, so a save that resets one
+    // cannot pass for a save that left it alone.
+    const english = { name: 'Town Hall', description: 'Local events', imageAlt: 'The town hall' };
+    const spanish = { name: 'Ayuntamiento', description: 'Eventos locales', imageAlt: 'El ayuntamiento' };
+
+    beforeEach(async () => {
+      imageId = await createImage();
+      await CalendarEntity.update(
+        { default_date_range: '2weeks', listed: false, default_event_image_id: imageId },
+        { where: { id: calendar.id } },
+      );
+      await CalendarContentEntity.destroy({ where: { calendar_id: calendar.id } });
+      for (const [language, { name, description, imageAlt }] of Object.entries({ en: english, es: spanish })) {
+        await CalendarContentEntity.create({
+          id: uuidv4(),
+          calendar_id: calendar.id,
+          language,
+          name,
+          description,
+          image_alt: imageAlt,
+        });
+      }
+    });
+
+    it('leaves listed, the default image, title and description alone when a save carries only the date range', async () => {
+      const response = await patchSettings(ownerKey, { defaultDateRange: '1month' });
+
+      expect(response.status).toBe(200);
+      expect(await storedSettings()).toEqual({
+        defaultDateRange: '1month',
+        listed: false,
+        defaultEventImageId: imageId,
+        content: { en: english, es: spanish },
+      });
+    });
+
+    it('applies the date range, listed, default image and content from one save', async () => {
+      const newImageId = await createImage();
+      const newEnglish = { name: 'City Hall', description: 'City events', imageAlt: 'The city hall' };
+
+      const response = await patchSettings(ownerKey, {
+        defaultDateRange: '3months',
+        listed: true,
+        defaultEventImageId: newImageId,
+        content: { en: newEnglish },
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({
+        defaultDateRange: '3months',
+        listed: true,
+        defaultEventImageId: newImageId,
+        content: { en: newEnglish },
+      });
+      expect(await storedSettings()).toEqual({
+        defaultDateRange: '3months',
+        listed: true,
+        defaultEventImageId: newImageId,
+        content: { en: newEnglish, es: spanish },
+      });
+    });
+
+    it('detaches the default image and clears its description in every language', async () => {
+      expect((await publicCalendar()).defaultEventImage).toEqual({ id: imageId, mimeType: 'image/jpeg' });
+
+      const response = await patchSettings(ownerKey, {
+        defaultEventImageId: null,
+        content: { en: { imageAlt: '' }, es: { imageAlt: '' } },
+      });
+
+      expect(response.status).toBe(200);
+      expect(await storedSettings()).toEqual({
+        defaultDateRange: '2weeks',
+        listed: false,
+        defaultEventImageId: null,
+        content: { en: { ...english, imageAlt: '' }, es: { ...spanish, imageAlt: '' } },
+      });
+      expect((await publicCalendar()).defaultEventImage).toBeNull();
+    });
+
+    it('removes a language mapped to null and leaves the other one alone', async () => {
+      expect(Object.keys((await publicCalendar()).content).sort()).toEqual(['en', 'es']);
+
+      const response = await patchSettings(ownerKey, { content: { es: null } });
+
+      expect(response.status).toBe(200);
+      expect((await storedSettings()).content).toEqual({ en: english });
+      expect((await publicCalendar()).content).toEqual({ en: { language: 'en', ...english } });
+    });
   });
 });
