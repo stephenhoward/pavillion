@@ -652,7 +652,8 @@ export default class AccountService {
         await this.calendarInterface.grantEditAccess(
           grantingAccount,
           inv.calendar_id,
-          account.id,
+          account,
+          { notify: 'email' },
         );
         grantedCalendars.add(inv.calendar_id);
         settledInvitationIds.push(inv.id);
@@ -687,7 +688,7 @@ export default class AccountService {
       }
 
       try {
-        await this.calendarInterface.grantEditAccess(grantingAccount, invitation.calendar_id, account.id);
+        await this.calendarInterface.grantEditAccess(grantingAccount, invitation.calendar_id, account, { notify: 'email' });
       }
       catch (error) {
         // Access granted by another route since the invitation was sent

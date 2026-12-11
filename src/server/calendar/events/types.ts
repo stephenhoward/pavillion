@@ -49,7 +49,7 @@ export const CALENDAR_BUS_EVENTS = {
  * Payload for `calendar:editor:invited`.
  *
  * Fires when an existing local account is granted editor access to a
- * calendar (the local-account path inside `grantEditorAccess`). The
+ * calendar (the local-account path inside `grantEditAccess`). The
  * `accountId` is the invitee — the notifications handler uses it to
  * build an `audience.kind='explicit'` (single recipient, no role
  * resolution needed).

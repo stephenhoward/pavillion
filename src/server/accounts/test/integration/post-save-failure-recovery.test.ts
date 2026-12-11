@@ -130,7 +130,8 @@ describe('Recovery from failures after the account is saved (integration)', () =
       expect(grantEditAccess.calledOnceWith(
         sinon.match({ id: inviter.id }),
         failedCalendar,
-        account.id,
+        sinon.match({ id: account.id }),
+        { notify: 'email' },
       )).toBe(true);
       expect(await AccountInvitationEntity.findByPk(failedInvitation.id)).toBeNull();
       // No invitation email: its link would lead to an accept that cannot
