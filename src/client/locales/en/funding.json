@@ -3,7 +3,7 @@
   "load_error": "Failed to load funding information. Please try again.",
 
   "no_funding_plan": "No Active Funding Plan",
-  "no_plan_redirect": "To start a funding plan and support this instance, open the General page of any calendar you own.",
+  "no_plan_redirect": "To start a funding plan that supports this instance, open the Widget page of any calendar you own. A plan covers the calendars you add to it.",
   "monthly_option": "Monthly",
   "yearly_option": "Yearly",
 
@@ -55,7 +55,7 @@
   "resume_funding_plan_button": "Keep My Plan",
   "resume_success": "Your funding plan will continue, and renews as usual at the end of the current billing period.",
   "resume_error": "Failed to keep your funding plan. Please try again.",
-  "resume_not_possible": "This cancellation can no longer be withdrawn: the plan has ended, or no calendars remain on it. To support this instance again, start a new plan from the General page of any calendar you own.",
+  "resume_not_possible": "This cancellation can no longer be withdrawn: the plan has ended, or no calendars remain on it. To support this instance again, start a new plan from the Widget page of any calendar you own.",
 
   "portal_error": "Failed to access billing portal. Please try again.",
 

@@ -3,7 +3,7 @@
   "load_error": "Échec du chargement des informations de financement. Veuillez réessayer.",
 
   "no_funding_plan": "Aucun plan de financement actif",
-  "no_plan_redirect": "Pour démarrer un plan de financement et soutenir cette instance, ouvrez la page Général d'un calendrier dont vous êtes propriétaire.",
+  "no_plan_redirect": "Pour démarrer un plan de financement qui soutient cette instance, ouvrez la page Widget d'un calendrier dont vous êtes propriétaire. Un plan couvre les calendriers que vous y ajoutez.",
   "monthly_option": "Mensuel",
   "yearly_option": "Annuel",
 
@@ -55,7 +55,7 @@
   "resume_funding_plan_button": "Conserver mon plan",
   "resume_success": "Votre plan de financement continuera et sera renouvelé normalement à la fin de la période de facturation en cours.",
   "resume_error": "Échec de la conservation de votre plan de financement. Veuillez réessayer.",
-  "resume_not_possible": "Cette annulation ne peut plus être retirée : le plan a pris fin ou aucun calendrier n'y figure plus. Pour soutenir à nouveau cette instance, démarrez un nouveau plan depuis la page Général d'un calendrier dont vous êtes propriétaire.",
+  "resume_not_possible": "Cette annulation ne peut plus être retirée : le plan a pris fin ou aucun calendrier n'y figure plus. Pour soutenir à nouveau cette instance, démarrez un nouveau plan depuis la page Widget d'un calendrier dont vous êtes propriétaire.",
 
   "portal_error": "Impossible d'accéder au portail de facturation. Veuillez réessayer.",
 

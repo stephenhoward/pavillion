@@ -111,7 +111,7 @@ describe('funding-plan.vue cancellation states', () => {
             resume_not_possible: 'This cancellation can no longer be withdrawn.',
             current_funding_plan: 'Current Funding Plan',
             no_funding_plan: 'No Active Funding Plan',
-            no_plan_redirect: 'Open the General page of any calendar you own.',
+            no_plan_redirect: 'Open the Widget page of any calendar you own.',
             covered_calendars_title: 'Calendars on This Plan',
           },
         },
@@ -277,7 +277,7 @@ describe('funding-plan.vue cancellation states', () => {
     // The ended plan is history, not something to keep or resume: the way
     // back is a fresh checkout from a calendar, which the checkout gate allows
     // because it counts only a plan that is still active.
-    expect(wrapper.find('.no-funding-plan').text()).toContain('Open the General page of any calendar you own.');
+    expect(wrapper.find('.no-funding-plan').text()).toContain('Open the Widget page of any calendar you own.');
     expect(wrapper.text()).not.toContain('Keep My Plan');
     // Nothing is covered by an ended plan, so there is no list to show.
     expect(wrapper.find('.covered-calendars').exists()).toBe(false);
