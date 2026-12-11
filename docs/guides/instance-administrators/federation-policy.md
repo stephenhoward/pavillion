@@ -14,6 +14,7 @@ The hardest social judgment in this section. Federation is by default open — y
 - When a blocklist is the right call: most community instances, most regional instances, anywhere "we federate with the network and handle bad actors by exception"
 - When an allowlist is the right call: org-internal instances that federate only with sister instances, high-risk or sensitive communities, instances that want a curated network experience
 - The mechanics: where the lists live, what blocking actually does (refuses inbound activities, doesn't send outbound, displays accordingly), how to add and remove entries
+- How far a block reaches: blocking `events.example.org` covers every host under `example.org`, because the block is stored as the registrable domain. Tenants of a shared host that isn't on the Public Suffix List are blocked together. The list and the confirmation show what was stored
 - Inbound and outbound asymmetry — you can refuse to accept from somewhere and they can still receive from you, unless you also stop publishing federated copies of public events
 - The conversation that comes up sooner than you expect: another admin asks you to defederate from a third instance. How to handle it without becoming a clearinghouse. What to ask them, what counts as evidence, what isn't your job to evaluate
 - Documenting your policy publicly. A "who we federate with and why" page does more for trust than a long CoC does
