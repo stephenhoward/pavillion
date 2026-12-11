@@ -11,6 +11,8 @@ The federation testing setup creates two Pavillion instances (`alpha.federation.
 - HTTP signature verification bypass for simplified local testing
 - Playwright E2E tests to verify federation scenarios
 
+The two instances share the registrable domain `federation.local`, so neither can block the other, and the federated report cap counts them as one sender ([DEC-013](decisions/dec-013-inbox-authenticated-activity-log.md)).
+
 ## Prerequisites
 
 ### 1. Docker and Docker Compose
