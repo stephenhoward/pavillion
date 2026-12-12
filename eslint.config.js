@@ -127,6 +127,7 @@ export default [
       'jsonc/quotes': ['error', 'double'],          // double-quote values
       'jsonc/quote-props': ['error', 'always'],     // double-quote keys
       'jsonc/comma-dangle': ['error', 'never'],     // no trailing comma
+      'jsonc/no-dupe-keys': 'error',                // a repeated key silently discards the earlier value
     },
   },
 ];

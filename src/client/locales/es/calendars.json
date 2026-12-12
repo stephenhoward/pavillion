@@ -225,7 +225,6 @@
     "loading": "Cargando fuentes de importación...",
     "empty_title": "Sin fuentes de importación",
     "empty_description": "Añade una fuente de importación para traer eventos desde un feed de calendario externo (ICS) o un archivo .ics subido.",
-    "guide_link": "Importa eventos desde otro calendario",
     "error_loading": "Error al cargar las fuentes de importación.",
     "error_creating": "Error al añadir la fuente de importación.",
     "error_removing": "Error al eliminar la fuente de importación.",

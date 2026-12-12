@@ -225,7 +225,6 @@
     "loading": "Chargement des sources d'importation...",
     "empty_title": "Aucune source d'importation",
     "empty_description": "Ajoutez une source d'importation pour récupérer des événements depuis un flux de calendrier externe (ICS) ou un fichier .ics téléversé.",
-    "guide_link": "Importez des événements depuis un autre calendrier",
     "error_loading": "Échec du chargement des sources d'importation.",
     "error_creating": "Échec de l'ajout de la source d'importation.",
     "error_removing": "Échec de la suppression de la source d'importation.",
