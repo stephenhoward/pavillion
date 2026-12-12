@@ -6,7 +6,7 @@ import { setActivePinia, createPinia, Pinia } from 'pinia';
 import { mountComponent } from '@/client/test/lib/vue';
 import EventsTab from '@/client/components/logged_in/calendar-content/events-tab.vue';
 import { useEventStore } from '@/client/stores/eventStore';
-import { CalendarEvent, CalendarEventSchedule } from '@/common/model/events';
+import { CalendarEvent, CalendarEventContent, CalendarEventSchedule } from '@/common/model/events';
 import { Calendar } from '@/common/model/calendar';
 
 const mockToast = {
@@ -87,11 +87,11 @@ const createEvent = (
   const event = new CalendarEvent();
   event.id = id;
   event.calendarId = 'calendar-123';
-  event.addContent({
+  event.addContent(CalendarEventContent.fromObject({
     language: 'en',
     name,
     description: 'Test description',
-  } as any);
+  }));
 
   if (opts.schedules) {
     event.schedules = opts.schedules.map((spec, idx) => {

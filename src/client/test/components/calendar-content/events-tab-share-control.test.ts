@@ -7,7 +7,7 @@ import { mountComponent } from '@/client/test/lib/vue';
 import EventsTab from '@/client/components/logged_in/calendar-content/events-tab.vue';
 import ShareLink from '@/common/ui/components/ShareLink.vue';
 import { useEventStore } from '@/client/stores/eventStore';
-import { CalendarEvent } from '@/common/model/events';
+import { CalendarEvent, CalendarEventContent } from '@/common/model/events';
 import { Calendar } from '@/common/model/calendar';
 import { eventPath } from '@/common/routing/public-paths';
 
@@ -65,11 +65,11 @@ const createEvent = (id: string, name: string, repostStatus: 'none' | 'manual' |
   const event = new CalendarEvent();
   event.id = id;
   event.calendarId = 'calendar-123';
-  event.addContent({
+  event.addContent(CalendarEventContent.fromObject({
     language: 'en',
     name,
     description: 'Test description',
-  } as any);
+  }));
   event.repostStatus = repostStatus;
   return event;
 };
@@ -180,5 +180,33 @@ describe('EventsTab - share control', () => {
 
     expect(pushSpy).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'event_edit' }));
     expect(router.currentRoute.value.name).toBe('calendar-events');
+  });
+
+  it('names the card, its actions and the share title from the language the event has when it has no English', async () => {
+    const event = new CalendarEvent();
+    event.id = 'event-es';
+    event.calendarId = 'calendar-123';
+    event.addContent(CalendarEventContent.fromObject({ language: 'es', name: 'Fiesta', description: '' }));
+    event.repostStatus = 'none';
+
+    const wrapper = await mountEventsTab([event]);
+
+    expect(wrapper.find('h3').text()).toBe('Fiesta');
+    expect(wrapper.findComponent(ShareLink).props('title')).toBe('Fiesta');
+    expect(wrapper.find('.edit-btn').attributes('aria-label')).toContain('Fiesta');
+    expect(wrapper.find('.event-description').exists()).toBe(false);
+    expect(event.getLanguages()).toEqual(['es']);
+  });
+
+  it('renders an event with no content at all without a description', async () => {
+    const event = new CalendarEvent();
+    event.id = 'event-empty';
+    event.calendarId = 'calendar-123';
+    event.repostStatus = 'none';
+
+    const wrapper = await mountEventsTab([event]);
+
+    expect(wrapper.find('h3').text()).toBe('');
+    expect(wrapper.find('.event-description').exists()).toBe(false);
   });
 });
