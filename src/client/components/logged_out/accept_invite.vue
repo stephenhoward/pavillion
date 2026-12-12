@@ -155,21 +155,43 @@ function validatePasswordField() {
   }
 }
 
+// Every message key this page can show. A key outside this set shows
+// unknown_error, so no key is ever built from server or exception text.
+const KNOWN_ERROR_KEYS = [
+  'bad_token',
+  'missing_password',
+  'missing_password2',
+  'bad_password_match',
+  'password_too_short',
+  'password_needs_variety',
+  'unknown_error',
+];
+
+// errorName values the accept route returns that this page can explain.
+// The password errorNames are the validator's own keys.
+const ERROR_NAME_KEYS = {
+  InvitationAcceptanceError: 'bad_token',
+  password_too_short: 'password_too_short',
+  password_needs_variety: 'password_needs_variety',
+};
+
 /**
- * Translates error keys to user-facing messages.
+ * Translates a message key to user-facing text, showing the unknown-error
+ * copy for any key this page does not know.
  */
 function translateError(errorKey) {
-  // Map known error keys to translation keys
-  const errorMap = {
-    'password_too_short': 'password_too_short',
-    'password_needs_variety': 'password_needs_variety',
-  };
+  return t(KNOWN_ERROR_KEYS.includes(errorKey) ? errorKey : 'unknown_error');
+}
 
-  const translationKey = errorMap[errorKey] || errorKey;
-
-  // Try to translate, fall back to error key
-  const translated = t(translationKey);
-  return translated !== translationKey ? translated : errorKey;
+/**
+ * Maps a rejected accept to a message key from the server's errorName.
+ * The exception message is never used.
+ */
+function errorKeyFor(error) {
+  const errorName = error?.response?.data?.errorName;
+  return (typeof errorName === 'string' && Object.hasOwn(ERROR_NAME_KEYS, errorName))
+    ? ERROR_NAME_KEYS[errorName]
+    : 'unknown_error';
 }
 
 async function setPassword() {
@@ -206,19 +228,7 @@ async function setPassword() {
     }
   }
   catch (error) {
-    let error_text = "unknown_error";
-
-    if ( typeof error  == "object" && "message" in error ) {
-      error_text = error.message;
-    }
-    else if ( typeof error == "string" ) {
-      error_text = error;
-    }
-    else {
-      console.log(error);
-    }
-
-    state.form_error = t(error_text) || error_text;
+    state.form_error = errorKeyFor(error);
   }
 }
 </script>
