@@ -66,4 +66,39 @@ describeOrSkip('Editor grant rate limiting (real routes)', () => {
     const other = await env.authPost(tokenB, grantPath, {});
     expect(other.status).toBe(400);
   });
+
+  // The nil calendar id does not exist, so the handler answers 404 and no email
+  // is sent; the limiter sits ahead of it and still counts.
+  it('counts invitation resends against the same per-account bucket as editor grants', async () => {
+    const invitationPath = '/api/v1/calendars/00000000-0000-0000-0000-000000000000/invitations/00000000-0000-0000-0000-000000000000';
+    const resendPath = `${invitationPath}/resend`;
+    const stamp = Date.now();
+    const { account: accountC } = await accountService._setupAccount(`resend-c-${stamp}@pavillion.dev`, 'testpassword123');
+    const { account: accountD } = await accountService._setupAccount(`resend-d-${stamp}@pavillion.dev`, 'testpassword123');
+    const tokenC = ExpressHelper.generateJWT(accountC);
+    const tokenD = ExpressHelper.generateJWT(accountD);
+
+    for (let i = 0; i < grantMax; i++) {
+      const response = await env.authPost(tokenC, resendPath, {});
+      expect(response.status).toBe(404);
+    }
+
+    const limited = await env.authPost(tokenC, resendPath, {});
+    expect(limited.status).toBe(429);
+    expect(limited.body.errorName).toBe('RateLimitError');
+    expect(limited.headers['ratelimit-limit']).toBe(String(grantMax));
+    expect(limited.headers['ratelimit-remaining']).toBe('0');
+
+    // Shared bucket: adding an editor is now limited too.
+    const grant = await env.authPost(tokenC, grantPath, {});
+    expect(grant.status).toBe(429);
+
+    // Cancelling an invitation is not limited.
+    const cancelled = await env.authDelete(tokenC, invitationPath);
+    expect(cancelled.status).not.toBe(429);
+
+    // Account D is a distinct key.
+    const other = await env.authPost(tokenD, resendPath, {});
+    expect(other.status).toBe(404);
+  });
 });
