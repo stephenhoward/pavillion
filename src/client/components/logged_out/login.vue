@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, inject, computed, onMounted } from 'vue';
+import { ref, inject, computed, onMounted, onBeforeUnmount } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useTranslation } from 'i18next-vue';
 import i18next from 'i18next';
@@ -27,15 +27,29 @@ const showAccountCreated = route.query.notice === ACCOUNT_CREATED_NOTICE;
 // typed value through their ?email= query params.
 const email = ref<string>(initialEmail ?? '');
 
+// The status region is rendered empty and filled shortly after mount. Screen
+// readers skip a live region inserted with its text already in place, and the
+// email input's autofocus would otherwise leave the notice unheard.
+const ACCOUNT_CREATED_ANNOUNCE_DELAY_MS = 100;
+const accountCreatedMessage = ref('');
+let announceTimer: ReturnType<typeof setTimeout> | undefined;
+
 // Drop email and notice from the address (no history entry) so neither the
 // address nor a reload repeats them; other query keys survive.
 onMounted(() => {
+  if (showAccountCreated) {
+    announceTimer = setTimeout(() => {
+      accountCreatedMessage.value = t('success_account_created');
+    }, ACCOUNT_CREATED_ANNOUNCE_DELAY_MS);
+  }
   if (!('email' in route.query) && !('notice' in route.query)) {
     return;
   }
   const { email: _email, notice: _notice, ...rest } = route.query;
   router.replace({ query: rest });
 });
+
+onBeforeUnmount(() => clearTimeout(announceTimer));
 
 const registrationMode = computed(() => settings.value.registrationMode);
 
@@ -72,8 +86,9 @@ function onLoginSuccess() {
 
       <div v-if="showAccountCreated"
            class="alert alert--success account-created-notice"
+           :class="{ 'account-created-notice--pending': !accountCreatedMessage }"
            role="status">
-        {{ t('success_account_created') }}
+        {{ accountCreatedMessage }}
       </div>
 
       <LoginForm :initial-email="initialEmail"
@@ -132,6 +147,16 @@ function onLoginSuccess() {
 <style scoped lang="scss">
 .account-created-notice {
   margin-block-end: var(--pav-space-6);
+
+  // Empty until the text arrives: stay in the document (so the live region
+  // is registered) but take no visible space and show no empty box.
+  &--pending {
+    padding: 0;
+    margin: 0;
+    border: 0;
+    block-size: 0;
+    overflow: hidden;
+  }
 }
 
 .secondary-actions {
