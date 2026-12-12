@@ -9,8 +9,12 @@ import sinon from 'sinon';
 import CalendarSettings from '@/client/components/logged_in/calendar-management/settings.vue';
 import LanguageTabSelector from '@/client/components/common/language-tab-selector.vue';
 import LanguagePicker from '@/client/components/common/language-picker.vue';
+import ImageUpload from '@/client/components/common/media/image-upload.vue';
+import EventImage from '@/client/components/common/media/event-image.vue';
 import CalendarService from '@/client/service/calendar';
 import FundingService from '@/client/service/funding';
+import { UploadErrorCode } from '@/client/service/media';
+import type { UploadResult } from '@/client/service/media';
 import Config from '@/client/service/config';
 import { Calendar, CalendarContent } from '@/common/model/calendar';
 import { Media } from '@/common/model/media';
@@ -31,20 +35,43 @@ const STATUS_SAVED = enCalendars.settings.status_saved;
 const sandbox = sinon.createSandbox();
 
 /**
- * A bilingual calendar with a default image and alt text in English.
+ * A bilingual calendar, by default with an image and alt text for it in English.
  *
+ * @param {object} options - What the calendar should carry
+ * @param {boolean} options.withImage - Whether a default image is set
  * @returns {Calendar} The calendar the screen loads
  */
-function createCalendar(): Calendar {
+function createCalendar({ withImage = true } = {}): Calendar {
   const calendar = new Calendar('calendar-123', 'test-calendar');
-  calendar.addContent(new CalendarContent('en', 'My Calendar', 'A calendar', 'A street fair'));
+  calendar.addContent(new CalendarContent('en', 'My Calendar', 'A calendar', withImage ? 'A street fair' : ''));
   calendar.addContent(new CalendarContent('es', 'Mi Calendario', 'Un calendario'));
-  calendar.defaultEventImageId = 'media-1';
-  calendar.defaultEventImage = new Media(
-    'media-1', 'calendar-123', 'abc123', 'poster.jpg', 'image/jpeg', 1024, 'approved',
-  );
+  if (withImage) {
+    calendar.defaultEventImageId = 'media-1';
+    calendar.defaultEventImage = new Media(
+      'media-1', 'calendar-123', 'abc123', 'poster.jpg', 'image/jpeg', 1024, 'approved',
+    );
+  }
   return calendar;
 }
+
+/**
+ * A successful upload, as ImageUpload reports it.
+ *
+ * @param {string} mediaId - The id the server gave the stored file
+ * @returns {UploadResult} The result, with its blob preview
+ */
+const uploaded = (mediaId: string): UploadResult => ({
+  success: true,
+  media: new Media(mediaId, 'calendar-123', `sha-${mediaId}`, 'fair.jpg', 'image/jpeg', 2048, 'pending'),
+  previewUrl: `blob:${mediaId}`,
+  fileId: `file-${mediaId}`,
+  filename: 'fair.jpg',
+});
+
+const completeUpload = async (wrapper: VueWrapper, result: UploadResult) => {
+  wrapper.findComponent(ImageUpload).vm.$emit('uploadComplete', [result]);
+  await flushPromises();
+};
 
 /**
  * Answers the screen's reads on mount and returns the settings stub.
@@ -76,7 +103,7 @@ const mountSettings = async (): Promise<VueWrapper> => {
       stubs: {
         LoadingMessage: { template: '<div />' },
         ImageUpload: { template: '<div />' },
-        EventImage: { template: '<div />' },
+        EventImage: { props: ['media'], template: '<div :media-id="media.id" />' },
         LanguagePicker: { template: '<div />' },
         FundingSheet: { template: '<div />' },
         LanguageTabSelector: {
@@ -149,8 +176,21 @@ describe('CalendarSettings — explicit Save', () => {
         await w.find('#listed').setValue(false);
       },
     },
-  ])('sends nothing and shows unsaved changes on $trigger', async ({ act }) => {
-    const update = stubScreenLoads();
+    {
+      trigger: 'a completed default image upload',
+      withImage: false,
+      act: async (w: VueWrapper) => {
+        await completeUpload(w, uploaded('media-2'));
+      },
+    },
+    {
+      trigger: 'Remove on the default image',
+      act: async (w: VueWrapper) => {
+        await w.find('.remove-image-btn').trigger('click');
+      },
+    },
+  ])('sends nothing and shows unsaved changes on $trigger', async ({ act, withImage }) => {
+    const update = stubScreenLoads(createCalendar({ withImage }));
     const wrapper = await mountSettings();
 
     await act(wrapper);
@@ -257,6 +297,93 @@ describe('CalendarSettings — explicit Save', () => {
       defaultDateRange: '2weeks',
       listed: false,
     });
+
+    wrapper.unmount();
+  });
+
+  it('previews an upload from the local file until Save attaches it', async () => {
+    const update = stubScreenLoads(createCalendar({ withImage: false }));
+    const wrapper = await mountSettings();
+
+    await completeUpload(wrapper, uploaded('media-2'));
+
+    // The server does not serve the media until a Save attaches it.
+    expect(wrapper.find('.default-image-preview img').attributes('src')).toBe('blob:media-2');
+    expect(wrapper.findComponent(EventImage).exists()).toBe(false);
+
+    await clickSave(wrapper);
+
+    expect(update.calledOnce).toBe(true);
+    expect(update.firstCall.args[1]).toEqual({
+      content: expect.any(Object),
+      defaultEventImageId: 'media-2',
+    });
+    expect(statusText(wrapper)).toBe(STATUS_SAVED);
+    expect(wrapper.find('img[src="blob:media-2"]').exists()).toBe(false);
+    expect(wrapper.findComponent(EventImage).attributes('media-id')).toBe('media-2');
+
+    wrapper.unmount();
+  });
+
+  it('keeps an image uploaded while a Save is in flight staged', async () => {
+    const update = stubScreenLoads(createCalendar({ withImage: false }));
+    let finish: (calendar: Calendar) => void = () => {};
+    update.onFirstCall().returns(new Promise<Calendar>((resolve) => { finish = resolve; }));
+    const wrapper = await mountSettings();
+
+    await wrapper.find('#listed').setValue(false);
+    await clickSave(wrapper);
+    await completeUpload(wrapper, uploaded('media-2'));
+    finish(createCalendar({ withImage: false }));
+    await flushPromises();
+
+    expect(statusText(wrapper)).toBe(STATUS_UNSAVED);
+    expect(wrapper.find('.default-image-preview img').attributes('src')).toBe('blob:media-2');
+
+    await clickSave(wrapper);
+    expect(update.secondCall.args[1]).toHaveProperty('defaultEventImageId', 'media-2');
+
+    wrapper.unmount();
+  });
+
+  it('sends a removed image as null with no description in any language', async () => {
+    const calendar = createCalendar();
+    calendar.content('es').imageAlt = 'Una feria';
+    const update = stubScreenLoads(calendar);
+    const wrapper = await mountSettings();
+
+    await wrapper.find('.remove-image-btn').trigger('click');
+    await clickSave(wrapper);
+
+    expect(update.calledOnce).toBe(true);
+    expect(update.firstCall.args[1]).toEqual({
+      defaultEventImageId: null,
+      content: {
+        en: { name: 'My Calendar', description: 'A calendar', imageAlt: '' },
+        es: { name: 'Mi Calendario', description: 'Un calendario', imageAlt: '' },
+      },
+    });
+    expect(statusText(wrapper)).toBe(STATUS_SAVED);
+
+    wrapper.unmount();
+  });
+
+  it('stages nothing when an upload fails', async () => {
+    const update = stubScreenLoads(createCalendar({ withImage: false }));
+    const wrapper = await mountSettings();
+
+    await completeUpload(wrapper, {
+      success: false,
+      error: { code: UploadErrorCode.NETWORK_ERROR },
+      fileId: 'file-1',
+      filename: 'fair.jpg',
+    });
+
+    expect(update.called).toBe(false);
+    expect(statusText(wrapper)).toBe('');
+    // The upload control stays: its own alert reports the failure.
+    expect(wrapper.findComponent(ImageUpload).exists()).toBe(true);
+    expect(wrapper.find('.default-image-preview').exists()).toBe(false);
 
     wrapper.unmount();
   });
