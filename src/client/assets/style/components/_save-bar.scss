@@ -61,8 +61,22 @@ html:has(.save-bar) {
     color: var(--pav-text-secondary);
   }
 
+  /* Plain text in the bar. base/_accessibility.scss boxes every
+     [role="alert"]; each of its box properties is reset here. */
   &__error {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
     color: var(--pav-text-error);
+    font-weight: var(--pav-font-weight-regular);
+
+    /* While empty it is taken out of the flex row, so it adds no gap. It
+       stays rendered: a live region hidden with display: none would not
+       announce the text that arrives. */
+    &:empty {
+      position: absolute;
+    }
   }
 
   .btn {

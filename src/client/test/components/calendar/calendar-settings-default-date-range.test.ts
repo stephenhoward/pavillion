@@ -14,9 +14,9 @@ import { Calendar, CalendarContent } from '@/common/model/calendar';
  * The calendar's default date window.
  *
  * A calendar with no window of its own falls back to the instance default on
- * the public site, so the settings screen must not write one the owner never
- * chose: saving the name or description leaves the window unset, and the
- * window is sent only once the owner picks one.
+ * the public site, so the select offers "Instance default" only until the
+ * owner picks a window. That Save never sends a window the owner did not
+ * choose is covered in calendar-settings-save.test.ts.
  */
 
 const SETTINGS_TRANSLATIONS = {
@@ -115,27 +115,8 @@ describe('CalendarSettings — default date window', () => {
     wrapper.unmount();
   });
 
-  it('sends no window when the name and description are saved on a calendar without one', async () => {
-    const update = stubScreenLoads(createCalendar());
-
-    const wrapper = mountSettings();
-    await flushPromises();
-
-    await wrapper.find('#calendarTitle-en').trigger('blur');
-    await flushPromises();
-    await wrapper.find('#calendarDescription-en').trigger('blur');
-    await flushPromises();
-
-    expect(update).toHaveBeenCalledTimes(2);
-    for (const [, settings] of update.mock.calls) {
-      expect(settings).not.toHaveProperty('defaultDateRange');
-    }
-
-    wrapper.unmount();
-  });
-
-  it('sends the window the owner picks, and stops offering "Instance default"', async () => {
-    const update = stubScreenLoads(createCalendar());
+  it('stops offering "Instance default" once the owner picks a window', async () => {
+    stubScreenLoads(createCalendar());
 
     const wrapper = mountSettings();
     await flushPromises();
@@ -143,8 +124,6 @@ describe('CalendarSettings — default date window', () => {
     await wrapper.find('#defaultDateRange').setValue('1month');
     await flushPromises();
 
-    expect(update).toHaveBeenCalledTimes(1);
-    expect(update.mock.calls[0][1]).toMatchObject({ defaultDateRange: '1month' });
     expect(wrapper.find('#defaultDateRange').text()).not.toContain('Instance default');
 
     wrapper.unmount();

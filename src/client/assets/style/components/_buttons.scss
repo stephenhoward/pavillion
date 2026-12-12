@@ -184,7 +184,9 @@
   /* Primary variant (brand orange) */
   &--primary {
     background-color: var(--pav-color-brand-primary);
-    color: var(--pav-text-inverse);
+    /* Dark ink on the unchanged brand fill in both schemes: stone-900 on
+       #F97316 is 6.24:1, where text-inverse is white in light mode (2.8:1). */
+    color: var(--pav-color-stone-900);
     border-color: var(--pav-color-brand-primary);
 
     &:hover:not(:disabled) {
