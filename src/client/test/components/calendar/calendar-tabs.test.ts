@@ -46,6 +46,8 @@ const mockCalendar = {
 const mockEvent = {
   id: 'evt-1',
   content: (_lang: string) => ({ name: 'Test Event', description: 'Description' }),
+  hasContent: (_lang: string) => true,
+  getLanguages: () => ['en'],
   schedules: [],
   baseSchedule: () => null,
   categories: [],

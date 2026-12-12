@@ -11,6 +11,7 @@ import CalendarService from '@/client/service/calendar';
 import EventService from '@/client/service/event';
 import { useToast } from '@/client/composables/useToast';
 import { useBulkSelection } from '@/client/composables/useBulkSelection';
+import { useLocalizedContent } from '@/client/composables/useLocalizedContent';
 import EventImage from '@/client/components/common/media/event-image.vue';
 import EmptyLayout from '@/client/components/common/empty_state.vue';
 import PillButton from '@/client/components/common/pill-button.vue';
@@ -58,6 +59,7 @@ const eventService = new EventService();
 const calendarStore = useCalendarStore();
 const categoryStore = useCategoryStore();
 const toast = useToast();
+const { localizedContent } = useLocalizedContent();
 const route = useRoute();
 const router = useRouter();
 const store = useEventStore();
@@ -343,7 +345,7 @@ const handleDuplicateEvent = (event) => {
  */
 const handleReportEvent = (event) => {
   reportEventId.value = event.id;
-  reportEventTitle.value = event.content('en').name || '';
+  reportEventTitle.value = localizedContent(event).name || '';
   showReportDialog.value = true;
 };
 
@@ -548,7 +550,7 @@ initializeFiltersFromURL();
               type="checkbox"
               :checked="isEventSelected(event)"
               @change.stop="toggleEventSelection(event)"
-              :aria-label="t('event.select_label', { name: event.content('en').name })"
+              :aria-label="t('event.select_label', { name: localizedContent(event).name })"
             />
           </label>
           <article
@@ -559,7 +561,7 @@ initializeFiltersFromURL();
             <EventImage :media="resolveEventImage(event)" size="small" />
             <div class="event-content">
               <div class="event-title-row">
-                <h3 :id="`event-title-${event.id}`">{{ event.content("en").name }}</h3>
+                <h3 :id="`event-title-${event.id}`">{{ localizedContent(event).name }}</h3>
                 <span
                   v-if="event.isCancelled"
                   data-testid="event-cancelled-pill"
@@ -584,18 +586,18 @@ initializeFiltersFromURL();
                   {{ getRecurrenceText(event) }}
                 </span>
               </div>
-              <p v-if="event.content('en').description" class="event-description">{{ event.content("en").description }}</p>
+              <p v-if="localizedContent(event).description" class="event-description">{{ localizedContent(event).description }}</p>
               <ul v-if="event.categories && event.categories.length > 0" class="event-categories" role="list">
                 <li v-for="category in event.categories"
                     :key="category.id"
                     class="category-badge">
-                  {{ category.content('en').name }}
+                  {{ localizedContent(category).name }}
                 </li>
               </ul>
               <div v-if="event.series" class="series-badge-wrapper">
                 <span class="series-badge">
                   <span class="sr-only">{{ t('series_badge_label') }}</span>
-                  {{ event.series.content('en')?.name || event.series.urlName }}
+                  {{ localizedContent(event.series)?.name || event.series.urlName }}
                 </span>
               </div>
             </div>
@@ -611,14 +613,14 @@ initializeFiltersFromURL();
                 compact
                 class="btn btn--icon btn--subtle"
                 :url="shareUrlFor(event)"
-                :title="event.content('en').name"
+                :title="localizedContent(event).name"
               />
             </span>
             <button
               type="button"
               class="edit-btn btn btn--icon btn--subtle"
               @click.stop="handleEditButtonClick(event, $event)"
-              :aria-label="t('event.edit_label', { name: event.content('en').name })"
+              :aria-label="t('event.edit_label', { name: localizedContent(event).name })"
               :title="t('event.edit_title')"
             >
               <Pencil :size="18" />
@@ -627,8 +629,8 @@ initializeFiltersFromURL();
               type="button"
               class="duplicate-btn btn btn--icon btn--subtle"
               @click.stop="handleDuplicateEvent(event)"
-              :aria-label="t('event.duplicate_label', { name: event.content('en').name })"
-              :title="t('event.duplicate_label', { name: event.content('en').name })"
+              :aria-label="t('event.duplicate_label', { name: localizedContent(event).name })"
+              :title="t('event.duplicate_label', { name: localizedContent(event).name })"
             >
               <Copy :size="18" />
             </button>
@@ -637,7 +639,7 @@ initializeFiltersFromURL();
               type="button"
               class="unpost-btn btn btn--icon btn--subtle"
               @click.stop="handleUnpostButtonClick(event, $event)"
-              :aria-label="t('event.unpost_aria_label', { name: event.content('en').name })"
+              :aria-label="t('event.unpost_aria_label', { name: localizedContent(event).name })"
               :title="t('event.unpost_button_label')"
             >
               <Link2Off :size="18" />
@@ -759,8 +761,8 @@ initializeFiltersFromURL();
     <RepostCategoriesModal
       v-if="repostEventForModal"
       :event="repostEventForModal"
-      :pre-selected-categories="repostEventForModal.categories.map(c => ({ id: c.id, name: c.content('en').name }))"
-      :all-local-categories="(categoryStore.categories[calendar?.id] || []).map(c => ({ id: c.id, name: c.content('en').name }))"
+      :pre-selected-categories="repostEventForModal.categories.map(c => ({ id: c.id, name: localizedContent(c).name }))"
+      :all-local-categories="(categoryStore.categories[calendar?.id] || []).map(c => ({ id: c.id, name: localizedContent(c).name }))"
       :dialog-title="tFeed('categoryMapping.editDialogTitle')"
       :confirm-label="tFeed('categoryMapping.save')"
       @confirm="handleRepostCategoryUpdate"
