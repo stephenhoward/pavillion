@@ -161,6 +161,18 @@ describe('EventsTab - share control', () => {
     }
   });
 
+  it('styles no ShareLink class but its documented failure hook', async () => {
+    const { readFileSync } = await import('fs');
+    const source = readFileSync(
+      'src/client/components/logged_in/calendar-content/events-tab.vue',
+      'utf-8',
+    );
+    const style = source.match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] ?? '';
+    const referenced = new Set(style.match(/\.ui-share-link[\w-]*/g) ?? []);
+
+    expect([...referenced]).toEqual(['.ui-share-link__status--failed']);
+  });
+
   it('places the share control first in the card\'s action row', async () => {
     const wrapper = await mountEventsTab([createEvent('event-own', 'Own Event')]);
 

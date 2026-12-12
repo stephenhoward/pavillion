@@ -917,29 +917,16 @@ initializeFiltersFromURL();
         }
 
         // A failed copy leaves the URL in the status for the user to select by
-        // hand, and it outlives hover and focus, so the row stays visible.
+        // hand, and it outlives hover and focus, so the row stays visible. The
+        // class is ShareLink's documented hook for exactly this.
         &:has(.ui-share-link__status--failed) {
           opacity: 1;
         }
 
         // Stops the share control's clicks and keys at the row; display:
-        // contents keeps its button and status flex items of the row, so the
-        // status wraps to its own line only while it holds text. The status
-        // sorts after every button so a filled line never splits the row,
-        // contributes no width so its text never widens the row (which would
-        // move the button just pressed), and while empty it leaves the flow
-        // so it adds no gap beside Edit.
+        // contents keeps its button and status flex items of the row.
         .share-stop {
           display: contents;
-
-          :deep(.ui-share-link__status) {
-            order: 1;
-            contain: inline-size;
-          }
-
-          :deep(.ui-share-link__status:not(.ui-share-link__status--filled)) {
-            position: absolute;
-          }
         }
       }
 

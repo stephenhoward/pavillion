@@ -58,6 +58,14 @@ const lastActivated = ref<{ by: symbol } | null>(null);
  *
  * `compact` renders the icon alone with a named aria-label, for a row of icon
  * buttons; the caller's classes then govern the button's look and focus ring.
+ * It expects a wrapping flex row (`display: flex; flex-wrap: wrap`) whose own
+ * items keep the default `order: 0`; a caller that wraps the control gives the
+ * wrapper `display: contents`. The component owns the status line's layout in
+ * that row: it sorts after the buttons, adds no inline size, takes its own line
+ * only while it has text and leaves the flow while empty. The one other class
+ * a caller may rely on is `.ui-share-link__status--failed`, present from a
+ * failed copy until the next activation, for example to select with `:has()`
+ * and keep its row visible. No other class is public.
  */
 import { computed, nextTick, watch } from 'vue';
 import { useTranslation } from 'i18next-vue';
@@ -231,9 +239,21 @@ watch(lastActivated, (activated) => {
 }
 
 // In compact form the root is display: contents, so the status is a flex item
-// of the caller's row: it takes a line of its own only while it has text.
+// of the caller's row. It sorts after the row's buttons so a filled line never
+// splits them, contributes no inline size so its text never widens the row
+// (which would move the button just pressed), takes a line of its own only
+// while it has text, and while empty leaves the flow so it adds no gap.
+.ui-share-link--compact .ui-share-link__status {
+  order: 1;
+  contain: inline-size;
+}
+
 .ui-share-link--compact .ui-share-link__status--filled {
   flex-basis: 100%;
+}
+
+.ui-share-link--compact .ui-share-link__status:not(.ui-share-link__status--filled) {
+  position: absolute;
 }
 
 .ui-share-link__status--failed {
