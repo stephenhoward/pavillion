@@ -66,6 +66,14 @@
       "automerge": true
     },
     {
+      "description": [
+        "MinIO image digest updates for the off-host S3 suite are merged by Renovate itself, once every status check has succeeded.",
+        "offsite_s3 is not a required check, so GitHub's own auto-merge would not wait for it."
+      ],
+      "matchDepNames": ["cgr.dev/chainguard/minio", "cgr.dev/chainguard/minio-client"],
+      "platformAutomerge": false
+    },
+    {
       "description": "Payments, auth and federation stay reviewed",
       "matchPackageNames": [
         "stripe",
