@@ -313,6 +313,22 @@ describe('ShareLink', () => {
       expect(status(wrapper).find('bdi').text()).toBe(URL);
     });
 
+    it('marks a failed copy with the documented status hook class', async () => {
+      stubClipboard(vi.fn().mockRejectedValue(domError('NotAllowedError')));
+      const wrapper = mountShareLink({ compact: true });
+
+      await wrapper.find('button').trigger('click');
+      await flushPromises();
+
+      expect(status(wrapper).classes()).toContain('ui-share-link__status--failed');
+
+      stubClipboard(vi.fn().mockResolvedValue(undefined));
+      await wrapper.find('button').trigger('click');
+      await flushPromises();
+
+      expect(status(wrapper).classes()).not.toContain('ui-share-link__status--failed');
+    });
+
     it('renders markup in the url and title as text', async () => {
       const hostileUrl = 'https://x.example/<img src=x onerror=alert(1)>';
       const hostileTitle = '<b>x</b>';
