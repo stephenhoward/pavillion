@@ -222,6 +222,22 @@ describe('SyncService', () => {
     });
     const map = (v: VEvent) => mapVEvent({ vevent: v, calendarPrimaryLanguage: 'en' });
 
+    it('keeps the stored fingerprint of an event with no image', () => {
+      // Literal computed from the pre-image-field implementation; stored
+      // fingerprints must keep matching so a deploy does not rewrite events.
+      expect(importFingerprint(map(baseVEvent()))).toBe('bd8aa3fd469436d9be0cf9c47a7d283f40fd39d1e94f8a7eef946fa33c0f9640');
+    });
+
+    it('changes when only the image URL changes', () => {
+      const withImage = (url: string) => map(makeVEvent({
+        uid: 'fp@example.test', summary: 'Fingerprint event', image: url,
+      } as Partial<VEvent>));
+      expect(importFingerprint(withImage('https://img.example.test/a.png')))
+        .not.toBe(importFingerprint(withImage('https://img.example.test/b.png')));
+      expect(importFingerprint(withImage('https://img.example.test/a.png')))
+        .not.toBe(importFingerprint(map(baseVEvent())));
+    });
+
     it('is stable for equal input and is a sha256 hex string', () => {
       const a = importFingerprint(map(baseVEvent()));
       const b = importFingerprint(map(baseVEvent()));
@@ -2173,6 +2189,26 @@ describe('SyncService', () => {
       expect(fetcher.fetch.called).toBe(false);
       expect(uploadFile.called).toBe(false);
       expect(result.images).toEqual({ imported: 0, failed: 0, skippedBudget: 0 });
+    });
+
+    it('updates the event and fetches the new image when only the IMAGE changed', async () => {
+      const IMAGE_B = 'https://img.example.test/b.png';
+      const previous = mapVEvent({ vevent: imageEvent('moved@example.test', IMAGE_A), calendarPrimaryLanguage: 'en' });
+      const origin = makeOriginEntity({
+        external_uid: 'moved@example.test',
+        event_id: 'evt-moved',
+        source_fingerprint: importFingerprint(previous),
+        importSource: { source_type: 'file' },
+      } as Partial<EventImportOriginEntity>);
+      const svc = makeImageService([imageEvent('moved@example.test', IMAGE_B)], { origins: [origin] });
+
+      const result = await run(svc, 'calendar');
+
+      expect(result.eventsUpdated).toBe(1);
+      expect(result.eventsUnchanged).toBe(0);
+      expect(fetcher.fetch.calledOnce).toBe(true);
+      expect(fetcher.fetch.firstCall.args[0].url).toBe(IMAGE_B);
+      expect(eventService.updateEvent.firstCall.args[2]).toMatchObject({ mediaId: 'media-1' });
     });
 
     it('fetches nothing for a calendar-scope unchanged match', async () => {
