@@ -1569,8 +1569,14 @@ files_unchanged() {
 
 # composed_up <ws> -> "yes" if the run reached docker compose up.
 composed_up() { if grep -q 'compose up' "$1/docker.log"; then echo yes; else echo no; fi; }
-# warn_lines <output> -> stdout: the run's [WARN] lines.
+# pulled <ws> -> "yes" if the run reached docker compose pull.
+pulled() { if grep -q 'compose pull' "$1/docker.log"; then echo yes; else echo no; fi; }
+# proxy_calls <ws> -> stdout: the https curl calls the run made.
+proxy_calls() { grep 'https://' "$1/curl.log" || true; }
+# warn_lines <output> / error_lines <output> -> stdout: the run's [WARN] or
+# [ERROR] lines.
 warn_lines() { printf '%s\n' "$1" | grep -F '[WARN]' || true; }
+error_lines() { printf '%s\n' "$1" | grep -F '[ERROR]' || true; }
 
 # file_mode <path> -> stdout: the file's permission bits, e.g. 600.
 file_mode() {
@@ -1677,15 +1683,110 @@ output=$(deploy_main "$ws" -- --skip-git-pull)
 assert_eq "0" "${output##*EXIT:}" "non-standalone upgrade exits 0"
 assert_eq "yes" "$(files_unchanged "$ws")" ".env and config/local.yaml are byte-identical"
 
-echo "test: upgrade with .env and config/local.yaml disagreeing warns and rewrites neither"
-ws=$(upgrade_ws yaml.example.org COMPOSE_PROFILES=standalone DOMAIN=env.example.org)
+echo "test: without standalone, .env and config/local.yaml disagreeing warns and rewrites neither"
+ws=$(upgrade_ws yaml.example.org DOMAIN=env.example.org)
 save_files "$ws"
 output=$(deploy_main "$ws" -- --skip-git-pull)
-assert_eq "0" "${output##*EXIT:}" "disagreeing upgrade exits 0"
+assert_eq "0" "${output##*EXIT:}" "disagreeing non-standalone upgrade exits 0"
 warnings=$(warn_lines "$output")
 assert_eq "1" "$(count_lines "$warnings" 'env.example.org')" "one warning names the .env value"
 assert_contains "$warnings" "yaml.example.org" "the warning names the config/local.yaml value"
 assert_eq "yes" "$(files_unchanged "$ws")" ".env and config/local.yaml are byte-identical"
+
+# The [WARN] line for a disagreement already names both values and both
+# files, so the refusal cases below assert on the [ERROR] lines alone.
+echo "test: under standalone, .env and config/local.yaml disagreeing exits 3 before compose pull"
+ws=$(upgrade_ws yaml.example.org COMPOSE_PROFILES=standalone DOMAIN=env.example.org)
+save_files "$ws"
+output=$(deploy_main "$ws" -- --skip-git-pull)
+assert_eq "3" "${output##*EXIT:}" "disagreeing standalone upgrade exits 3"
+errors=$(error_lines "$output")
+assert_contains "$errors" "(Caddy) would serve 'env.example.org' (DOMAIN in ${ws}/.env)" \
+  "the error names the proxy's value and where it is set"
+assert_contains "$errors" "the app answers as 'yaml.example.org' (domain: in config/local.yaml)" \
+  "the error names the app's value and where it is set"
+assert_contains "$errors" "Set DOMAIN=yaml.example.org in ${ws}/.env" "the error gives the fix and where to make it"
+assert_eq "no" "$(pulled "$ws")" "docker compose pull never runs"
+assert_eq "no" "$(composed_up "$ws")" "docker compose up never runs"
+assert_eq "" "$(proxy_calls "$ws")" "no https call is made"
+assert_eq "yes" "$(files_unchanged "$ws")" ".env and config/local.yaml are byte-identical"
+assert_eq "0" "$(count_lines "$output" 'Deploy complete.')" "Deploy complete. is never printed"
+
+echo "test: under standalone, a shell DOMAIN is the one compared with config/local.yaml"
+ws=$(upgrade_ws yaml.example.org COMPOSE_PROFILES=standalone DOMAIN=yaml.example.org)
+output=$(deploy_main "$ws" DOMAIN=shell.example.org -- --skip-git-pull)
+assert_eq "3" "${output##*EXIT:}" "a shell DOMAIN naming another host exits 3"
+errors=$(error_lines "$output")
+assert_contains "$errors" "would serve 'shell.example.org' (DOMAIN in the shell environment)" \
+  "the error names the shell value and the shell environment"
+assert_contains "$errors" "Set DOMAIN=yaml.example.org in the shell environment" "the fix is to be made in the shell environment"
+assert_eq "no" "$(pulled "$ws")" "docker compose pull never runs"
+
+echo "test: under standalone, a DOMAIN exported empty exits 3, as Compose would give Caddy its default"
+ws=$(upgrade_ws yaml.example.org COMPOSE_PROFILES=standalone DOMAIN=yaml.example.org)
+output=$(deploy_main "$ws" DOMAIN= -- --skip-git-pull)
+assert_eq "3" "${output##*EXIT:}" "a DOMAIN exported empty exits 3"
+errors=$(error_lines "$output")
+assert_contains "$errors" "no domain is set for its proxy" "the error says the proxy has no domain"
+assert_contains "$errors" "Set DOMAIN=yaml.example.org in the shell environment" "the fix names the domain and the shell environment"
+assert_eq "no" "$(pulled "$ws")" "docker compose pull never runs"
+
+echo "test: under standalone, domains differing only in case deploy"
+ws=$(upgrade_ws events.example.org COMPOSE_PROFILES=standalone DOMAIN=Events.example.org)
+output=$(deploy_main "$ws" -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "a case-only difference exits 0"
+assert_eq "yes" "$(composed_up "$ws")" "a case-only difference reaches docker compose up"
+
+echo "test: --docker-only under standalone with a domain only in config/local.yaml exits 3"
+ws=$(upgrade_ws events.example.org COMPOSE_PROFILES=standalone)
+save_files "$ws"
+output=$(deploy_main "$ws" -- --docker-only)
+assert_eq "3" "${output##*EXIT:}" "--docker-only with no DOMAIN exits 3"
+errors=$(error_lines "$output")
+assert_contains "$errors" "no domain is set for its proxy" "the error says the proxy has no domain"
+assert_contains "$errors" "Set DOMAIN=events.example.org in ${ws}/.env" "the fix names the config/local.yaml domain"
+assert_eq "no" "$(pulled "$ws")" "docker compose pull never runs"
+assert_eq "" "$(proxy_calls "$ws")" "no https call is made"
+assert_eq "0" "$(count_lines "$output" 'Usual causes: DNS')" "no DNS or ports diagnosis is printed"
+assert_eq "yes" "$(files_unchanged "$ws")" ".env and config/local.yaml are byte-identical"
+
+echo "test: an unusable config/local.yaml domain is never suggested as DOMAIN"
+ws=$(upgrade_ws https://events.example.org COMPOSE_PROFILES=standalone)
+output=$(deploy_main "$ws" -- --docker-only)
+assert_eq "3" "${output##*EXIT:}" "a scheme in config/local.yaml exits 3 on --docker-only"
+assert_contains "$(error_lines "$output")" "(domain: in config/local.yaml) is not a bare hostname" \
+  "the error says the config/local.yaml value is not a bare hostname"
+assert_eq "0" "$(count_lines "$output" 'DOMAIN=https://')" "the unusable value is never suggested"
+
+echo "test: an unusable DOMAIN is reported as unusable, not as a disagreement"
+ws=$(upgrade_ws events.example.org COMPOSE_PROFILES=standalone 'DOMAIN=https://events.example.org')
+output=$(deploy_main "$ws" -- --skip-git-pull)
+assert_eq "3" "${output##*EXIT:}" "a scheme in DOMAIN exits 3"
+assert_contains "$(error_lines "$output")" "(DOMAIN in ${ws}/.env) is not a bare hostname" \
+  "the error says the DOMAIN value is not a bare hostname"
+assert_eq "0" "$(count_lines "$output" 'would serve')" "no disagreement error is printed"
+
+echo "test: a standalone install refused for a disagreement shows the DOMAIN line it wrote"
+ws=$(main_ws)
+printf 'domain: "yaml.example.org"\n' > "${ws}/config/local.yaml"
+output=$(deploy_main "$ws" COMPOSE_PROFILES=standalone DOMAIN=shell.example.org)
+assert_eq "3" "${output##*EXIT:}" "a disagreeing standalone install exits 3"
+assert_contains "$output" "Wrote DOMAIN=shell.example.org to .env" "the line written to .env is logged"
+assert_contains "${output#*Wrote DOMAIN=shell.example.org to .env}" "would serve 'shell.example.org'" \
+  "the disagreement error follows it"
+assert_eq "no" "$(composed_up "$ws")" "docker compose up never runs"
+
+echo "test: a standalone install takes config/local.yaml's domain over --domain"
+ws=$(main_ws)
+printf 'domain: "yaml.example.org"\n' > "${ws}/config/local.yaml"
+cp "${ws}/config/local.yaml" "${ws}/saved.local.yaml"
+output=$(deploy_main "$ws" COMPOSE_PROFILES=standalone -- --domain=other.example.org)
+assert_eq "0" "${output##*EXIT:}" "a differing --domain exits 0"
+assert_eq "yes" "$(composed_up "$ws")" "the install reaches docker compose up"
+assert_eq "DOMAIN=yaml.example.org" "$(grep '^DOMAIN=' "${ws}/.env" || true)" ".env gets config/local.yaml's domain"
+assert_eq "1" "$(count_lines "$(warn_lines "$output")" 'other.example.org')" "one warning names the --domain value"
+assert_eq "yes" "$(cmp -s "${ws}/config/local.yaml" "${ws}/saved.local.yaml" && echo yes || echo no)" \
+  "config/local.yaml is unchanged"
 
 echo "test: upgrade with standalone active and no resolvable domain exits 3 before compose up"
 ws=$(upgrade_ws "" COMPOSE_PROFILES=standalone)
@@ -1946,10 +2047,8 @@ assert_private_files "$ws" "older version's failed run"
 
 # ---- health port and proxy check ----
 
-# health_urls <ws> / proxy_calls <ws> -> stdout: the http and https curl
-# calls the run made.
+# health_urls <ws> -> stdout: the http curl calls the run made.
 health_urls() { grep -o 'http://[^ ]*' "$1/curl.log" || true; }
-proxy_calls() { grep 'https://' "$1/curl.log" || true; }
 
 echo "test: the health poll reads APP_PORT from the shell, then .env, then the default"
 ws=$(upgrade_ws "" APP_PORT=8181)

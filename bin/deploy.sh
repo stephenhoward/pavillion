@@ -55,8 +55,11 @@
 #   only). When these disagree, one warning names the values, the first is
 #   kept and no file is rewritten. A stored value that is not a lowercase
 #   hostname warns and is used as is. With the standalone profile active,
-#   the domain is required, and a stored one may not contain a scheme,
-#   port, path or whitespace.
+#   DOMAIN as Compose resolves it (shell, then .env) is required: it is what
+#   the bundled proxy serves. It must name the same host as the domain: key
+#   of config/local.yaml, ignoring case, and neither may contain a scheme,
+#   port, path or whitespace; otherwise the run exits 3 before pulling,
+#   rewriting neither. Without that profile a disagreement only warns.
 #
 # Backups directory:
 #   The worker writes database dumps to the host directory BACKUP_HOST_DIR
@@ -91,9 +94,10 @@
 #   2  missing 'stable' secret in non-interactive mode
 #   3  safety check failed (dirty tree, wrong directory,
 #      PAVILLION_IMAGE_TAG=previous, the standalone profile active with no
-#      usable domain, a missing backups directory outside this repository,
-#      a pavillion-backups volume that points somewhere other than
-#      BACKUP_HOST_DIR, etc.)
+#      usable DOMAIN, or with DOMAIN and config/local.yaml's domain: naming
+#      different hosts, a missing backups directory outside this
+#      repository, a pavillion-backups volume that points somewhere other
+#      than BACKUP_HOST_DIR, etc.)
 #   4  docker compose up succeeded but /health never returned 200
 #   5  the app is healthy, but with the standalone profile active the
 #      bundled proxy never served https://<domain>/health with a valid
@@ -662,6 +666,12 @@ log_invalid_domain_input() {
   log_error "  with no scheme, port, path or trailing dot."
 }
 
+# domain_in_shell -> exit 0 if the shell environment exports DOMAIN, even
+# empty. Compose then ignores .env's DOMAIN, so that is where to change it.
+domain_in_shell() {
+  printenv DOMAIN >/dev/null
+}
+
 # resolve_instance_domain [install]: set INSTANCE_DOMAIN to the one domain
 # this run uses — DOMAIN as Compose resolves it (shell, then .env), then
 # config/local.yaml's domain:, then, in install mode only, --domain or the
@@ -687,7 +697,7 @@ resolve_instance_domain() {
 
   local value source=""
   value=$(resolve_setting DOMAIN "")
-  if [[ -n "$value" && -n "$shell_value" ]]; then
+  if [[ -n "$value" ]] && domain_in_shell; then
     source="DOMAIN in the shell environment"
   elif [[ -n "$value" ]]; then
     source="DOMAIN in .env"
@@ -792,19 +802,47 @@ backfill_domain() {
 }
 
 # require_proxy_domain: with the standalone profile active, return 3 unless
-# a usable domain is resolved. Resolves (writing nothing) when no earlier
-# step has, as on the --docker-only path.
+# the DOMAIN Compose hands the bundled proxy is set, usable, and names the
+# same host, ignoring ASCII case, as config/local.yaml's domain:, which the
+# app reads. INSTANCE_DOMAIN cannot stand in for DOMAIN here: it falls back
+# to config/local.yaml, while Compose falls back to localhost. Rewrites
+# nothing. Resolves the domain when no earlier step has, as on the
+# --docker-only path.
 require_proxy_domain() {
   if [[ $DOMAIN_RESOLVED -eq 0 ]]; then
     resolve_instance_domain || return $?
   fi
   standalone_active || return 0
-  if [[ -z "$INSTANCE_DOMAIN" ]]; then
+
+  local proxy_value yaml_value where="$ENV_FILE"
+  proxy_value=$(resolve_setting DOMAIN "")
+  yaml_value=$(local_yaml_domain)
+  if domain_in_shell; then
+    where="the shell environment"
+  fi
+
+  # Checked first, so the messages below never suggest an unusable value.
+  if [[ -n "$yaml_value" ]]; then
+    require_storable_domain "$yaml_value" "domain: in config/local.yaml" || return $?
+  fi
+  if [[ -z "$proxy_value" ]]; then
     log_error "The standalone profile is active (COMPOSE_PROFILES), but no domain is set for its proxy."
-    log_error "  Add DOMAIN=<your domain> to ${ENV_FILE} and re-run bin/deploy.sh."
+    log_error "  Set DOMAIN=${yaml_value:-<your domain>} in ${where} and re-run bin/deploy.sh."
     return 3
   fi
-  require_storable_domain "$INSTANCE_DOMAIN" "$INSTANCE_DOMAIN_SOURCE"
+  require_storable_domain "$proxy_value" "DOMAIN in ${where}" || return $?
+
+  # Letters are spelled out so the locale cannot widen them.
+  local upper='ABCDEFGHIJKLMNOPQRSTUVWXYZ' lower='abcdefghijklmnopqrstuvwxyz'
+  local proxy_host yaml_host
+  proxy_host=$(printf '%s' "$proxy_value" | tr "$upper" "$lower")
+  yaml_host=$(printf '%s' "$yaml_value" | tr "$upper" "$lower")
+  if [[ -n "$yaml_host" && "$proxy_host" != "$yaml_host" ]]; then
+    log_error "The bundled proxy (Caddy) would serve '${proxy_value}' (DOMAIN in ${where}), but the app answers as '${yaml_value}' (domain: in config/local.yaml). No file was rewritten."
+    log_error "  Set DOMAIN=${yaml_value} in ${where} (config/local.yaml's domain is the instance's identity), then re-run bin/deploy.sh."
+    return 3
+  fi
+  return 0
 }
 
 # write_install_backup_host_dir: append BACKUP_HOST_DIR to .env unless .env
@@ -1680,10 +1718,11 @@ prune_app_images() {
 }
 
 # run_docker: refuse a malformed APP_PORT, an unusable BACKUP_HOST_DIR and a
-# standalone deploy without a usable domain, then pull, tag the replaced image
-# for rollback, refuse a stale backups volume, make sure the backups directory
-# exists, up, poll /health, check the bundled proxy (standalone only), and only
-# after all of that succeeds remove old application images.
+# standalone deploy whose DOMAIN is unusable or names a different host from
+# config/local.yaml, then pull, tag the replaced image for rollback, refuse a
+# stale backups volume, make sure the backups directory exists, up, poll
+# /health, check the bundled proxy (standalone only), and only after all of
+# that succeeds remove old application images.
 run_docker() {
   DEPLOY_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   require_app_port || return $?
