@@ -1,4 +1,10 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+
+const { debugMock } = vi.hoisted(() => ({ debugMock: vi.fn() }));
+vi.mock('@/server/common/helper/logger', () => ({
+  default: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: debugMock },
+  createLogger: () => ({ info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: debugMock }),
+}));
 import sinon from 'sinon';
 import { Agent } from 'undici';
 
@@ -123,6 +129,25 @@ describe('Fetcher', () => {
 
   afterEach(() => {
     sandbox.restore();
+  });
+
+  describe('hop debug log', () => {
+    it('logs the host but neither the path nor the query of the fetched URL', async () => {
+      debugMock.mockClear();
+      (request as sinon.SinonStub).resolves(makeResponse(200, { 'content-type': 'text/calendar' }, [VCAL_OK]));
+
+      await buildFetcher().fetch({
+        url: 'https://example.org/private-token-path/cal.ics?key=SECRETQUERY',
+        importSourceId: 'src-1',
+      } as never);
+
+      const hopCalls = debugMock.mock.calls.filter(c => c[1] === 'ics.fetch.hop');
+      expect(hopCalls).toHaveLength(1);
+      const logged = JSON.stringify(debugMock.mock.calls);
+      expect(logged).not.toContain('private-token-path');
+      expect(logged).not.toContain('SECRETQUERY');
+      expect(hopCalls[0][0]).toMatchObject({ importSourceId: 'src-1', hop: 0, host: 'example.org' });
+    });
   });
 
   // -------------------------------------------------------------------------
