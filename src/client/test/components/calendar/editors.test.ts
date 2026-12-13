@@ -643,6 +643,40 @@ describe('Editors Component', () => {
 
       wrapper.unmount();
     });
+
+    it.each([
+      ['a permission refusal', () => new CalendarEditorPermissionError(), 'error_permission_denied'],
+      ['a generic failure', () => new Error('boom'), 'error_adding_editor'],
+    ])('leaves the address valid after %s but still describes it by the error', async (_label, makeError, message) => {
+      calendarServiceMock.grantEditAccess.mockRejectedValue(makeError());
+
+      const wrapper = mountEditors({}, { attachTo: document.body });
+      await openForm(wrapper);
+      await submit(wrapper, 'person@example.org');
+
+      const input = wrapper.find('#email');
+      expect(wrapper.find('#add-editor-error').text()).toBe(message);
+      expect(input.attributes('aria-invalid')).toBe('false');
+      expect(input.attributes('aria-describedby')!.split(' ')).toContain('add-editor-error');
+
+      wrapper.unmount();
+    });
+
+    it('clears the invalid mark when the error is cleared by reopening the form', async () => {
+      calendarServiceMock.grantEditAccess.mockRejectedValue(new ValidationError('Invalid email'));
+
+      const wrapper = mountEditors({}, { attachTo: document.body });
+      await openForm(wrapper);
+      await submit(wrapper, 'not-an-address');
+      expect(wrapper.find('#email').attributes('aria-invalid')).toBe('true');
+
+      wrapper.vm.closeAddForm();
+      await openForm(wrapper);
+
+      expect(wrapper.find('#email').attributes('aria-invalid')).toBe('false');
+
+      wrapper.unmount();
+    });
   });
 
   describe('Remove Editor Functionality', () => {

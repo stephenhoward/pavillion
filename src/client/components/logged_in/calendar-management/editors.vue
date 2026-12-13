@@ -143,7 +143,7 @@
             :placeholder="t('email_placeholder')"
             :disabled="state.isAdding"
             :aria-describedby="emailDescribedBy"
-            :aria-invalid="!!state.addError"
+            :aria-invalid="emailInvalid"
             @keyup.enter="addEditor"
             ref="emailInput"
           />
@@ -203,7 +203,7 @@
 <script setup>
 import { reactive, computed, onMounted, nextTick, ref } from 'vue';
 import { useTranslation } from 'i18next-vue';
-import { Plus, Crown, Globe, Mail, ArrowUp, Trash2, X } from 'lucide-vue-next';
+import { Plus, Mail } from 'lucide-vue-next';
 import CalendarService from '@/client/service/calendar';
 import ModalLayout from '@/client/components/common/modal.vue';
 import PillButton from '@/client/components/common/pill-button.vue';
@@ -248,6 +248,7 @@ const state = reactive({
   newEmail: '',
   isAdding: false,
   addError: '',
+  addErrorKey: '',
   editorToRemove: null,
   isRemoving: false,
   invitationOperations: {}, // Track loading states for invitation operations
@@ -262,6 +263,27 @@ const EMAIL_HELP_ID = 'add-editor-email-help';
 const emailDescribedBy = computed(() => (
   state.addError ? `${EMAIL_HELP_ID} add-editor-error` : EMAIL_HELP_ID
 ));
+
+// Refusals about the entered address; any other failure leaves it valid.
+const EMAIL_REFUSAL_KEYS = [
+  'error_needs_account',
+  'error_invalid_email',
+  'error_email_required',
+  'error_editor_already_exists',
+  'error_invite_already_exists',
+];
+
+const emailInvalid = computed(() => EMAIL_REFUSAL_KEYS.includes(state.addErrorKey));
+
+const setAddError = (key, params) => {
+  state.addErrorKey = key;
+  state.addError = t(key, params);
+};
+
+const clearAddError = () => {
+  state.addErrorKey = '';
+  state.addError = '';
+};
 
 /**
  * Clear messages with a timeout
@@ -306,7 +328,7 @@ const loadEditors = async () => {
 const openAddForm = async () => {
   state.showAddForm = true;
   state.newEmail = '';
-  state.addError = '';
+  clearAddError();
   state.error = ''; // Clear any global errors
   state.success = ''; // Clear any success messages
 
@@ -328,7 +350,7 @@ const closeAddForm = () => {
 
   state.showAddForm = false;
   state.newEmail = '';
-  state.addError = '';
+  clearAddError();
   state.isAdding = false;
 };
 
@@ -339,7 +361,7 @@ const closeAddForm = () => {
  */
 const addEditor = async () => {
   if (!state.newEmail.trim()) {
-    state.addError = t('error_email_required');
+    setAddError('error_email_required');
     return;
   }
 
@@ -347,7 +369,7 @@ const addEditor = async () => {
 
   try {
     state.isAdding = true;
-    state.addError = '';
+    clearAddError();
 
     await calendarService.grantEditAccess(props.calendarId, submittedEmail);
     await loadEditors();
@@ -375,25 +397,25 @@ const addEditor = async () => {
     console.error('Error adding editor:', error);
 
     if (error instanceof EditorAlreadyExistsError) {
-      state.addError = t('error_editor_already_exists');
+      setAddError('error_editor_already_exists');
     }
     else if (error instanceof AccountInviteAlreadyExistsError) {
-      state.addError = t('error_invite_already_exists');
+      setAddError('error_invite_already_exists');
     }
     else if (error instanceof CalendarEditorPermissionError) {
-      state.addError = t('error_permission_denied');
+      setAddError('error_permission_denied');
     }
     else if (error instanceof AccountInvitationPermissionError) {
-      state.addError = t('error_needs_account', { email: submittedEmail });
+      setAddError('error_needs_account', { email: submittedEmail });
     }
     else if (error instanceof ValidationError) {
-      state.addError = t('error_invalid_email');
+      setAddError('error_invalid_email');
     }
     else if (error instanceof EmptyValueError) {
-      state.addError = t('error_email_required');
+      setAddError('error_email_required');
     }
     else {
-      state.addError = t('error_adding_editor');
+      setAddError('error_adding_editor');
     }
 
     // Re-enable the input, then return focus to it: disabling it while the
