@@ -84,7 +84,7 @@ Pavillion does not encrypt the dump before uploading it. There is no client-side
 
 The steps are the same on every provider:
 
-1. Create a bucket. Choose a region that suits your community's data: if your members are in the EU, keep the bucket in the EU. Name it something you'll recognize, like `riverbend-pavillion-backups`.
+1. Create a bucket. Choose a region that suits your community's data: if your members are in the EU, keep the bucket in the EU. Name it something you'll recognize, like `riverbend-pavillion-backups`. If you run more than one instance, one bucket per instance is simplest; see [Sharing a bucket between instances](#sharing-a-bucket-between-instances) before you put two in one.
 2. Apply the [required bucket settings](#required-bucket-settings).
 3. Create a [write-only key](#a-write-only-key) for the server, and a separate read key for restores that never goes on the server.
 
@@ -99,7 +99,7 @@ All four, not a selection:
 - **Block all public access.** The bucket is never served to anyone. If your provider has a "public" or "CDN" toggle, it stays off.
 - **Server-side encryption on.** The provider encrypts objects on its disks. This protects against a lost drive at the provider, not against someone holding a read key, which is why the keys matter.
 - **Versioning, with expiry of noncurrent versions, or Object Lock.** A write-only key can't delete, but it can overwrite: uploading a new file under an existing name replaces it. Versioning keeps the replaced file as an older version that the write-only key can't touch. Without versioning or Object Lock, someone who breaks into your server can overwrite every copy with junk, and the copy only protects you against losing the server, not against losing control of it. All of this assumes the server's key can't delete; see [A write-only key](#a-write-only-key) for what changes when it can.
-- **A lifecycle rule that expires backups.** Expire objects under the `pavillion-backups/` prefix after 180 days, which matches the default local retention of six monthly backups. With versioning on, also expire noncurrent versions after 60 days and remove expired delete markers.
+- **A lifecycle rule that expires backups.** Expire objects under the `pavillion-backups/` prefix after 180 days, which matches the default local retention of six monthly backups. With versioning on, also expire noncurrent versions after 60 days and remove expired delete markers. If you set a different prefix with `BACKUP_S3_PREFIX`, the rule must name that one, including the `/` at the end.
 
 ::: tip <Lightbulb /> A note on remote retention.
 Pavillion never deletes anything from the bucket, and the local pruning schedule (7 daily, 4 weekly, 6 monthly) doesn't apply to it. That's deliberate. If the server's key could delete remote copies, a break-in on the server, or a bug in pruning, could destroy both copies at once. So expiry is the bucket's job. Without the lifecycle rule, every nightly dump is kept forever, and so is the data of every account deleted since.
@@ -135,12 +135,41 @@ The key you put on the server should be able to add backups and do nothing else:
 
 AWS shows the secret once. Copy the access key ID and the secret now.
 
+`pavillion-backups/` in the policy is the prefix: the start of every backup's name in the bucket. It's the default, and `BACKUP_S3_PREFIX` changes it. The prefix Pavillion uploads under, the one in this policy and the one in the [lifecycle rule](#required-bucket-settings) must always match. If the policy names a different prefix, every copy fails. If the lifecycle rule does, the copies never expire.
+
 Create a second key that can read the bucket, for restores, and keep it off the server, in your password manager. The write-only key can't download anything, by design.
 
 Not every provider can make a key this narrow. Before you rely on one, check whether your provider can make a key that can upload but not delete. If it can't, two things change:
 
 - Versioning no longer protects you. A key that can delete objects can usually delete their older versions too, so someone who breaks into the server can remove every copy. Only Object Lock in compliance mode still holds. If your provider has no compliance-mode Object Lock, choose another provider.
 - The server's key can then usually read every remote backup as well, so a break-in on the server also exposes every dump in the bucket, not just the one on disk.
+
+### Sharing a bucket between instances
+
+If you run more than one instance, one bucket for each is simplest: every instance then uses the settings above as written, and you can skip to [Set the variables](#set-the-variables).
+
+Share a bucket only between instances whose data the same people may hold. A key that can read the whole bucket reads every instance's dumps. Make a separate read key for each instance's prefix, or keep read access to the person who operates all of them.
+
+Each instance that shares the bucket needs its own:
+
+- **Prefix.** Set a different `BACKUP_S3_PREFIX` on each one, such as `riverbend/` and `hillside/`. Dumps are named by date and time, so two instances with the same prefix can overwrite each other's copies.
+- **Write-only key.** Use the [policy above](#a-write-only-key) with that instance's prefix in place of `pavillion-backups/`. Never use one key for several prefixes: someone who breaks into one server could then overwrite the other instances' backups too.
+- **Lifecycle rule.** Add one rule per prefix, with the `/` at the end. A rule for `riverbend` without it also covers `riverbend-west/`.
+
+Choose prefixes where none is the beginning of another. `riverbend/` and `hillside/` work. `community/` and `community/hillside/` don't, because a key or a lifecycle rule for the first also covers the second.
+
+The prefix appears in the name of every file in the bucket and in the worker log, so name the instance in it and leave out personal data, such as someone's name or email address. [Off-host backup copy](./configuration#off-host-backup-copy) in the configuration reference lists what a prefix may contain.
+
+#### Changing the prefix
+
+Pavillion doesn't move the copies already in the bucket. They stay under the old prefix until a lifecycle rule expires them, so the old rule has to outlive them:
+
+1. Add a lifecycle rule for the new prefix, and keep the rule for the old one.
+2. Change the policy on the server's key to the new prefix. If your read key is limited to the old prefix, let it read both.
+3. Set `BACKUP_S3_PREFIX` and go through [Check the setup](#check-the-setup).
+4. Remove the old rule once nothing is left under the old prefix, noncurrent versions included. With the figures in this guide that takes about eight months. If you remove the rule sooner, whatever is left stays in the bucket until you delete it yourself.
+
+With Object Lock on, the retention period is the minimum: no lifecycle rule removes a copy before its retention ends.
 
 ### Set the variables
 
@@ -153,6 +182,7 @@ BACKUP_S3_BUCKET=riverbend-pavillion-backups
 BACKUP_S3_REGION=eu-central-1
 BACKUP_S3_ACCESS_KEY=AKIAIOSFODNN7EXAMPLE
 # BACKUP_S3_ENDPOINT=https://s3.eu-central-003.backblazeb2.com   # S3-compatible providers only
+# BACKUP_S3_PREFIX=pavillion-backups/   # the default; must match the key's policy and the lifecycle rule
 ```
 
 Put the secret in a file rather than in `.env`. A value passed as a plain `BACKUP_S3_SECRET_KEY` variable shows up in `docker inspect pavillion-worker` to anyone who can run Docker commands on the host. A file mounted as a Docker secret doesn't. Write the secret into `secrets/`:
@@ -213,7 +243,7 @@ With neither key set, the worker uses whatever credentials its environment provi
    docker compose logs worker | grep 'Off-host'
    ```
 
-   You want `Off-host backup copy enabled`, with your bucket, the endpoint host (`AWS` when no endpoint is set) and the credential source: `static keys` if you set them. If you see `Off-host backup copy is misconfigured; copies will fail`, the `configError` field on that line says what to fix. No line at all means `BACKUP_S3_BUCKET` didn't reach the worker.
+   You want `Off-host backup copy enabled`, with your bucket, the endpoint host (`AWS` when no endpoint is set), the credential source (`static keys` if you set them) and the prefix, as in `"prefix":"pavillion-backups/"`. Compare that prefix with the one in your bucket's lifecycle rule. They must be the same, including the `/` at the end; copies under a prefix the rule doesn't cover never expire. If you see `Off-host backup copy is misconfigured; copies will fail`, the `configError` field on that line says what to fix. No line at all means `BACKUP_S3_BUCKET` didn't reach the worker.
 
 3. Make a backup now:
 
@@ -222,7 +252,7 @@ With neither key set, the worker uses whatever credentials its environment provi
    ```
 
 4. Wait for `Manual backup completed` in the worker log. The upload happens before that line, so once it appears the copy is either in the bucket or has failed.
-5. Open the bucket in your provider's console, using your read access, not the server's key. You should see `pavillion-backups/pavillion_<date>_<time>_manual.dump`, the same size as the file in the host backups directory.
+5. Open the bucket in your provider's console, using your read access, not the server's key. You should see `pavillion-backups/pavillion_<date>_<time>_manual.dump`, the same size as the file in the host backups directory. If you changed the prefix, look under yours instead.
 
 From then on, every backup the worker makes, the nightly one and any you queue by hand, is copied the same way. A dump that fails the "verified" check isn't copied.
 
@@ -240,7 +270,7 @@ The line carries the file name, the bucket, the endpoint host and the provider's
 
 Common causes:
 
-- **`AccessDenied`, 403.** The key's policy doesn't allow `s3:PutObject` on `pavillion-backups/*` in this bucket, or the bucket name or region is wrong.
+- **`AccessDenied`, 403.** The key's policy doesn't allow `s3:PutObject` on `pavillion-backups/*` in this bucket (or on your own prefix, if you set `BACKUP_S3_PREFIX`), or the bucket name or region is wrong.
 - **`BadDigest`, 400.** The bytes the provider received didn't match the dump, so it refused the copy and kept nothing corrupt. The next backup is copied as usual. If every copy fails this way, something between the server and the provider is altering uploads, such as a proxy, or the provider mishandles the `Content-MD5` check the worker sends with each upload.
 - **A timeout.** The worker gives up on a connection after 10 seconds, on an upload that goes quiet for a minute, and on any upload still running after 45 minutes. The whole backup job, dump and copy together, has an hour. A dump that can't upload in 45 minutes on your connection needs a closer region or a faster uplink.
 - **An endpoint that isn't https.** Plain `http://` is refused, except for `localhost` and `127.0.0.1`, which are there for testing. That also rules out a MinIO container next to Pavillion, at `http://minio:9000`: a copy on the same server isn't an off-host copy.
@@ -255,7 +285,7 @@ To restore, download the dump with your read key, from a machine that isn't the 
 aws s3 cp s3://riverbend-pavillion-backups/pavillion-backups/pavillion_20260315_020000_scheduled.dump ./restore/
 ```
 
-(Add `--endpoint-url` for an S3-compatible provider.) From there it's an ordinary dump. Run the [restore drill](#the-restore-drill) against it, which proves the copy restores, then follow [Restoring for real](#restoring-for-real). `PAVILLION_BACKUP_DIR` must be an absolute path:
+(Add `--endpoint-url` for an S3-compatible provider. If you changed the prefix, use yours in place of `pavillion-backups/` here and in the commands below.) From there it's an ordinary dump. Run the [restore drill](#the-restore-drill) against it, which proves the copy restores, then follow [Restoring for real](#restoring-for-real). `PAVILLION_BACKUP_DIR` must be an absolute path:
 
 ```bash
 PAVILLION_BACKUP_DIR="$PWD/restore" ./scripts/restore-drill.sh

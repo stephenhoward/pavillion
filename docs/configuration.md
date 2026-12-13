@@ -169,6 +169,24 @@ is empty. See
 | `BACKUP_S3_ENDPOINT` | No | - | Endpoint URL for S3-compatible providers; empty means AWS S3. Must be `https://`, except `http://localhost` or `http://127.0.0.1` for testing |
 | `BACKUP_S3_ACCESS_KEY` | No | - | Access key ID. Set together with the secret key, or neither to use the default credential chain |
 | `BACKUP_S3_SECRET_KEY` | No | - | Secret access key. Prefer `BACKUP_S3_SECRET_KEY_FILE`: a plain value shows in `docker inspect` |
+| `BACKUP_S3_PREFIX` | No | `pavillion-backups/` | Start of every copy's object key. Must match the prefix in the key's policy and in the bucket's lifecycle rule. Each instance sharing a bucket needs its own |
+
+Spaces around `BACKUP_S3_PREFIX` are trimmed, and a trailing `/` is added if it
+is missing. An empty variable counts as unset and gives the default. These are
+refused:
+
+- a prefix of only spaces, or an empty `prefix` in a config file
+- a leading `/`
+- an empty segment (`//`), or a `.` or `..` segment
+- a backslash or a control character
+- `*`, `?`, `$`, `{` or `}`, which have a special meaning in a key policy
+- more than 256 bytes, counting the trailing `/`
+
+With a refused prefix the worker logs which rule it broke at startup and every
+copy fails; local backups continue. The prefix appears in object keys and in
+the worker log, so it should not contain personal data. See
+[Sharing a bucket between instances](./backups.md#sharing-a-bucket-between-instances)
+for choosing prefixes and for changing one.
 
 ### SMTP Configuration
 
@@ -499,6 +517,7 @@ housekeeping:
     path: '/backups'          # Where backups are written
     offsite:
       driver: 's3'            # Destination type; s3 is the only one today
+      prefix: 'pavillion-backups/'  # BACKUP_S3_PREFIX; start of every copy's key
       s3:
         bucket: ''            # BACKUP_S3_BUCKET; empty means no off-host copy
         region: 'us-east-1'   # BACKUP_S3_REGION
@@ -533,7 +552,8 @@ backups are written to, and the filesystem the disk check measures. See
 beyond the database and how to test a restore.
 
 `offsite` controls the off-host copy: after each verified backup, the
-worker uploads the dump to `pavillion-backups/<filename>` at the destination.
+worker uploads the dump to `<offsite.prefix><filename>` at the destination,
+`pavillion-backups/<filename>` by default.
 `offsite.driver` picks the destination type and its own block holds the
 settings; `s3`, the default and the only type today, covers AWS S3 and
 S3-compatible providers. The copy is on if and only if the selected
@@ -675,6 +695,7 @@ APP_PORT=127.0.0.1:3000
 # BACKUP_S3_ACCESS_KEY=your-write-only-access-key
 # BACKUP_S3_SECRET_KEY_FILE=/run/secrets/backup_s3_secret_key
 # BACKUP_S3_ENDPOINT=https://custom-endpoint.example.com
+# BACKUP_S3_PREFIX=pavillion-backups/
 
 # Optional SMTP settings (can also be in local.yaml)
 # SMTP_HOST=smtp.example.org
