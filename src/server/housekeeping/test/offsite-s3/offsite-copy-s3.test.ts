@@ -30,6 +30,8 @@ import {
  *     the guide's write-only key for the pavillion-backups/ prefix
  *   OFFSITE_S3_WRITER_A_ACCESS_KEY, OFFSITE_S3_WRITER_A_SECRET_KEY
  *     the same policy for the instance-a/ prefix, so denied pavillion-backups/
+ *   OFFSITE_S3_WRITER_B_ACCESS_KEY, OFFSITE_S3_WRITER_B_SECRET_KEY
+ *     the same policy for the instance-b/ prefix, a second instance's key
  *   OFFSITE_S3_READER_ACCESS_KEY, OFFSITE_S3_READER_SECRET_KEY
  *     a read key, used only here to read copies back
  *
@@ -86,6 +88,8 @@ const REQUIRED_VARIABLES = [
   'OFFSITE_S3_WRITER_SECRET_KEY',
   'OFFSITE_S3_WRITER_A_ACCESS_KEY',
   'OFFSITE_S3_WRITER_A_SECRET_KEY',
+  'OFFSITE_S3_WRITER_B_ACCESS_KEY',
+  'OFFSITE_S3_WRITER_B_SECRET_KEY',
   'OFFSITE_S3_READER_ACCESS_KEY',
   'OFFSITE_S3_READER_SECRET_KEY',
 ] as const;
@@ -149,7 +153,7 @@ describe('OffsiteCopyService against a real S3-compatible server', () => {
   let reader: S3Client;
   let writer: S3Client;
 
-  function settingsFor(role: 'WRITER' | 'WRITER_A' | 'READER'): OffsiteS3Settings {
+  function settingsFor(role: 'WRITER' | 'WRITER_A' | 'WRITER_B' | 'READER'): OffsiteS3Settings {
     return {
       bucket: env.OFFSITE_S3_BUCKET,
       region: env.OFFSITE_S3_REGION,
@@ -159,10 +163,13 @@ describe('OffsiteCopyService against a real S3-compatible server', () => {
     };
   }
 
-  function copier(role: 'WRITER' | 'WRITER_A'): OffsiteCopyService {
+  /** A service using one role's key; with no prefix, the service's own default applies. */
+  function copier(role: 'WRITER' | 'WRITER_A' | 'WRITER_B', prefix?: string): OffsiteCopyService {
     const destination = S3Destination.fromSettings(settingsFor(role));
     expect(destination.configError).toBeNull();
-    return new OffsiteCopyService('s3', destination);
+    const service = new OffsiteCopyService('s3', destination, prefix);
+    expect(service.configError).toBeNull();
+    return service;
   }
 
   function uniqueName(): string {
@@ -359,6 +366,54 @@ describe('OffsiteCopyService against a real S3-compatible server', () => {
         expect.objectContaining({ filename: metadata.filename, errorCode: 'AccessDenied', httpStatus: 403 }),
       ]);
       expect((await versionsOf(DEFAULT_OFFSITE_KEY_PREFIX + metadata.filename)).length).toBe(0);
+    });
+  });
+
+  describe('with instances sharing one bucket', () => {
+    it('should keep each instance\'s copy under its own prefix', async () => {
+      const name = uniqueName();
+      const dumpA = syntheticDump(name);
+      const dumpB = syntheticDump(name);
+
+      expect(await copier('WRITER_A', 'instance-a/').copy(dumpA.localPath)).toBe(true);
+      expect(await copier('WRITER_B', 'instance-b/').copy(dumpB.localPath)).toBe(true);
+
+      expect(await readBack(`instance-a/${name}`)).toBe(dumpA.sha256);
+      expect(await readBack(`instance-b/${name}`)).toBe(dumpB.sha256);
+    });
+
+    it('should confine an instance\'s key to its prefix', async () => {
+      logCalls.length = 0;
+      const dump = syntheticDump();
+      const name = path.basename(dump.localPath);
+
+      expect(await copier('WRITER_A', 'instance-b/').copy(dump.localPath)).toBe(false);
+
+      expect(failureLogs()).toEqual([
+        expect.objectContaining({ filename: name, errorCode: 'AccessDenied', httpStatus: 403 }),
+      ]);
+      expect((await versionsOf(`instance-b/${name}`)).length).toBe(0);
+    });
+
+    it('should write under the default prefix when none is set', async () => {
+      const dump = syntheticDump();
+
+      expect(await copier('WRITER').copy(dump.localPath)).toBe(true);
+
+      // The literal, not the constant: existing instances' key policies and
+      // expiry rules name this prefix, so changing the default must fail here.
+      expect(await readBack(`pavillion-backups/${path.basename(dump.localPath)}`)).toBe(dump.sha256);
+    });
+
+    // Why the guide forbids nesting one instance's prefix inside another's:
+    // the outer instance's key reaches the inner one's copies, and no instance
+    // can see another's prefix to refuse it.
+    it('should let a key for one prefix write under a nested one', async () => {
+      const dump = syntheticDump();
+
+      expect(await copier('WRITER_A', 'instance-a/sub/').copy(dump.localPath)).toBe(true);
+
+      expect(await readBack(`instance-a/sub/${path.basename(dump.localPath)}`)).toBe(dump.sha256);
     });
   });
 });

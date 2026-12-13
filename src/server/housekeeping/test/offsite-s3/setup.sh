@@ -13,6 +13,8 @@
 #     copied here, so the guide and the test cannot drift apart;
 #   - writer-a: the same policy rendered for the instance-a/ prefix, so it
 #     cannot write under pavillion-backups/;
+#   - writer-b: the same policy rendered for the instance-b/ prefix, the key of
+#     a second instance sharing the bucket with writer-a's;
 #   - reader: a separate read key, used only by the suite to read copies back.
 # Every key, the server's root credentials included, is generated per run.
 #
@@ -45,6 +47,7 @@ readonly BUCKET='pavillion-offsite-test'
 readonly REGION='us-east-1'
 readonly DEFAULT_PREFIX='pavillion-backups/'
 readonly WRITER_A_PREFIX='instance-a/'
+readonly WRITER_B_PREFIX='instance-b/'
 readonly READY_ATTEMPTS=60
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../.." && pwd)"
@@ -89,12 +92,15 @@ writer_access="$(random_hex 10)"
 writer_secret="$(random_hex 20)"
 writer_a_access="$(random_hex 10)"
 writer_a_secret="$(random_hex 20)"
+writer_b_access="$(random_hex 10)"
+writer_b_secret="$(random_hex 20)"
 reader_access="$(random_hex 10)"
 reader_secret="$(random_hex 20)"
 
 if [[ "$ci" == 'true' ]]; then
   for value in "$root_user" "$root_password" "$writer_access" "$writer_secret" \
-    "$writer_a_access" "$writer_a_secret" "$reader_access" "$reader_secret"; do
+    "$writer_a_access" "$writer_a_secret" "$writer_b_access" "$writer_b_secret" \
+    "$reader_access" "$reader_secret"; do
     echo "::add-mask::$value"
   done
 fi
@@ -142,6 +148,7 @@ render_guide_policy() {
 
 render_guide_policy "$DEFAULT_PREFIX" > "$work/writer.json"
 render_guide_policy "$WRITER_A_PREFIX" > "$work/writer-a.json"
+render_guide_policy "$WRITER_B_PREFIX" > "$work/writer-b.json"
 
 cat > "$work/reader.json" <<JSON
 {
@@ -163,7 +170,7 @@ JSON
 
 # Policies go over stdin: the files are private to this user, which the
 # admin CLI container's user may not be.
-for role in writer writer-a reader; do
+for role in writer writer-a writer-b reader; do
   mc admin policy create pv "offsite-${role}" /dev/stdin < "$work/${role}.json" >/dev/null
 done
 
@@ -172,12 +179,13 @@ done
 # access key in a process listing; the archive carries both keys in a file.
 # Only users.json and user_mappings.json are needed; the policies exist above.
 mkdir -p "$work/iam/iam-assets"
-printf '{"%s":{"secretKey":"%s","status":"enabled"},"%s":{"secretKey":"%s","status":"enabled"},"%s":{"secretKey":"%s","status":"enabled"}}\n' \
+printf '{"%s":{"secretKey":"%s","status":"enabled"},"%s":{"secretKey":"%s","status":"enabled"},"%s":{"secretKey":"%s","status":"enabled"},"%s":{"secretKey":"%s","status":"enabled"}}\n' \
   "$writer_access" "$writer_secret" \
   "$writer_a_access" "$writer_a_secret" \
+  "$writer_b_access" "$writer_b_secret" \
   "$reader_access" "$reader_secret" > "$work/iam/iam-assets/users.json"
-printf '{"%s":{"policy":"offsite-writer"},"%s":{"policy":"offsite-writer-a"},"%s":{"policy":"offsite-reader"}}\n' \
-  "$writer_access" "$writer_a_access" "$reader_access" > "$work/iam/iam-assets/user_mappings.json"
+printf '{"%s":{"policy":"offsite-writer"},"%s":{"policy":"offsite-writer-a"},"%s":{"policy":"offsite-writer-b"},"%s":{"policy":"offsite-reader"}}\n' \
+  "$writer_access" "$writer_a_access" "$writer_b_access" "$reader_access" > "$work/iam/iam-assets/user_mappings.json"
 (cd "$work/iam" && zip -q -r ../iam.zip iam-assets)
 
 # Run as this user so the CLI can read the private archive. Its output names
@@ -197,6 +205,8 @@ fi
   printf 'OFFSITE_S3_WRITER_SECRET_KEY=%s\n' "$writer_secret"
   printf 'OFFSITE_S3_WRITER_A_ACCESS_KEY=%s\n' "$writer_a_access"
   printf 'OFFSITE_S3_WRITER_A_SECRET_KEY=%s\n' "$writer_a_secret"
+  printf 'OFFSITE_S3_WRITER_B_ACCESS_KEY=%s\n' "$writer_b_access"
+  printf 'OFFSITE_S3_WRITER_B_SECRET_KEY=%s\n' "$writer_b_secret"
   printf 'OFFSITE_S3_READER_ACCESS_KEY=%s\n' "$reader_access"
   printf 'OFFSITE_S3_READER_SECRET_KEY=%s\n' "$reader_secret"
 } > "$work/suite.env"
