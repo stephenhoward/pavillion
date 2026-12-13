@@ -3448,6 +3448,30 @@ describe('FundingService', () => {
       expect(planCreated.called).toBe(false);
     });
 
+    it('should keep the subscription when its own plan commits just before the held-plan read', async () => {
+      const subscriptionId = `sub_${uuidv4()}`;
+      const winner = await seedPlan('active', subscriptionId);
+      await winner.reload();
+      const before = winner.toJSON();
+
+      // The webhook and the session return complete one subscription. The other
+      // commits after this one's locked re-check, so only the held-plan read
+      // sees the plan.
+      const findOne = sandbox.stub(FundingPlanEntity, 'findOne');
+      findOne.callThrough();
+      findOne.onCall(0).resolves(null);
+      findOne.onCall(1).resolves(null);
+
+      const outcome = await completeCheckout(checkoutEvent(subscriptionId));
+
+      expect(outcome).toBe('handled');
+      expect(findOne.callCount).toBe(3);
+      expect(adapter.cancelSubscription.called).toBe(false);
+      expect(fundingLogError).not.toHaveBeenCalled();
+      expect((await plansOfAccount()).map((p) => p.toJSON())).toEqual([before]);
+      expect(planCreated.called).toBe(false);
+    });
+
     it('should propagate a second unique violation on the re-run', async () => {
       const save = sandbox.stub(FundingPlanEntity.prototype, 'save')
         .rejects(new UniqueConstraintError({ message: 'unique violation' }));

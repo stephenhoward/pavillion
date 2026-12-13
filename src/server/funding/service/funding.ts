@@ -2493,11 +2493,9 @@ export default class FundingService {
 
       // The plan the account already holds, whatever its status (DEC-022: it
       // is the account's plan, and a suspended plan's way back is the billing
-      // portal, never a second plan). Its subscription differs from this one,
-      // or the read above would have found it, so this completion is a
-      // duplicate checkout. Locked to serialise against cancel, resume and
-      // add on that plan; a concurrent insert has no row to lock, and the
-      // account index catches that instead.
+      // portal, never a second plan). Locked to serialise against cancel,
+      // resume and add on that plan; a concurrent insert has no row to lock,
+      // and the account index catches that instead.
       const heldPlan = await FundingPlanEntity.findOne({
         where: { account_id: event.accountId, status: { [Op.ne]: 'cancelled' } },
         transaction: t,
@@ -2505,7 +2503,13 @@ export default class FundingService {
       });
 
       if (heldPlan) {
-        return { kind: 'duplicate', keptPlanId: heldPlan.id };
+        // Under READ COMMITTED each read has its own snapshot, so the other of
+        // the webhook and the session return can commit this subscription's
+        // plan between the two reads. That plan is this checkout's own; only a
+        // plan for another subscription makes this one a duplicate to cancel.
+        return heldPlan.provider_subscription_id === event.subscriptionId
+          ? { kind: 'exists' }
+          : { kind: 'duplicate', keptPlanId: heldPlan.id };
       }
 
       // Create local FundingPlan record
