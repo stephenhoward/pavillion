@@ -304,7 +304,7 @@ Measure with `docker system df` rather than by looking at Docker's folders yours
 
 ### 3. If `docker system df` shows images hold the space
 
-This step is an upgrade, so first check when the last backup succeeded: the **Last Backup** card in the **System Status** panel, or `pavillion_backup_last_success_timestamp_seconds` on the metrics endpoint. The [pre-upgrade checklist](./upgrading#pre-upgrade-checklist) covers the rest of what to do before an upgrade.
+This step is an upgrade, so first check when the last backup succeeded: the **Last Backup** card in the **System Status** panel, or `pavillion_backup_last_success_timestamp_seconds` on the metrics endpoint. The [pre-upgrade checklist](./upgrading#pre-upgrade-checklist) covers the rest of what to do before an upgrade, and starts with a free-space check: its backup and media archive need room too, and when the disk is at its critical threshold the checklist tells you to rely on a nightly backup under a day old instead of taking a new one.
 
 Then run the upgrade script:
 

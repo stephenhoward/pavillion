@@ -52,9 +52,40 @@ writes them as `pavillion_<timestamp>_<type>.dump` files to the
 `pavillion-backups` volume, which `docker-compose.yml` binds to
 `/opt/pavillion/backups` on the host.
 
-The nightly backup could be many hours old when you upgrade, so take a
-fresh one right before any major upgrade, then list the backups and note
-the ID of the new one. You need it if you roll back:
+Check that the disk has room before you write anything to it. The backup
+and the media archive below both land in the host backups directory, which
+`docker-compose.yml` binds to the `pavillion-backups` volume. This shows the
+free space on the disk that holds it, wherever `BACKUP_HOST_DIR` points:
+
+```bash
+docker run --rm -v pavillion-backups:/backups alpine df -h /backups
+```
+
+The metrics endpoint is not published on the host, so read the sizes from
+inside the app container:
+
+```bash
+docker compose exec app node -e "fetch('http://localhost:9464/metrics').then(r => r.text()).then(t => console.log(t.split('\n').filter(l => /^pavillion_(db_size_bytes|disk_used_bytes)/.test(l)).join('\n')))"
+```
+
+- `pavillion_db_size_bytes` is the database's size. A backup is usually
+  smaller, so keep at least that much free for it.
+- `pavillion_disk_used_bytes{volume="media"}` is the space the media volume
+  uses. Photos barely compress, so keep about that much free for the media
+  archive. With S3 media storage the series is missing, and so is the media
+  archive.
+
+If the free space falls short of what you plan to write, or the disk is at
+its critical threshold (the "CRITICAL: Disk Space" email), skip the fresh
+backup and the media archive. A failed write can leave a truncated file, and
+a full disk makes Postgres error. Rely on a nightly backup that is under a
+day old instead: run `./scripts/backup.sh list` and note the ID of the newest
+one. If the newest is older than that, free space first with
+[When the disk alert arrives](monitoring-and-logs.md#when-the-disk-alert-arrives).
+
+Otherwise, the nightly backup could be many hours old when you upgrade, so
+take a fresh one right before any major upgrade, then list the backups and
+note the ID of the new one. You need it if you roll back:
 
 ```bash
 ./scripts/backup.sh create
@@ -66,12 +97,18 @@ appears. See
 [Run a backup by hand](/guides/instance-administrators/backups#run-a-backup-by-hand)
 for what each command does.
 
-If you use local media storage (not S3), back up the media volume too:
+If you use local media storage (not S3), back up the media volume too. The
+archive goes into the backups volume, never into the checkout: a stray file
+there makes `bin/deploy.sh` refuse to run.
 
 ```bash
-docker run --rm -v pavillion-media:/data -v "$(pwd):/backup" alpine \
+docker run --rm -v pavillion-media:/data -v pavillion-backups:/backup alpine \
   tar czf /backup/media-backup-$(date +%Y%m%d).tar.gz -C /data .
 ```
+
+The file is owned by root and sits beside the database backups in the host
+backups directory, `/opt/pavillion/backups` unless you set `BACKUP_HOST_DIR`.
+Move it off the server when you no longer need it.
 
 ## After the upgrade
 
@@ -227,7 +264,10 @@ it, because the `previous` image exists only on your server.
 
 The script requires a clean working tree to run `git pull`. Options:
 
-- Commit or stash your local changes, then re-run.
+- Commit or stash your local changes, then re-run. If `git status` lists a
+  backup file (a `.sql`, `.dump` or `media-backup-*.tar.gz`), do not commit it:
+  it holds your data, including federation signing keys. Move it out of the
+  checkout, into the host backups directory for example, then re-run.
 - Pass `--skip-git-pull` to skip the pull and proceed with what's on disk.
 
 ### "Secret X is missing (stable, non-interactive mode)"
