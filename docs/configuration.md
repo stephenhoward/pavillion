@@ -153,7 +153,7 @@ Configure these for S3-compatible media storage (AWS S3, DigitalOcean Spaces, Mi
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `BACKUP_HOST_DIR` | No | `/opt/pavillion/backups` | Host folder bound to the `pavillion-backups` volume, where the worker's dumps appear as ordinary files. `bin/deploy.sh` sets it in `.env` to `<install dir>/backups` on new installs. It must be an absolute path of letters, digits and `_ . / -`, with no `.` or `..` part and no `//`, and not a symlink; `bin/deploy.sh` exits 1 on anything else. If the `pavillion-backups` volume already exists, pointing this at a different folder stops the deploy with exit 3 until you remove that volume. See [Backups](./backups.md#what-pavillion-does-for-you) |
+| `BACKUP_HOST_DIR` | No | `/opt/pavillion/backups` | Host folder bound to the `pavillion-backups` volume, where the worker's dumps appear as ordinary files. `bin/deploy.sh` sets it in `.env` to `<install dir>/backups` on new installs. It must be an absolute path of letters, digits and `_ . / -`, with no `.` or `..` part and no `//`, and not a symlink; `bin/deploy.sh` exits 1 on anything else. If the `pavillion-backups` volume already exists, pointing this at a different folder stops the deploy with exit 3. Follow the steps `bin/deploy.sh` prints, explained in [Upgrading](./upgrading.md#the-deploy-stops-at-the-backups-volume-or-directory). See [Backups](./backups.md#what-pavillion-does-for-you) |
 
 ### Off-host backup copy
 

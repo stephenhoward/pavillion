@@ -23,12 +23,17 @@ to run at any time, whether you have changes to apply or not.
 5. Runs `docker compose pull` to fetch the new image. If the new image
    replaces the one the app is running, the replaced image is tagged
    `previous` (see [Rollback](#rollback)).
-6. Checks the `pavillion-backups` volume and the host backups directory.
-   It creates the directory if it is missing and inside your checkout. It
-   stops with exit code 3, before starting anything, if the volume points
-   at a different folder from `BACKUP_HOST_DIR`, or if the directory is
-   missing and outside your checkout (see
+6. Checks where backups go, before starting anything. If `BACKUP_HOST_DIR`
+   is set and the `pavillion-backups` volume points at a different folder,
+   it stops with exit code 3. If the host backups directory is missing, it
+   creates the directory inside your checkout, or stops with exit code 3 if
+   the directory belongs outside it (see
    [Troubleshooting](#the-deploy-stops-at-the-backups-volume-or-directory)).
+   If `BACKUP_HOST_DIR` is not set and the volume already exists, it leaves
+   the volume alone and does not check the directory. The one exception is a
+   volume that points at `/opt/pavillion/backups` when nothing is there: the
+   script adds `BACKUP_HOST_DIR=<install dir>/backups` to `.env`, then makes
+   the checks above.
 7. Runs `docker compose up -d` to start (or restart) containers.
 8. Polls `http://localhost:3000/health` until the app responds or the
    timeout expires.
@@ -231,7 +236,9 @@ If an upgrade fails:
    available. The guide does not yet give a tested procedure for that case.
    The backup file you took before the upgrade stays on the host, in the
    folder `BACKUP_HOST_DIR` names in `.env`, or `/opt/pavillion/backups` if
-   it is not set.
+   it is not set. If you switched the volume to another folder after taking
+   that backup, the file is in the old folder unless you copied it (see
+   [The deploy stops at the backups volume or directory](#the-deploy-stops-at-the-backups-volume-or-directory)).
 
 2. Stop the containers:
 
@@ -292,21 +299,73 @@ A new version added a required `stable` secret that is not in your
 ### The deploy stops at the backups volume or directory
 
 `bin/deploy.sh` checks where backups go before it starts the containers, and
-exits with code 3 in two cases. Both messages print the commands to run.
+exits with code 3 in two cases. Each message prints the commands for its fix,
+except the one that copies your existing backups, which is in step 3 below.
 
-- **"The Docker volume pavillion-backups points at …, but BACKUP_HOST_DIR
-  is …"** A Docker volume keeps the path it was created with, so changing
-  `BACKUP_HOST_DIR` does not move it, and backups would not go to the new
-  folder. Run the check the script prints, to confirm that nothing but this
-  instance's worker uses the volume. Then remove the worker's container if
-  it is listed, remove the volume, and re-run `bin/deploy.sh`. Removing the
-  volume leaves the files in the old folder where they are. If the message
-  says the volume is not bound to a directory, the backups are inside the
-  volume and removing it deletes them, so copy them out first.
-- **"The backups directory … does not exist"** The script creates the
-  directory only inside your checkout. Create it yourself with the command
-  the script prints, or set `BACKUP_HOST_DIR` in `.env` as it suggests, then
-  re-run `bin/deploy.sh`.
+**"The Docker volume pavillion-backups points at …, but BACKUP_HOST_DIR
+is …"** A Docker volume keeps the path it was created with, so changing
+`BACKUP_HOST_DIR` does not move it, and backups would not go to the new
+folder.
+
+If the message says the volume is not bound to a directory, your backups are
+inside the volume and removing it deletes them. Do not remove it until you
+have copied them out in step 3. Otherwise, removing the volume leaves the
+files in the old folder where they are.
+
+1. Check what uses the volume:
+
+   ```bash
+   docker ps -a --filter volume=pavillion-backups
+   ```
+
+   If it lists anything other than this instance's worker,
+   `pavillion-worker`, stop here: something else uses the volume.
+
+2. If the worker is listed, remove its container:
+
+   ```bash
+   docker compose rm --stop --force worker
+   ```
+
+3. Copy your existing backups into the new folder, the one `BACKUP_HOST_DIR`
+   names. Skip this step only if the message says the volume points at a
+   folder, and that folder no longer exists. If the new folder does not exist
+   yet, create it:
+
+   ```bash
+   sudo install -d -m 2750 -o 1001 -g "$(id -g)" <new folder>
+   ```
+
+   Then copy the files:
+
+   ```bash
+   docker run --rm \
+     --mount type=volume,src=pavillion-backups,dst=/from,readonly \
+     --mount type=bind,src=<new folder>,dst=/to \
+     alpine sh -c 'cp -a /from/* /to/'
+   ```
+
+   The copied backups stay owned by uid 1001, the user the worker reads them
+   as. Run `sudo ls -l <new folder>` and check that every backup is there
+   before you go on.
+
+4. Remove the volume:
+
+   ```bash
+   docker volume rm pavillion-backups
+   ```
+
+5. Re-run `bin/deploy.sh`.
+
+Restoring by backup ID looks for the file in the folder the volume points at
+now, so it cannot find an older backup you did not copy. Pavillion never
+prunes the files left in the old folder. Delete them by hand when you no
+longer need them.
+
+**"The backups directory … does not exist"** The script creates the directory
+only inside your checkout. Create it yourself with the command the script
+prints, or set `BACKUP_HOST_DIR` in `.env` as it suggests, then re-run
+`bin/deploy.sh`.
 
 ### Health check timed out
 

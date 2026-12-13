@@ -704,7 +704,7 @@ For anyone running the drill from a script or monitor. Alert on anything other t
 
 ### Things that trip people up
 
-**`ls` on the host backups directory says *Permission denied*.** The folder belongs to the user the containers run as, uid 1001, which is the `pavillion` user if you used `bin/provision.sh`. If `bin/deploy.sh` created the folder, as it does on a new install, the group of the account that ran it can list the folder too. Logged in as anyone else, it looks as if your backups are missing. The drill reads them through Docker, so it doesn't need that access, and `docker compose exec worker ls -1 /backups` lists them.
+**`ls` on the host backups directory says *Permission denied*.** The folder belongs to the user the containers run as, uid 1001, which is the `pavillion` user if you used `bin/provision.sh`. If `bin/deploy.sh` created the folder, as it does on a new install, the group of the account that ran it can list the folder and read the dumps too. Logged in as anyone else, it looks as if your backups are missing. The drill reads them through Docker, so it doesn't need that access, and `docker compose exec worker ls -1 /backups` lists them.
 
 **Drilling the morning after an upgrade.** The newest backup is from before the upgrade, so the migrations check fails. Nothing is wrong with your backups. Wait for the next one. The same goes for a scheduled drill that runs between an upgrade and the next nightly backup.
 

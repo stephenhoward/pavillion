@@ -19,7 +19,7 @@ This guide takes you from a clean Linux server to a Pavillion instance that's re
 - **Ports 80 and 443 open** on your server's firewall to the public internet. Caddy needs both — 80 for ACME HTTP-01 challenges, 443 for the actual traffic.
 
 ::: tip <Lightbulb /> A note on DNS propagation.
-DNS changes can take minutes to propagate, sometimes longer. If you've *just* added the A record, Caddy may not be able to get a cert yet, and the deploy then stops with a message saying so instead of completing. Wait for `dig +short events.example.org` to return your server's IP from the server itself *and* from somewhere off-network before running the deploy.
+DNS changes can take minutes to propagate, sometimes longer. If you've *just* added the A record, Caddy may not be able to get a cert yet. If you're using the bundled Caddy, the deploy then stops with a message saying so instead of completing. Wait for `dig +short events.example.org` to return your server's IP from the server itself *and* from somewhere off-network before running the deploy.
 
 ```bash
 dig +short events.example.org

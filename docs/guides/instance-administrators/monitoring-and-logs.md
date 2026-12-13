@@ -347,7 +347,7 @@ None of these is a cleanup step. Each can delete Pavillion's data:
 - `docker volume prune -a` (or `--all`)
 - `docker system prune --volumes`
 - `docker compose down -v` (the long form is `docker compose down --volumes`)
-- `docker volume rm` with any volume below, or anything else that removes one, including `rm` on a volume's files under `/var/lib/docker` or on the files in your backups directory. The one exception is `docker volume rm pavillion-backups`, and only when `bin/deploy.sh` has stopped and printed that command. Run the check it prints first, and if it says the volume is not bound to a directory, copy the backups out before you remove it
+- `docker volume rm` with any volume below, or anything else that removes one, including `rm` on a volume's files under `/var/lib/docker` or on the files in your backups directory. The one exception is `docker volume rm pavillion-backups`, and only when `bin/deploy.sh` has stopped and printed that command. Run the check it prints first, and if the script's message says the volume is not bound to a directory, copy the backups out before you remove it
 
 The prune commands remove volumes no container refers to at that moment. What plain `docker volume prune` and `docker system prune --volumes` include depends on your Docker version: on Docker 23 and later they remove only unnamed volumes, and `docker volume prune -a` removes named ones such as Pavillion's, while earlier versions remove named volumes without the flag. `docker compose down -v` removes Pavillion's volumes outright. These are the volumes at stake:
 
