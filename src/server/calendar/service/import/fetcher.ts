@@ -370,7 +370,7 @@ export class Fetcher {
         agents.push(agent);
 
         logger.debug(
-          { importSourceId, hop, url: currentUrl, pinnedIp },
+          { importSourceId, hop, host: parsedUrl.host, pinnedIp },
           'ics.fetch.hop',
         );
 

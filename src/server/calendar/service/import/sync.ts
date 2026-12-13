@@ -1615,10 +1615,13 @@ export function decideDispatch(
 
 /**
  * Fingerprint of exactly what the import writes for an event: the single
- * language's content, the schedule, its exclusions and the external URL.
- * Computed from the mapper output rather than the params builders so a change
- * to those builders does not invalidate stored fingerprints. LAST-MODIFIED and
- * x_props are excluded; categories, media and location are never written.
+ * language's content, the schedule, its exclusions, the external URL and the
+ * image URL. The image URL joins the payload only when the event has one, so an
+ * imageless event keeps the fingerprint already stored for it and the first sync
+ * after a deploy does not rewrite it. Computed from the mapper output rather
+ * than the params builders so a change to those builders does not invalidate
+ * stored fingerprints. LAST-MODIFIED and x_props are excluded; categories and
+ * location are never written.
  */
 export function importFingerprint(mapped: MapperOutput): string {
   const exclusions = mapped.exclusions
@@ -1629,6 +1632,7 @@ export function importFingerprint(mapped: MapperOutput): string {
     schedule: mapped.schedule.toObject(),
     exclusions,
     externalUrl: mapped.external_url,
+    ...(mapped.image_url ? { image_url: mapped.image_url } : {}),
   });
   return createHash('sha256').update(payload).digest('hex');
 }
