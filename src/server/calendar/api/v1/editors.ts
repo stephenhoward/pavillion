@@ -31,7 +31,7 @@ class EditorRoutes {
 
     // Invitation management routes
     router.delete('/calendars/:calendarId/invitations/:invitationId', ExpressHelper.loggedInOnly, this.cancelInvitation.bind(this));
-    router.post('/calendars/:calendarId/invitations/:invitationId/resend', ExpressHelper.loggedInOnly, this.resendInvitation.bind(this));
+    router.post('/calendars/:calendarId/invitations/:invitationId/resend', ExpressHelper.loggedInOnly, limitEditorGrantByAccount, this.resendInvitation.bind(this));
 
     app.use(routePrefix, router);
   }

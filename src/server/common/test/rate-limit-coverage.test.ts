@@ -156,6 +156,9 @@ const HIGH_ABUSE_RISK_ROUTES: { method: string; path: string }[] = [
   // Add editor — sends email to an existing account and answers whether an
   // address has an account; per-account limited (limitEditorGrantByAccount).
   { method: 'POST', path: '/api/v1/calendars/:calendarId/editors' },
+  // Resend editor invitation — re-sends the invitation email on every call;
+  // shares the add-editor per-account bucket (limitEditorGrantByAccount).
+  { method: 'POST', path: '/api/v1/calendars/:calendarId/invitations/:invitationId/resend' },
 ];
 
 // -----------------------------------------------------------------------------
@@ -216,7 +219,6 @@ const REVIEWED_NO_LIMITER_ROUTES: { method: string; path: string; reason: string
   { method: 'DELETE', path: '/api/v1/calendars/:calendarId/editors/:editorId', reason: 'authenticated CRUD' },
   { method: 'PUT', path: '/api/v1/calendars/:calendarId/editors/:editorId/permissions', reason: 'authenticated CRUD' },
   { method: 'DELETE', path: '/api/v1/calendars/:calendarId/invitations/:invitationId', reason: 'authenticated CRUD' },
-  { method: 'POST', path: '/api/v1/calendars/:calendarId/invitations/:invitationId/resend', reason: 'authenticated CRUD' },
   { method: 'POST', path: '/api/v1/calendars/:calendarId/categories', reason: 'authenticated CRUD' },
   { method: 'POST', path: '/api/v1/calendars/:calendarId/categories/merge', reason: 'authenticated CRUD' },
   { method: 'PUT', path: '/api/v1/calendars/:calendarId/categories/:categoryId', reason: 'authenticated CRUD' },
