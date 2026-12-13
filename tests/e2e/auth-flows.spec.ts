@@ -1,5 +1,9 @@
 import { test, expect, type Page } from '@playwright/test';
+import axios from 'axios';
+import { MIN_PASSWORD_LENGTH } from '@/common/validation/password';
 import { TEST_ADMIN, waitForPostLoginUrl } from './helpers/auth';
+import { expectLegible, expectThemedSurface, MIN_NORMAL_TEXT_CONTRAST, type Theme } from './helpers/color-mode';
+import { ADMIN_CALENDAR_ID, ADMIN_CALENDAR_URL_NAME, loginViaApi } from './helpers/notification-fixtures';
 import { startTestServer, TestEnvironment } from './helpers/test-server';
 import { clearEmails, waitForEmail, extractLinkFromEmail } from './helpers/emails';
 import {
@@ -22,6 +26,8 @@ import {
  * - Login with wrong credentials (error message)
  * - Login with missing fields (validation message)
  * - Registration flow (submit email, verify success, check email sent)
+ * - Accepting an invitation (from the instance admin, from a calendar owner) signs the person in
+ * - Contrast of the accept page and the Sign in "account created" notice, light and dark
  * - Password reset full flow (request, email, code, new password, login)
  * - Logout (clear session, redirect to login)
  *
@@ -135,6 +141,103 @@ test.describe('Authentication Workflows', () => {
       expect(email).toBeTruthy();
       expect(email.to).toContain(registerEmail);
     });
+  });
+
+  test.describe('Accept invitation', () => {
+    const INVITEE_PASSWORD = 'InviteeSecure123!';
+
+    /**
+     * Invite an address through the API and return the code from the email it
+     * was sent. Signs in with the seeded admin password, so it only works
+     * before the Password Reset tests change it.
+     */
+    async function inviteAndReadCode(invitePath: string, email: string): Promise<string> {
+      const adminToken = await loginViaApi(env.baseURL, TEST_ADMIN.email, TEST_ADMIN.password);
+      await axios.post(
+        `${env.baseURL}${invitePath}`,
+        { email },
+        { headers: { Authorization: `Bearer ${adminToken}` } },
+      );
+
+      const message = await waitForEmail(env.baseURL, email);
+      const code = extractLinkFromEmail(message, /\/auth\/invitation\?code=([a-f0-9]+)/);
+      expect(code, `invitation link in the email to ${email}`).toBeTruthy();
+      return code!;
+    }
+
+    /** Invite as the instance admin, with no calendar attached. */
+    const inviteFromAdmin = (email: string) => inviteAndReadCode('/api/v1/admin/invitations', email);
+
+    /** Invite as the owner of the admin's calendar, to edit that calendar. */
+    const inviteFromCalendarOwner = (email: string) =>
+      inviteAndReadCode(`/api/v1/calendars/${ADMIN_CALENDAR_ID}/editors`, email);
+
+    /** Open the accept page and wait until it shows whose account it is. */
+    async function openInvitation(page: Page, code: string, email: string) {
+      await page.goto(`${env.baseURL}/auth/invitation?code=${code}`);
+      await expect(page.getByRole('textbox', { name: 'Email' })).toHaveValue(email, { timeout: 10000 });
+    }
+
+    async function createAccount(page: Page) {
+      await page.locator('#invite-password').fill(INVITEE_PASSWORD);
+      await page.locator('#invite-password2').fill(INVITEE_PASSWORD);
+      await page.getByRole('button', { name: 'Create Account' }).click();
+      await waitForPostLoginUrl(page);
+    }
+
+    test('an admin invitation shows the email and password rules, then lands signed in', async ({ page }) => {
+      const email = 'admin-invitee@example.com';
+      await openInvitation(page, await inviteFromAdmin(email), email);
+
+      await expect(page.getByRole('textbox', { name: 'Email' })).toBeVisible();
+      await expect(page.getByText(`At least ${MIN_PASSWORD_LENGTH} characters`)).toBeVisible();
+
+      await createAccount(page);
+
+      // An account with no calendars stays on the bare /calendar empty state.
+      await expect(page).toHaveURL(/\/calendar$/);
+      await expect(page.getByRole('heading', { name: 'Create your first calendar' })).toBeVisible();
+    });
+
+    test('a calendar owner\'s invitation lands signed in on the shared calendar', async ({ page }) => {
+      const email = 'calendar-invitee@example.com';
+      await openInvitation(page, await inviteFromCalendarOwner(email), email);
+
+      await createAccount(page);
+
+      await expect(page).toHaveURL(new RegExp(`/calendar/${ADMIN_CALENDAR_URL_NAME}$`));
+      await expect(page.getByRole('heading', { level: 1, name: 'Test Calendar' })).toBeVisible();
+    });
+
+    for (const theme of ['light', 'dark'] as const satisfies readonly Theme[]) {
+      test.describe(`contrast (${theme})`, () => {
+        test.use({ colorScheme: theme });
+
+        test('the accept page\'s email and password rules are legible', async ({ page }) => {
+          const email = `contrast-${theme}@example.com`;
+          await openInvitation(page, await inviteFromAdmin(email), email);
+
+          await expectThemedSurface(page, '.welcome-card', theme);
+          await expectLegible(page, '#invite-email', 'color', MIN_NORMAL_TEXT_CONTRAST);
+          await expectLegible(page, '#accept-invite-password-rules', 'color', MIN_NORMAL_TEXT_CONTRAST);
+        });
+
+        test('the Sign in "account created" notice is legible', async ({ page }) => {
+          const email = 'created@example.com';
+          // The literal address the accept page falls back to when it cannot sign the person in.
+          await page.goto(`${env.baseURL}/auth/login?email=${email}&notice=account_created`);
+
+          const notice = page.getByRole('status').filter({ hasText: 'Your account was created' });
+          await expect(notice).toBeVisible();
+          // The notice and the prefilled email outlive the query they came from.
+          await expect(page).toHaveURL(/\/auth\/login$/);
+          await expect(page.locator('#login-email')).toHaveValue(email);
+
+          await expectThemedSurface(page, '.welcome-card', theme);
+          await expectLegible(page, '.account-created-notice', 'color', MIN_NORMAL_TEXT_CONTRAST);
+        });
+      });
+    }
   });
 
   test.describe('Password Reset', () => {
