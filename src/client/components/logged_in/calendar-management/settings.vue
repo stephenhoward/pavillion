@@ -125,12 +125,26 @@
           <h2 class="setting-label">{{ t('default_event_image_label') }}</h2>
           <p class="input-description">{{ t('default_event_image_help') }}</p>
 
-          <!-- Existing image preview -->
+          <!--
+            Preview of the staged image. An upload is shown from the local file
+            until a Save attaches it, because the server does not serve it
+            before then. The frame is one fixed size for both, so the change
+            from one to the other moves nothing. alt="" for the same reason as
+            in EventImage: the owner has just picked this picture.
+          -->
           <div v-if="state.defaultEventImage" class="default-image-preview">
-            <EventImage
-              :media="state.defaultEventImage"
-              size="medium"
-            />
+            <div class="default-image-frame">
+              <img
+                v-if="state.uploadPreviewUrl"
+                :src="state.uploadPreviewUrl"
+                alt=""
+              />
+              <EventImage
+                v-else
+                :media="state.defaultEventImage"
+                size="medium"
+              />
+            </div>
             <button
               type="button"
               class="remove-image-btn"
@@ -141,7 +155,7 @@
           </div>
 
           <!-- Upload zone (shown when no image is set) -->
-          <div v-else class="default-image-upload">
+          <div v-else ref="imageUploadArea" class="default-image-upload">
             <ImageUpload
               :calendar-id="props.calendarId"
               :multiple="false"
@@ -267,7 +281,6 @@ import { useTranslation } from 'i18next-vue';
 import i18next from 'i18next';
 import iso6391 from 'iso-639-1-dir';
 import { languageDisplayName } from '@/common/i18n/language-names';
-import { DEFAULT_LANGUAGE_CODE } from '@/common/i18n/languages';
 import { Calendar, CalendarContent, DEFAULT_DATE_RANGES } from '@/common/model/calendar';
 import type { DefaultDateRange } from '@/common/model/calendar';
 import type { Media } from '@/common/model/media';
@@ -315,6 +328,7 @@ const {
 // Local calendar clone for translatable content editing
 const localCalendar = ref<Calendar | null>(null);
 const contentLangTabs = ref<InstanceType<typeof LanguageTabSelector> | null>(null);
+const imageUploadArea = ref<HTMLElement | null>(null);
 
 /** Why the last Save failed: the request did not go through, or the server refused a value. */
 type SaveFailure = 'request' | 'invalid';
@@ -336,8 +350,11 @@ const state = reactive<{
   defaultDateRange: DefaultDateRange | '';
   /** Whether the calendar appears on the instance's public calendar list. */
   listed: boolean;
+  /** The default image as staged here; `defaultEventImageId` is what Save sends. */
   defaultEventImage: Media | null;
   defaultEventImageId: string | null;
+  /** Blob URL of an upload no Save has attached yet. */
+  uploadPreviewUrl: string | null;
   isDisabling: boolean;
   showDisableConfirm: boolean;
 }>({
@@ -352,6 +369,7 @@ const state = reactive<{
   listed: true,
   defaultEventImage: null,
   defaultEventImageId: null,
+  uploadPreviewUrl: null,
   isDisabling: false,
   showDisableConfirm: false,
 });
@@ -434,8 +452,19 @@ const {
   onLanguageRemoved: (language) => {
     if (!localCalendar.value) return;
     localCalendar.value.dropContent(language);
+    focusCurrentLanguageTab();
   },
 });
+
+/**
+ * Moves focus to the selected language tab. Removing a language takes its tab,
+ * and possibly the Remove link, off the page; without this focus falls to body.
+ */
+const focusCurrentLanguageTab = async () => {
+  await nextTick();
+  const tabId = contentLangTabs.value?.tabId(currentLanguage.value);
+  if (tabId) document.getElementById(tabId)?.focus();
+};
 
 const erroredTabs = computed(() => {
   if (!localCalendar.value) return [];
@@ -472,14 +501,14 @@ const loadSettings = async () => {
       state.defaultEventImage = calendar.defaultEventImage || null;
       state.defaultEventImageId = calendar.defaultEventImage?.id ?? null;
 
-      // Re-seed the composable's `languages` so its `availableLanguages`
-      // computed (used by the picker modal) excludes the languages this
-      // calendar already has. The LanguageTabSelector renders tabs from
-      // localCalendar.getLanguages() directly, so the seeding here drives
-      // the picker exclusion list, not the visible tab row.
+      // Re-seed the composable's `languages` with exactly the languages this
+      // calendar has. They are what the picker modal excludes and what
+      // removeLanguage selects from, so a language the calendar lacks would be
+      // selected after a removal and gain an empty translation. The visible
+      // tab row comes from localCalendar.getLanguages() directly.
       const calendarLanguages = localCalendar.value.getLanguages();
       if (calendarLanguages.length > 0) {
-        languages.value = [...new Set([DEFAULT_LANGUAGE_CODE, ...calendarLanguages])];
+        languages.value = calendarLanguages;
         currentLanguage.value = calendarLanguages[0];
       }
     }
@@ -515,14 +544,10 @@ const loadSettings = async () => {
  * in this session arrives as a `null` entry, which tells the server to delete
  * that language's row; without it the row would survive and return on reload.
  *
- * @param {object} options - How the payload should treat alt text
- * @param {boolean} options.dropImageAlt - Send an empty description in every
- *   language, for the save that removes the image being described. The working
- *   model is left alone so that a failed request changes nothing.
  * @returns {Record<string, { name: string; description: string; imageAlt: string } | null>}
  *   Content keyed by language code; `null` for a removed language
  */
-const buildContentPayload = ({ dropImageAlt = false } = {}) => {
+const buildContentPayload = () => {
   const contentPayload: Record<string, { name: string; description: string; imageAlt: string } | null> = {};
   if (localCalendar.value) {
     const content: Record<string, Record<string, string> | null> = localCalendar.value.toObject().content;
@@ -530,7 +555,7 @@ const buildContentPayload = ({ dropImageAlt = false } = {}) => {
       contentPayload[lang] = c === null ? null : {
         name: c.name,
         description: c.description,
-        imageAlt: dropImageAlt ? '' : c.imageAlt,
+        imageAlt: c.imageAlt,
       };
     }
   }
@@ -701,8 +726,15 @@ const saveSettings = async () => {
 
   state.isSaving = true;
   try {
-    await calendarService.updateCalendarSettings(props.calendarId, payload);
+    const updated = await calendarService.updateCalendarSettings(props.calendarId, payload);
     markSaved(sent);
+    // The server serves the image from now on, unless another was uploaded
+    // while this Save was in flight. The response carries no image while the
+    // server is still processing it.
+    if (state.uploadPreviewUrl && state.defaultEventImageId === sent.defaultEventImageId) {
+      state.defaultEventImage = updated.defaultEventImage ?? state.defaultEventImage;
+      state.uploadPreviewUrl = null;
+    }
   }
   catch (error) {
     console.error('Error saving settings:', error);
@@ -724,77 +756,36 @@ const handleAddLanguage = (language: string) => {
 };
 
 /**
- * Handle default image upload completion
+ * Stage an uploaded default image for the next Save.
  *
- * Still saved at once, unlike every other setting here, and reported in the
- * top message area. It leaves `savedState` alone — `markSaved` is its only
- * writer — so the screen reads as unsaved until Save resends the same image.
+ * A failed upload stages nothing; ImageUpload reports it in its own alert.
  */
-const handleDefaultImageUpload = async (results: UploadResult[]) => {
-  const successResult = results.find((r) => r.success && r.media);
-  if (!successResult?.media) return;
+const handleDefaultImageUpload = (results: UploadResult[]) => {
+  const uploaded = results.find((r) => r.success && r.media);
+  if (!uploaded?.media) return;
 
-  try {
-    state.isSaving = true;
-    state.error = '';
-    state.success = '';
-
-    const updatedCalendar = await calendarService.updateCalendarSettings(props.calendarId, {
-      defaultEventImageId: successResult.media.id,
-    });
-
-    // Update local state with the response; image may be null while processing
-    state.defaultEventImage = updatedCalendar.defaultEventImage || successResult.media;
-    state.defaultEventImageId = successResult.media.id;
-    state.success = t('save_success');
-    clearMessages();
-  }
-  catch (error) {
-    console.error('Error saving default image:', error);
-    state.error = t('error_saving');
-    clearMessages();
-  }
-  finally {
-    state.isSaving = false;
-  }
+  state.defaultEventImage = uploaded.media;
+  state.defaultEventImageId = uploaded.media.id;
+  state.uploadPreviewUrl = uploaded.previewUrl ?? null;
 };
 
 /**
- * Remove the default event image
+ * Stage the removal of the default image.
+ *
+ * Its description goes with it in every language: left behind, it would
+ * describe the wrong picture if another were uploaded. Focus moves to the
+ * upload control because the Remove button leaves the page.
  */
 const removeDefaultImage = async () => {
-  try {
-    state.isSaving = true;
-    state.error = '';
-    state.success = '';
-
-    // A description with no image left to describe is stale in every language,
-    // so it goes with the image — and it goes in the same request, because the
-    // editor that would otherwise have carried it to the server is unmounted by
-    // this very removal. Nothing else on the screen would push it afterwards.
-    await calendarService.updateCalendarSettings(props.calendarId, {
-      defaultEventImageId: null,
-      content: buildContentPayload({ dropImageAlt: true }),
-    });
-
-    state.defaultEventImage = null;
-    state.defaultEventImageId = null;
-
-    if (localCalendar.value) {
-      clearImageAlt(localCalendar.value);
-    }
-
-    state.success = t('save_success');
-    clearMessages();
+  state.defaultEventImage = null;
+  state.defaultEventImageId = null;
+  state.uploadPreviewUrl = null;
+  if (localCalendar.value) {
+    clearImageAlt(localCalendar.value);
   }
-  catch (error) {
-    console.error('Error removing default image:', error);
-    state.error = t('error_saving');
-    clearMessages();
-  }
-  finally {
-    state.isSaving = false;
-  }
+
+  await nextTick();
+  imageUploadArea.value?.querySelector<HTMLElement>('.upload-zone')?.focus();
 };
 
 /**
@@ -1030,6 +1021,26 @@ onMounted(() => {
   flex-direction: column;
   gap: var(--pav-space-3);
   max-width: 24rem;
+}
+
+/* EventImage sizes to its picture; here both previews fill the frame instead. */
+.default-image-frame {
+  aspect-ratio: 3 / 2;
+
+  :deep(.event-image) {
+    block-size: 100%;
+    margin: 0;
+  }
+
+  img,
+  :deep(.event-image img) {
+    display: block;
+    inline-size: 100%;
+    block-size: 100%;
+    object-fit: contain;
+    border-radius: var(--pav-border-radius-sm);
+    box-shadow: none;
+  }
 }
 
 .remove-image-btn {

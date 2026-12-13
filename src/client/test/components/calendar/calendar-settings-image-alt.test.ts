@@ -1,60 +1,30 @@
-import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
-import { mount, flushPromises } from '@vue/test-utils';
+import { describe, it, expect, beforeAll, afterEach } from 'vitest';
+import { mount, flushPromises, VueWrapper } from '@vue/test-utils';
 import { createPinia } from 'pinia';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import I18NextVue from 'i18next-vue';
 import i18next from 'i18next';
+import sinon from 'sinon';
 import CalendarSettings from '@/client/components/logged_in/calendar-management/settings.vue';
+import ImageUpload from '@/client/components/common/media/image-upload.vue';
 import CalendarService from '@/client/service/calendar';
 import FundingService from '@/client/service/funding';
 import Config from '@/client/service/config';
 import { Calendar, CalendarContent } from '@/common/model/calendar';
 import { Media } from '@/common/model/media';
+import enCalendars from '@/client/locales/en/calendars.json';
+import enMedia from '@/client/locales/en/media.json';
 
 /**
  * Alt text for the calendar's default event image.
  *
- * The image itself is stored the moment it is uploaded, but its description is
- * translated content: it lives on the calendar's content rows and travels with
- * the ordinary content save. The three things that can go wrong at this seam —
- * offering a description with no image to describe, leaving a description
- * behind when the image goes, and dropping `imageAlt` from a payload the server
- * treats as a replacement — are what is pinned here.
+ * The description is translated content on the calendar, not part of the image,
+ * so this screen has to keep the two together: no description is offered without
+ * an image, and none outlives the image it was written for. How the image and
+ * its description are staged and sent is calendar-settings-save.test.ts's.
  */
 
-// Minimal translations required by the settings component
-const SETTINGS_TRANSLATIONS = {
-  'settings.loading': 'Loading settings...',
-  'settings.calendar_content_section': 'Calendar Title & Description',
-  'settings.calendar_title_help': 'The display name for your calendar.',
-  'settings.calendar_title_label': 'Calendar Title',
-  'settings.calendar_title_placeholder': 'My Community Calendar',
-  'settings.calendar_description_label': 'Calendar Description',
-  'settings.calendar_description_help': 'A brief description of your calendar.',
-  'settings.calendar_description_placeholder': 'A calendar of community events...',
-  'settings.default_date_range_label': 'Default Date Filter',
-  'settings.default_date_range_help': 'Default date filter help.',
-  'settings.date_range_1week': '1 week',
-  'settings.date_range_2weeks': '2 weeks',
-  'settings.date_range_1month': '1 month',
-  'settings.default_event_image_label': 'Default Event Image',
-  'settings.default_event_image_help': 'Default image help.',
-  'settings.default_event_image_remove_button': 'Remove image',
-  'settings.remove_language': 'Remove {{language}} translation',
-};
-
-// The alt editor reads its own namespace; supplying it keeps the assertions
-// below matching rendered text rather than raw key names.
-const MEDIA_TRANSLATIONS = {
-  'alt_editor.legend': 'Image description for screen readers',
-  'alt_editor.decorative_label': 'Skip description',
-  'alt_editor.decorative_help': 'The image is hidden from screen readers.',
-  'alt_editor.describe_label': 'Add a description',
-  'alt_editor.describe_help': 'Screen readers read your description.',
-  'alt_editor.description_label': 'Image description ({{language}})',
-  'alt_editor.description_hint': 'Write what the image shows.',
-  'alt_editor.stash_note': 'The descriptions you wrote will be removed when you save.',
-};
+const sandbox = sinon.createSandbox();
 
 /**
  * Builds a bilingual calendar, optionally carrying a default event image and
@@ -82,12 +52,31 @@ function createCalendar({ withImage = true, altEn = '', altEs = '' } = {}): Cale
 }
 
 /**
- * Mounts the settings screen with the child components that make requests
- * stubbed out. ImageAltEditor is deliberately left unstubbed: it is the
- * component under test at this seam.
+ * Answers the screen's reads on mount and returns the settings stub.
+ *
+ * @param {Calendar} calendar - The calendar the screen loads
+ * @returns {sinon.SinonStub} The updateCalendarSettings stub
  */
-const mountSettings = () => {
-  return mount(CalendarSettings, {
+function stubScreenLoads(calendar: Calendar): sinon.SinonStub {
+  sandbox.stub(CalendarService.prototype, 'getCalendarById').resolves(calendar);
+  sandbox.stub(FundingService.prototype, 'getFundingStatus').resolves({
+    status: 'not_covered',
+    features: { widget_embedding: false },
+  } as never);
+  sandbox.stub(Config, 'init').resolves({
+    settings: () => ({ siteTitle: 'Test Instance' }),
+  } as never);
+  return sandbox.stub(CalendarService.prototype, 'updateCalendarSettings').resolves(calendar);
+}
+
+/**
+ * Mounts the settings screen. ImageAltEditor and ImageUpload are deliberately
+ * left unstubbed: the first is the component under test at this seam, and the
+ * second owns the control that focus moves to.
+ */
+const mountSettings = async (): Promise<VueWrapper> => {
+  const wrapper = mount(CalendarSettings, {
+    attachTo: document.body,
     global: {
       plugins: [
         // The screen is a routed leaf: it reads the route on mount.
@@ -97,7 +86,6 @@ const mountSettings = () => {
       ],
       stubs: {
         LoadingMessage: { template: '<div />' },
-        ImageUpload: { template: '<div />' },
         EventImage: { template: '<div />' },
         LanguagePicker: { template: '<div />' },
         FundingSheet: { template: '<div />' },
@@ -112,152 +100,127 @@ const mountSettings = () => {
     },
     props: { calendarId: 'calendar-123' },
   });
+  await flushPromises();
+  return wrapper;
 };
 
-/**
- * Answers the reads the settings screen makes on mount, so that nothing here
- * touches the network. Left unmocked, the funding read fails and its section
- * disappears for the wrong reason.
- *
- * @param {Calendar} calendar - The calendar the screen should load
- */
-function stubScreenLoads(calendar: Calendar): void {
-  vi.spyOn(CalendarService.prototype, 'getCalendarById').mockResolvedValue(calendar);
-  vi.spyOn(FundingService.prototype, 'getFundingStatus').mockResolvedValue({
-    status: 'not_covered',
-    features: { widget_embedding: false },
-  } as never);
-  vi.spyOn(Config, 'init').mockResolvedValue({
-    settings: () => ({ siteTitle: 'Test Instance' }),
-  } as never);
-}
+const uploadImage = async (wrapper: VueWrapper) => {
+  wrapper.findComponent(ImageUpload).vm.$emit('uploadComplete', [{
+    success: true,
+    media: new Media('media-2', 'calendar-123', 'def456', 'fair.jpg', 'image/jpeg', 2048, 'pending'),
+    previewUrl: 'blob:media-2',
+    fileId: 'file-1',
+    filename: 'fair.jpg',
+  }]);
+  await flushPromises();
+};
 
-// i18next is a module singleton, so both suites below share one initialisation.
+const clickSave = async (wrapper: VueWrapper) => {
+  await wrapper.find('.save-bar button').trigger('click');
+  await flushPromises();
+};
+
 beforeAll(async () => {
   await i18next.init({
     lng: 'en',
-    resources: {
-      en: {
-        calendars: SETTINGS_TRANSLATIONS,
-        media: MEDIA_TRANSLATIONS,
-      },
-    },
+    resources: { en: { calendars: enCalendars, media: enMedia } },
   });
 });
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  sandbox.restore();
+  document.body.innerHTML = '';
 });
 
 describe('CalendarSettings — default image alt text', () => {
-  it('offers no alt editor while the calendar has no default image', async () => {
+  it('offers the alt editor only once an image is staged', async () => {
     stubScreenLoads(createCalendar({ withImage: false }));
-
-    const wrapper = mountSettings();
-    await flushPromises();
+    const wrapper = await mountSettings();
 
     expect(wrapper.find('.image-alt-editor').exists()).toBe(false);
+
+    await uploadImage(wrapper);
+
+    expect(wrapper.find('.image-alt-editor').exists()).toBe(true);
 
     wrapper.unmount();
   });
 
   it('offers the alt editor for the current language once a default image is set', async () => {
     stubScreenLoads(createCalendar({ altEn: 'A crowded street fair' }));
-
-    const wrapper = mountSettings();
-    await flushPromises();
-
-    const editor = wrapper.find('.image-alt-editor');
-    expect(editor.exists()).toBe(true);
+    const wrapper = await mountSettings();
 
     // Seeded from the stored alt text, and labelled with the language the
     // content card's tabs are showing — the editor carries no selector of its
     // own, so that label is what disambiguates it this far from the tabs.
-    const textarea = editor.find('textarea');
-    expect(textarea.exists()).toBe(true);
-    expect((textarea.element as HTMLTextAreaElement).value).toBe('A crowded street fair');
+    const editor = wrapper.find('.image-alt-editor');
+    expect((editor.find('textarea').element as HTMLTextAreaElement).value).toBe('A crowded street fair');
     expect(editor.text()).toContain('Image description (English)');
 
     wrapper.unmount();
   });
 
-  it('clears the alt text in every language when the default image is removed', async () => {
-    stubScreenLoads(createCalendar({ altEn: 'A crowded street fair', altEs: 'Una feria concurrida' }));
-    vi.spyOn(CalendarService.prototype, 'updateCalendarSettings')
-      .mockResolvedValue(createCalendar({ withImage: false }));
-
-    // The screen edits a clone of the loaded calendar; capture it to assert
-    // against the working model the next save will send.
-    const cloneSpy = vi.spyOn(Calendar.prototype, 'clone');
-
-    const wrapper = mountSettings();
-    await flushPromises();
-
-    await wrapper.find('.remove-image-btn').trigger('click');
-    await flushPromises();
-
-    const workingCopy = cloneSpy.mock.results[0].value as Calendar;
-    expect(workingCopy.getLanguages()).toEqual(['en', 'es']);
-    for (const language of workingCopy.getLanguages()) {
-      expect(workingCopy.content(language).imageAlt).toBe('');
-    }
-
-    // The description goes, the rest of the content stays.
-    expect(workingCopy.content('en').name).toBe('My Calendar');
-    expect(workingCopy.content('es').description).toBe('Un calendario');
-
-    // And the editor goes with the image it described.
-    expect(wrapper.find('.image-alt-editor').exists()).toBe(false);
-
-    wrapper.unmount();
-  });
-
-  it('sends imageAlt for every language on a content save', async () => {
-    stubScreenLoads(createCalendar({ altEn: 'A crowded street fair' }));
-    const updateSpy = vi.spyOn(CalendarService.prototype, 'updateCalendarSettings')
-      .mockResolvedValue(createCalendar({ altEn: 'A crowded street fair' }));
-
-    const wrapper = mountSettings();
-    await flushPromises();
+  it('sends the edited description with the next Save', async () => {
+    const update = stubScreenLoads(createCalendar({ altEn: 'A crowded street fair' }));
+    const wrapper = await mountSettings();
 
     await wrapper.find('.image-alt-editor textarea').setValue('A market at dusk');
-    await wrapper.find('.save-bar button').trigger('click');
-    await flushPromises();
+    await clickSave(wrapper);
 
-    expect(updateSpy).toHaveBeenCalledWith('calendar-123', expect.objectContaining({
-      content: {
-        // The Spanish row has no alt text and is sent all the same: the server
-        // replaces imageAlt rather than patching it, so an omitted language
-        // would silently clear whatever is stored for it.
-        en: { name: 'My Calendar', description: 'A calendar', imageAlt: 'A market at dusk' },
-        es: { name: 'Mi Calendario', description: 'Un calendario', imageAlt: '' },
-      },
-    }));
+    expect(update.firstCall.args[1].content.en.imageAlt).toBe('A market at dusk');
 
     wrapper.unmount();
   });
 
-  it('persists the cleared alt text in the same request that removes the image', async () => {
-    stubScreenLoads(createCalendar({ altEn: 'A crowded street fair', altEs: 'Una feria concurrida' }));
-    const updateSpy = vi.spyOn(CalendarService.prototype, 'updateCalendarSettings')
-      .mockResolvedValue(createCalendar({ withImage: false }));
+  it('sends an empty description for every language when the owner chooses Decorative', async () => {
+    const update = stubScreenLoads(createCalendar({ altEn: 'A crowded street fair', altEs: 'Una feria concurrida' }));
+    const wrapper = await mountSettings();
 
-    const wrapper = mountSettings();
-    await flushPromises();
+    await wrapper.find('.image-alt-editor input[value="decorative"]').trigger('change');
+    await clickSave(wrapper);
 
-    await wrapper.find('.remove-image-btn').trigger('click');
-    await flushPromises();
-
-    // Removing the image unmounts the editor, so this request is the last
-    // chance the cleared description has to reach the server.
-    expect(updateSpy).toHaveBeenCalledTimes(1);
-    expect(updateSpy).toHaveBeenCalledWith('calendar-123', {
-      defaultEventImageId: null,
+    expect(update.calledOnce).toBe(true);
+    expect(update.firstCall.args[1]).toEqual({
       content: {
         en: { name: 'My Calendar', description: 'A calendar', imageAlt: '' },
         es: { name: 'Mi Calendario', description: 'Un calendario', imageAlt: '' },
       },
     });
+
+    wrapper.unmount();
+  });
+
+  it('does not carry a removed image\'s description over to the next image', async () => {
+    const update = stubScreenLoads(createCalendar({ altEn: 'A crowded street fair', altEs: 'Una feria concurrida' }));
+    const wrapper = await mountSettings();
+
+    await wrapper.find('.remove-image-btn').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.image-alt-editor').exists()).toBe(false);
+
+    await uploadImage(wrapper);
+    expect(wrapper.find('.image-alt-editor textarea').exists()).toBe(false);
+
+    await clickSave(wrapper);
+    const { content, defaultEventImageId } = update.firstCall.args[1];
+    expect(defaultEventImageId).toBe('media-2');
+    expect(content.en.imageAlt).toBe('');
+    expect(content.es.imageAlt).toBe('');
+
+    wrapper.unmount();
+  });
+
+  it('moves focus to the upload control when the image is removed', async () => {
+    stubScreenLoads(createCalendar());
+    const wrapper = await mountSettings();
+
+    const remove = wrapper.find('.remove-image-btn');
+    (remove.element as HTMLButtonElement).focus();
+    await remove.trigger('click');
+    await flushPromises();
+
+    const uploadControl = wrapper.findComponent(ImageUpload).find('[role="button"]');
+    expect(document.activeElement).toBe(uploadControl.element);
 
     wrapper.unmount();
   });
