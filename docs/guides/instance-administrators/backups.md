@@ -150,13 +150,18 @@ If you run more than one instance, one bucket for each is simplest: every instan
 
 Share a bucket only between instances whose data the same people may hold. A key that can read the whole bucket reads every instance's dumps. Make a separate read key for each instance's prefix, or keep read access to the person who operates all of them.
 
+Your provider must also be able to make a key that is limited to one prefix and can only upload. If a key covers the whole bucket, a break-in on one server reaches every instance's backups, and if that key can read, Object Lock doesn't stop them being read. If your provider can't limit a key both ways, use one bucket per instance, each with a key limited to that bucket.
+
 Each instance that shares the bucket needs its own:
 
 - **Prefix.** Set a different `BACKUP_S3_PREFIX` on each one, such as `riverbend/` and `hillside/`. Dumps are named by date and time, so two instances with the same prefix can overwrite each other's copies.
-- **Write-only key.** Use the [policy above](#a-write-only-key) with that instance's prefix in place of `pavillion-backups/`. Never use one key for several prefixes: someone who breaks into one server could then overwrite the other instances' backups too.
+- **Write-only key.** Use the [policy above](#a-write-only-key) with that instance's prefix in place of `pavillion-backups/`, and keep the `/` before the `*`: `riverbend*` also covers `riverbend-west/`. Never use one key for several prefixes: someone who breaks into one server could then overwrite the other instances' backups too. On AWS, create a separate IAM user for each instance, because a second access key on the same user carries all of that user's permissions. For the same reason, don't rely on one instance role shared by several instances.
+- **Read key**, if you keep one per prefix. To recover from a break-in, it must read the objects under the prefix and their older versions, and list the bucket and its versions limited to that prefix. On AWS that's `s3:GetObject` and `s3:GetObjectVersion` on `<bucket>/riverbend/*`, and `s3:ListBucket` and `s3:ListBucketVersions` on the bucket with an `s3:prefix` condition.
 - **Lifecycle rule.** Add one rule per prefix, with the `/` at the end. A rule for `riverbend` without it also covers `riverbend-west/`.
 
 Choose prefixes where none is the beginning of another. `riverbend/` and `hillside/` work. `community/` and `community/hillside/` don't, because a key or a lifecycle rule for the first also covers the second.
+
+If you use Object Lock, its default retention is a setting on the bucket, so the same period applies to every instance that shares it.
 
 The prefix appears in the name of every file in the bucket and in the worker log, so name the instance in it and leave out personal data, such as someone's name or email address. [Off-host backup copy](./configuration#off-host-backup-copy) in the configuration reference lists what a prefix may contain.
 
@@ -166,7 +171,7 @@ Pavillion doesn't move the copies already in the bucket. They stay under the old
 
 1. Add a lifecycle rule for the new prefix, and keep the rule for the old one.
 2. Change the policy on the server's key to the new prefix. If your read key is limited to the old prefix, let it read both.
-3. Set `BACKUP_S3_PREFIX` and go through [Check the setup](#check-the-setup).
+3. Straight after that, set `BACKUP_S3_PREFIX` and go through [Check the setup](#check-the-setup). Any copy made between changing the policy and restarting the worker fails and isn't tried again, so do these two steps together, well away from the nightly backup.
 4. Remove the old rule once nothing is left under the old prefix, noncurrent versions included. With the figures in this guide that takes about eight months. If you remove the rule sooner, whatever is left stays in the bucket until you delete it yourself.
 
 With Object Lock on, the retention period is the minimum: no lifecycle rule removes a copy before its retention ends.
@@ -243,7 +248,7 @@ With neither key set, the worker uses whatever credentials its environment provi
    docker compose logs worker | grep 'Off-host'
    ```
 
-   You want `Off-host backup copy enabled`, with your bucket, the endpoint host (`AWS` when no endpoint is set), the credential source (`static keys` if you set them) and the prefix, as in `"prefix":"pavillion-backups/"`. Compare that prefix with the one in your bucket's lifecycle rule. They must be the same, including the `/` at the end; copies under a prefix the rule doesn't cover never expire. If you see `Off-host backup copy is misconfigured; copies will fail`, the `configError` field on that line says what to fix. No line at all means `BACKUP_S3_BUCKET` didn't reach the worker.
+   You want `Off-host backup copy enabled`, with your bucket, the endpoint host (`AWS` when no endpoint is set), the credential source (`static keys` if you set them) and the prefix, as in `"prefix":"pavillion-backups/"`. Compare that prefix with the one in your bucket's lifecycle rule and the one in the key's policy. All three must be the same, including the `/` at the end. Copies under a prefix the rule doesn't cover never expire, and a policy that covers too much never fails a copy, so this comparison is how you find out. If you see `Off-host backup copy is misconfigured; copies will fail`, the `configError` field on that line says what to fix. No line at all means `BACKUP_S3_BUCKET` didn't reach the worker.
 
 3. Make a backup now:
 

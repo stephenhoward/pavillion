@@ -172,8 +172,8 @@ is empty. See
 | `BACKUP_S3_PREFIX` | No | `pavillion-backups/` | Start of every copy's object key. Must match the prefix in the key's policy and in the bucket's lifecycle rule. Each instance sharing a bucket needs its own |
 
 Spaces around `BACKUP_S3_PREFIX` are trimmed, and a trailing `/` is added if it
-is missing. An empty variable counts as unset and gives the default. These are
-refused:
+is missing. An empty variable counts as unset, so the config file's value
+applies, or the default if there is none. These are refused:
 
 - a prefix of only spaces, or an empty `prefix` in a config file
 - a leading `/`
