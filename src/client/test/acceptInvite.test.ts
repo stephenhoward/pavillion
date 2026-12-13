@@ -6,6 +6,7 @@ import { mountComponent } from '@/client/test/lib/vue';
 import AcceptInvite from '@/client/components/logged_out/accept_invite.vue';
 import { MIN_PASSWORD_LENGTH } from '@/common/validation/password';
 import { ACCOUNT_CREATED_NOTICE } from '@/client/service/authn';
+import enRegistration from '@/client/locales/en/registration.json';
 
 const routes: RouteRecordRaw[] = [
   { path: '/login', component: {}, name: 'login' },
@@ -108,18 +109,49 @@ describe('accept_invite.vue', () => {
     });
   });
 
-  it('shows the error and does not navigate when the accept is rejected', async () => {
-    const acceptInvitation = vi.fn().mockRejectedValue(new Error('unknown_error'));
+  it('shows the unknown-error copy and does not navigate when the accept is rejected with an unrecognised message', async () => {
+    const acceptInvitation = vi.fn().mockRejectedValue(new Error('bad_token'));
     const { wrapper, router } = await mountAcceptInvite(acceptInvitation);
     const replace = vi.spyOn(router, 'replace');
     const push = vi.spyOn(router, 'push');
 
     await submitValidPassword(wrapper);
 
-    expect(wrapper.find('#accept-invite-error').text()).toContain('An unknown error occurred');
+    const text = wrapper.find('#accept-invite-error').text();
+    expect(text).toContain(enRegistration.accept_invite.unknown_error);
+    expect(text).not.toContain('bad_token');
     expect(wrapper.find('form').exists()).toBe(true);
     expect(replace).not.toHaveBeenCalled();
     expect(push).not.toHaveBeenCalled();
     expect(router.currentRoute.value.path).toBe('/invitation');
+  });
+
+  it.each([
+    ['InvitationAcceptanceError', 'bad_token'],
+    ['password_too_short', 'password_too_short'],
+    ['password_needs_variety', 'password_needs_variety'],
+  ])('maps the server errorName %s to its fixed message', async (errorName, key) => {
+    const acceptInvitation = vi.fn().mockRejectedValue({
+      message: 'Request failed with status code 400',
+      response: { data: { error: 'ignored text', errorName } },
+    });
+    const { wrapper } = await mountAcceptInvite(acceptInvitation);
+
+    await submitValidPassword(wrapper);
+
+    const text = wrapper.find('#accept-invite-error').text();
+    expect(text).toContain(enRegistration.accept_invite[key]);
+    expect(text).not.toContain('Request failed');
+  });
+
+  it('shows the unknown-error copy for an unrecognised errorName', async () => {
+    const acceptInvitation = vi.fn().mockRejectedValue({
+      response: { data: { errorName: 'RateLimitError' } },
+    });
+    const { wrapper } = await mountAcceptInvite(acceptInvitation);
+
+    await submitValidPassword(wrapper);
+
+    expect(wrapper.find('#accept-invite-error').text()).toContain(enRegistration.accept_invite.unknown_error);
   });
 });
