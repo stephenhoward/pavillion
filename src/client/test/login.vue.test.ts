@@ -1,4 +1,4 @@
-import { expect, describe, it, afterEach } from 'vitest';
+import { expect, describe, it, afterEach, vi } from 'vitest';
 import { createMemoryHistory, createRouter, Router } from 'vue-router';
 import { RouteRecordRaw } from 'vue-router';
 import sinon from 'sinon';
@@ -124,12 +124,39 @@ describe('Login Route View', () => {
 
 describe('Login Account Created Notice', () => {
 
+  it('mounts the status region empty, then sets its text after mount', async () => {
+    vi.useFakeTimers();
+    try {
+      const { wrapper } = await mountLoginView({}, {
+        email: 'new@example.com',
+        notice: ACCOUNT_CREATED_NOTICE,
+      });
+
+      const region = wrapper.find('.alert.alert--success[role="status"]');
+      expect(region.exists()).toBe(true);
+      expect(region.text()).toBe('');
+
+      await vi.advanceTimersByTimeAsync(500);
+
+      const same = wrapper.find('.alert.alert--success[role="status"]');
+      expect(same.element).toBe(region.element);
+      expect(same.text()).toBe('Your account was created. Sign in to continue.');
+      expect(same.classes()).not.toContain('account-created-notice--pending');
+    }
+    finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('shows the account-created status, prefills the email, and strips email and notice from the URL', async () => {
+    vi.useFakeTimers();
     const { wrapper, router } = await mountLoginView({}, {
       email: 'new@example.com',
       notice: ACCOUNT_CREATED_NOTICE,
       keep: 'yes',
     });
+    await vi.advanceTimersByTimeAsync(500);
+    vi.useRealTimers();
     await flushPromises();
 
     const notice = wrapper.find('.alert.alert--success[role="status"]');
