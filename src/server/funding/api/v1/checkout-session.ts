@@ -172,6 +172,9 @@ export default class CheckoutSessionRoutes {
       else if (error instanceof FundingPlanNotFoundError) {
         res.status(404).json({ error: error.message, errorName: 'FundingPlanNotFoundError' });
       }
+      else if (error instanceof ActiveFundingPlanExistsError) {
+        res.status(409).json({ error: error.message, errorName: 'ActiveFundingPlanExistsError' });
+      }
       else if (error instanceof ProviderNotConfiguredError) {
         res.status(404).json({ error: error.message, errorName: 'ProviderNotConfiguredError' });
       }

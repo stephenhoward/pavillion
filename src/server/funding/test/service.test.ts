@@ -3364,6 +3364,34 @@ describe('FundingService', () => {
       expect(fundingLogError).not.toHaveBeenCalled();
     });
 
+    it('should report a duplicate when a concurrent completion cancelled it first', async () => {
+      // Both completions read the subscription as live, so both cancel it; the
+      // provider refuses the second cancel.
+      const held = await seedPlan('active');
+      const duplicate = `sub_${uuidv4()}`;
+      adapter.getSubscription.onSecondCall().resolves(providerSubscription('cancelled'));
+      adapter.cancelSubscription.rejects(new Error('No such subscription'));
+
+      const outcome = await completeCheckout(checkoutEvent(duplicate));
+
+      expect(outcome).toBe('duplicate');
+      expect(adapter.getSubscription.secondCall.args[0]).toBe(duplicate);
+      expect((await plansOfAccount()).map((p) => p.id)).toEqual([held.id]);
+      expect(fundingLogError).toHaveBeenCalledTimes(1);
+      expect(fundingLogError.mock.calls[0][0]).toEqual({ subscriptionId: duplicate, keptPlanId: held.id });
+    });
+
+    it('should propagate the cancel failure when the subscription cannot be re-read', async () => {
+      await seedPlan('active');
+      adapter.getSubscription.onSecondCall().rejects(new Error('re-read failed'));
+      adapter.cancelSubscription.rejects(new Error('provider unavailable'));
+
+      await expect(completeCheckout(checkoutEvent(`sub_${uuidv4()}`)))
+        .rejects.toThrow('provider unavailable');
+
+      expect(fundingLogError).not.toHaveBeenCalled();
+    });
+
     it('should log a cancelled duplicate once with only its subscription id and the kept plan id', async () => {
       const held = await seedPlan('active');
       const duplicate = `sub_${uuidv4()}`;
@@ -3429,6 +3457,75 @@ describe('FundingService', () => {
 
       expect(save.callCount).toBe(2);
       expect(adapter.getSubscription.callCount).toBe(2);
+    });
+
+    describe('reached by the session return', () => {
+      let duplicate: string;
+
+      /** Serve a complete checkout session whose metadata names the given account. */
+      async function stubCompleteSession(metadataAccountId: string) {
+        const providerEntity = await ProviderConfigEntity.findByPk(providerConfigId);
+        sandbox.stub(ProviderConfigEntity, 'findOne').resolves(providerEntity);
+        duplicate = `sub_${uuidv4()}`;
+        Object.assign(adapter, {
+          getCheckoutSessionStatus: sandbox.stub().resolves({
+            status: 'complete',
+            subscriptionId: duplicate,
+            customerId: 'cus_held',
+            metadata: { accountId: metadataAccountId, calendarIds: '[]' },
+          }),
+        });
+      }
+
+      it('should refuse a duplicate checkout and create no plan', async () => {
+        const held = await seedPlan('active');
+        await stubCompleteSession(accountId);
+        const deferred = sandbox.stub(logger, 'error');
+
+        await expect(service.getCheckoutSessionStatus(accountId, 'cs_test_duplicate'))
+          .rejects.toBeInstanceOf(ActiveFundingPlanExistsError);
+
+        expect((await plansOfAccount()).map((p) => p.id)).toEqual([held.id]);
+        expect(adapter.cancelSubscription.calledOnceWith(duplicate, true)).toBe(true);
+        // Not reported as a failed creation left to the webhook
+        expect(deferred.called).toBe(false);
+      });
+
+      it('should refuse a duplicate checkout the webhook already cancelled', async () => {
+        const held = await seedPlan('active');
+        await stubCompleteSession(accountId);
+        adapter.getSubscription.resolves(providerSubscription('cancelled'));
+
+        await expect(service.getCheckoutSessionStatus(accountId, 'cs_test_duplicate'))
+          .rejects.toBeInstanceOf(ActiveFundingPlanExistsError);
+
+        expect((await plansOfAccount()).map((p) => p.id)).toEqual([held.id]);
+        expect(adapter.cancelSubscription.called).toBe(false);
+      });
+
+      it('should report the session open when the duplicate could not be cancelled', async () => {
+        await seedPlan('active');
+        await stubCompleteSession(accountId);
+        adapter.cancelSubscription.rejects(new Error('provider unavailable'));
+        sandbox.stub(logger, 'error');
+
+        await expect(service.getCheckoutSessionStatus(accountId, 'cs_test_duplicate'))
+          .resolves.toEqual({ status: 'open' });
+      });
+
+      it('should answer not found for another account\'s session before attempting any creation', async () => {
+        const held = await seedPlan('active');
+        await stubCompleteSession(accountId);
+        const plansBefore = await FundingPlanEntity.count();
+
+        await expect(service.getCheckoutSessionStatus(uuidv4(), 'cs_test_duplicate'))
+          .rejects.toBeInstanceOf(FundingPlanNotFoundError);
+
+        expect(adapter.getSubscription.called).toBe(false);
+        expect(adapter.cancelSubscription.called).toBe(false);
+        expect(await FundingPlanEntity.count()).toBe(plansBefore);
+        expect((await plansOfAccount()).map((p) => p.id)).toEqual([held.id]);
+      });
     });
   });
 

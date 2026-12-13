@@ -309,6 +309,25 @@ describe('Checkout Session API Routes', () => {
       expect(response.body.errorName).toBe('FundingPlanNotFoundError');
     });
 
+    it('should return 409 when the checkout duplicates a plan the account already holds', async () => {
+      const refusal = new ActiveFundingPlanExistsError('id');
+      (fundingInterface.getCheckoutSessionStatus as sinon.SinonStub).rejects(refusal);
+
+      router.use(addRequestUser);
+      router.get('/checkout-sessions/:sessionId/status', routes.getSessionStatus.bind(routes));
+
+      const response = await request(testApp(router))
+        .get('/checkout-sessions/cs_test_abc123/status')
+        .expect(409);
+
+      // The whole body: the same as the checkout-start refusal, with no plan
+      // id or status.
+      expect(response.body).toEqual({
+        error: refusal.message,
+        errorName: 'ActiveFundingPlanExistsError',
+      });
+    });
+
     it('should return 404 when no provider is configured', async () => {
       (fundingInterface.getCheckoutSessionStatus as sinon.SinonStub).rejects(
         new ProviderNotConfiguredError(),
