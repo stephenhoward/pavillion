@@ -43,7 +43,7 @@ The two things you just entered are the bare minimum to create the calendar. Bef
 2. Add a **description**. One or two sentences: who this calendar is for and what kinds of events it lists. Visitors to your public page will read this. So will other calendar owners deciding whether to follow your calendar.
 3. The **primary language** is set to your account's language by default. If you only plan to publish in one language — leave it as is. If you'll publish in more than one, add the additional languages here too. The title and description fields then grow a small row of language tabs above them — one tab per language you've added — and clicking a tab swaps the field below to that language's text. You edit one language at a time.
 
-Settings save as you go: text fields save when you click out of them, dropdowns save when you pick a new value, the default event image saves as soon as upload finishes. There's no separate "save" button for the basics. Move on when you're satisfied.
+Nothing on this screen saves until you click <Btn>Save</Btn> at the bottom. Until then the status beside the button reads *Unsaved changes*, and it changes to *All changes saved* once your edits are stored. Move on when you're satisfied.
 
 ::: tip <Lightbulb /> A note on calendar description.
 Treat the description as something a stranger reads before deciding to follow your calendar. "Events organized by and for the Westside community garden — workdays, harvests, potlucks, and quarterly meetings" tells a visitor whether they're in the right place. "All events" tells them nothing.
