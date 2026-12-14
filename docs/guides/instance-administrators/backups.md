@@ -231,10 +231,10 @@ Pavillion doesn't move the copies already in the bucket. They stay under the old
 
    - Create a new pair of keys for the new prefix.
    - Put the new write-only key on the server in step 3.
-   - Keep the server's old key and the old read key until step 4.
+   - Keep the old read key until nothing is left under the old prefix.
 
-3. Straight after that, set `BACKUP_S3_PREFIX` and go through [Check the setup](#check-the-setup). Any copy made between changing the policy and restarting the worker fails and isn't tried again, so do these two steps together, well away from the nightly backup.
-4. Remove the old rule once nothing is left under the old prefix, noncurrent versions included. With the figures in this guide that takes about eight months. If you remove the rule sooner, whatever is left stays in the bucket until you delete it yourself. On B2, repeat every rule that stays in the `b2 bucket update` command that removes the old one. Once a copy has arrived under the new prefix, delete the server's old key and the old read key with `b2 key delete` and each key's ID.
+3. Straight after that, set `BACKUP_S3_PREFIX` and go through [Check the setup](#check-the-setup). Any copy made between changing the policy and restarting the worker fails and isn't tried again, so do these two steps together, well away from the nightly backup. On B2, once a copy has arrived under the new prefix, delete the server's old key with `b2 key delete` and that key's ID.
+4. Remove the old rule once nothing is left under the old prefix, noncurrent versions included. With the figures in this guide that takes about eight months. If you remove the rule sooner, whatever is left stays in the bucket until you delete it yourself. On B2, repeat every rule that stays in the `b2 bucket update` command that removes the old one, then delete the old read key.
 
 With Object Lock on, the retention period is the minimum: no lifecycle rule removes a copy before its retention ends.
 
@@ -375,14 +375,14 @@ PAVILLION_BACKUP_DIR="$PWD/restore" ./scripts/restore-drill.sh
 
 If the file you expect isn't in the bucket, list every version under the prefix before you decide it's gone. Step 2 of [Restoring after a suspected compromise](#restoring-after-a-suspected-compromise) has the command.
 
-- **The file has versions.** It's hidden, which on B2 the server's key can do, and you can still download a version. The lifecycle rule hides a file only once it's 180 days old, and a newer upload under the same name replaces it, which is an overwrite. If this one is newer than that, and you didn't hide it yourself, treat it as a suspected compromise and follow that section from step 1.
-- **The file has no versions.** The copy may never have arrived, or it's older than about eight months and has simply expired. If an earlier check or the worker log shows it did arrive and it's newer than that, treat it as a suspected compromise. See [What a failure looks like](#what-a-failure-looks-like).
+- **The file has versions.** It's hidden, which on B2 the server's key can do, and you can still download a version. The lifecycle rule hides a file only once it's 180 days old. If this one is newer, and you didn't hide it yourself, treat it as a suspected compromise and follow that section from step 1.
+- **The file has no versions.** If it's older than about eight months, it has expired. If it's newer, the copy may never have arrived; see [What a failure looks like](#what-a-failure-looks-like). If the worker log or an earlier check shows that it did arrive, treat it as a suspected compromise.
 
 #### Restoring after a suspected compromise
 
 If someone may have had the server's key, don't trust the newest object under a name. The write-only key can't read or delete, but it can overwrite a dump with another file under the same name (or, on B2, hide it), or upload new files with plausible names. A restore runs the dump's SQL against your database, so a planted dump is not harmless.
 
-1. Delete the server's key at your provider, so it can't be used again. Make a new [write-only key](#a-write-only-key), and put it only on a server you trust: a rebuilt one, or this one once you know it's clean. On B2, deleting the old key (`b2 key delete` with its ID) and making the new one both need you signed in to the `b2` tool: sign in first and sign out after, as in [Sharing a bucket between instances](#sharing-a-bucket-between-instances). Once the key is deleted, allow a day for sessions already open to end, because Backblaze's native authorization tokens last up to 24 hours and it doesn't say whether a deleted key's open sessions end at once; they may keep working until then.
+1. Delete the server's key at your provider, so it can't be used again. Make a new [write-only key](#a-write-only-key), and put it only on a server you trust: a rebuilt one, or this one once you know it's clean. On B2, deleting the old key (`b2 key delete` with its ID) and making the new one both need you signed in to the `b2` tool: sign in first and sign out after, as in [Sharing a bucket between instances](#sharing-a-bucket-between-instances). Sessions opened with the old key may keep working for up to a day after you delete it.
 2. List every version under the prefix, with your read key:
 
    ```bash
