@@ -25,7 +25,7 @@ Pavillion's own backup system runs `pg_dump` and, if you set it up, copies each 
 
 ### What Pavillion does for you
 
-The `worker` container runs `pg_dump` in custom format (`-Fc`) every night at 02:00 by default (`housekeeping.backup.schedule`) and writes a file named like `pavillion_20260315_020000_scheduled.dump` to the `pavillion-backups` volume (`/backups` inside the worker). `docker-compose.yml` binds that volume to a folder on the host, so the dumps are ordinary files you can see and copy. The folder is `/opt/pavillion/backups` unless you set `BACKUP_HOST_DIR` in your `.env` file. The rest of this guide calls it the host backups directory.
+The `worker` container runs `pg_dump` in custom format (`-Fc`) every night at 02:00 by default (`housekeeping.backup.schedule`) and writes a file named like `pavillion_20260315_020000_scheduled.dump` to the `pavillion-backups` volume (`/backups` inside the worker). `docker-compose.yml` binds that volume to a folder on the host, so the dumps are ordinary files you can see and copy. The folder is the one `BACKUP_HOST_DIR` names in `.env`, or `/opt/pavillion/backups` if it is not set. `bin/deploy.sh` sets it to `<install dir>/backups` on new installs. The rest of this guide calls it the host backups directory.
 
 Old dumps are pruned on a grandparent-parent-child schedule: by default 7 daily, 4 weekly (Sundays) and 6 monthly (the 1st of the month) are kept. The schedule, the retention counts and the path are the `housekeeping.backup.*` keys in `config/default.yaml`; override them in `config/local.yaml`.
 
@@ -704,7 +704,7 @@ For anyone running the drill from a script or monitor. Alert on anything other t
 
 ### Things that trip people up
 
-**`ls` on the host backups directory says *Permission denied*.** The folder belongs to the user the containers run as, uid 1001, which is the `pavillion` user if you used `bin/provision.sh`. Logged in as anyone else, it looks as if your backups are missing. The drill reads them through Docker, so it doesn't need that access, and `docker compose exec worker ls -1 /backups` lists them.
+**`ls` on the host backups directory says *Permission denied*.** The folder belongs to the user the containers run as, uid 1001, which is the `pavillion` user if you used `bin/provision.sh`. If `bin/deploy.sh` created the folder, as it does on a new install, the group of the account that ran it can list the folder and read the dumps too. Logged in as anyone else, it looks as if your backups are missing. The drill reads them through Docker, so it doesn't need that access, and `docker compose exec worker ls -1 /backups` lists them.
 
 **Drilling the morning after an upgrade.** The newest backup is from before the upgrade, so the migrations check fails. Nothing is wrong with your backups. Wait for the next one. The same goes for a scheduled drill that runs between an upgrade and the next nightly backup.
 
@@ -730,7 +730,7 @@ Restart the app afterward. The exception is rolling back a failed upgrade: don't
 `backup restore --file <path>` restores a dump file without looking anything up in the database first, so it works on a server whose database is empty.
 
 1. Install Pavillion on the new server (see the [Quickstart](./quickstart)), but put your backed-up `.env`, `secrets/` and `config/local.yaml` in place first, so the app comes up with your original secrets rather than newly generated ones.
-2. Put the dump in the host backups directory, `/opt/pavillion/backups` unless you set `BACKUP_HOST_DIR`, owned by uid 1001. If the server is gone, that's a dump you pulled back as in [Restoring from the bucket](#restoring-from-the-bucket).
+2. Put the dump, owned by uid 1001, in the folder `BACKUP_HOST_DIR` names in the `.env` you restored, or in `/opt/pavillion/backups` if it is not set. If the server is gone, that's a dump you pulled back as in [Restoring from the bucket](#restoring-from-the-bucket).
 3. Start only the database, and wait until `docker compose ps db` shows it healthy:
 
    ```bash

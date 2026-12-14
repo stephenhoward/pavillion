@@ -268,11 +268,13 @@ Run the commands on the server, from the Pavillion checkout (`/opt/pavillion` if
 
 ### 1. Confirm which disk is full
 
+Name the host backups directory in this command: the folder `BACKUP_HOST_DIR` names in `.env`, or `/opt/pavillion/backups` if it is not set. `bin/deploy.sh` sets it to `<install dir>/backups` on new installs.
+
 ```bash
 df -h /opt/pavillion/backups
 ```
 
-The email's figure is for the disk that holds the host backups directory, so name that directory. If you set `BACKUP_HOST_DIR` in `.env`, use that path instead. Naming the directory matters because `/opt` can be a separate mount, and `df -h /` would then show a different disk. The **Mounted on** column names the disk. `df` rounds **Use%** up to a whole percent and the email shows one decimal, so 87.3% in the email appears as 88% here. To check the email's figure against it, round the email's up to the next whole percent.
+The email's figure is for the disk that holds that directory. Naming the directory matters because `/opt` can be a separate mount, and `df -h /` would then show a different disk. The **Mounted on** column names the disk. `df` rounds **Use%** up to a whole percent and the email shows one decimal, so 87.3% in the email appears as 88% here. To check the email's figure against it, round the email's up to the next whole percent.
 
 The email lists `docker system df` first and `df -h` second. This section starts with `df` because step 2 compares Docker's sizes with the used figure from this step; take both measurements before you act on either.
 
@@ -345,7 +347,7 @@ None of these is a cleanup step. Each can delete Pavillion's data:
 - `docker volume prune -a` (or `--all`)
 - `docker system prune --volumes`
 - `docker compose down -v` (the long form is `docker compose down --volumes`)
-- `docker volume rm` with any volume below, or anything else that removes one, including `rm` on a volume's files under `/var/lib/docker` or on the files in your backups directory
+- `docker volume rm` with any volume below, or anything else that removes one, including `rm` on a volume's files under `/var/lib/docker` or on the files in your backups directory. The one exception is `docker volume rm pavillion-backups`, and only when `bin/deploy.sh` has stopped and printed that command. Run the check it prints first, and if the script's message says the volume is not bound to a directory, copy the backups out before you remove it
 
 The prune commands remove volumes no container refers to at that moment. What plain `docker volume prune` and `docker system prune --volumes` include depends on your Docker version: on Docker 23 and later they remove only unnamed volumes, and `docker volume prune -a` removes named ones such as Pavillion's, while earlier versions remove named volumes without the flag. `docker compose down -v` removes Pavillion's volumes outright. These are the volumes at stake:
 
@@ -362,7 +364,7 @@ If `docker system df` doesn't show images holding the space, measure what Pavill
 
 - **The database:** `pavillion_db_size_bytes` on the metrics endpoint, or the `pavillion-db` line of `docker system df -v`.
 - **Uploaded media:** the `pavillion-media` line of `docker system df -v`. The metrics endpoint's `volume="media"` series describe the disk media is stored on, not how much media there is.
-- **Backups:** `du -sh /opt/pavillion/backups`, or your `BACKUP_HOST_DIR`. The System Status panel shows the size of the last backup, not the total.
+- **Backups:** `du -sh` on the folder `BACKUP_HOST_DIR` names in `.env`, or on `/opt/pavillion/backups` if it is not set. The System Status panel shows the size of the last backup, not the total.
 - **Anything outside Pavillion:** if those don't add up to the used figure from step 1, `sudo du -xh --max-depth=1 / | sort -h` lists the top-level folders on that disk by size.
 
 Once you've checked those, expanding the server's disk is one option, and the right one when what fills it is data you need to keep.
