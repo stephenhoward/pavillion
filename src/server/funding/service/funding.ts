@@ -1363,7 +1363,9 @@ export default class FundingService {
    *
    * @param accountId - Authenticated account ID
    * @param sessionId - The checkout session ID to check
-   * @returns Status and customer email for the checkout session
+   * @returns Status of the checkout session
+   * @throws ActiveFundingPlanExistsError when the completed checkout duplicated
+   *   a plan the account already holds; only reachable by the session's owner
    */
   async getCheckoutSessionStatus(
     accountId: string,
@@ -1408,9 +1410,13 @@ export default class FundingService {
     // (it lets the same failure propagate, so the provider retries). Report
     // the session as 'open' — the value the client already reads as "no
     // outcome yet" — rather than 'complete' with no plan behind it.
+    //
+    // A duplicate checkout is an outcome, not a failure, so it is thrown
+    // outside the try: the customer gets the refusal checkout start gives.
     if (sessionStatus.status === 'complete' && sessionStatus.subscriptionId) {
+      let outcome: CheckoutCompletionOutcome;
       try {
-        await this.processCheckoutCompleted({
+        outcome = await this.processCheckoutCompleted({
           eventId: `session_return_${sessionId}`,
           eventType: 'checkout.session.completed',
           subscriptionId: sessionStatus.subscriptionId,
@@ -1423,6 +1429,10 @@ export default class FundingService {
       catch (error) {
         logError(error, 'getCheckoutSessionStatus: eager plan creation failed, deferring to webhook');
         return { status: 'open' };
+      }
+
+      if (outcome === 'duplicate') {
+        throw new ActiveFundingPlanExistsError(accountId);
       }
     }
 
@@ -2483,11 +2493,9 @@ export default class FundingService {
 
       // The plan the account already holds, whatever its status (DEC-022: it
       // is the account's plan, and a suspended plan's way back is the billing
-      // portal, never a second plan). Its subscription differs from this one,
-      // or the read above would have found it, so this completion is a
-      // duplicate checkout. Locked to serialise against cancel, resume and
-      // add on that plan; a concurrent insert has no row to lock, and the
-      // account index catches that instead.
+      // portal, never a second plan). Locked to serialise against cancel,
+      // resume and add on that plan; a concurrent insert has no row to lock,
+      // and the account index catches that instead.
       const heldPlan = await FundingPlanEntity.findOne({
         where: { account_id: event.accountId, status: { [Op.ne]: 'cancelled' } },
         transaction: t,
@@ -2495,7 +2503,13 @@ export default class FundingService {
       });
 
       if (heldPlan) {
-        return { kind: 'duplicate', keptPlanId: heldPlan.id };
+        // Under READ COMMITTED each read has its own snapshot, so the other of
+        // the webhook and the session return can commit this subscription's
+        // plan between the two reads. That plan is this checkout's own; only a
+        // plan for another subscription makes this one a duplicate to cancel.
+        return heldPlan.provider_subscription_id === event.subscriptionId
+          ? { kind: 'exists' }
+          : { kind: 'duplicate', keptPlanId: heldPlan.id };
       }
 
       // Create local FundingPlan record
@@ -2608,8 +2622,11 @@ export default class FundingService {
    *
    * Runs after the completion's transaction commits, because it calls the
    * provider. A failed cancel propagates: the webhook answers 500 and the
-   * provider's redelivery runs these steps again. The immediate cancel
-   * creates no new invoice.
+   * provider's redelivery runs these steps again. The exception is a cancel
+   * that failed because the subscription is already cancelled — the webhook
+   * and the session return can both get here for one duplicate — which is the
+   * state wanted, so it counts as done. The immediate cancel creates no new
+   * invoice.
    *
    * @param adapter - Adapter for the checkout's provider
    * @param subscriptionId - The duplicate's subscription, from the verified
@@ -2624,12 +2641,23 @@ export default class FundingService {
   ): Promise<void> {
     // Keyed on the subscription, never the account, so two duplicates on one
     // account never share a key.
-    await adapter.cancelSubscription(subscriptionId, true, {
-      idempotencyKey: buildProviderIdempotencyKey('duplicate-cancel', subscriptionId),
-    });
+    try {
+      await adapter.cancelSubscription(subscriptionId, true, {
+        idempotencyKey: buildProviderIdempotencyKey('duplicate-cancel', subscriptionId),
+      });
+    }
+    catch (error) {
+      // Re-read the subscription rather than interpret the error, whose shape
+      // is the provider's. A failed re-read leaves the cancel failed.
+      const current = await adapter.getSubscription(subscriptionId).catch(() => null);
+      if (current?.status !== 'cancelled') {
+        throw error;
+      }
+    }
 
     // Ids only (DEC-004): the kept plan's id resolves to its account for an
-    // operator who needs it. Quoted by the funding setup guide.
+    // operator who needs it. Quoted by the funding setup guide. Two racing
+    // completions may each log it; a missed refund is worse than a repeat line.
     logger.error(
       { subscriptionId, keptPlanId },
       'Cancelled a duplicate checkout for an account that already holds a funding plan; refund its first payment by hand',
