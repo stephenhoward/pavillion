@@ -259,7 +259,12 @@
       <div class="save-bar">
         <div class="save-bar__status" role="status">{{ saveStatusText }}</div>
         <div class="save-bar__error" role="alert">{{ saveErrorText }}</div>
-        <button type="button" class="btn btn--primary" @click="saveSettings">
+        <button
+          ref="saveButton"
+          type="button"
+          class="btn btn--primary"
+          @click="saveSettings"
+        >
           {{ t('save_button') }}
         </button>
       </div>
@@ -273,10 +278,31 @@
     @select="handleAddLanguage"
     @close="closeLanguagePicker"
   />
+
+  <!-- Asked by the route guards before unsaved changes are discarded -->
+  <ModalLayout
+    v-if="showUnsavedChangesDialog"
+    :title="tEditor('unsaved_changes_title')"
+    :aria-describedby="leaveMessageId"
+    @close="stayOnPage"
+  >
+    <div class="leave-dialog">
+      <p :id="leaveMessageId" class="dialog-description">{{ tEditor('unsaved_changes_message') }}</p>
+      <div class="dialog-actions">
+        <PillButton variant="ghost" autofocus @click="stayOnPage">
+          {{ tEditor('unsaved_changes_cancel') }}
+        </PillButton>
+        <PillButton variant="danger" @click="confirmLeave">
+          {{ tEditor('unsaved_changes_confirm') }}
+        </PillButton>
+      </div>
+    </div>
+  </ModalLayout>
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, computed, watch, nextTick, onMounted } from 'vue';
+import { reactive, ref, computed, watch, nextTick, onBeforeUnmount, onMounted, useId } from 'vue';
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import { useTranslation } from 'i18next-vue';
 import i18next from 'i18next';
 import iso6391 from 'iso-639-1-dir';
@@ -292,6 +318,8 @@ import type { UploadResult } from '@/client/service/media';
 import { useLanguageManagement } from '@/client/composables/useLanguageManagement';
 import { useUnsavedChanges } from '@/client/composables/useUnsavedChanges';
 import LoadingMessage from '@/client/components/common/loading_message.vue';
+import ModalLayout from '@/client/components/common/modal.vue';
+import PillButton from '@/client/components/common/pill-button.vue';
 import ImageUpload from '@/client/components/common/media/image-upload.vue';
 import EventImage from '@/client/components/common/media/event-image.vue';
 import ImageAltEditor from '@/client/components/common/media/ImageAltEditor.vue';
@@ -309,6 +337,10 @@ const props = defineProps<{
 // Translations
 const { t } = useTranslation('calendars', {
   keyPrefix: 'settings',
+});
+// The leave dialog says what the event editor's does.
+const { t: tEditor } = useTranslation('event_editor', {
+  keyPrefix: 'editor',
 });
 
 // Services
@@ -329,6 +361,8 @@ const {
 const localCalendar = ref<Calendar | null>(null);
 const contentLangTabs = ref<InstanceType<typeof LanguageTabSelector> | null>(null);
 const imageUploadArea = ref<HTMLElement | null>(null);
+const saveButton = ref<HTMLButtonElement | null>(null);
+const leaveMessageId = useId();
 
 /** Why the last Save failed: the request did not go through, or the server refused a value. */
 type SaveFailure = 'request' | 'invalid';
@@ -635,10 +669,50 @@ const hasUnsavedChanges = computed(() => (
 ));
 
 // The leave guard reads the composable's flag; it follows this screen's own.
-const { isDirty } = useUnsavedChanges();
+const {
+  isDirty,
+  showUnsavedChangesDialog,
+  confirmLeave,
+  cancelLeave,
+  setupNavigationGuard,
+} = useUnsavedChanges();
 watch(hasUnsavedChanges, (unsaved) => {
   isDirty.value = unsaved;
 }, { immediate: true });
+
+onBeforeRouteLeave((to, from) => setupNavigationGuard(to, from));
+// Switching calendar keeps this route and changes its param.
+onBeforeRouteUpdate((to, from) => setupNavigationGuard(to, from));
+
+/**
+ * Closes the leave dialog and keeps the changes.
+ *
+ * The dialog returns focus to the element that had it when the guard fired.
+ * Save takes focus only when there was no such element or it has left the page.
+ */
+const stayOnPage = async () => {
+  cancelLeave();
+  await nextTick();
+  if (!document.activeElement || document.activeElement === document.body) {
+    saveButton.value?.focus();
+  }
+};
+
+/** Asks the browser to confirm a reload or a closed tab. iOS ignores it. */
+const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+  event.preventDefault();
+};
+watch(hasUnsavedChanges, (unsaved) => {
+  if (unsaved) {
+    window.addEventListener('beforeunload', warnBeforeUnload);
+  }
+  else {
+    window.removeEventListener('beforeunload', warnBeforeUnload);
+  }
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', warnBeforeUnload);
+});
 
 // An edit answers a failed Save: the error has been read and acted on.
 watch(liveSnapshot, () => {
@@ -728,9 +802,9 @@ const saveSettings = async () => {
   try {
     const updated = await calendarService.updateCalendarSettings(props.calendarId, payload);
     markSaved(sent);
-    // The server serves the image from now on, unless another was uploaded
-    // while this Save was in flight. The response carries no image while the
-    // server is still processing it.
+    // Hand the preview to EventImage, which waits for the server to approve
+    // the file, unless another was uploaded while this Save was in flight. The
+    // response carries no image while the server is still processing it.
     if (state.uploadPreviewUrl && state.defaultEventImageId === sent.defaultEventImageId) {
       state.defaultEventImage = updated.defaultEventImage ?? state.defaultEventImage;
       state.uploadPreviewUrl = null;
@@ -1149,6 +1223,10 @@ onMounted(() => {
 .setting-confirm-actions {
   display: flex;
   gap: var(--pav-space-2);
+}
+
+.leave-dialog {
+  @include admin-dialog-layout;
 }
 
 // The tab is not a flex column, so the alerts carry their own spacing.

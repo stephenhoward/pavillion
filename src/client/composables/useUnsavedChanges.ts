@@ -1,4 +1,4 @@
-import { ref, nextTick } from 'vue';
+import { ref, nextTick, onScopeDispose } from 'vue';
 import type { Router, RouteLocationNormalized } from 'vue-router';
 import { CalendarEvent } from '@/common/model/events';
 
@@ -198,6 +198,13 @@ export function useUnsavedChanges() {
       resolvePendingGuard = resolve;
     });
   };
+
+  // A page unmounted before its navigation completes (its access was lost, say)
+  // has no dialog left to answer, so the navigation goes ahead.
+  onScopeDispose(() => {
+    isDirty.value = false;
+    settlePendingGuard(true);
+  }, true);
 
   return {
     isDirty,
