@@ -90,6 +90,28 @@ The steps are the same on every provider:
 
 **Worked example: AWS S3.** In the S3 console, create a bucket in your chosen region. Leave **Block all public access** on, which is the default for new buckets. Under **Bucket Versioning**, choose **Enable**. Under **Advanced settings**, enable **Object Lock** now if you want it, in compliance mode (see [Versioning or Object Lock](#versioning-or-object-lock)). Default encryption (SSE-S3) is already on for new AWS buckets. Create the bucket, then add the lifecycle rule from the next section under **Management**.
 
+<!-- The Backblaze B2 worked example runs through this page: the bucket here, then the keys, the variables and the restore steps. Commands checked against b2 command-line tool 5.0.4 and Backblaze's documentation on 2026-12-13. Not yet carried out end to end against a real B2 account; replace this sentence with the date when it has been. -->
+
+**Worked example: Backblaze B2.** A B2 account keeps all its data in one region. You choose the region when you sign up and can't change it afterward. Install Backblaze's [`b2` command-line tool](https://www.backblaze.com/docs/cloud-storage-command-line-tools) on your own computer, not on the server: you sign in to it with your account's master application key, which has full access to the account. Then create the bucket:
+
+```bash
+b2 account authorize   # asks for the master application key's ID, then the key
+b2 bucket create riverbend-pavillion-backups allPrivate \
+  --file-lock-enabled \
+  --default-server-side-encryption SSE-B2 \
+  --lifecycle-rule '{"fileNamePrefix": "pavillion-backups/", "daysFromUploadingToHiding": 180, "daysFromHidingToDeleting": 60}'
+b2 bucket update riverbend-pavillion-backups \
+  --default-retention-mode compliance \
+  --default-retention-period "30 days"
+```
+
+That covers all the required settings in the next section:
+
+- `allPrivate` blocks public access, and `SSE-B2` is server-side encryption.
+- B2 keeps every version of a file unless a lifecycle rule removes it, so there is no versioning setting to turn on.
+- The lifecycle rule uses B2's own terms. B2 *hides* a file 180 days after it was uploaded, which is its way of marking a file deleted, and deletes it for good 60 days after that. A file replaced by a newer upload counts as hidden from the moment it was replaced, so the same 60 days apply to it.
+- `--file-lock-enabled` and the second command turn on Object Lock in compliance mode, with a default retention of 30 days. Run both before the first backup is uploaded, because the retention applies only to files uploaded after it's set. If you decide that [versioning is enough](#versioning-or-object-lock) for you, leave out that option and the second command.
+
 On any other provider, look for the same settings under similar names, and note the endpoint URL your provider gives for the bucket's region. You'll set it as `BACKUP_S3_ENDPOINT`. On AWS leave it empty.
 
 ### Required bucket settings
@@ -109,7 +131,7 @@ Pavillion never deletes anything from the bucket, and the local pruning schedule
 
 Both stop an overwrite from destroying a backup. Versioning keeps the overwritten object as a noncurrent version for as long as your noncurrent-version rule allows. Object Lock goes further and refuses to remove an object until its retention period ends.
 
-- **Versioning** is enough for most instances, provided the server's key can't delete. The noncurrent-version expiry, 60 days in the lifecycle rule above, must be longer than the longest time an overwrite could go unnoticed. 60 days covers checking the bucket monthly; if you check less often, raise it, and raise it everywhere this guide uses the figure.
+- **Versioning** is enough for most instances, provided the server's key can't delete. The noncurrent-version expiry, 60 days in the lifecycle rule above, must be longer than the longest time an overwrite could go unnoticed. 60 days covers checking the bucket monthly; if you check less often, raise it, and raise it everywhere this guide uses the figure. On Backblaze B2, the window has to cover a hidden file as well. The `writeFiles` capability, which a key needs to upload, [also lets it hide a file](https://www.backblaze.com/docs/cloud-storage-application-key-capabilities). It doesn't let the key remove a version. Hiding puts a delete marker on top of the file and leaves its versions in place until the lifecycle rule deletes them, 60 days later or when their Object Lock retention ends, whichever is later. When you check the bucket, look for missing names as well as changed files.
 - **Object Lock in compliance mode** is for an instance that wants protection even against someone who gets hold of your provider account, and it is required when the server's key can delete. On AWS, turn it on when you create the bucket; that's the simple path, and some providers allow it only then. Set a default retention shorter than your 180-day expiry, such as 30 days.
 
 Object Lock comes in two modes, and only one holds against everyone. **Compliance mode** refuses removal by anyone, including the account owner, until retention ends, and its retention period can't be shortened once set: a longer period keeps backups past the expiry you chose, with no way to undo it. **Governance mode** can be bypassed by any user or key with the right permission, so it doesn't protect against someone who gets hold of such a key. Wherever this guide says Object Lock, it means compliance mode.
@@ -137,7 +159,21 @@ AWS shows the secret once. Copy the access key ID and the secret now.
 
 `pavillion-backups/` in the policy is the prefix: the start of every backup's name in the bucket. It's the default, and `BACKUP_S3_PREFIX` changes it. The prefix Pavillion uploads under, the one in this policy and the one in the [lifecycle rule](#required-bucket-settings) must always match. If the policy names a different prefix, every copy fails. If the lifecycle rule does, the copies never expire.
 
-Create a second key that can read the bucket, for restores, and keep it off the server, in your password manager. The write-only key can't download anything, by design.
+Create a second key that can read the bucket, for restores, and keep it off the server, in your password manager. The write-only key can't download anything, by design. On AWS, create a separate IAM user for the read key, never the server's user: every access key on a user carries all of that user's permissions, so the server's key could then read the backups too.
+
+**Worked example: Backblaze B2.** On your own computer, still signed in to the `b2` tool from [Create the bucket](#create-the-bucket), make both keys:
+
+```bash
+b2 key create --bucket riverbend-pavillion-backups --name-prefix pavillion-backups/ \
+  pavillion-backup-writer writeFiles
+b2 key create --bucket riverbend-pavillion-backups --name-prefix pavillion-backups/ \
+  pavillion-backup-reader readFiles,listFiles,listBuckets,readFileRetentions,readBucketRetentions
+b2 account clear       # forget the master application key on this computer
+```
+
+Each `b2 key create` prints the key's ID and then the key itself, and shows the key only this once. The first pair is for the server: the ID is the access key and the key is the secret. The second pair is the read key, for your password manager. Both work only on this bucket and only on names that start with `pavillion-backups/`.
+
+The server's key has `writeFiles` and nothing else, so it can't list the bucket, read a backup or remove one. It can still overwrite a file or hide it; [Versioning or Object Lock](#versioning-or-object-lock) covers what protects you from both.
 
 Not every provider can make a key this narrow. Before you rely on one, check whether your provider can make a key that can upload but not delete. If it can't, two things change:
 
@@ -155,9 +191,9 @@ Your provider must also be able to make a key that is limited to one prefix and 
 Each instance that shares the bucket needs its own:
 
 - **Prefix.** Set a different `BACKUP_S3_PREFIX` on each one, such as `riverbend/` and `hillside/`. Dumps are named by date and time, so two instances with the same prefix can overwrite each other's copies.
-- **Write-only key.** Use the [policy above](#a-write-only-key) with that instance's prefix in place of `pavillion-backups/`, and keep the `/` before the `*`: `riverbend*` also covers `riverbend-west/`. Never use one key for several prefixes: someone who breaks into one server could then overwrite the other instances' backups too. On AWS, create a separate IAM user for each instance, because a second access key on the same user carries all of that user's permissions. For the same reason, don't rely on one instance role shared by several instances.
-- **Read key**, if you keep one per prefix. To recover from a break-in, it must read the objects under the prefix and their older versions, and list the bucket and its versions limited to that prefix. On AWS that's `s3:GetObject` and `s3:GetObjectVersion` on `<bucket>/riverbend/*`, and `s3:ListBucket` and `s3:ListBucketVersions` on the bucket with an `s3:prefix` condition.
-- **Lifecycle rule.** Add one rule per prefix, with the `/` at the end. A rule for `riverbend` without it also covers `riverbend-west/`.
+- **Write-only key.** Use the [policy above](#a-write-only-key) with that instance's prefix in place of `pavillion-backups/`, and keep the `/` before the `*`: `riverbend*` also covers `riverbend-west/`. Never use one key for several prefixes: someone who breaks into one server could then overwrite the other instances' backups too. On AWS, create a separate IAM user for each instance, because a second access key on the same user carries all of that user's permissions. For the same reason, don't rely on one instance role shared by several instances. On B2, run the [`b2 key create` command](#a-write-only-key) once for each instance, with that instance's prefix as `--name-prefix`, again with the `/` at the end.
+- **Read key**, if you keep one per prefix. To recover from a break-in, it must read the objects under the prefix and their older versions, and list the bucket and its versions limited to that prefix. On AWS that's `s3:GetObject` and `s3:GetObjectVersion` on `<bucket>/riverbend/*`, and `s3:ListBucket` and `s3:ListBucketVersions` on the bucket with an `s3:prefix` condition. Give each read key its own IAM user, never the server's. On B2, use the read key command above with that instance's `--name-prefix`.
+- **Lifecycle rule.** Add one rule per prefix, with the `/` at the end. A rule for `riverbend` without it also covers `riverbend-west/`. On B2, setting a lifecycle rule with `b2 bucket update` replaces every rule the bucket already has, so repeat `--lifecycle-rule` for every prefix in the one command.
 
 Choose prefixes where none is the beginning of another. `riverbend/` and `hillside/` work. `community/` and `community/hillside/` don't, because a key or a lifecycle rule for the first also covers the second.
 
@@ -169,8 +205,8 @@ The prefix appears in the name of every file in the bucket and in the worker log
 
 Pavillion doesn't move the copies already in the bucket. They stay under the old prefix until a lifecycle rule expires them, so the old rule has to outlive them:
 
-1. Add a lifecycle rule for the new prefix, and keep the rule for the old one.
-2. Change the policy on the server's key to the new prefix. If your read key is limited to the old prefix, let it read both.
+1. Add a lifecycle rule for the new prefix, and keep the rule for the old one. On B2, give `b2 bucket update` both rules in one command, because it replaces the rules already there.
+2. Change the policy on the server's key to the new prefix. If your read key is limited to the old prefix, let it read both. On B2, you can't edit a key: create a new pair for the new prefix, put the new write-only key on the server in the next step, and keep the old read key until nothing is left under the old prefix. Delete the server's old key with `b2 key delete` once a copy has arrived under the new one.
 3. Straight after that, set `BACKUP_S3_PREFIX` and go through [Check the setup](#check-the-setup). Any copy made between changing the policy and restarting the worker fails and isn't tried again, so do these two steps together, well away from the nightly backup.
 4. Remove the old rule once nothing is left under the old prefix, noncurrent versions included. With the figures in this guide that takes about eight months. If you remove the rule sooner, whatever is left stays in the bucket until you delete it yourself.
 
@@ -188,6 +224,15 @@ BACKUP_S3_REGION=eu-central-1
 BACKUP_S3_ACCESS_KEY=AKIAIOSFODNN7EXAMPLE
 # BACKUP_S3_ENDPOINT=https://s3.eu-central-003.backblazeb2.com   # S3-compatible providers only
 # BACKUP_S3_PREFIX=pavillion-backups/   # the default; must match the key's policy and the lifecycle rule
+```
+
+On Backblaze B2, the endpoint is `https://s3.<region>.backblazeb2.com`. The Buckets page shows it next to the bucket's name. The region to set is the part between `s3.` and `.backblazeb2.com`, and the access key is the ID of the write-only key:
+
+```bash
+BACKUP_S3_BUCKET=riverbend-pavillion-backups
+BACKUP_S3_REGION=eu-central-003
+BACKUP_S3_ENDPOINT=https://s3.eu-central-003.backblazeb2.com
+BACKUP_S3_ACCESS_KEY=<ID of pavillion-backup-writer>
 ```
 
 Put the secret in a file rather than in `.env`. A value passed as a plain `BACKUP_S3_SECRET_KEY` variable shows up in `docker inspect pavillion-worker` to anyone who can run Docker commands on the host. A file mounted as a Docker secret doesn't. Write the secret into `secrets/`:
@@ -257,7 +302,13 @@ With neither key set, the worker uses whatever credentials its environment provi
    ```
 
 4. Wait for `Manual backup completed` in the worker log. The upload happens before that line, so once it appears the copy is either in the bucket or has failed.
-5. Open the bucket in your provider's console, using your read access, not the server's key. You should see `pavillion-backups/pavillion_<date>_<time>_manual.dump`, the same size as the file in the host backups directory. If you changed the prefix, look under yours instead.
+5. Open the bucket in your provider's console, using your read access, not the server's key. You should see `pavillion-backups/pavillion_<date>_<time>_manual.dump`, the same size as the file in the host backups directory. If you changed the prefix, look under yours instead. An access key doesn't sign in to a console, so if the read key is all you have, list the files with it from a machine that isn't the server:
+
+   ```bash
+   aws s3 ls s3://riverbend-pavillion-backups/pavillion-backups/
+   ```
+
+   Keep the prefix and its `/` in that command: a read key limited to one prefix can't list the top of the bucket. Add `--endpoint-url` for an S3-compatible provider.
 
 From then on, every backup the worker makes, the nightly one and any you queue by hand, is copied the same way. A dump that fails the "verified" check isn't copied.
 
@@ -296,9 +347,11 @@ aws s3 cp s3://riverbend-pavillion-backups/pavillion-backups/pavillion_20260315_
 PAVILLION_BACKUP_DIR="$PWD/restore" ./scripts/restore-drill.sh
 ```
 
+If the file you expect isn't in the bucket, list every version under the prefix, as in step 1 below, before you decide it's gone. On B2 it may be hidden, with its versions still there to download. If it's hidden and was uploaded less than 180 days ago, the lifecycle rule didn't hide it, so treat it as a suspected compromise and carry on with the rest of those steps. If there is no version at all, the copy may never have arrived; see [What a failure looks like](#what-a-failure-looks-like).
+
 #### Restoring after a suspected compromise
 
-If someone may have had the server's key, don't trust the newest object under a name. The write-only key can't read or delete, but it can overwrite a dump with another file under the same name, or upload new files with plausible names. A restore runs the dump's SQL against your database, so a planted dump is not harmless.
+If someone may have had the server's key, don't trust the newest object under a name. The write-only key can't read or delete, but it can overwrite a dump with another file under the same name (or, on B2, hide it), or upload new files with plausible names. A restore runs the dump's SQL against your database, so a planted dump is not harmless.
 
 1. List every version under the prefix, with your read key:
 
