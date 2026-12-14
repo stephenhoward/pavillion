@@ -625,6 +625,94 @@ describe('FundingService', () => {
       });
     });
 
+    /**
+     * The provider delivers one event concurrently: both deliveries pass the
+     * dedupe read, and the event log's unique index decides between them.
+     */
+    describe('concurrent delivery of one event', () => {
+      let plan: FundingPlanEntity;
+      let event: WebhookEvent;
+      let paymentFailed: sinon.SinonSpy;
+
+      const loggedEvents = () => FundingEventEntity.count({ where: { provider_event_id: event.eventId } });
+
+      beforeEach(async () => {
+        const accountId = uuidv4();
+        await AccountEntity.create({
+          id: accountId,
+          email: `${accountId}@pavillion.dev`,
+          password_hash: 'hash',
+          status: 'active',
+          languages: 'en',
+        } as any);
+
+        const providerModel = new ProviderConfig(uuidv4(), 'stripe');
+        providerModel.enabled = true;
+        providerModel.displayName = 'Credit Card';
+        const providerEntity = ProviderConfigEntity.fromModel(providerModel);
+        await providerEntity.save();
+
+        plan = await FundingPlanEntity.create({
+          id: uuidv4(),
+          account_id: accountId,
+          provider_config_id: providerEntity.id,
+          provider_subscription_id: `sub_${uuidv4()}`,
+          provider_customer_id: 'cus_concurrent',
+          status: 'active',
+          billing_cycle: 'monthly',
+          amount: 1000000,
+          currency: 'USD',
+          current_period_start: new Date(Date.now() - 30 * DAY),
+          current_period_end: new Date(Date.now() + DAY),
+        });
+
+        event = {
+          eventId: `evt_${uuidv4()}`,
+          eventType: 'invoice.payment_failed',
+          subscriptionId: plan.provider_subscription_id,
+          status: 'past_due',
+          rawPayload: {},
+        };
+
+        paymentFailed = sandbox.spy();
+        eventBus.on('funding:plan:payment_failed', paymentFailed);
+      });
+
+      it('should settle as already processed when another delivery logs the event first', async () => {
+        await FundingEventEntity.create({
+          id: uuidv4(),
+          funding_plan_id: plan.id,
+          event_type: event.eventType,
+          provider_event_id: event.eventId,
+          payload: '{}',
+          processed_at: new Date(),
+        });
+        // This delivery's dedupe read ran before the other one committed.
+        const dedupeRead = sandbox.stub(FundingEventEntity, 'findOne');
+        dedupeRead.callThrough();
+        dedupeRead.onFirstCall().resolves(null);
+
+        await expect(service.processWebhookEvent(event, plan.provider_config_id)).resolves.toBeUndefined();
+        await new Promise(resolve => setImmediate(resolve));
+
+        // The plan was seeded without the event's status, so a write or an
+        // announcement made by the losing delivery would show here.
+        await plan.reload();
+        expect(plan.status).toBe('active');
+        expect(paymentFailed.called).toBe(false);
+        expect(await loggedEvents()).toBe(1);
+      });
+
+      it('should propagate any other failure and leave the event unlogged for the redelivery', async () => {
+        sandbox.stub(FundingPlanEntity.prototype, 'save').rejects(new Error('connection lost'));
+
+        await expect(service.processWebhookEvent(event, plan.provider_config_id))
+          .rejects.toThrow('connection lost');
+
+        expect(await loggedEvents()).toBe(0);
+      });
+    });
+
     it('should propagate a checkout plan-creation failure so the provider retries', async () => {
       // The session-return path degrades this failure to a still-open status;
       // the webhook path must not, or the provider would never redeliver.
