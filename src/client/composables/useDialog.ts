@@ -201,6 +201,10 @@ export function useDialog(
     if (el) {
       // Idempotent: safe even if open() never registered the listener.
       el.removeEventListener('keydown', handleKeydown);
+      // The page behind an open modal dialog is inert and cannot take focus.
+      if (el.open) {
+        el.close();
+      }
     }
     if (typeof document !== 'undefined') {
       document.body.classList.remove('modal-open');
