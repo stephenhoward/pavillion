@@ -6,6 +6,7 @@ import sinon from 'sinon';
 
 import { mountComponent } from '@/client/test/lib/vue';
 import Setup from '@/client/components/logged_out/setup.vue';
+import enSetup from '@/client/locales/en/setup.json';
 
 const routes: RouteRecordRaw[] = [
   { path: '/setup', component: {}, name: 'setup' },
@@ -351,6 +352,44 @@ describe('Setup Component', () => {
 
       // API should NOT have been called since validation failed
       expect(mockSetupService.completeSetup).not.toHaveBeenCalled();
+    });
+
+    it('says the address is not valid, on the email field only, without calling the service', async () => {
+      const mockSetupService = {
+        completeSetup: vi.fn(),
+        checkSetupStatus: vi.fn().mockResolvedValue({ setupRequired: true }),
+      };
+      const { wrapper } = await mountSetup(mockSetupService);
+
+      await fillValidForm(wrapper);
+      await wrapper.find('input[type="email"]').setValue('admin@example');
+      await wrapper.find('form').trigger('submit.prevent');
+      await flushPromises();
+
+      expect(wrapper.find('.error-alert').text()).toBe(enSetup.error_invalid_email);
+      expect(wrapper.find('#setup-email').attributes('aria-invalid')).toBe('true');
+      expect(wrapper.find('#setup-email').attributes('aria-describedby')).toBe('setup-error');
+      for (const id of ['setup-token', 'setup-password', 'setup-password-confirm', 'setup-site-title']) {
+        expect(wrapper.find(`#${id}`).attributes('aria-invalid')).toBe('false');
+      }
+      expect(mockSetupService.completeSetup).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['server text that is not a key', new Error('Invalid email format')],
+      ['server text that is a real setup key', new Error('title')],
+    ])('shows the generic error for %s', async (_label, rejection) => {
+      const mockSetupService = {
+        completeSetup: vi.fn().mockRejectedValue(rejection),
+        checkSetupStatus: vi.fn().mockResolvedValue({ setupRequired: true }),
+      };
+      const { wrapper } = await mountSetup(mockSetupService);
+
+      await fillValidForm(wrapper);
+      await wrapper.find('form').trigger('submit.prevent');
+      await flushPromises();
+
+      expect(wrapper.find('.error-alert').text()).toBe(enSetup.error_unknown);
     });
   });
 });

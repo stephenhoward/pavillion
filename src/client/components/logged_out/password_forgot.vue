@@ -67,10 +67,16 @@ import { useTranslation } from 'i18next-vue';
 import { isValidEmail } from '@/common/validation/email';
 import ErrorAlert from './error-alert.vue';
 import SuccessState from './success-state.vue';
+import { errorNameKey } from '@/client/composables/errorNameKey';
 
 const { t } = useTranslation('authentication', {
   keyPrefix: 'forgot_password',
 });
+
+const ERROR_NAME_KEYS = {
+  RateLimitError: 'RateLimitError',
+  PasswordResetGenerationError: 'PasswordResetGenerationError',
+};
 const authentication = inject('authn');
 
 const router = useRouter();
@@ -95,29 +101,7 @@ async function startReset() {
     state.showSuccess = true;
   }
   catch (error: unknown) {
-    let errorKey = 'unknown_error';
-
-    // Type guard - check if error is an object with response property
-    if (error && typeof error === 'object' && 'response' in error) {
-      const responseError = error as any;
-      if (responseError.response && responseError.response.data) {
-        const data = responseError.response.data;
-        // Prefer errorName field for structured errors
-        if (data.errorName && typeof data.errorName === 'string') {
-          errorKey = data.errorName;
-        }
-        // Fallback to error field for legacy responses
-        else if (data.error && typeof data.error === 'string') {
-          errorKey = data.error;
-        }
-      }
-    }
-    // Handle string errors
-    else if (typeof error === 'string') {
-      errorKey = error;
-    }
-
-    state.error = t(errorKey);
+    state.error = t(errorNameKey(error, ERROR_NAME_KEYS));
   }
 }
 </script>

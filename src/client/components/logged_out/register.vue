@@ -63,6 +63,7 @@ import { useTranslation } from 'i18next-vue';
 import { isValidEmail } from '@/common/validation/email';
 import ErrorAlert from './error-alert.vue';
 import SuccessState from './success-state.vue';
+import { errorNameKey } from '@/client/composables/errorNameKey';
 import PolicyLink from '@/client/components/common/PolicyLink.vue';
 
 const site_config = inject('site_config');
@@ -71,6 +72,12 @@ const authn = inject('authn');
 const { t } = useTranslation('registration', {
   keyPrefix: 'register',
 });
+
+const ERROR_NAME_KEYS = {
+  RateLimitError: 'rate_limited',
+  AccountRegistrationClosedError: 'registration_closed',
+  AccountCreationError: 'error_creating_account',
+};
 
 const props = defineProps(['error', 'em']);
 const state = reactive({
@@ -113,20 +120,7 @@ async function doRegister() {
     state.showSuccess = true;
   }
   catch(error) {
-
-    let error_text = "unknown_error";
-
-    if ( typeof error  == "object" && "message" in error ) {
-      error_text = error.message;
-    }
-    else if ( typeof error == "string" ) {
-      error_text = error;
-    }
-    else {
-      console.log(error);
-    }
-
-    state.err = t(error_text) || error_text;
+    state.err = t(errorNameKey(error, ERROR_NAME_KEYS));
   }
 }
 </script>
