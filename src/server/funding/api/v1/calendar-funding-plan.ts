@@ -9,6 +9,7 @@ import {
   FundingPlanNotFoundError,
   CalendarFundingPlanNotFoundError,
   DuplicateCalendarFundingPlanError,
+  CalendarCoveredByAnotherPlanError,
 } from '@/common/exceptions/funding';
 import { CalendarNotFoundError } from '@/common/exceptions/calendar';
 import { limitCalendarFundingPlanByAccount } from '@/server/common/middleware/rate-limiters';
@@ -125,6 +126,9 @@ export default class CalendarFundingPlanRoutes {
       }
       else if (error instanceof DuplicateCalendarFundingPlanError) {
         res.status(409).json({ error: error.message, errorName: 'DuplicateCalendarFundingPlanError' });
+      }
+      else if (error instanceof CalendarCoveredByAnotherPlanError) {
+        res.status(409).json({ error: error.message, errorName: 'CalendarCoveredByAnotherPlanError' });
       }
       else if (error instanceof UniqueConstraintError) {
         // Backstop for the partial unique index on open allocations. The
