@@ -46,9 +46,12 @@ services:
   nginx:
     image: nginx:alpine
     container_name: pavillion-federation-nginx
+    # Loopback only: some GitHub-hosted runners have a process listening on
+    # 127.0.0.2:443, which makes a bind to all addresses fail
+    # (actions/runner-images issue 15496).
     ports:
-      - "80:80"
-      - "443:443"
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"
     volumes:
       - ./docker/federation/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./docker/federation/ssl:/etc/nginx/ssl:ro
