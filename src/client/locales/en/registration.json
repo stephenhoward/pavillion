@@ -52,6 +52,12 @@
     "bad_token": "Invalid or expired invitation code",
     "unknown_error": "An unknown error occurred",
     "password_too_short": "Password must be at least 8 characters",
-    "password_needs_variety": "Password must include at least two of: letters, numbers, special characters"
+    "password_needs_variety": "Password must include at least two of: letters, numbers, special characters",
+    "checking": "Checking your invitation…",
+    "rate_limited_title": "Too many attempts",
+    "rate_limited": "Too many requests have come from your network. Wait a few minutes, then try again.",
+    "check_failed_title": "We could not check your invitation",
+    "check_failed": "The invitation could not be checked. This may be a connection problem. Try again with the same link.",
+    "try_again": "Try again"
   }
 }

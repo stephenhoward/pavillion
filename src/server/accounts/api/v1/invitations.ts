@@ -81,12 +81,19 @@ export default class AccountInvitationRouteHandlers {
   /**
    * Reports whether an invitation code is usable and, if so, the address it
    * was sent to. The code is a bearer credential emailed to that address, so
-   * the address is the only detail disclosed. Unknown, expired and consumed
-   * codes share one 404 body.
+   * the address is the only detail disclosed. A code that can no longer
+   * create an account (unknown, expired, consumed, or one whose address
+   * already has an account) shares one 404 body; such an invitation is
+   * settled by the inviter resending it.
    */
   async checkInviteCode(req: Request, res: Response) {
     try {
       const invitation = await this.service.validateInviteCode(req.params.code);
+      if ( await this.service.getAccountByEmail(invitation.email) ) {
+        res.status(404);
+        res.json({ error: 'Invalid or expired invitation code', errorName: 'InvalidInviteCodeError' });
+        return;
+      }
       res.json({ valid: true, email: invitation.email });
     }
     catch {

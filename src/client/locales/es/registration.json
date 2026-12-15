@@ -52,6 +52,12 @@
     "bad_token": "Código de invitación inválido o expirado",
     "unknown_error": "Ocurrió un error desconocido",
     "password_too_short": "La contraseña debe tener al menos 8 caracteres",
-    "password_needs_variety": "La contraseña debe incluir al menos dos de: letras, números, caracteres especiales"
+    "password_needs_variety": "La contraseña debe incluir al menos dos de: letras, números, caracteres especiales",
+    "checking": "Comprobando tu invitación…",
+    "rate_limited_title": "Demasiados intentos",
+    "rate_limited": "Se han recibido demasiadas solicitudes desde tu red. Espera unos minutos e intenta de nuevo.",
+    "check_failed_title": "No pudimos comprobar tu invitación",
+    "check_failed": "No se pudo comprobar la invitación. Puede ser un problema de conexión. Intenta de nuevo con el mismo enlace.",
+    "try_again": "Intentar de nuevo"
   }
 }

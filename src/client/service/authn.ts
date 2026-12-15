@@ -351,26 +351,17 @@ export default class AuthenticationService {
    * @param {string} code - Invitation code to validate
    * @returns {Promise<any>} Response data from the server unchanged:
    *   `{ valid: true, email }`, the address the invitation was sent to
-   * @throws Will throw an error if the code is invalid or empty
+   * @throws EmptyValueError if the code is empty. Any failed request rejects
+   *   with the axios error unchanged; callers read
+   *   `error.response.data.errorName` and `error.response.status`.
    */
   async check_invite_token(code: string) {
     if (!code || code === '') {
       throw new EmptyValueError('no_invite_code_provided');
     }
 
-    try {
-      let response = await axios.get(this._accountUrl('/invitations/' + encodeURIComponent(code)));
-      return response.data;
-    }
-    catch (error) {
-      if (axios.isAxiosError(error)) {
-        const axiosError = error as AxiosError;
-        if (axiosError.response) {
-          throw new Error(`Request failed with status ${axiosError.response.status}`);
-        }
-      }
-      throw(error);
-    }
+    const response = await axios.get(this._accountUrl('/invitations/' + encodeURIComponent(code)));
+    return response.data;
   }
 
   /**

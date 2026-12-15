@@ -769,6 +769,7 @@ describe ('Invitations API', () => {
     let stub2 = sandbox.stub(accountsInterface,'validateInviteCode');
     const mockInvitation = { invitation_code: 'test_code' } as any;
     stub2.resolves(mockInvitation);
+    sandbox.stub(accountsInterface, 'getAccountByEmail').resolves(undefined);
     router.get('/handler', inviteHandlers.checkInviteCode.bind(inviteHandlers));
 
     const response = await request(testApp(router)).get('/handler');
@@ -776,6 +777,18 @@ describe ('Invitations API', () => {
     expect(response.status).toBe(200);
     expect(response.body.valid).toBe(true);
     expect(stub2.called).toBe(true);
+  });
+
+  it('check invite code: answers the 404 without the email when the address already has an account', async () => {
+    sandbox.stub(accountsInterface, 'validateInviteCode').resolves({ invitation_code: 'test_code', email: 'taken@example.com' } as any);
+    sandbox.stub(accountsInterface, 'getAccountByEmail').resolves(new Account('id', 'taken', 'taken@example.com'));
+    router.get('/handler', inviteHandlers.checkInviteCode.bind(inviteHandlers));
+
+    const response = await request(testApp(router)).get('/handler');
+
+    expect(response.status).toBe(404);
+    expect(response.body.errorName).toBe('InvalidInviteCodeError');
+    expect(JSON.stringify(response.body)).not.toContain('taken@example.com');
   });
 
   it('check invite code: should fail', async () => {
