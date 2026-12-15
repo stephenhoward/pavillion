@@ -56,9 +56,9 @@ npm run dev:backend      # Backend only
 npm start                # Production server
 
 # Testing
-npm test                 # Unit tests only; excludes server integration tests (run those with test:integration)
-npm run test:unit        # Unit tests only (same set as npm test, silent)
-npm run test:integration # Server integration tests only
+npm test                 # Unit tests and the frontend's integration tests; NOT the server integration tests (run test:integration)
+npm run test:unit        # Same tests as npm test, with less output
+npm run test:integration # Server integration tests (and the client and site ones)
 npm run test:e2e         # Single-instance e2e, Chromium only (fast, no Docker)
 npm run test:e2e:webkit  # Specs listed in the webkit project's testMatch, in WebKit (needs: npx playwright install webkit)
 npm run test:federation  # Federation e2e (requires Docker; see Federation Stack below)
