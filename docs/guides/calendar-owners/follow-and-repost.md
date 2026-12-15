@@ -86,7 +86,7 @@ If you change your mind, click <Btn>Repost</Btn> on the same event in your feed;
 
 ## When other calendars connect to yours
 
-If you want your events on your town's community calendar, that calendar has to follow yours. You can't push events to another calendar, because a calendar only lists events from calendars it follows. Once it follows you, its curator reposts your events by hand, or has set the follow to repost them automatically.
+If you want your events on your town's community calendar, that calendar has to follow yours. You can't push events to another calendar: its curator picks what to repost from the calendars it follows. Once it follows you, its curator reposts your events by hand, or has set the follow to repost them automatically.
 
 So send the curator your calendar's public address, in the form `calendar-name@domain.example`, and ask them to follow it. See [Find calendars worth connecting to](#find-calendars-worth-connecting-to) for how addresses work.
 
