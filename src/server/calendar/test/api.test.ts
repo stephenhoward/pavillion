@@ -503,6 +503,7 @@ describe('Editor API', () => {
         .get('/handler');
 
       expect(response.status).toBe(404);
+      expect(response.body.errorName).toBe('CalendarNotFoundError');
       expect(response.body.error).toBe('Calendar not found');
     });
 
@@ -518,6 +519,7 @@ describe('Editor API', () => {
         .get('/handler');
 
       expect(response.status).toBe(403);
+      expect(response.body.errorName).toBe('CalendarEditorPermissionError');
       expect(response.body.error).toBe('Permission denied: only calendar owner can view editors');
     });
 
@@ -633,6 +635,7 @@ describe('Editor API', () => {
         .send({ email: 'email@pavillion.dev' });
 
       expect(response.status).toBe(404);
+      expect(response.body.errorName).toBe('CalendarNotFoundError');
       expect(response.body.error).toBe('Calendar not found');
     });
 
@@ -649,6 +652,7 @@ describe('Editor API', () => {
         .send({ email: 'email@pavillion.dev' });
 
       expect(response.status).toBe(404);
+      expect(response.body.errorName).toBe('NotFoundError');
       expect(response.body.error).toBe('Account does not exist');
     });
 
@@ -665,6 +669,7 @@ describe('Editor API', () => {
         .send({ email: 'email@pavillion.dev' });
 
       expect(response.status).toBe(403);
+      expect(response.body.errorName).toBe('CalendarEditorPermissionError');
       expect(response.body.error).toBe('Permission denied: cannot grant edit access');
     });
 
@@ -681,6 +686,7 @@ describe('Editor API', () => {
         .send({ email: 'email@pavillion.dev' });
 
       expect(response.status).toBe(409);
+      expect(response.body.errorName).toBe('EditorAlreadyExistsError');
       expect(response.body.error).toBe('Editor relationship already exists');
     });
 
@@ -779,6 +785,7 @@ describe('Editor API', () => {
         .delete('/handler');
 
       expect(response.status).toBe(404);
+      expect(response.body.errorName).toBe('CalendarNotFoundError');
       expect(response.body.error).toBe('Calendar not found');
     });
 
@@ -795,6 +802,7 @@ describe('Editor API', () => {
         .delete('/handler');
 
       expect(response.status).toBe(404);
+      expect(response.body.errorName).toBe('NotFoundError');
       expect(response.body.error).toBe('Account does not exist');
     });
 
@@ -811,6 +819,7 @@ describe('Editor API', () => {
         .delete('/handler');
 
       expect(response.status).toBe(403);
+      expect(response.body.errorName).toBe('CalendarEditorPermissionError');
       expect(response.body.error).toBe('Permission denied: cannot revoke edit access');
       expect(removeStub.called).toBe(true);
     });
@@ -844,6 +853,7 @@ describe('Editor API', () => {
         .delete('/handler');
 
       expect(response.status).toBe(404);
+      expect(response.body.errorName).toBe('EditorNotFoundError');
       expect(response.body.error).toBe('Editor relationship not found');
       expect(removeStub.called).toBe(true);
     });
@@ -873,6 +883,7 @@ describe('Editor API', () => {
         .delete('/handler');
 
       expect(response.status).toBe(404);
+      expect(response.body.errorName).toBe('CalendarNotFoundError');
       expect(response.body.error).toBe('Calendar not found');
     });
 
@@ -889,6 +900,7 @@ describe('Editor API', () => {
         .delete('/handler');
 
       expect(response.status).toBe(403);
+      expect(response.body.errorName).toBe('CalendarEditorPermissionError');
       expect(response.body.error).toBe('Only calendar owners can cancel invitations');
     });
 
@@ -905,6 +917,7 @@ describe('Editor API', () => {
         .delete('/handler');
 
       expect(response.status).toBe(404);
+      expect(response.body.errorName).toBe('NotFoundError');
       expect(response.body.error).toBe('Invitation not found');
     });
 
@@ -964,6 +977,7 @@ describe('Editor API', () => {
         .post('/handler');
 
       expect(response.status).toBe(404);
+      expect(response.body.errorName).toBe('CalendarNotFoundError');
       expect(response.body.error).toBe('Calendar not found');
     });
 
@@ -980,6 +994,7 @@ describe('Editor API', () => {
         .post('/handler');
 
       expect(response.status).toBe(403);
+      expect(response.body.errorName).toBe('CalendarEditorPermissionError');
       expect(response.body.error).toBe('Only calendar owners can resend invitations');
     });
 
@@ -996,6 +1011,7 @@ describe('Editor API', () => {
         .post('/handler');
 
       expect(response.status).toBe(404);
+      expect(response.body.errorName).toBe('NotFoundError');
       expect(response.body.error).toBe('Invitation not found');
     });
 

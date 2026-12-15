@@ -117,6 +117,7 @@
     "error_editor_already_exists": "Este usuario ya es editor de este calendario.",
     "error_invite_already_exists": "Ya se ha enviado una invitación a esta dirección de correo electrónico.",
     "error_adding_editor": "Error al añadir el editor",
+    "error_editor_rate_limited": "Se han añadido demasiados editores o reenviado demasiadas invitaciones en poco tiempo. Espera un rato e inténtalo de nuevo.",
     "error_editor_not_found": "Editor no encontrado",
     "error_removing_editor": "Error al eliminar el editor",
     "editor_added_success": "Se añadió correctamente a {{email}} como editor",

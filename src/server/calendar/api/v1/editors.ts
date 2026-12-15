@@ -67,13 +67,13 @@ class EditorRoutes {
       if (error instanceof CalendarEditorPermissionError) {
         res.status(403).json({
           "error": error.message,
-          errorName: 'ForbiddenError',
+          errorName: error.name,
         });
       }
       else if (error instanceof CalendarNotFoundError) {
         res.status(404).json({
           "error": error.message,
-          errorName: 'NotFoundError',
+          errorName: error.name,
         });
       }
       else {
@@ -128,7 +128,7 @@ class EditorRoutes {
       if (error instanceof CalendarEditorPermissionError) {
         res.status(403).json({
           "error": error.message,
-          errorName: 'ForbiddenError',
+          errorName: error.name,
         });
       }
       else if (error instanceof EditorAlreadyExistsError) {
@@ -152,7 +152,13 @@ class EditorRoutes {
       else if (error instanceof ValidationError) {
         ExpressHelper.sendValidationError(res, error);
       }
-      else if (error instanceof CalendarNotFoundError || error instanceof noAccountExistsError) {
+      else if (error instanceof CalendarNotFoundError) {
+        res.status(404).json({
+          "error": error.message,
+          errorName: error.name,
+        });
+      }
+      else if (error instanceof noAccountExistsError) {
         res.status(404).json({
           "error": error.message,
           errorName: 'NotFoundError',
@@ -191,16 +197,22 @@ class EditorRoutes {
       if (error instanceof CalendarEditorPermissionError) {
         res.status(403).json({
           "error": error.message,
-          errorName: 'ForbiddenError',
+          errorName: error.name,
         });
       }
       else if (error instanceof EditorNotFoundError) {
         res.status(404).json({
           "error": error.message,
-          errorName: 'NotFoundError',
+          errorName: error.name,
         });
       }
-      else if (error instanceof CalendarNotFoundError || error instanceof noAccountExistsError) {
+      else if (error instanceof CalendarNotFoundError) {
+        res.status(404).json({
+          "error": error.message,
+          errorName: error.name,
+        });
+      }
+      else if (error instanceof noAccountExistsError) {
         res.status(404).json({
           "error": error.message,
           errorName: 'NotFoundError',
@@ -248,19 +260,19 @@ class EditorRoutes {
       if (error instanceof CalendarEditorPermissionError) {
         res.status(403).json({
           "error": error.message,
-          errorName: 'ForbiddenError',
+          errorName: error.name,
         });
       }
       else if (error instanceof EditorNotFoundError) {
         res.status(404).json({
           "error": error.message,
-          errorName: 'NotFoundError',
+          errorName: error.name,
         });
       }
       else if (error instanceof CalendarNotFoundError) {
         res.status(404).json({
           "error": error.message,
-          errorName: 'NotFoundError',
+          errorName: error.name,
         });
       }
       else {
@@ -301,13 +313,13 @@ class EditorRoutes {
       if (error instanceof CalendarEditorPermissionError) {
         res.status(403).json({
           "error": error.message,
-          errorName: 'ForbiddenError',
+          errorName: error.name,
         });
       }
       else if (error instanceof CalendarNotFoundError) {
         res.status(404).json({
           "error": error.message,
-          errorName: 'NotFoundError',
+          errorName: error.name,
         });
       }
       else if (error.message === 'Invitation not found or not associated with this calendar') {
@@ -361,13 +373,13 @@ class EditorRoutes {
       if (error instanceof CalendarEditorPermissionError) {
         res.status(403).json({
           "error": error.message,
-          errorName: 'ForbiddenError',
+          errorName: error.name,
         });
       }
       else if (error instanceof CalendarNotFoundError) {
         res.status(404).json({
           "error": error.message,
-          errorName: 'NotFoundError',
+          errorName: error.name,
         });
       }
       else if (error.message === 'Invitation not found or not associated with this calendar') {

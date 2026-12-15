@@ -93,6 +93,30 @@ describe('Editors component — add editor pending invitation behaviour', () => 
     expect(wrapper.vm.state.success).toBe('editor_invited_pending');
   });
 
+  it('matches a pending invitation case-insensitively, since the server stores it lowercased', async () => {
+    vi.spyOn(CalendarService.prototype, 'listCalendarEditors')
+      .mockResolvedValueOnce({ activeEditors: [], pendingInvitations: [] })
+      .mockResolvedValueOnce({
+        activeEditors: [],
+        pendingInvitations: [{ id: 'inv-1', email: 'new.person@example.org' }],
+      });
+    vi.spyOn(CalendarService.prototype, 'grantEditAccess')
+      .mockResolvedValue(undefined as any);
+
+    const wrapper = createWrapper();
+    await nextTick();
+    await nextTick();
+
+    wrapper.vm.state.showAddForm = true;
+    wrapper.vm.state.newEmail = 'New.Person@Example.org';
+    await nextTick();
+
+    await wrapper.vm.addEditor();
+    await nextTick();
+
+    expect(wrapper.vm.state.success).toBe('editor_invited_pending');
+  });
+
   it('shows the normal success message when the submitted email appears as an active editor', async () => {
     const registeredEmail = 'registered@example.com';
 
