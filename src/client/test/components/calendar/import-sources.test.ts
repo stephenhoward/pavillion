@@ -274,8 +274,8 @@ describe('ImportSourcesSection', () => {
     });
 
     it.each([
-      [1, '1 image was imported.'],
-      [3, '3 images were imported.'],
+      [1, '1 image was added or refreshed.'],
+      [3, '3 images were added or refreshed.'],
     ])('puts the images clause first in the file-import toast at a count of %i', async (count, clause) => {
       const message = await uploadAndReadToast({ imagesImported: count, eventsDispatchIncomplete: 1 });
       expect(message).toBe(`Import complete: 3 added, 1 updated. ${clause} 1 event may not have finished processing. If it is missing for your followers, contact your instance administrator.`);
@@ -877,8 +877,8 @@ describe('ImportSourcesSection', () => {
     });
 
     it.each([
-      [1, '1 image was imported.'],
-      [3, '3 images were imported.'],
+      [1, '1 image was added or refreshed.'],
+      [3, '3 images were added or refreshed.'],
     ])('puts the images clause first in the sync toast at a count of %i', async (count, clause) => {
       const message = await syncAndReadToast(0, count);
       expect(message).toBe(`Sync complete: 4 added, 0 updated. ${clause}`);
