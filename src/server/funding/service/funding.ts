@@ -2686,8 +2686,8 @@ export default class FundingService {
     }
 
     // Ids only (DEC-004): the kept plan's id resolves to its account for an
-    // operator who needs it. Quoted by the funding setup guide. Two racing
-    // completions may each log it; a missed refund is worse than a repeat line.
+    // operator who needs it. Two racing completions may each log it; a
+    // missed refund is worse than a repeat line.
     logger.error(
       { subscriptionId, keptPlanId },
       'Cancelled a duplicate checkout for an account that already holds a funding plan; refund its first payment by hand',
