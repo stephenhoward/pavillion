@@ -117,6 +117,7 @@
     "error_editor_already_exists": "Cet utilisateur est déjà éditeur de ce calendrier.",
     "error_invite_already_exists": "Une invitation a déjà été envoyée à cette adresse e-mail.",
     "error_adding_editor": "Échec de l'ajout de l'éditeur",
+    "error_editor_rate_limited": "Trop d'éditeurs ajoutés ou d'invitations renvoyées en peu de temps. Patientez un moment, puis réessayez.",
     "error_editor_not_found": "Éditeur introuvable",
     "error_removing_editor": "Échec de la suppression de l'éditeur",
     "editor_added_success": "{{email}} a été ajouté avec succès en tant qu'éditeur",

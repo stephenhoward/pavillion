@@ -483,6 +483,7 @@ behaviour.
 | `moderation.byEmail` | Email address | 3 verification emails per 24 hours |
 | `moderation.byAccount` | Account | 20 report submissions per hour |
 | `moderation.federatedReportByInstance` | Event and the sending host's registrable domain | 5 federated reports per 24 hours |
+| `editorGrant.byAccount` | Account | 20 editor additions or invitation resends per hour |
 | `publicWidget.byIp` | IP address | 300 per 15 minutes |
 | `publicEventInstance.byIp` | IP address | 120 per 15 minutes |
 | `publicCalendarList.byIp` | IP address | 60 per minute |

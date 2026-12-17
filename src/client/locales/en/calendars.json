@@ -117,6 +117,7 @@
     "error_editor_already_exists": "This user is already an editor on this calendar.",
     "error_invite_already_exists": "An invitation has already been sent to this email address.",
     "error_adding_editor": "Failed to add editor",
+    "error_editor_rate_limited": "Too many editors added or invitations resent in a short time. Wait a while, then try again.",
     "error_editor_not_found": "Editor not found",
     "error_removing_editor": "Failed to remove editor",
     "editor_added_success": "Successfully added {{email}} as an editor",
