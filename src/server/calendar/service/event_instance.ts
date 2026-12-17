@@ -1804,6 +1804,43 @@ export default class EventInstanceService {
   }
 
   /**
+   * The start of the event's next stored occurrence after `afterDate` that no
+   * cancellation covers, or null. Reads event_instance only; never expands a
+   * recurrence.
+   *
+   * A cancelled occurrence can still have a row, so the query leaves out the
+   * starts of the event's exclusion schedules, hidden and shown alike. Null is
+   * also returned, without a query, when those schedules cannot settle which
+   * rows are cancelled: no positive schedule is loaded, or an exclusion recurs.
+   *
+   * @param event - The event; its schedules must be loaded
+   * @param afterDate - Only occurrences strictly after this instant count
+   * @returns The occurrence's start in UTC, or null when no stored row
+   *   qualifies
+   */
+  async findNextStoredOccurrence(event: CalendarEvent, afterDate: DateTime): Promise<DateTime | null> {
+    const schedules = event.schedules ?? [];
+    const exclusions = schedules.filter(schedule => schedule.isExclusion);
+    if (exclusions.length === schedules.length || exclusions.some(schedule => schedule.frequency)) {
+      return null;
+    }
+
+    // Rows are stored at minute precision; an exclusion's start may carry seconds.
+    const cancelledStarts = exclusions.flatMap(({ startDate }) =>
+      startDate ? [startDate.startOf('minute').toJSDate()] : [],
+    );
+    const next = await EventInstanceEntity.findOne({
+      attributes: ['start_time'],
+      where: {
+        event_id: event.id,
+        start_time: { [Op.gt]: afterDate.toJSDate(), [Op.notIn]: cancelledStarts },
+      },
+      order: [['start_time', 'ASC']],
+    });
+    return next ? DateTime.fromJSDate(next.start_time, { zone: 'utc' }) : null;
+  }
+
+  /**
    * The event's only occurrence on the local calendar day of `startTime`, or
    * null when that day holds none or several.
    *

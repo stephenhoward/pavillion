@@ -580,6 +580,21 @@ export default class CalendarInterface {
   }
 
   /**
+   * The start of the event's next stored occurrence that is not cancelled, or
+   * null. Reads stored rows only; never expands a recurrence. Null means no
+   * date can be stated, not that none is coming: stored rows reach only to the
+   * generation window.
+   * See EventInstanceService.findNextStoredOccurrence.
+   *
+   * @param event - The event; its schedules must be loaded
+   * @param afterDate - Only occurrences strictly after this instant count
+   * @returns The occurrence's start in UTC, or null
+   */
+  async findNextStoredOccurrence(event: CalendarEvent, afterDate: DateTime): Promise<DateTime | null> {
+    return this.eventInstanceService.findNextStoredOccurrence(event, afterDate);
+  }
+
+  /**
    * Whether every occurrence of the event has ended.
    * See EventInstanceService.hasEnded.
    *
