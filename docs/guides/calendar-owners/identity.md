@@ -35,7 +35,7 @@ The `@` shape (`riverbend-folk@your-instance.example`) confuses some people on f
 
 The name is what appears in the page header, in search results, in follow previews when another calendar is deciding whether to subscribe to yours, and on every event that gets reposted from yours onto someone else's calendar (as the "source" attribution).
 
-The General screen gives you one text field for the name, per language. Your edit is stored when you click <Btn>Save</Btn> at the bottom of the screen, along with everything else you changed there.
+The General screen gives you one text field for the name, per language. Your edit is stored when you click <Btn>Save</Btn> at the bottom of the screen, along with everything else you changed there. If you try to leave the screen with unsaved changes, Pavillion asks first: an **Unsaved Changes** dialog reads *"You have unsaved changes. Are you sure you want to leave?"* Click <Btn>Stay</Btn> to keep editing, or <Btn>Leave</Btn> to discard them.
 
 **Use the name your community actually calls itself.** *Westside Community Garden Events*, *Riverbend Folk Series*, *Maplewood Mutual Aid Calendar*. Names that match how people refer to the calendar in conversation work better than names invented for the platform.
 
