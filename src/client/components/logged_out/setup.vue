@@ -171,7 +171,7 @@
 import { inject, reactive, computed, onMounted } from 'vue';
 import { useTranslation } from 'i18next-vue';
 import i18next from 'i18next';
-import { validatePassword } from '@/common/validation/password';
+import { MIN_PASSWORD_LENGTH, validatePassword } from '@/common/validation/password';
 import { isValidEmail } from '@/common/validation/email';
 import { AVAILABLE_LANGUAGES, getBrowserLanguage } from '@/common/i18n/languages';
 import SetupService from '@/client/service/setup';
@@ -290,7 +290,7 @@ function translateError(errorKey) {
   const key = typeof errorKey === 'string' && Object.hasOwn(ERROR_KEYS, errorKey)
     ? ERROR_KEYS[errorKey]
     : 'error_unknown';
-  return t(key);
+  return t(key, { min: MIN_PASSWORD_LENGTH });
 }
 
 /**

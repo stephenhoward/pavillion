@@ -52,7 +52,7 @@
   "error_setup_token_invalid": "Ese token de configuración no es válido. Copia el más reciente del registro del servidor; reiniciar el servidor genera un token nuevo.",
   "error_unknown": "Ocurrió un error inesperado. Por favor intenta de nuevo.",
 
-  "password_too_short": "La contraseña debe tener al menos 8 caracteres",
+  "password_too_short": "La contraseña debe tener al menos {{min}} caracteres",
   "password_needs_variety": "La contraseña debe incluir al menos dos de: letras, números, caracteres especiales",
   "error_invalid_email": "Por favor ingresa una dirección de correo electrónico válida"
 }

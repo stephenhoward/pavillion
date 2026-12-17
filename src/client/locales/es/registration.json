@@ -53,7 +53,7 @@
     "bad_password_match": "Las contraseñas no coinciden",
     "bad_token": "Código de invitación inválido o expirado",
     "unknown_error": "Ocurrió un error desconocido",
-    "password_too_short": "La contraseña debe tener al menos 8 caracteres",
+    "password_too_short": "La contraseña debe tener al menos {{min}} caracteres",
     "password_needs_variety": "La contraseña debe incluir al menos dos de: letras, números, caracteres especiales",
     "checking": "Comprobando tu invitación…",
     "rate_limited_title": "Demasiados intentos",

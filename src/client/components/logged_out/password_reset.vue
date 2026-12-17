@@ -116,7 +116,7 @@
 import { reactive, onBeforeMount, inject } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useTranslation } from 'i18next-vue';
-import { validatePassword } from '@/common/validation/password';
+import { MIN_PASSWORD_LENGTH, validatePassword } from '@/common/validation/password';
 import ErrorAlert from './error-alert.vue';
 
 const router = useRouter();
@@ -194,7 +194,7 @@ function validatePasswordField() {
  * Translates an error key to a user-facing message, never showing an unknown key.
  */
 function translateError(errorKey: string) {
-  return t(KNOWN_ERROR_KEYS.includes(errorKey) ? errorKey : 'unknown_error');
+  return t(KNOWN_ERROR_KEYS.includes(errorKey) ? errorKey : 'unknown_error', { min: MIN_PASSWORD_LENGTH });
 }
 
 async function setPassword() {

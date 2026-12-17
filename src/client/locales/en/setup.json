@@ -52,7 +52,7 @@
   "error_setup_token_invalid": "That setup token is not valid. Copy the latest one from the server log; restarting the server issues a new token.",
   "error_unknown": "An unexpected error occurred. Please try again.",
 
-  "password_too_short": "Password must be at least 8 characters",
+  "password_too_short": "Password must be at least {{min}} characters",
   "password_needs_variety": "Password must include at least two of: letters, numbers, special characters",
   "error_invalid_email": "Please enter a valid email address"
 }
