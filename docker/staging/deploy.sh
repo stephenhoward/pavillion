@@ -26,8 +26,10 @@ log() {
 
   cd "$APP_DIR"
 
-  if ! bash bin/deploy.sh --non-interactive >> "$LOG_FILE" 2>&1; then
-    log "ERROR: bin/deploy.sh failed (exit $?)"
+  deploy_status=0
+  bash bin/deploy.sh --non-interactive >> "$LOG_FILE" 2>&1 || deploy_status=$?
+  if [ "$deploy_status" -ne 0 ]; then
+    log "ERROR: bin/deploy.sh failed (exit $deploy_status)"
     exit 1
   fi
 
