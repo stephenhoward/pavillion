@@ -230,7 +230,7 @@ const DATE_PREFIX_FORMAT: Intl.DateTimeFormatOptions = {
 };
 
 /**
- * Reduces a raw description to plain text: decode entities, strip tags,
+ * Reduces a raw description to plain text: strip tags, decode entities,
  * collapse whitespace, trim. The result is unescaped -- the template escapes
  * it at output -- so later truncation can never split an entity.
  *
