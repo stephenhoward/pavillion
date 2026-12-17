@@ -36,8 +36,8 @@
     "reapply_link": "Solicitar de nuevo"
   },
   "accept_invite": {
-    "bad_invite_title": "Invitación expirada",
-    "bad_invite_explanation": "Tu invitación ha expirado o es inválida. Por favor contacta al administrador para una nueva invitación.",
+    "bad_invite_title": "Esta invitación no se puede usar",
+    "bad_invite_explanation": "Pide a la persona que te invitó que te la envíe de nuevo. Si ya tienes una cuenta, inicia sesión.",
     "go_login": "← volver a iniciar sesión",
     "new_account_password_title": "Aceptar Invitación",
     "registration_new_password": "Crea una contraseña para completar la configuración de tu cuenta.",

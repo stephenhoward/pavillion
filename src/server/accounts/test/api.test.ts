@@ -22,6 +22,7 @@ import {
   AccountApplicationAlreadyExistsError,
   AccountApplicationsClosedError,
   AccountApplicationNotConfirmedError,
+  noAccountInviteExistsError,
 } from '../exceptions';
 import { ValidationError } from '../../../common/exceptions/base';
 
@@ -792,15 +793,38 @@ describe ('Invitations API', () => {
   });
 
   it('check invite code: should fail', async () => {
-    let stub2 = sinon.stub(accountsInterface,'validateInviteCode');
-    stub2.rejects(new Error('Invalid invite'));
+    let stub2 = sandbox.stub(accountsInterface,'validateInviteCode');
+    stub2.rejects(new noAccountInviteExistsError());
     router.get('/handler', inviteHandlers.checkInviteCode.bind(inviteHandlers));
 
     const response = await request(testApp(router)).get('/handler');
 
     expect(response.status).toBe(404);
     expect(response.body.error).toBe('Invalid or expired invitation code');
+    expect(response.body.errorName).toBe('InvalidInviteCodeError');
     expect(stub2.called).toBe(true);
+  });
+
+  it('check invite code: answers 500, not the refused 404, when validating the code fails', async () => {
+    sandbox.stub(accountsInterface, 'validateInviteCode').rejects(new Error('connection timeout'));
+    router.get('/handler', inviteHandlers.checkInviteCode.bind(inviteHandlers));
+
+    const response = await request(testApp(router)).get('/handler');
+
+    expect(response.status).toBe(500);
+    expect(response.body.errorName).not.toBe('InvalidInviteCodeError');
+  });
+
+  it('check invite code: answers 500, not the refused 404, when the account lookup fails', async () => {
+    sandbox.stub(accountsInterface, 'validateInviteCode').resolves({ invitation_code: 'test_code', email: 'new@example.com' } as any);
+    sandbox.stub(accountsInterface, 'getAccountByEmail').rejects(new Error('connection timeout'));
+    router.get('/handler', inviteHandlers.checkInviteCode.bind(inviteHandlers));
+
+    const response = await request(testApp(router)).get('/handler');
+
+    expect(response.status).toBe(500);
+    expect(response.body.errorName).not.toBe('InvalidInviteCodeError');
+    expect(JSON.stringify(response.body)).not.toContain('new@example.com');
   });
 
   it('accept invite: should succeed', async () => {

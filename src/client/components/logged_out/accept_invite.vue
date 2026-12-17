@@ -4,7 +4,7 @@
     <p class="confirm-message" role="status" aria-live="polite">{{ t('checking') }}</p>
   </div>
 
-  <!-- Expired Invitation State -->
+  <!-- Refused invitation: one message whatever the cause -->
   <div v-else-if="state.check === 'invalid'" class="welcome-card">
     <h3 ref="resultHeading" tabindex="-1">{{ t('bad_invite_title') }}</h3>
     <p class="instructions" role="alert">{{ t('bad_invite_explanation') }}</p>
