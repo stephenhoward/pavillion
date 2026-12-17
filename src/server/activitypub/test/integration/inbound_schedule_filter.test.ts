@@ -1,11 +1,13 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import { v4 as uuidv4 } from 'uuid';
 import { EventEmitter } from 'events';
+import { Transaction } from 'sequelize';
 
 import { Calendar } from '@/common/model/calendar';
 import { CalendarEvent } from '@/common/model/events';
 import CalendarInterface from '@/server/calendar/interface';
 import { EventInstanceEntity } from '@/server/calendar/entity/event_instance';
+import { EventEntity, EventScheduleEntity } from '@/server/calendar/entity/event';
 import AccountService from '@/server/accounts/service/account';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
@@ -217,6 +219,92 @@ describe('Inbound schedules are filtered before they are stored (integration)', 
     expect(stored.content('en').name).toBe('Harvest Supper');
     expect(stored.schedules).toHaveLength(0);
     expectOneWarning(id, 1, 0);
+  });
+
+  describe('schedules on an Update(Event) that carry ids', () => {
+    async function storedRow(eventId: string, isExclusion: boolean): Promise<EventScheduleEntity> {
+      const row = await EventScheduleEntity.findOne({ where: { event_id: eventId, is_exclusion: isExclusion } });
+      expect(row).not.toBeNull();
+      return row!;
+    }
+
+    it('replaces the stored schedules with the ones sent, under ids of its own', async () => {
+      const id = await createRemote('ids-sender', [weekly()]);
+      const before = await storedRow(id, false);
+      const sentIds = [uuidv4(), uuidv4()];
+
+      await updateRemote(id, 'ids-sender', 'Harvest Supper', [
+        { ...weekly(), id: sentIds[0] }, { ...singleDateExclusion(), id: sentIds[1] },
+      ]);
+
+      expectOnlyWeeklyAndCancellation(await calendarInterface.getEventById(id));
+      const rows = await EventScheduleEntity.findAll({ where: { event_id: id } });
+      for (const row of rows) {
+        expect([...sentIds, before.id]).not.toContain(row.id);
+      }
+    });
+
+    it('does not complete an entry from the stored row its id names', async () => {
+      const id = await createRemote('ids-stored', [weekly()]);
+      const before = await storedRow(id, false);
+
+      await updateRemote(id, 'ids-stored', 'Harvest Supper', [
+        { id: before.id, start: '2030-05-01T13:00:00Z', timezone: 'UTC' },
+      ]);
+
+      const stored = await calendarInterface.getEventById(id);
+      expect(stored.schedules).toHaveLength(1);
+      expect(stored.schedules[0].id).not.toBe(before.id);
+      expect(stored.schedules[0].frequency).toBeNull();
+      expect(stored.schedules[0].startDate!.toUTC().toISO()).toBe('2030-05-01T13:00:00.000Z');
+    });
+
+    it.each([
+      ['an exclusion flag for a recurring row', false, { isException: true }, { frequency: null, is_exclusion: true }],
+      ['a year 1000 start for a recurring row', false, { start: '1000-01-01T00:00:00Z' }, { frequency: null, is_exclusion: null }],
+      ['a frequency for a single-date exclusion', true, { frequency: 'daily' }, { frequency: 'daily', is_exclusion: null }],
+    ])('stores only what the entry itself says when sent %s', async (_label, isExclusion, fields, expected) => {
+      const slug = `ids-${uuidv4()}`;
+      const id = await createRemote(slug, [weekly(), singleDateExclusion()]);
+      const named = await storedRow(id, isExclusion);
+
+      await updateRemote(id, slug, 'Harvest Supper', [{ id: named.id, ...fields }]);
+
+      const rows = await EventScheduleEntity.findAll({ where: { event_id: id } });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].id).not.toBe(named.id);
+      expect(rows[0].frequency || null).toBe(expected.frequency);
+      expect(rows[0].is_exclusion || null).toBe(expected.is_exclusion);
+    });
+
+    it('locks the event row before reading the schedules it replaces', async () => {
+      const id = await createRemote('ids-lock', [weekly()]);
+      const findByPk = vi.spyOn(EventEntity, 'findByPk');
+      const findAll = vi.spyOn(EventScheduleEntity, 'findAll');
+
+      try {
+        await updateRemote(id, 'ids-lock', 'Harvest Supper', [weekly()]);
+
+        // SQLite ignores row locks, so the order of the calls is what is checked.
+        const locking = findByPk.mock.calls.findIndex(([, options]) => options?.lock === Transaction.LOCK.NO_KEY_UPDATE);
+        expect(locking).toBeGreaterThanOrEqual(0);
+        expect(findByPk.mock.invocationCallOrder[locking]).toBeLessThan(findAll.mock.invocationCallOrder[0]);
+      }
+      finally {
+        findByPk.mockRestore();
+        findAll.mockRestore();
+      }
+    });
+
+    it('keeps every stored schedule when one of the entries cannot be written', async () => {
+      const id = await createRemote('ids-unwritable', [weekly(), singleDateExclusion()]);
+      const idsOf = async () => (await EventScheduleEntity.findAll({ where: { event_id: id } })).map(r => r.id).sort();
+      const before = await idsOf();
+
+      await expect(updateRemote(id, 'ids-unwritable', 'Harvest Supper', [weekly(), null as any])).rejects.toThrow();
+
+      expect(await idsOf()).toEqual(before);
+    });
   });
 
   it('logs no warning when every schedule is kept', async () => {

@@ -76,3 +76,18 @@ export function filterInboundSchedules<T>(schedules: T): { schedules: T; dropped
 
   return { schedules: kept as T, dropped };
 }
+
+/**
+ * Wire schedule entries without their ids, so each is written as a new row.
+ * Entries that are not objects, and non-array input, are returned unchanged
+ * for the write path's own checks to see.
+ *
+ * @param schedules - the wire `schedules` value from a payload
+ * @returns the same entries in the same order, naming no stored row
+ */
+export function withoutScheduleIds<T>(schedules: T): T {
+  if (!Array.isArray(schedules)) {
+    return schedules;
+  }
+  return schedules.map(s => (s && typeof s === 'object' ? { ...s, id: undefined } : s)) as T;
+}

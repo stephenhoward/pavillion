@@ -33,7 +33,7 @@ import { validateMediaTransform } from '@/server/calendar/service/media_transfor
 import { validateSchedulesByDay, validateSchedulesEndTime } from '@/server/calendar/service/schedule_by_day';
 import { remapCancellations } from '@/server/calendar/service/cancellation_remap';
 import { normalizeScheduleZones, withStoredStartAndZone } from '@/server/calendar/service/schedule_zones';
-import { filterInboundSchedules } from '@/server/calendar/service/inbound_schedules';
+import { filterInboundSchedules, withoutScheduleIds } from '@/server/calendar/service/inbound_schedules';
 import CategoryService from './categories';
 import { EventCategoryEntity } from '@/server/calendar/entity/event_category';
 import { EventSeriesEntity, EventSeriesContentEntity } from '@/server/calendar/entity/event_series';
@@ -42,7 +42,7 @@ import { EventCategoryAssignmentEntity } from '@/server/calendar/entity/event_ca
 import { EventInstanceEntity } from '@/server/calendar/entity/event_instance';
 import { EventRepostEntity } from '@/server/calendar/entity/event_repost';
 import db from '@/server/common/entity/db';
-import { Op, where, fn, col, type Transaction } from 'sequelize';
+import { Op, where, fn, col, Transaction } from 'sequelize';
 
 export { validateMediaTransform } from './media_transform';
 export { validateSchedulesByDay, validateSchedulesEndTime } from './schedule_by_day';
@@ -1776,6 +1776,9 @@ class EventService {
    * Update a remote event with new data from a federated Update activity.
    * This is called when receiving an Update activity via ActivityPub.
    *
+   * When schedules are sent, they replace a remote copy's outright; on an event
+   * this instance owns, entries that name a stored row by id update it.
+   *
    * @param calendar - the local calendar receiving this update (for location context)
    * @param eventParams - the updated event parameters
    * @returns a promise that resolves to the updated Event
@@ -1885,67 +1888,83 @@ class EventService {
     if (eventParams.schedules) {
       // First, so an entry that is not stored neither picks the base schedule
       // nor keeps the stored row it names.
-      const schedules = storableInboundSchedules(eventEntity.id, eventParams.schedules);
+      const storable = storableInboundSchedules(eventEntity.id, eventParams.schedules);
 
-      let existingSchedules = await EventScheduleEntity.findAll({ where: { event_id: eventParams.id } });
-      let existingScheduleIds = existingSchedules.map(s => s.id);
+      // A remote copy's schedules are replaced by the ones sent: its row ids
+      // are this instance's own, so an id from the peer names none of them, and
+      // an entry is never completed from a stored row. Only an event this
+      // instance owns, edited by a remote editor, is matched by id.
+      const schedules = eventEntity.calendar_id === null
+        ? withoutScheduleIds(storable)
+        : storable;
 
-      // One zone per event (DEC-023 rule 6), chosen after the merge with the stored
-      // rows, as on the owner update path.
-      for (const { schedule, mergedZone } of normalizeUpdateSchedules(schedules, existingSchedules)) {
-        if (schedule.id) {
-          let scheduleEntity = existingSchedules.find(s => s.id === schedule.id);
+      await db.transaction(async (tx) => {
+        // One update at a time per event, so each replaces the rows the last
+        // one left: a peer delivers to every following calendar's inbox.
+        // NO KEY UPDATE, not UPDATE: an instance rebuild inserting rows for this
+        // event must not wait on it. SQLite has no row locks and ignores this.
+        await EventEntity.findByPk(eventEntity.id, { transaction: tx, lock: Transaction.LOCK.NO_KEY_UPDATE });
 
-          if (!scheduleEntity) {
-            throw Error('Schedule not found for event');
+        let existingSchedules = await EventScheduleEntity.findAll({ where: { event_id: eventParams.id }, transaction: tx });
+        let existingScheduleIds = existingSchedules.map(s => s.id);
+
+        // One zone per event (DEC-023 rule 6), chosen after the merge with the stored
+        // rows, as on the owner update path.
+        for (const { schedule, mergedZone } of normalizeUpdateSchedules(schedules, existingSchedules)) {
+          if (schedule.id) {
+            let scheduleEntity = existingSchedules.find(s => s.id === schedule.id);
+
+            if (!scheduleEntity) {
+              throw Error('Schedule not found for event');
+            }
+
+            existingScheduleIds = existingScheduleIds.filter(id => id !== schedule.id);
+
+            // Wire schedule keys are the model's own (start/end/eventEndTime/
+            // isException); read them only through fromObject, as the
+            // new-schedule branch (createEventSchedule) does.
+            const parsed = CalendarEventSchedule.fromObject(schedule);
+
+            // For non-recurring events, sync endDate to eventEndTime (same as createEventSchedule)
+            if (!parsed.frequency && parsed.eventEndTime) {
+              parsed.endDate = parsed.eventEndTime;
+            }
+
+            const byDayValue = parsed.byDay !== undefined
+              ? (Array.isArray(parsed.byDay) ? parsed.byDay.join(',') : (parsed.byDay || ''))
+              : scheduleEntity.by_day;
+
+            // end and eventEndTime are clearable: toObject() always emits them
+            // (null when unset), so presence of the key, not its value, decides
+            // whether to overwrite.
+            const zone = applyScheduleZone(schedule, parsed, scheduleEntity.timezone);
+            const toStorage = EventScheduleEntity.toStorageDate;
+            await scheduleEntity.update({
+              timezone: zone,
+              start_date: toStorage(parsed.startDate) ?? scheduleEntity.start_date,
+              end_date: 'end' in schedule
+                ? (toStorage(parsed.endDate) ?? null)
+                : storedDateInZone(scheduleEntity.end_date, mergedZone, zone),
+              event_end_time: 'eventEndTime' in schedule
+                ? (toStorage(parsed.eventEndTime) ?? null)
+                : storedDateInZone(scheduleEntity.event_end_time, mergedZone, zone),
+              frequency: (parsed.frequency as string) ?? scheduleEntity.frequency,
+              interval: parsed.interval ?? scheduleEntity.interval,
+              count: parsed.count ?? scheduleEntity.count,
+              by_day: byDayValue,
+              is_exclusion: parsed.isExclusion ?? scheduleEntity.is_exclusion,
+            }, { transaction: tx });
+            event.addSchedule(scheduleEntity.toModel());
           }
-
-          existingScheduleIds = existingScheduleIds.filter(id => id !== schedule.id);
-
-          // Wire schedule keys are the model's own (start/end/eventEndTime/
-          // isException); read them only through fromObject, as the
-          // new-schedule branch (createEventSchedule) does.
-          const parsed = CalendarEventSchedule.fromObject(schedule);
-
-          // For non-recurring events, sync endDate to eventEndTime (same as createEventSchedule)
-          if (!parsed.frequency && parsed.eventEndTime) {
-            parsed.endDate = parsed.eventEndTime;
+          else {
+            event.addSchedule(await this.createEventSchedule(eventParams.id, schedule, tx));
           }
-
-          const byDayValue = parsed.byDay !== undefined
-            ? (Array.isArray(parsed.byDay) ? parsed.byDay.join(',') : (parsed.byDay || ''))
-            : scheduleEntity.by_day;
-
-          // end and eventEndTime are clearable: toObject() always emits them
-          // (null when unset), so presence of the key, not its value, decides
-          // whether to overwrite.
-          const zone = applyScheduleZone(schedule, parsed, scheduleEntity.timezone);
-          const toStorage = EventScheduleEntity.toStorageDate;
-          await scheduleEntity.update({
-            timezone: zone,
-            start_date: toStorage(parsed.startDate) ?? scheduleEntity.start_date,
-            end_date: 'end' in schedule
-              ? (toStorage(parsed.endDate) ?? null)
-              : storedDateInZone(scheduleEntity.end_date, mergedZone, zone),
-            event_end_time: 'eventEndTime' in schedule
-              ? (toStorage(parsed.eventEndTime) ?? null)
-              : storedDateInZone(scheduleEntity.event_end_time, mergedZone, zone),
-            frequency: (parsed.frequency as string) ?? scheduleEntity.frequency,
-            interval: parsed.interval ?? scheduleEntity.interval,
-            count: parsed.count ?? scheduleEntity.count,
-            by_day: byDayValue,
-            is_exclusion: parsed.isExclusion ?? scheduleEntity.is_exclusion,
-          });
-          event.addSchedule(scheduleEntity.toModel());
         }
-        else {
-          event.addSchedule(await this.createEventSchedule(eventParams.id, schedule));
-        }
-      }
 
-      if (existingScheduleIds.length > 0) {
-        await EventScheduleEntity.destroy({ where: { id: existingScheduleIds } });
-      }
+        if (existingScheduleIds.length > 0) {
+          await EventScheduleEntity.destroy({ where: { id: existingScheduleIds }, transaction: tx });
+        }
+      });
     }
 
     await eventEntity.save();
@@ -1979,6 +1998,10 @@ class EventService {
     }
 
     await db.transaction(async (transaction) => {
+      // The lock updateRemoteEvent takes first, so the two cannot deadlock
+      // over the event and its schedules. SQLite ignores it.
+      await EventEntity.findByPk(eventId, { transaction, lock: Transaction.LOCK.NO_KEY_UPDATE });
+
       // Delete related records in correct order to satisfy foreign key constraints
       await EventInstanceEntity.destroy({
         where: { event_id: eventId },
