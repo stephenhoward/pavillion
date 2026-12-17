@@ -1151,14 +1151,14 @@ class ImportSourceService {
   }
 
   /**
-   * Strip any query string / fragment from a URL for log lines. The
-   * privacy-playbook forbids putting raw fetch targets in logs; hostname
-   * + path is enough to correlate.
+   * Reduce a URL to its hostname for log lines. The privacy-playbook forbids
+   * putting raw fetch targets in logs, and some feed providers put a secret
+   * in the path, so only the host is kept.
    */
   private redactUrl(url: string): string {
     try {
       const parsed = new URL(url);
-      return `${parsed.protocol}//${parsed.hostname}${parsed.pathname}`;
+      return parsed.hostname;
     }
     catch {
       return '[unparseable]';

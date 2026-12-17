@@ -8,6 +8,18 @@ vi.mock('@/server/common/helper/ip-validation', () => ({
 }));
 import { validateUrlNotPrivate } from '@/server/common/helper/ip-validation';
 
+// Capture log calls so tests can assert on what a rejected feed address writes.
+const { warnCalls } = vi.hoisted(() => ({ warnCalls: [] as unknown[][] }));
+vi.mock('@/server/common/helper/logger', () => {
+  const stub: Record<string, unknown> = {
+    trace: () => {}, debug: () => {}, info: () => {}, error: () => {}, fatal: () => {},
+    warn: (...args: unknown[]) => { warnCalls.push(args); },
+    level: 'silent',
+  };
+  stub.child = () => stub;
+  return { createLogger: () => stub, default: stub };
+});
+
 // Wrap cheerio in a partial mock so tests can opt into a throwing `load`
 // for the rel-me PARSE_ERROR branch. Defaults to the real implementation
 // so every other test parses HTML normally.
@@ -259,6 +271,23 @@ describe('ImportSourceService', () => {
       await expect(
         service.createSource(account, CAL_ID, VALID_URL),
       ).rejects.toBeInstanceOf(ValidationError);
+    });
+
+    it('logs only the feed host when the address fails the safety check', async () => {
+      warnCalls.length = 0;
+      vi.mocked(validateUrlNotPrivate).mockRejectedValueOnce(
+        new Error('URL must use HTTPS, got: http:'),
+      );
+
+      await expect(
+        service.createSource(account, CAL_ID, 'http://feeds.example.com/private-TOKEN123/basic.ics?key=QSECRET'),
+      ).rejects.toBeInstanceOf(ValidationError);
+
+      expect(warnCalls).toHaveLength(1);
+      const serialized = JSON.stringify(warnCalls[0], (_k, v) => (v instanceof Error ? v.message : v));
+      expect(warnCalls[0][0]).toMatchObject({ url: 'feeds.example.com' });
+      expect(serialized).not.toContain('TOKEN123');
+      expect(serialized).not.toContain('QSECRET');
     });
 
     // pv-gdqp: assertUrlIsPublic routes through a gate-aware validator.
