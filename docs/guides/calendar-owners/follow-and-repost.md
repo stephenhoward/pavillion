@@ -86,9 +86,11 @@ If you change your mind, click <Btn>Repost</Btn> on the same event in your feed;
 
 ## When other calendars connect to yours
 
-Everything above is *you* reaching out to other calendars. The inverse also happens: other calendars can connect to yours, and they may publish your events onto theirs. The <Btn>Inbox</Btn> in the main navigation is where you see that activity — notifications when a new calendar follows yours, or when one of your events gets reposted somewhere else.
+If you want your events on your town's community calendar, that calendar has to follow yours. You can't push events to another calendar: its curator picks what to repost from the calendars it follows. Once it follows you, its curator reposts your events by hand, or has set the follow to repost them automatically.
 
-The mechanics of being followed, and what to do about reports raised against your events, are covered in the federation-etiquette and moderation guides.
+So send the curator your calendar's public address, in the form `calendar-name@domain.example`, and ask them to follow it. See [Find calendars worth connecting to](#find-calendars-worth-connecting-to) for how addresses work.
+
+The <Btn>Inbox</Btn> in the main navigation tells you when a calendar follows yours and when one of your events is reposted. A change you make to an event reaches the calendars that reposted it. The curator decides what their calendar lists, and if they unpost one of your events, it stays unposted.
 
 ## Aggregation vs. curation: a framing decision
 
