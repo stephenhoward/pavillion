@@ -9,6 +9,7 @@ import { mountComponent } from '@/client/test/lib/vue';
 import Login from '@/client/components/logged_out/login.vue';
 import LoginForm from '@/client/components/logged_out/LoginForm.vue';
 import PolicyLink from '@/client/components/common/PolicyLink.vue';
+import enAuthentication from '@/client/locales/en/authentication.json';
 
 const routes: RouteRecordRaw[] = [
   { path: '/login',  component: {}, name: 'login', props: true },
@@ -64,11 +65,16 @@ const findForgotLink = (wrapper: Awaited<ReturnType<typeof mountLoginView>>['wra
   wrapper.findAll('a').find(a => a.attributes('href')?.includes('/forgot'));
 
 describe('Login Route View', () => {
-  it('renders the powered-by Pavillion text as a link with no literal slot markup', async () => {
+  it('renders the powered-by sentence with Pavillion as its link', async () => {
     const { wrapper } = await mountLoginView();
-    const link = wrapper.find('a[href="https://pavillion.social"]');
-    expect(link.exists()).toBe(true);
-    expect(link.text()).toContain('Pavillion');
+    // The "Learn more" link also points at pavillion.social; the sentence's link does not carry its class.
+    const link = wrapper.findAll('a[href="https://pavillion.social"]')
+      .find(a => !a.classes('learn-more'));
+    expect(link).toBeDefined();
+    expect(link!.text()).toBe('Pavillion');
+
+    const expected = enAuthentication.login.info_panel.powered_by.replace('{link}', 'Pavillion');
+    expect(link!.element.parentElement!.textContent!.trim()).toBe(expected);
     expect(wrapper.text()).not.toMatch(/<\/?\d>/);
   });
 

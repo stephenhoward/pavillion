@@ -172,6 +172,7 @@ import { inject, reactive, computed, onMounted } from 'vue';
 import { useTranslation } from 'i18next-vue';
 import i18next from 'i18next';
 import { validatePassword } from '@/common/validation/password';
+import { isValidEmail } from '@/common/validation/email';
 import { AVAILABLE_LANGUAGES, getBrowserLanguage } from '@/common/i18n/languages';
 import SetupService from '@/client/service/setup';
 import ErrorAlert from './error-alert.vue';
@@ -210,6 +211,7 @@ const ERROR_FIELDS = {
   error_missing_setup_token: 'token',
   setup_token_invalid: 'token',
   error_missing_email: 'email',
+  error_invalid_email: 'email',
   error_missing_password: 'password',
   error_missing_password_confirm: 'password',
   error_passwords_mismatch: 'password',
@@ -265,23 +267,30 @@ function validatePasswordField() {
   }
 }
 
+// Every code the page may show, mapped to its translation key. Anything not
+// listed (including server or exception text) becomes error_unknown.
+const ERROR_KEYS = {
+  error_missing_setup_token: 'error_missing_setup_token',
+  error_missing_email: 'error_missing_email',
+  error_invalid_email: 'error_invalid_email',
+  error_missing_password: 'error_missing_password',
+  error_missing_password_confirm: 'error_missing_password_confirm',
+  error_missing_site_title: 'error_missing_site_title',
+  error_passwords_mismatch: 'error_passwords_mismatch',
+  password_too_short: 'password_too_short',
+  password_needs_variety: 'password_needs_variety',
+  setup_token_invalid: 'error_setup_token_invalid',
+  setup_already_completed: 'error_setup_already_completed',
+};
+
 /**
- * Translates error keys to user-facing messages.
+ * Translates error codes to user-facing messages.
  */
 function translateError(errorKey) {
-  // Map known error keys to translation keys
-  const errorMap = {
-    'password_too_short': 'password_too_short',
-    'password_needs_variety': 'password_needs_variety',
-    'setup_already_completed': 'error_setup_already_completed',
-    'setup_token_invalid': 'error_setup_token_invalid',
-  };
-
-  const translationKey = errorMap[errorKey] || errorKey;
-
-  // Try to translate, fall back to error key
-  const translated = t(translationKey);
-  return translated !== translationKey ? translated : t('error_unknown');
+  const key = typeof errorKey === 'string' && Object.hasOwn(ERROR_KEYS, errorKey)
+    ? ERROR_KEYS[errorKey]
+    : 'error_unknown';
+  return t(key);
 }
 
 /**
@@ -297,6 +306,11 @@ function validateForm() {
 
   if (!state.email) {
     state.formError = 'error_missing_email';
+    return false;
+  }
+
+  if (!isValidEmail(state.email)) {
+    state.formError = 'error_invalid_email';
     return false;
   }
 

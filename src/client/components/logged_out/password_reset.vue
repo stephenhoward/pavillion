@@ -9,7 +9,7 @@
     <h3>{{ t('check_email_title') }}</h3>
     <p class="instructions">{{ t('check_email') }} {{ state.email }}.</p>
 
-    <ErrorAlert id="reset-code-error" :error="state.form_error ? t(state.form_error) : ''" />
+    <ErrorAlert id="reset-code-error" :error="state.form_error ? translateError(state.form_error) : ''" />
 
     <div class="form-stack">
       <label for="reset-code" class="sr-only">{{ t('reset_code') }}</label>
@@ -126,6 +126,17 @@ const { t } = useTranslation('authentication', {
 });
 const authn = inject('authn');
 
+// The only error keys this page may show; anything else becomes unknown_error.
+const KNOWN_ERROR_KEYS = [
+  'bad_token',
+  'missing_password',
+  'missing_password2',
+  'bad_password_match',
+  'password_too_short',
+  'password_needs_variety',
+  'unknown_error',
+];
+
 const state = reactive({
   reset_code: typeof route.query.code === 'string' ? route.query.code : '',
   email: typeof route.query.email === 'string' ? route.query.email : '',
@@ -145,14 +156,19 @@ onBeforeMount(async () => {
 
 async function submitResetCode() {
   state.form_error = '';
-  const response = await authn.check_password_reset_token(state.reset_code);
+  try {
+    const response = await authn.check_password_reset_token(state.reset_code);
 
-  if (response && response.valid) {
-    state.codeValidated = true;
-    state.isRegistration = response.isNewAccount || false;
+    if (response && response.valid) {
+      state.codeValidated = true;
+      state.isRegistration = response.isNewAccount || false;
+    }
+    else {
+      state.form_error = 'bad_token';
+    }
   }
-  else {
-    state.form_error = 'bad_token';
+  catch {
+    state.form_error = 'unknown_error';
   }
 }
 
@@ -175,20 +191,10 @@ function validatePasswordField() {
 }
 
 /**
- * Translates error keys to user-facing messages.
+ * Translates an error key to a user-facing message, never showing an unknown key.
  */
 function translateError(errorKey: string) {
-  // Map known error keys to translation keys
-  const errorMap: Record<string, string> = {
-    'password_too_short': 'password_too_short',
-    'password_needs_variety': 'password_needs_variety',
-  };
-
-  const translationKey = errorMap[errorKey] || errorKey;
-
-  // Try to translate, fall back to the t() function result
-  const translated = t(translationKey);
-  return translated !== translationKey ? translated : t(errorKey);
+  return t(KNOWN_ERROR_KEYS.includes(errorKey) ? errorKey : 'unknown_error');
 }
 
 async function setPassword() {
@@ -214,30 +220,8 @@ async function setPassword() {
       await authn.use_password_reset_token(state.reset_code, state.password);
       router.push('/auth/login');
     }
-    catch (error: unknown) {
-      let errorKey = 'unknown_error';
-
-      // Type guard - check if error is an object with response property
-      if (error && typeof error === 'object' && 'response' in error) {
-        const responseError = error as any;
-        if (responseError.response && responseError.response.data) {
-          const data = responseError.response.data;
-          // Prefer errorName field for structured errors
-          if (data.errorName && typeof data.errorName === 'string') {
-            errorKey = data.errorName;
-          }
-          // Fallback to error field for legacy responses
-          else if (data.error && typeof data.error === 'string') {
-            errorKey = data.error;
-          }
-        }
-      }
-      // Handle string errors
-      else if (typeof error === 'string') {
-        errorKey = error;
-      }
-
-      state.form_error = t(errorKey);
+    catch {
+      state.form_error = 'unknown_error';
     }
   }
 }

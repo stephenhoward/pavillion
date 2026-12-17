@@ -3,6 +3,7 @@ import { reactive, inject, watch } from 'vue';
 import { useTranslation } from 'i18next-vue';
 import { isValidEmail } from '@/common/validation/email';
 import { applySavedAccountLanguage } from '@/client/service/locale';
+import { errorNameKey } from '@/client/composables/errorNameKey';
 import ErrorAlert from './error-alert.vue';
 
 interface Props {
@@ -22,6 +23,10 @@ const authn = inject('authn') as any;
 const { t } = useTranslation('authentication', {
   keyPrefix: 'login',
 });
+
+const ERROR_NAME_KEYS = {
+  RateLimitError: 'RateLimitError',
+};
 
 const state = reactive({
   err      : '',
@@ -57,26 +62,7 @@ async function doLogin() {
     }
   }
   catch(error) {
-
-    let errorKey = 'unknown_error';
-
-    if (error && typeof error === 'object' && 'response' in error) {
-      const responseError = error as any;
-      if (responseError.response && responseError.response.data) {
-        const data = responseError.response.data;
-        if (data.errorName && typeof data.errorName === 'string') {
-          errorKey = data.errorName;
-        }
-        else if (data.error && typeof data.error === 'string') {
-          errorKey = data.error;
-        }
-      }
-    }
-    else if (typeof error === 'string') {
-      errorKey = error;
-    }
-
-    state.err = t(errorKey);
+    state.err = t(errorNameKey(error, ERROR_NAME_KEYS));
   }
 }
 </script>
