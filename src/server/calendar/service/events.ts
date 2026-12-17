@@ -21,6 +21,7 @@ import { MediaEntity } from "@/server/media/entity/media";
 import LocationService, { spacesIncludeWithEventCount } from "@/server/calendar/service/locations";
 import { EventEmitter } from 'events';
 import { emitAfterTx } from '@/server/common/helper/emit-after-tx';
+import { createLogger } from '@/server/common/helper/logger';
 import { isValidUuidV4, looksLikeUuid } from '@/server/common/helper/uuid';
 import type MediaInterface from '@/server/media/interface';
 import type ActivityPubInterface from '@/server/activitypub/interface';
@@ -32,6 +33,7 @@ import { validateMediaTransform } from '@/server/calendar/service/media_transfor
 import { validateSchedulesByDay, validateSchedulesEndTime } from '@/server/calendar/service/schedule_by_day';
 import { remapCancellations } from '@/server/calendar/service/cancellation_remap';
 import { normalizeScheduleZones, withStoredStartAndZone } from '@/server/calendar/service/schedule_zones';
+import { filterInboundSchedules } from '@/server/calendar/service/inbound_schedules';
 import CategoryService from './categories';
 import { EventCategoryEntity } from '@/server/calendar/entity/event_category';
 import { EventSeriesEntity, EventSeriesContentEntity } from '@/server/calendar/entity/event_series';
@@ -44,6 +46,8 @@ import { Op, where, fn, col, type Transaction } from 'sequelize';
 
 export { validateMediaTransform } from './media_transform';
 export { validateSchedulesByDay, validateSchedulesEndTime } from './schedule_by_day';
+
+const logger = createLogger('calendar');
 
 /**
  * Normalizes an optional external URL attached to an event.
@@ -199,6 +203,23 @@ function applyScheduleZone(
   parsed.endDate = inStored(parsed.endDate);
   parsed.eventEndTime = inStored(parsed.eventEndTime);
   return storedZone;
+}
+
+/**
+ * The schedules of an inbound event that may be stored
+ * ({@link filterInboundSchedules}). Logs one warning when any were left out:
+ * this instance's event id and the counts, never what the peer sent.
+ *
+ * @param eventId - this instance's own id for the event
+ * @param schedules - the wire `schedules` value from the payload
+ * @returns the schedules to store
+ */
+function storableInboundSchedules<T>(eventId: string, schedules: T): T {
+  const { schedules: kept, dropped } = filterInboundSchedules(schedules);
+  if (dropped.recurringExclusions > 0 || dropped.ancientStarts > 0) {
+    logger.warn({ eventId, ...dropped }, 'Ignored unsupported schedules on an inbound event');
+  }
+  return kept;
 }
 
 /** An update entry to write, and the zone it would be stored in had it not been normalized. */
@@ -1702,8 +1723,10 @@ class EventService {
       eventParams.content = foldContentLanguages(eventParams.content);
     }
 
-    // One zone per event (DEC-023 rule 6): a peer may send schedules in several.
+    // Filtered first, so a schedule that is not stored is never the base
+    // schedule. One zone per event (DEC-023 rule 6): a peer may send several.
     if (eventParams.schedules) {
+      eventParams.schedules = storableInboundSchedules(eventParams.id, eventParams.schedules);
       eventParams.schedules = normalizeScheduleZones(eventParams.schedules);
     }
 
@@ -1860,12 +1883,16 @@ class EventService {
 
     // Update schedules
     if (eventParams.schedules) {
+      // First, so an entry that is not stored neither picks the base schedule
+      // nor keeps the stored row it names.
+      const schedules = storableInboundSchedules(eventEntity.id, eventParams.schedules);
+
       let existingSchedules = await EventScheduleEntity.findAll({ where: { event_id: eventParams.id } });
       let existingScheduleIds = existingSchedules.map(s => s.id);
 
       // One zone per event (DEC-023 rule 6), chosen after the merge with the stored
       // rows, as on the owner update path.
-      for (const { schedule, mergedZone } of normalizeUpdateSchedules(eventParams.schedules, existingSchedules)) {
+      for (const { schedule, mergedZone } of normalizeUpdateSchedules(schedules, existingSchedules)) {
         if (schedule.id) {
           let scheduleEntity = existingSchedules.find(s => s.id === schedule.id);
 

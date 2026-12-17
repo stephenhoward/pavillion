@@ -4,6 +4,7 @@ import { DateTime } from 'luxon';
 import { Account } from '@/common/model/account';
 import ExpressHelper from '@/server/common/helper/express';
 import CalendarInterface from '@/server/calendar/interface';
+import { EARLIEST_SCHEDULE_YEAR } from '@/server/calendar/service/inbound_schedules';
 import { EventNotFoundError, InsufficientCalendarPermissionsError, CalendarNotFoundError, BulkEventsNotFoundError, MixedCalendarEventsError, CategoriesNotFoundError, LocationValidationError, InvalidOccurrenceDateError, SpaceLocationMismatchError } from '@/common/exceptions/calendar';
 import { ValidationError } from '@/common/exceptions/base';
 import { logError } from '@/server/common/helper/error-logger';
@@ -526,7 +527,7 @@ export default class EventRoutes {
     let afterDate = DateTime.now().toUTC();
     if (typeof req.query.after === 'string' && req.query.after.length > 0) {
       const parsed = DateTime.fromISO(req.query.after, { zone: 'utc' });
-      if (!parsed.isValid || parsed.year < 1900) {
+      if (!parsed.isValid || parsed.year < EARLIEST_SCHEDULE_YEAR) {
         res.status(400).json({
           "error": "after must be an ISO-8601 datetime (year 1900 or later)",
           errorName: 'ValidationError',
@@ -619,7 +620,7 @@ export default class EventRoutes {
       return;
     }
     const parsedStart = DateTime.fromISO(start, { zone: 'utc' });
-    if (!parsedStart.isValid || parsedStart.year < 1900) {
+    if (!parsedStart.isValid || parsedStart.year < EARLIEST_SCHEDULE_YEAR) {
       res.status(400).json({
         "error": "start must be an ISO-8601 datetime (year 1900 or later)",
         errorName: 'ValidationError',
@@ -706,7 +707,7 @@ export default class EventRoutes {
       return;
     }
     const parsedStart = DateTime.fromISO(start, { zone: 'utc' });
-    if (!parsedStart.isValid || parsedStart.year < 1900) {
+    if (!parsedStart.isValid || parsedStart.year < EARLIEST_SCHEDULE_YEAR) {
       res.status(400).json({
         "error": "start must be an ISO-8601 datetime (year 1900 or later)",
         errorName: 'ValidationError',
