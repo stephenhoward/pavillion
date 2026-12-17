@@ -51,8 +51,9 @@ const lastActivated = ref<{ by: symbol } | null>(null);
  * disabled, so focus stays where the user left it whatever the outcome. The
  * status line is a polite live region outside the button; a failed copy shows
  * the URL there as selectable text that stays until the next attempt. The
- * client's CopyButton also reports failure, but swaps its label for a fixed
- * time and then reverts, leaving nothing to copy by hand.
+ * client's CopyButton also reports failure, in its own live region, but the
+ * message reverts after a fixed time and shows no URL, leaving nothing to
+ * copy from the control itself.
  *
  * Error paths are silent: nothing is logged, stored or sent (DEC-004).
  *
