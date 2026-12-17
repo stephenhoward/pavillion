@@ -184,7 +184,7 @@ Basic format:
 ## Tests & Linting
 
 - Add tests for all new features and bug fixes
-- Make sure all tests pass before submitting: `npm run test`
+- Make sure all tests pass before submitting: `npm run test` and `npm run test:integration` (`npm run test` skips the server integration tests)
 - Make sure testing coverage stays at or above 80%, or if the project is not yet to 80%, that it moves positively in that direction: `npm run test:coverage`
 - Ensure code passes linting checks: `npm run lint`
 - Follow existing testing patterns
