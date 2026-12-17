@@ -88,7 +88,7 @@
             class="setting-select"
             v-model="state.defaultDateRange"
           >
-            <option v-if="state.defaultDateRange === ''" value="">
+            <option v-if="!savedState?.defaultDateRange" value="">
               {{ t('default_date_range_instance') }}
             </option>
             <option v-for="range in DEFAULT_DATE_RANGES" :key="range" :value="range">
