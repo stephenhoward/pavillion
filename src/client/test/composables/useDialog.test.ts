@@ -509,6 +509,31 @@ describe('useDialog', () => {
       expect(triggerFocus).toHaveBeenCalledTimes(1);
     });
 
+    it('cleanup() closes the dialog before restoring focus', () => {
+      // While a modal dialog is open the rest of the page is inert, and a
+      // browser ignores focus() on an inert element; happy-dom does not.
+      const trigger = document.createElement('button');
+      document.body.appendChild(trigger);
+      Object.defineProperty(document, 'activeElement', {
+        configurable: true,
+        get: () => trigger,
+      });
+
+      const { el } = makeDialogStub();
+      dialogRef.value = el;
+      const openWhenFocused: boolean[] = [];
+      trigger.focus = () => {
+        openWhenFocused.push(el.open);
+      };
+      const { open, cleanup } = useDialog(dialogRef, emit);
+
+      open();
+      cleanup();
+
+      expect(openWhenFocused).toEqual([false]);
+      expect(emit).not.toHaveBeenCalled();
+    });
+
     it('cleanup() skips restoration when the trigger left the document', () => {
       const trigger = document.createElement('button');
       const triggerFocus = vi.fn();

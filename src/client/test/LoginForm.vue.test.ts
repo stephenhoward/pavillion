@@ -15,6 +15,7 @@ import LoginForm from '@/client/components/logged_out/LoginForm.vue';
 import ErrorAlert from '@/client/components/logged_out/error-alert.vue';
 import { screenReader, type ScreenReaderHandle } from '@/common/test-utils/screen-reader';
 import { applySavedAccountLanguage } from '@/client/service/locale';
+import enAuthentication from '@/client/locales/en/authentication.json';
 
 vi.mock('@/client/service/locale', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/client/service/locale')>()),
@@ -121,6 +122,33 @@ describe('LoginForm Emits', () => {
 describe('LoginForm Behavior', () => {
   const sandbox = sinon.createSandbox();
   afterEach(() => sandbox.restore());
+
+  describe('when the sign-in request fails', () => {
+    const submitRejected = async (rejection: unknown) => {
+      const { wrapper, authn } = mountedLoginForm();
+      sandbox.stub(authn, 'login').rejects(rejection);
+      await wrapper.find('input[type="email"]').setValue('user@example.com');
+      await wrapper.find('input[type="password"]').setValue('password');
+      await wrapper.find('form').trigger('submit.prevent');
+      await flushPromises();
+      return wrapper.find('[role="alert"]').text();
+    };
+
+    it('shows the rate-limit message for RateLimitError', async () => {
+      const text = await submitRejected({ response: { status: 429, data: { errorName: 'RateLimitError', error: 'Too many requests' } } });
+      expect(text).toBe(enAuthentication.login.RateLimitError);
+    });
+
+    it.each([
+      ['a body with only error text', { response: { data: { error: 'Internal server error' } } }],
+      ['an unknown errorName', { response: { data: { errorName: 'SomethingNew' } } }],
+      ['a thrown string that is a real key', 'RateLimitError'],
+    ])('shows the unknown-error copy for %s', async (_label, rejection) => {
+      const text = await submitRejected(rejection);
+      expect(text).toBe(enAuthentication.login.unknown_error);
+      expect(text).not.toContain('login.');
+    });
+  });
 
   it('missing email', async () => {
     const { wrapper, authn } = mountedLoginForm();

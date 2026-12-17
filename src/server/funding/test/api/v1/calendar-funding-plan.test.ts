@@ -9,6 +9,7 @@ import { Account } from '@/common/model/account';
 import { testApp } from '@/server/common/test/lib/express';
 import {
   FundingPlanNotFoundError,
+  CalendarCoveredByAnotherPlanError,
   CalendarFundingPlanNotFoundError,
   DuplicateCalendarFundingPlanError,
   FundingAccessIndeterminateError,
@@ -215,6 +216,19 @@ describe('CalendarFundingPlanRoutes API', () => {
         .expect(409);
 
       expect(response.body.errorName).toBe('DuplicateCalendarFundingPlanError');
+    });
+
+    it('should return 409 when another account\'s plan covers the calendar', async () => {
+      mockInterface.addCalendarToFundingPlan.rejects(new CalendarCoveredByAnotherPlanError());
+
+      bindAddCalendar();
+
+      const response = await request(testApp(router))
+        .post('/handler')
+        .send({ calendarId: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d', amount: 500000 })
+        .expect(409);
+
+      expect(response.body.errorName).toBe('CalendarCoveredByAnotherPlanError');
     });
 
     it('should answer 409, never 500, when the open-allocation index rejects the insert', async () => {

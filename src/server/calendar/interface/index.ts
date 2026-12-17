@@ -39,10 +39,6 @@ import { CalendarEditorPermissionError } from '@/common/exceptions/editor';
 // what findReservedUrlNameCollisions returns without importing the service.
 export type { ReservedUrlNameCollision } from '../service/calendar';
 
-// Re-exported so other domains (the public event page's meta tags) can name
-// what listUpcomingOccurrences returns without importing the service.
-export type { UpcomingOccurrence, UpcomingOccurrencesResult, UpcomingOccurrenceState } from '../service/event_instance';
-
 export interface CalendarWithRole {
   calendar: Calendar;
   role: 'owner' | 'editor';
@@ -577,6 +573,21 @@ export default class CalendarInterface {
     limit: number,
   ): Promise<UpcomingOccurrencesResult> {
     return this.eventInstanceService.listUpcomingOccurrences(event, afterDate, limit);
+  }
+
+  /**
+   * The start of the event's next stored occurrence that is not cancelled, or
+   * null. Reads stored rows only; never expands a recurrence. Null means no
+   * date can be stated, not that none is coming: stored rows reach only to the
+   * generation window.
+   * See EventInstanceService.findNextStoredOccurrence.
+   *
+   * @param event - The event; its schedules must be loaded
+   * @param afterDate - Only occurrences strictly after this instant count
+   * @returns The occurrence's start in UTC, or null
+   */
+  async findNextStoredOccurrence(event: CalendarEvent, afterDate: DateTime): Promise<DateTime | null> {
+    return this.eventInstanceService.findNextStoredOccurrence(event, afterDate);
   }
 
   /**

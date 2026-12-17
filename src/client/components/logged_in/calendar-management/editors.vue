@@ -214,6 +214,8 @@ import {
   AccountInvitationPermissionError,
   ValidationError,
 } from '@/common/exceptions';
+import { RateLimitError } from '@/common/exceptions/report';
+import { normalizeEmail } from '@/common/validation/email';
 import EmptyLayout from '@/client/components/common/empty_state.vue';
 import LoadingMessage from '@/client/components/common/loading_message.vue';
 import AdminSectionHeader from '@/client/components/common/admin-section-header.vue';
@@ -377,7 +379,7 @@ const addEditor = async () => {
     // Determine whether the address ended up as an active editor or a pending
     // invitation (which happens when the email is not yet registered).
     const isPending = state.pendingInvitations.some(
-      inv => inv.email === submittedEmail,
+      inv => normalizeEmail(inv.email) === normalizeEmail(submittedEmail),
     );
 
     if (isPending) {
@@ -409,7 +411,12 @@ const addEditor = async () => {
       setAddError('error_needs_account', { email: submittedEmail });
     }
     else if (error instanceof ValidationError) {
-      setAddError('error_invalid_email');
+      // A refusal tagged with fields but not the address is about something
+      // else (the invitation message), so do not blame the address.
+      setAddError(error.fields && !error.fields.email ? 'error_adding_editor' : 'error_invalid_email');
+    }
+    else if (error instanceof RateLimitError) {
+      setAddError('error_editor_rate_limited');
     }
     else if (error instanceof EmptyValueError) {
       setAddError('error_email_required');
@@ -534,7 +541,7 @@ const resendInvitation = async (invitationId) => {
   }
   catch (error) {
     console.error('Error resending invitation:', error);
-    state.error = t('error_resending_invitation');
+    state.error = t(error instanceof RateLimitError ? 'error_editor_rate_limited' : 'error_resending_invitation');
     clearMessages();
   }
   finally {

@@ -2,7 +2,9 @@
 import { ref, inject, computed, onMounted, onBeforeUnmount } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useTranslation } from 'i18next-vue';
-import i18next from 'i18next';
+// Not named i18next: a script-setup binding with that name shadows the
+// globally registered <i18next> component used in the template.
+import i18n from 'i18next';
 import LoginForm from './LoginForm.vue';
 import PolicyLink from '@/client/components/common/PolicyLink.vue';
 import { ACCOUNT_CREATED_NOTICE } from '@/client/service/authn';
@@ -59,7 +61,7 @@ const infoDescription = computed(() => {
     return t('info_panel.default_description');
   }
 
-  const currentLang = i18next.language;
+  const currentLang = i18n.language;
   if (desc[currentLang]) {
     return desc[currentLang];
   }

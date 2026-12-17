@@ -19,7 +19,7 @@ This guide takes you from a clean Linux server to a Pavillion instance that's re
 - **Ports 80 and 443 open** on your server's firewall to the public internet. Caddy needs both — 80 for ACME HTTP-01 challenges, 443 for the actual traffic.
 
 ::: tip <Lightbulb /> A note on DNS propagation.
-DNS changes can take minutes to propagate, sometimes longer. If you've *just* added the A record, the deploy might come up green while Caddy is still failing to get a cert behind the scenes. Wait for `dig +short events.example.org` to return your server's IP from the server itself *and* from somewhere off-network before running the deploy.
+DNS changes can take minutes to propagate, sometimes longer. If you've *just* added the A record, Caddy may not be able to get a cert yet. If you're using the bundled Caddy, the deploy then stops with a message saying so instead of completing. Wait for `dig +short events.example.org` to return your server's IP from the server itself *and* from somewhere off-network before running the deploy.
 
 ```bash
 dig +short events.example.org
@@ -50,7 +50,7 @@ The script needs your SSH public key already on the server's `root` account befo
 ssh-copy-id root@your-server
 ```
 
-When the script reports `Provisioning Complete`, the app containers are up, the standalone Caddy is fetching a TLS certificate, and `https://your-domain` should load within a few seconds. Drop `--standalone` if you'd rather put your own nginx, Caddy, or Traefik in front — without it the app listens on `127.0.0.1:3000` and waits for you to wire up your own proxy. See [Reverse proxy and TLS](./reverse-proxy-and-tls) for the bring-your-own snippets.
+When the script reports `Provisioning Complete`, the app containers are up, and the standalone Caddy has its TLS certificate and is serving `https://your-domain`. Drop `--standalone` if you'd rather put your own nginx, Caddy, or Traefik in front — without it the app listens on `127.0.0.1:3000` and waits for you to wire up your own proxy. See [Reverse proxy and TLS](./reverse-proxy-and-tls) for the bring-your-own snippets.
 
 Skip to [Create your first admin account](#create-your-first-admin-account) below once `https://your-domain` loads.
 
@@ -72,7 +72,7 @@ Enter your domain name (e.g., events.example.org):
 
 Type the domain you set DNS for and press Enter. The script writes `config/local.yaml` with that domain substituted in, pulls the container images, brings them up, and polls the `/health` endpoint until the app reports ready. About two to five minutes on a typical server, most of which is image pulls on the first run.
 
-When you see `[OK] Deploy complete.`, the app is up and the bundled Caddy is fetching a TLS certificate. Open `https://your-domain` in a browser. The first load may take a few seconds while Caddy finishes the ACME handshake.
+When you see `[OK] Deploy complete.`, the app is up and the bundled Caddy is serving your domain with a valid TLS certificate. Open `https://your-domain` in a browser.
 
 Drop the `COMPOSE_PROFILES=standalone` if you're putting your own proxy in front instead — see [Reverse proxy and TLS](./reverse-proxy-and-tls) for the config snippets.
 
@@ -81,7 +81,9 @@ bin/deploy.sh
 ```
 
 ::: tip <Lightbulb /> A note on what gets written to disk.
-Either path writes the same files: a `.env` file (your secrets, mode 600), a `secrets/` directory (the same secrets as files, for containers that read them by path), a `.deploy-state` file (tracks which secrets have ever been provisioned, used by the upgrade path), and `config/local.yaml` (your instance-specific config). Back these up after the next step — see [Backups](./backups). Losing them is painful but does not cost you your federation identity: your calendars' signing keys live in the database, so the database backup carries them. What you lose is users' logins, your payment provider keys and moderation history, and you can't reuse the old database volume without `DB_PASSWORD`; [Backups](./backups) lists each secret and what its loss costs.
+Either path writes the same files: a `.env` file (your secrets, your domain as `DOMAIN`, the path of your backups folder as `BACKUP_HOST_DIR` and, with the bundled Caddy, `COMPOSE_PROFILES`; mode 600), a `secrets/` directory (the same secrets as files, for containers that read them by path), a `.deploy-state` file (tracks which secrets have ever been provisioned, used by the upgrade path), and `config/local.yaml` (your instance-specific config). Back these up after the next step — see [Backups](./backups). Losing them is painful but does not cost you your federation identity: your calendars' signing keys live in the database, so the database backup carries them. What you lose is users' logins, your payment provider keys and moderation history, and you can't reuse the old database volume without `DB_PASSWORD`; [Backups](./backups) lists each secret and what its loss costs.
+
+Pavillion's nightly database backups go in the folder `BACKUP_HOST_DIR` names, which on a new install is `backups/` inside the install directory. Each one is a copy of your whole database, so treat that folder as sensitive. Root, members of the `docker` group, uid 1001 (the user the containers run as) and members of the group of the account that ran the deploy can all read it.
 :::
 
 ## Create your first admin account
@@ -148,7 +150,7 @@ And to fill in what this guide glossed over:
 
 ## Things that trip people up
 
-**Re-running `bin/deploy.sh` on an existing install.** It detects an existing `.env` and switches to upgrade mode — it doesn't re-prompt for the domain and doesn't reset your data. That's by design. If you actually need to start over, delete `.env`, `secrets/`, `.deploy-state`, `config/local.yaml`, and the Postgres data volume, then re-run. There's no undo.
+**Re-running `bin/deploy.sh` on an existing install.** When `.env` and `config/local.yaml` both exist, it switches to upgrade mode — it doesn't re-prompt for the domain and doesn't reset your data. That's by design. If you actually need to start over, delete `.env`, `secrets/`, `.deploy-state`, `config/local.yaml`, and the Postgres data volume, then re-run. There's no undo.
 
 **Running `bin/provision.sh` without an SSH key already on `root`.** The script checks `/root/.ssh/authorized_keys` and refuses to run if it's empty, because its next move is to disable password auth and root login — if you don't have a key on file, the script would lock you out the moment it finished. Run `ssh-copy-id root@your-server` from your local machine before piping the script over.
 
@@ -156,7 +158,7 @@ And to fill in what this guide glossed over:
 ssh-copy-id root@your-server
 ```
 
-**Dropping `--standalone` without setting up your own proxy.** Without the flag, `bin/provision.sh` leaves the app on the host's `127.0.0.1:3000` with no TLS terminator in front. The firewall opens 80 and 443 but nothing is listening on them, so `https://your-domain` will time out. If you meant to bring your own proxy, point it at `127.0.0.1:3000` next. If you didn't, re-run provisioning with `--standalone` — or, on the server, append `COMPOSE_PROFILES=standalone` to `/opt/pavillion/.env` and run `./bin/deploy.sh` again.
+**Dropping `--standalone` without setting up your own proxy.** Without the flag, `bin/provision.sh` leaves the app on the host's `127.0.0.1:3000` with no TLS terminator in front. The firewall opens 80 and 443 but nothing is listening on them, so `https://your-domain` will time out. If you meant to bring your own proxy, point it at `127.0.0.1:3000` next. If you didn't, then on the server, append `COMPOSE_PROFILES=standalone` to `/opt/pavillion/.env` and run `./bin/deploy.sh` again.
 
 ```bash
 echo 'COMPOSE_PROFILES=standalone' >> /opt/pavillion/.env

@@ -10,7 +10,8 @@
     "unknown_error": "An unknown error occurred",
     "registration_submitted": "If this email is not already registered, you will receive an email shortly.",
     "registration_closed": "Account registration is currently closed.",
-    "error_creating_account": "An error occurred while creating your account. Please try again later."
+    "error_creating_account": "An error occurred while creating your account. Please try again later.",
+    "rate_limited": "Too many requests. Please try again later."
   },
   "apply": {
     "title": "Apply for an account",
@@ -25,7 +26,8 @@
     "application_submitted": "If your email address is eligible, you'll receive a confirmation email shortly. Please click the link in that email to complete your application.",
     "account_applications_closed": "Account applications are currently closed.",
     "application_processing_error": "An error occurred while processing your application. Please try again later.",
-    "invalid_request": "Invalid request. Please check your input and try again."
+    "invalid_request": "Invalid request. Please check your input and try again.",
+    "rate_limited": "Too many requests. Please try again later."
   },
   "apply_confirm": {
     "title": "Confirm your application",

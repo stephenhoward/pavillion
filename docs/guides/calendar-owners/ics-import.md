@@ -54,7 +54,7 @@ If you haven't added an import source yet, the panel shows an empty state with o
 
 Use the **Upload file** tab when you have an `.ics` file on your computer — the usual result of an "Export" button in Google Calendar, Outlook, iCloud, or a calendar plugin. Choose the file in the **Calendar file** field and click <Btn>Add source</Btn>.
 
-The events import immediately. There's no ownership step: you're putting your own file into a calendar you already manage. When the import finishes, a notification reports the result — for example, *Import complete: 47 added, 0 updated.* The file then appears in the **Import Sources** list under its filename with a **File** badge and the time it was imported.
+The events import immediately. There's no ownership step: you're putting your own file into a calendar you already manage. When the import finishes, a notification reports the result — for example, *Import complete: 47 added, 0 updated.* Further sentences can follow it when they apply, such as *3 images were added or refreshed.* The file then appears in the **Import Sources** list under its filename with a **File** badge and the time it was imported.
 
 The limits on a file:
 
@@ -74,7 +74,7 @@ A few notes on the URL itself:
 - **Pick the feed URL, not the calendar page URL.** Most calendar tools have a separate "Subscribe (ICS)" or "iCal feed" link that points at the `.ics` file. That's what goes in this field.
 - **`https://` is strongly preferred.** Pavillion can fetch over `http://` but doing so means anyone on the network path can read your feed and tamper with imports. If your source can serve over `https://`, use that URL.
 
-A calendar can connect **up to 10 feed URLs** by default. Uploaded files don't count toward that, so re-uploading an export as often as you need never uses up a slot. The number is set by whoever runs your Pavillion instance, so yours may differ. Once a calendar is at its limit, adding another feed fails with the message *Calendar has reached the maximum of 10 import sources*, and uploading a file is refused as well. Remove a feed you've finished migrating to free its slot — the events it brought in stay on your calendar.
+A calendar can connect **up to 10 feed URLs** by default. Uploaded files don't count toward that, so re-uploading an export as often as you need never uses up a slot. The number is set by whoever runs your Pavillion instance, so yours may differ. Once a calendar is at its limit, adding another feed fails with the message *This calendar has reached the maximum number of import sources. Remove a feed before adding another.* Uploading a file is refused as well, with the same message ending *Remove a feed before importing a file.* Remove a feed you've finished migrating to free its slot — the events it brought in stay on your calendar.
 
 Click <Btn>Add source</Btn>. The new source appears in the list, and the verify-ownership wizard opens automatically — you can't sync a feed until you've proved the source is yours.
 
@@ -104,7 +104,7 @@ DNS changes are usually quick but not instant — most providers propagate in un
 
 Once a feed source is verified, its row in the **Import Sources** list shows a <Btn>Sync now</Btn> button. Click it to pull events from the feed.
 
-A sync runs in one shot: Pavillion fetches the ICS file, parses each event in it, and either creates new events on your calendar, updates events that have changed at the source, or leaves them alone if nothing's changed. When it's done, a notification at the bottom of the screen tells you the result — for example, *Sync complete: 47 added, 0 updated.*
+A sync runs in one shot: Pavillion fetches the ICS file, parses each event in it, and either creates new events on your calendar, updates events that have changed at the source, or leaves them alone if nothing's changed. When it's done, a notification at the bottom of the screen tells you the result — for example, *Sync complete: 47 added, 0 updated.* Further sentences can follow it when they apply, such as *3 images were added or refreshed.*
 
 A few things worth knowing:
 
@@ -125,7 +125,7 @@ Here's the mental model: **the source is in charge of an event until you touch i
 A few rules are specific to uploading a file again:
 
 - **A new upload updates events from earlier uploads.** Pavillion matches each event against everything previously imported from a file on this calendar, so uploading this month's export after last month's refreshes the events you haven't edited instead of duplicating them. The new file becomes a second row in the list; that's expected.
-- **Events that a feed source owns are left alone.** If the same event also arrives through a connected feed URL, the feed stays in charge of it and the upload skips it — the notification counts these as *skipped (managed by sync)*. Events you've edited on Pavillion are counted as *preserved (edited locally)*.
+- **Events that a feed source owns are left alone.** If the same event also arrives through a connected feed URL, the feed stays in charge of it and the upload skips it — the notification adds *Events already imported from a feed on this calendar were left as they are (N).* Events you've edited on Pavillion are covered by *Events you changed in Pavillion were not overwritten by this import (N).*
 - **Keep the file rows in the list while you're still re-uploading.** Removing an import source doesn't delete the events it brought in, but it does make Pavillion forget where they came from. Upload the same export again after removing its row and you'll get a second copy of every event.
 
 ## When events may not have finished processing

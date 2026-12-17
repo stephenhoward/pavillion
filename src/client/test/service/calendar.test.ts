@@ -504,14 +504,14 @@ describe('grantEditAccess', () => {
     expect(result.calendarId).toBe(calendarId);
   });
 
-  it('should throw EmptyValueError when accountId is empty', async () => {
+  it('should throw EmptyValueError when email is empty', async () => {
     // Act & Assert
-    await expect(service.grantEditAccess('cal1', '')).rejects.toThrow('accountId is empty');
+    await expect(service.grantEditAccess('cal1', '')).rejects.toThrow('email is empty');
   });
 
-  it('should throw EmptyValueError when accountId is only whitespace', async () => {
+  it('should throw EmptyValueError when email is only whitespace', async () => {
     // Act & Assert
-    await expect(service.grantEditAccess('cal1', '   ')).rejects.toThrow('accountId is empty');
+    await expect(service.grantEditAccess('cal1', '   ')).rejects.toThrow('email is empty');
   });
 
   it('should handle editor already exists error', async () => {
@@ -552,6 +552,10 @@ describe('grantEditAccess', () => {
   it.each([
     { status: 403, errorName: 'AccountInvitationPermissionError', expected: AccountInvitationPermissionError },
     { status: 400, errorName: 'ValidationError', expected: ValidationError },
+    { status: 403, errorName: 'CalendarEditorPermissionError', expected: CalendarEditorPermissionError },
+    { status: 404, errorName: 'CalendarNotFoundError', expected: CalendarNotFoundError },
+    { status: 429, errorName: 'RateLimitError', expected: RateLimitError },
+    { status: 409, errorName: 'EditorAlreadyExistsError', expected: EditorAlreadyExistsError },
   ])('maps an $errorName response to its own error class', async ({ status, errorName, expected }) => {
     // Arrange: the status is what the server sends; the mapping keys on errorName alone
     const axiosPost = vi.mocked(axios.post);
@@ -568,6 +572,17 @@ describe('grantEditAccess', () => {
     // Assert: the name check fails on an assertion even if the class itself is missing
     expect(error).toMatchObject({ name: errorName });
     expect(error).toBeInstanceOf(expected);
+  });
+
+  it('does not alias a generic ForbiddenError to an editor error', async () => {
+    // Pins the decision to fix the wire name on the server rather than alias it here
+    vi.mocked(axios.post).mockRejectedValue({
+      response: { status: 403, data: { error: 'refused', errorName: 'ForbiddenError' } },
+    });
+
+    const error = await service.grantEditAccess('cal1', 'new@example.com').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(UnknownError);
   });
 
   it('should handle permission error when granting access', async () => {

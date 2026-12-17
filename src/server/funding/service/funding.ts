@@ -47,6 +47,7 @@ import {
   FundingPlanNotFoundError,
   CalendarFundingPlanNotFoundError,
   DuplicateCalendarFundingPlanError,
+  CalendarCoveredByAnotherPlanError,
   ActiveFundingPlanExistsError,
   FundingPlanNotResumableError,
   ProviderNotConfiguredError,
@@ -787,12 +788,10 @@ export default class FundingService {
       // calendar already open under a *different* plan and hand the index an
       // insert it must reject.
       //
-      // A plan that goes `suspended` keeps its allocations open and does not
-      // get its calendars closed. The checkout gate refuses a new plan while
-      // one is suspended, but a second plan can still arrive past it (a session
-      // opened before the suspension, or one of the races that gate's comment
-      // lists), so an account can hold a live plan while a stranded row from
-      // the suspended one still covers the calendar it is now trying to add.
+      // An account holds one unended plan (idx_funding_plan_one_unended_per_account),
+      // and a checkout completing beside it is cancelled as a duplicate, so a
+      // row open under another plan of this same account can only be legacy
+      // data: a cancelled plan whose allocations were never closed.
       const openElsewhere = await CalendarFundingPlanEntity.findOne({
         where: {
           calendar_id: calendarId,
@@ -808,6 +807,22 @@ export default class FundingService {
       }
 
       if (openElsewhere) {
+        // Only the account's own coverage may be moved. A calendar has exactly
+        // one owner today, so no other account's plan can cover a calendar that
+        // passed the ownership check, and this refusal is unreachable. It is
+        // here for an ownership-transfer or co-owner feature, under which one
+        // account could otherwise close another's coverage while that account's
+        // subscription keeps billing for it.
+        //
+        // A plain read, never FOR UPDATE: see the lock-ordering note below.
+        const coveringPlan = await FundingPlanEntity.findByPk(openElsewhere.funding_plan_id, {
+          attributes: ['account_id'],
+          transaction: tx,
+        });
+        if (coveringPlan?.account_id !== accountId) {
+          throw new CalendarCoveredByAnotherPlanError();
+        }
+
         // Coverage moves to the plan the account actually holds, the same way
         // it moves on a fresh checkout (processCheckoutCompleted). Refusing
         // instead would be a dead end rather than a safeguard: the calendar
@@ -815,11 +830,10 @@ export default class FundingService {
         // only looks under the *active* plan and would answer 404 for a row
         // stranded on the old one.
         //
-        // Deliberately local. The superseded plan's provider-side total is not
-        // adjusted from here: this transaction does not hold its row, and it is
-        // a plan already in a failed billing state whose provider reconciliation
-        // belongs to pv-ez63. What is fixed here is that the local record stops
-        // claiming two plans cover one calendar.
+        // Belt and braces, kept symmetric with the close in
+        // processCheckoutCompleted. The one-unended-plan index means the
+        // superseded plan is a cancelled one, which covers nothing and is no
+        // longer billed, so there is no provider-side total to adjust for it.
         //
         // Close-and-insert, never re-parent — and that is a lock-ordering
         // constraint, not a style choice. Writing only `end_time` leaves the
@@ -1363,7 +1377,9 @@ export default class FundingService {
    *
    * @param accountId - Authenticated account ID
    * @param sessionId - The checkout session ID to check
-   * @returns Status and customer email for the checkout session
+   * @returns Status of the checkout session
+   * @throws ActiveFundingPlanExistsError when the completed checkout duplicated
+   *   a plan the account already holds; only reachable by the session's owner
    */
   async getCheckoutSessionStatus(
     accountId: string,
@@ -1408,9 +1424,13 @@ export default class FundingService {
     // (it lets the same failure propagate, so the provider retries). Report
     // the session as 'open' — the value the client already reads as "no
     // outcome yet" — rather than 'complete' with no plan behind it.
+    //
+    // A duplicate checkout is an outcome, not a failure, so it is thrown
+    // outside the try: the customer gets the refusal checkout start gives.
     if (sessionStatus.status === 'complete' && sessionStatus.subscriptionId) {
+      let outcome: CheckoutCompletionOutcome;
       try {
-        await this.processCheckoutCompleted({
+        outcome = await this.processCheckoutCompleted({
           eventId: `session_return_${sessionId}`,
           eventType: 'checkout.session.completed',
           subscriptionId: sessionStatus.subscriptionId,
@@ -1423,6 +1443,10 @@ export default class FundingService {
       catch (error) {
         logError(error, 'getCheckoutSessionStatus: eager plan creation failed, deferring to webhook');
         return { status: 'open' };
+      }
+
+      if (outcome === 'duplicate') {
+        throw new ActiveFundingPlanExistsError(accountId);
       }
     }
 
@@ -1864,6 +1888,8 @@ export default class FundingService {
    * early, and the cancellation would never be applied — no status change, no
    * `end_time`, and nothing to reconcile from. Sharing the transaction means a
    * failed mutation takes the dedupe row with it and the retry does the work.
+   * When two deliveries of one event both pass the dedupe check, the row's
+   * unique index lets one commit and the other settles as already processed.
    *
    * An event that reports a price (`interval`) different from the plan's
    * billing cycle or amount also syncs those two columns, because adding a
@@ -1897,138 +1923,152 @@ export default class FundingService {
     // so the webhook fails and the provider redelivers.
     const liveTerms = await this.readLiveSubscriptionTerms(event, providerConfigId);
 
-    await db.transaction(async (t: Transaction) => {
-      // Find the local FundingPlan by provider subscription ID before logging,
-      // so we can store the local UUID (not the Stripe sub_xxx ID) in the
-      // funding_plan_id FK. Locked, so the status guard below decides on state
-      // no concurrent handler can move underneath it.
-      const fundingPlanRecord = event.subscriptionId
-        ? await FundingPlanEntity.findOne({
-          where: {
-            provider_subscription_id: event.subscriptionId,
-            provider_config_id: providerConfigId,
-          },
-          transaction: t,
-          lock: Transaction.LOCK.UPDATE,
-        })
-        : null;
+    try {
+      await db.transaction(async (t: Transaction) => {
+        // Find the local FundingPlan by provider subscription ID before logging,
+        // so we can store the local UUID (not the Stripe sub_xxx ID) in the
+        // funding_plan_id FK. Locked, so the status guard below decides on state
+        // no concurrent handler can move underneath it.
+        const fundingPlanRecord = event.subscriptionId
+          ? await FundingPlanEntity.findOne({
+            where: {
+              provider_subscription_id: event.subscriptionId,
+              provider_config_id: providerConfigId,
+            },
+            transaction: t,
+            lock: Transaction.LOCK.UPDATE,
+          })
+          : null;
 
-      // funding_event is a funding-plan lifecycle log, so an event that matches
-      // no local plan — including every provider event type the adapter does
-      // not parse — writes no row. None is needed for dedupe: this path has no
-      // side effects, so a redelivery is already a no-op, and the 200 response
-      // is what ends the provider's retries.
-      if (!fundingPlanRecord) {
+        // funding_event is a funding-plan lifecycle log, so an event that matches
+        // no local plan — including every provider event type the adapter does
+        // not parse — writes no row. None is needed for dedupe: this path has no
+        // side effects, so a redelivery is already a no-op, and the 200 response
+        // is what ends the provider's retries.
+        if (!fundingPlanRecord) {
+          return;
+        }
+
+        const eventEntity = new FundingEventEntity();
+        eventEntity.id = uuidv4();
+        eventEntity.funding_plan_id = fundingPlanRecord.id;
+        eventEntity.event_type = event.eventType;
+        eventEntity.provider_event_id = event.eventId;
+        eventEntity.payload = this.summarizeProviderEvent(event.status ?? null);
+        eventEntity.processed_at = new Date();
+        await eventEntity.save({ transaction: t });
+
+        // The cancellation boundary as it stood before this event, read before
+        // any of the writes below can overwrite it. It is what the allocations
+        // were covered through, so finalization has to date them from it.
+        const scheduledCancelAt = fundingPlanRecord.cancel_at;
+        const previousStatus = fundingPlanRecord.status;
+
+        if (event.status) {
+          if (previousStatus === 'cancelled' && event.status !== 'cancelled') {
+            logger.warn({
+              eventId: event.eventId,
+              eventType: event.eventType,
+              fundingPlanId: fundingPlanRecord.id,
+              reportedStatus: event.status,
+            }, 'Ignoring provider status for a funding plan that is already cancelled');
+          }
+          else if (previousStatus === 'suspended' && event.status === 'past_due') {
+            // Expected on every retry the provider makes after our grace period
+            // suspended the plan, so logged quietly. Nothing is emitted: the
+            // owner already has this episode's payment-failed and suspension
+            // emails, and the plan stays out of the suspension job's past_due
+            // scan, so no second suspension email follows either.
+            logger.info({
+              eventId: event.eventId,
+              eventType: event.eventType,
+              fundingPlanId: fundingPlanRecord.id,
+            }, 'Keeping a suspended funding plan suspended against a provider past_due report');
+          }
+          else {
+            fundingPlanRecord.status = event.status;
+
+            // Emitted after commit: a listener must never act on a lifecycle
+            // change the transaction went on to roll back.
+            if (previousStatus === 'active' && event.status === 'past_due') {
+              emitAfterTx(this.eventBus, 'funding:plan:payment_failed', {
+                fundingPlan: fundingPlanRecord.toModel(),
+              }, t);
+            }
+            else if (previousStatus === 'past_due' && event.status === 'suspended') {
+              emitAfterTx(this.eventBus, 'funding:plan:suspended', {
+                fundingPlan: fundingPlanRecord.toModel(),
+              }, t);
+            }
+            else if (event.status === 'active' && previousStatus !== 'active') {
+              emitAfterTx(this.eventBus, 'funding:plan:reactivated', {
+                fundingPlan: fundingPlanRecord.toModel(),
+              }, t);
+            }
+          }
+        }
+
+        // Tri-state: absent leaves the stored boundary alone, null clears it (a
+        // pending cancellation the customer reversed), a date schedules one.
+        if (event.cancelAt !== undefined) {
+          fundingPlanRecord.cancel_at = event.cancelAt;
+        }
+
+        // A cancellation that started at the provider (billing portal, Stripe
+        // dashboard, or Stripe ending the subscription after its retries) is
+        // announced here, so the owner hears about it as they would an in-app
+        // one. Only when no cancellation was recorded before this event: an
+        // in-app period-end cancel has already set cancel_at, and an in-app
+        // immediate cancel has already made the plan 'cancelled', so cancel()
+        // has announced those and their provider echoes stay quiet. A redelivery
+        // is stopped by the dedupe row, and a later distinct event finds the
+        // marker this one wrote.
+        if (!scheduledCancelAt) {
+          if (previousStatus !== 'cancelled' && fundingPlanRecord.status === 'cancelled') {
+            emitAfterTx(this.eventBus, 'funding:plan:cancelled', {
+              fundingPlan: fundingPlanRecord.toModel(),
+              immediate: true,
+            }, t);
+          }
+          else if (fundingPlanRecord.status !== 'cancelled' && fundingPlanRecord.cancel_at) {
+            emitAfterTx(this.eventBus, 'funding:plan:cancelled', {
+              fundingPlan: fundingPlanRecord.toModel(),
+              immediate: false,
+            }, t);
+          }
+        }
+
+        if (event.currentPeriodStart) {
+          fundingPlanRecord.current_period_start = event.currentPeriodStart;
+        }
+
+        if (event.currentPeriodEnd) {
+          fundingPlanRecord.current_period_end = event.currentPeriodEnd;
+        }
+
+        if (liveTerms && previousStatus !== 'cancelled') {
+          await this.applyLiveSubscriptionTerms(fundingPlanRecord, liveTerms, event, t);
+        }
+
+        await fundingPlanRecord.save({ transaction: t });
+
+        if (fundingPlanRecord.status === 'cancelled') {
+          await this.endCalendarAllocations(fundingPlanRecord.id, scheduledCancelAt, t);
+        }
+      });
+    }
+    catch (error) {
+      // A concurrent delivery of this event committed first. The dedupe read
+      // above is only the fast path; idx_funding_event_one_per_provider_event
+      // is the guarantee. Its name is not checked because no other unique index
+      // can be violated here: the transaction's only insert is the event log
+      // row, and the plan is updated, not inserted. The rollback loses nothing,
+      // since the winning delivery applied and announced the same event.
+      if (error instanceof UniqueConstraintError) {
         return;
       }
-
-      const eventEntity = new FundingEventEntity();
-      eventEntity.id = uuidv4();
-      eventEntity.funding_plan_id = fundingPlanRecord.id;
-      eventEntity.event_type = event.eventType;
-      eventEntity.provider_event_id = event.eventId;
-      eventEntity.payload = this.summarizeProviderEvent(event.status ?? null);
-      eventEntity.processed_at = new Date();
-      await eventEntity.save({ transaction: t });
-
-      // The cancellation boundary as it stood before this event, read before
-      // any of the writes below can overwrite it. It is what the allocations
-      // were covered through, so finalization has to date them from it.
-      const scheduledCancelAt = fundingPlanRecord.cancel_at;
-      const previousStatus = fundingPlanRecord.status;
-
-      if (event.status) {
-        if (previousStatus === 'cancelled' && event.status !== 'cancelled') {
-          logger.warn({
-            eventId: event.eventId,
-            eventType: event.eventType,
-            fundingPlanId: fundingPlanRecord.id,
-            reportedStatus: event.status,
-          }, 'Ignoring provider status for a funding plan that is already cancelled');
-        }
-        else if (previousStatus === 'suspended' && event.status === 'past_due') {
-          // Expected on every retry the provider makes after our grace period
-          // suspended the plan, so logged quietly. Nothing is emitted: the
-          // owner already has this episode's payment-failed and suspension
-          // emails, and the plan stays out of the suspension job's past_due
-          // scan, so no second suspension email follows either.
-          logger.info({
-            eventId: event.eventId,
-            eventType: event.eventType,
-            fundingPlanId: fundingPlanRecord.id,
-          }, 'Keeping a suspended funding plan suspended against a provider past_due report');
-        }
-        else {
-          fundingPlanRecord.status = event.status;
-
-          // Emitted after commit: a listener must never act on a lifecycle
-          // change the transaction went on to roll back.
-          if (previousStatus === 'active' && event.status === 'past_due') {
-            emitAfterTx(this.eventBus, 'funding:plan:payment_failed', {
-              fundingPlan: fundingPlanRecord.toModel(),
-            }, t);
-          }
-          else if (previousStatus === 'past_due' && event.status === 'suspended') {
-            emitAfterTx(this.eventBus, 'funding:plan:suspended', {
-              fundingPlan: fundingPlanRecord.toModel(),
-            }, t);
-          }
-          else if (event.status === 'active' && previousStatus !== 'active') {
-            emitAfterTx(this.eventBus, 'funding:plan:reactivated', {
-              fundingPlan: fundingPlanRecord.toModel(),
-            }, t);
-          }
-        }
-      }
-
-      // Tri-state: absent leaves the stored boundary alone, null clears it (a
-      // pending cancellation the customer reversed), a date schedules one.
-      if (event.cancelAt !== undefined) {
-        fundingPlanRecord.cancel_at = event.cancelAt;
-      }
-
-      // A cancellation that started at the provider (billing portal, Stripe
-      // dashboard, or Stripe ending the subscription after its retries) is
-      // announced here, so the owner hears about it as they would an in-app
-      // one. Only when no cancellation was recorded before this event: an
-      // in-app period-end cancel has already set cancel_at, and an in-app
-      // immediate cancel has already made the plan 'cancelled', so cancel()
-      // has announced those and their provider echoes stay quiet. A redelivery
-      // is stopped by the dedupe row, and a later distinct event finds the
-      // marker this one wrote.
-      if (!scheduledCancelAt) {
-        if (previousStatus !== 'cancelled' && fundingPlanRecord.status === 'cancelled') {
-          emitAfterTx(this.eventBus, 'funding:plan:cancelled', {
-            fundingPlan: fundingPlanRecord.toModel(),
-            immediate: true,
-          }, t);
-        }
-        else if (fundingPlanRecord.status !== 'cancelled' && fundingPlanRecord.cancel_at) {
-          emitAfterTx(this.eventBus, 'funding:plan:cancelled', {
-            fundingPlan: fundingPlanRecord.toModel(),
-            immediate: false,
-          }, t);
-        }
-      }
-
-      if (event.currentPeriodStart) {
-        fundingPlanRecord.current_period_start = event.currentPeriodStart;
-      }
-
-      if (event.currentPeriodEnd) {
-        fundingPlanRecord.current_period_end = event.currentPeriodEnd;
-      }
-
-      if (liveTerms && previousStatus !== 'cancelled') {
-        await this.applyLiveSubscriptionTerms(fundingPlanRecord, liveTerms, event, t);
-      }
-
-      await fundingPlanRecord.save({ transaction: t });
-
-      if (fundingPlanRecord.status === 'cancelled') {
-        await this.endCalendarAllocations(fundingPlanRecord.id, scheduledCancelAt, t);
-      }
-    });
+      throw error;
+    }
   }
 
   /**
@@ -2483,11 +2523,9 @@ export default class FundingService {
 
       // The plan the account already holds, whatever its status (DEC-022: it
       // is the account's plan, and a suspended plan's way back is the billing
-      // portal, never a second plan). Its subscription differs from this one,
-      // or the read above would have found it, so this completion is a
-      // duplicate checkout. Locked to serialise against cancel, resume and
-      // add on that plan; a concurrent insert has no row to lock, and the
-      // account index catches that instead.
+      // portal, never a second plan). Locked to serialise against cancel,
+      // resume and add on that plan; a concurrent insert has no row to lock,
+      // and the account index catches that instead.
       const heldPlan = await FundingPlanEntity.findOne({
         where: { account_id: event.accountId, status: { [Op.ne]: 'cancelled' } },
         transaction: t,
@@ -2495,7 +2533,13 @@ export default class FundingService {
       });
 
       if (heldPlan) {
-        return { kind: 'duplicate', keptPlanId: heldPlan.id };
+        // Under READ COMMITTED each read has its own snapshot, so the other of
+        // the webhook and the session return can commit this subscription's
+        // plan between the two reads. That plan is this checkout's own; only a
+        // plan for another subscription makes this one a duplicate to cancel.
+        return heldPlan.provider_subscription_id === event.subscriptionId
+          ? { kind: 'exists' }
+          : { kind: 'duplicate', keptPlanId: heldPlan.id };
       }
 
       // Create local FundingPlan record
@@ -2608,8 +2652,11 @@ export default class FundingService {
    *
    * Runs after the completion's transaction commits, because it calls the
    * provider. A failed cancel propagates: the webhook answers 500 and the
-   * provider's redelivery runs these steps again. The immediate cancel
-   * creates no new invoice.
+   * provider's redelivery runs these steps again. The exception is a cancel
+   * that failed because the subscription is already cancelled — the webhook
+   * and the session return can both get here for one duplicate — which is the
+   * state wanted, so it counts as done. The immediate cancel creates no new
+   * invoice.
    *
    * @param adapter - Adapter for the checkout's provider
    * @param subscriptionId - The duplicate's subscription, from the verified
@@ -2624,12 +2671,23 @@ export default class FundingService {
   ): Promise<void> {
     // Keyed on the subscription, never the account, so two duplicates on one
     // account never share a key.
-    await adapter.cancelSubscription(subscriptionId, true, {
-      idempotencyKey: buildProviderIdempotencyKey('duplicate-cancel', subscriptionId),
-    });
+    try {
+      await adapter.cancelSubscription(subscriptionId, true, {
+        idempotencyKey: buildProviderIdempotencyKey('duplicate-cancel', subscriptionId),
+      });
+    }
+    catch (error) {
+      // Re-read the subscription rather than interpret the error, whose shape
+      // is the provider's. A failed re-read leaves the cancel failed.
+      const current = await adapter.getSubscription(subscriptionId).catch(() => null);
+      if (current?.status !== 'cancelled') {
+        throw error;
+      }
+    }
 
     // Ids only (DEC-004): the kept plan's id resolves to its account for an
-    // operator who needs it.
+    // operator who needs it. Two racing completions may each log it; a
+    // missed refund is worse than a repeat line.
     logger.error(
       { subscriptionId, keptPlanId },
       'Cancelled a duplicate checkout for an account that already holds a funding plan; refund its first payment by hand',

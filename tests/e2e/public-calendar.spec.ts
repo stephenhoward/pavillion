@@ -215,6 +215,11 @@ test.describe('Public Calendar', () => {
  */
 test.describe('Dated links after a time change', () => {
   const ZONE = 'America/Chicago';
+
+  // The page formats dates in the browser's zone; the same instant can fall on
+  // a different day, or year, there than in ZONE.
+  test.use({ timezoneId: ZONE });
+
   // test_calendar, owned by the seeded admin.
   const CALENDAR_ID = 'c71f5c9e-7a3d-4e5f-8e1a-66c3612a05f3';
   let token: string;

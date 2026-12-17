@@ -7,6 +7,7 @@ import i18next from 'i18next';
 
 import CalendarSettings from '@/client/components/logged_in/calendar-management/settings.vue';
 import CalendarService from '@/client/service/calendar';
+import FundingService from '@/client/service/funding';
 import { Calendar, CalendarContent } from '@/common/model/calendar';
 import { mountComponent } from '@/client/test/lib/vue';
 
@@ -154,6 +155,27 @@ describe('CalendarSettings — extended features section', () => {
       // A plan is the one funding source with something to cancel.
       expect(wrapper.find('.setting-disable-btn').exists()).toBe(true);
       expect(wrapper.find('.funding-upsell').exists()).toBe(false);
+    });
+
+    it('keeps unsaved changes when extended features are disabled', async () => {
+      mockRequests(summaryResponse(true, 'covered'));
+      const remove = vi.spyOn(FundingService.prototype, 'removeCalendarFromFundingPlan')
+        .mockResolvedValue(undefined);
+
+      ({ wrapper } = await mountSettings(pinia));
+      const unsaved = i18next.t('calendars:settings.status_unsaved');
+      await wrapper.find('#calendarDescription-en').setValue('Music by the river');
+
+      // The funding re-read that follows finds the gate closed.
+      mockRequests(summaryResponse(false, 'not_covered'));
+      await wrapper.find('.setting-disable-btn').trigger('click');
+      await wrapper.find('.setting-confirm .setting-disable-btn').trigger('click');
+      await flushPromises();
+
+      expect(remove).toHaveBeenCalledWith(CALENDAR_ID);
+      expect(wrapper.find('.setting-badge--enabled').exists()).toBe(false);
+      expect(wrapper.find<HTMLTextAreaElement>('#calendarDescription-en').element.value).toBe('Music by the river');
+      expect(wrapper.find('.save-bar__status').text()).toBe(unsaved);
     });
 
     it('names an admin exemption in the badge and offers nothing to cancel', async () => {

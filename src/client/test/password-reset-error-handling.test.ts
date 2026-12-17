@@ -1,4 +1,5 @@
 import { expect, describe, it, vi, beforeEach, afterEach } from 'vitest';
+import { flushPromises } from '@vue/test-utils';
 import { createMemoryHistory, createRouter, Router } from 'vue-router';
 import { RouteRecordRaw } from 'vue-router';
 import sinon from 'sinon';
@@ -6,6 +7,7 @@ import sinon from 'sinon';
 import { mountComponent } from '@/client/test/lib/vue';
 import PasswordReset from '@/client/components/logged_out/password_reset.vue';
 import PasswordForgot from '@/client/components/logged_out/password_forgot.vue';
+import enAuthentication from '@/client/locales/en/authentication.json';
 
 const routes: RouteRecordRaw[] = [
   { path: '/login', component: {}, name: 'login', props: true },
@@ -45,57 +47,62 @@ describe('Password Reset Error Handling Security', () => {
       return { wrapper, router, authn: authnMock || defaultAuthn };
     };
 
-    it('should extract errorName from error responses with errorName field', async () => {
-      // Create a mock error with errorName field (simulating backend response)
-      const errorWithErrorName = {
-        response: {
-          data: {
+    describe('fixed messages', () => {
+      const reset = enAuthentication.reset_password;
+
+      const submitFailedReset = async (rejection: unknown) => {
+        const { wrapper, router } = mountPasswordReset({
+          check_password_reset_token: vi.fn().mockResolvedValue({ valid: true }),
+          use_password_reset_token: vi.fn().mockRejectedValue(rejection),
+        });
+        await wrapper.vm.$nextTick();
+        (wrapper.vm as any).state.codeValidated = true;
+        (wrapper.vm as any).state.reset_code = 'test-code';
+        await wrapper.vm.$nextTick();
+        await wrapper.find('#new-password').setValue('password123');
+        await wrapper.find('#confirm-password').setValue('password123');
+        sandbox.stub(router, 'push');
+        await wrapper.find('form').trigger('submit.prevent');
+        await flushPromises();
+        return wrapper;
+      };
+
+      it.each([
+        ['what the service really throws', new Error('Request failed with status 400')],
+        ['a response with errorName, error and a stack', {
+          response: { data: {
             errorName: 'InvalidResetTokenError',
             error: 'The reset token is invalid',
             stack: 'Error: The reset token is invalid\n    at /src/server/authentication/service.ts:123',
-          },
-        },
-      };
-
-      const useTokenMock = vi.fn().mockRejectedValue(errorWithErrorName);
-      const { wrapper, router } = mountPasswordReset({
-        check_password_reset_token: vi.fn().mockResolvedValue({ valid: true }),
-        use_password_reset_token: useTokenMock,
+          } },
+        }],
+        ['a legacy response with only error', { response: { data: { error: 'token_expired' } } }],
+        ['a thrown string that is a real key', 'bad_token'],
+      ])('shows the unknown-error copy for %s', async (_label, rejection) => {
+        const wrapper = await submitFailedReset(rejection);
+        const alert = wrapper.find('[role="alert"]');
+        expect(alert.text()).toBe(reset.unknown_error);
+        expect(alert.text()).not.toContain('reset_password.');
+        expect(wrapper.html()).not.toContain('/src/server');
+        expect(wrapper.html()).not.toContain('The reset token is invalid');
       });
 
-      await wrapper.vm.$nextTick();
+      it('shows the unknown-error copy when checking the reset code rejects', async () => {
+        const router: Router = createRouter({ history: createMemoryHistory(), routes });
+        const wrapper = mountComponent(PasswordReset, router, {
+          provide: {
+            authn: {
+              check_password_reset_token: vi.fn().mockRejectedValue(new Error('Network Error')),
+              use_password_reset_token: vi.fn(),
+            },
+          },
+        });
+        await wrapper.find('#reset-code').setValue('some-code');
+        await wrapper.find('form').trigger('submit.prevent');
+        await flushPromises();
 
-      // Set state to show password form
-      (wrapper.vm as any).state.codeValidated = true;
-      (wrapper.vm as any).state.reset_code = 'test-code';
-      await wrapper.vm.$nextTick();
-
-      // Enter valid password and submit
-      await wrapper.find('#new-password').setValue('password123');
-      await wrapper.find('#confirm-password').setValue('password123');
-      await wrapper.vm.$nextTick();
-
-      // Stub router to prevent navigation
-      sandbox.stub(router, 'push');
-
-      // Submit form
-      await wrapper.find('form').trigger('submit.prevent');
-      await wrapper.vm.$nextTick();
-
-      // Get the rendered HTML
-      const html = wrapper.html();
-
-      // Verify error alert is shown
-      expect(wrapper.find('[role="alert"]').exists()).toBe(true);
-
-      // Verify errorName was extracted and used for translation
-      // The component should display t('InvalidResetTokenError') not the raw error
-      expect((wrapper.vm as any).state.form_error).toBeTruthy();
-
-      // Critical: Verify stack trace is NOT exposed in the UI
-      expect(html).not.toContain('/src/server/authentication/service.ts');
-      expect(html).not.toContain('at /src/server');
-      expect(html).not.toContain('Error: The reset token is invalid');
+        expect(wrapper.find('[role="alert"]').text()).toBe(reset.unknown_error);
+      });
     });
 
     it('should not expose stack traces in UI when error contains stack property', async () => {
@@ -229,42 +236,6 @@ describe('Password Reset Error Handling Security', () => {
       await wrapper.vm.$nextTick();
 
       // Should extract and use errorName
-      expect(wrapper.find('[role="alert"]').exists()).toBe(true);
-      expect((wrapper.vm as any).state.form_error).toBeTruthy();
-    });
-
-    it('should fallback to error field if errorName is missing', async () => {
-      // Error response without errorName (legacy format)
-      const legacyError = {
-        response: {
-          data: {
-            error: 'token_expired',
-          },
-        },
-      };
-
-      const useTokenMock = vi.fn().mockRejectedValue(legacyError);
-      const { wrapper, router } = mountPasswordReset({
-        check_password_reset_token: vi.fn().mockResolvedValue({ valid: true }),
-        use_password_reset_token: useTokenMock,
-      });
-
-      await wrapper.vm.$nextTick();
-
-      (wrapper.vm as any).state.codeValidated = true;
-      (wrapper.vm as any).state.reset_code = 'test-code';
-      await wrapper.vm.$nextTick();
-
-      await wrapper.find('#new-password').setValue('myPassword1');
-      await wrapper.find('#confirm-password').setValue('myPassword1');
-      await wrapper.vm.$nextTick();
-
-      sandbox.stub(router, 'push');
-
-      await wrapper.find('form').trigger('submit.prevent');
-      await wrapper.vm.$nextTick();
-
-      // Should fallback to error field
       expect(wrapper.find('[role="alert"]').exists()).toBe(true);
       expect((wrapper.vm as any).state.form_error).toBeTruthy();
     });
@@ -569,6 +540,37 @@ describe('Password Reset Error Handling Security', () => {
       // Should default to unknown_error
       expect(wrapper.find('[role="alert"]').exists()).toBe(true);
       expect((wrapper.vm as any).state.error).toBeTruthy();
+    });
+
+    describe('fixed messages', () => {
+      const forgot = enAuthentication.forgot_password;
+
+      const submitFailed = async (rejection: unknown) => {
+        const { wrapper } = mountPasswordForgot({ reset_password: vi.fn().mockRejectedValue(rejection) });
+        await wrapper.find('#reset-email').setValue('user@example.com');
+        await wrapper.find('form').trigger('submit.prevent');
+        await flushPromises();
+        return wrapper.find('[role="alert"]').text();
+      };
+      const named = (errorName: string) => ({ response: { data: { errorName, error: 'server text' } } });
+
+      it.each([
+        ['RateLimitError', forgot.RateLimitError],
+        ['PasswordResetGenerationError', forgot.PasswordResetGenerationError],
+      ])('shows the fixed message for %s', async (name, expected) => {
+        expect(await submitFailed(named(name))).toBe(expected);
+      });
+
+      it.each([
+        ['an unknown errorName', named('SomethingNew')],
+        ['a legacy response with only error', { response: { data: { error: 'invalid_email' } } }],
+        ['a thrown string that is a real key', 'RateLimitError'],
+        ['no response', new Error('Network Error')],
+      ])('shows the unknown-error copy for %s', async (_label, rejection) => {
+        const text = await submitFailed(rejection);
+        expect(text).toBe(forgot.unknown_error);
+        expect(text).not.toContain('forgot_password.');
+      });
     });
 
     it('should not call reset_password when email is empty', async () => {

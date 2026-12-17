@@ -13,6 +13,7 @@ import {
   AccountInvitationPermissionError,
   ValidationError,
 } from '@/common/exceptions';
+import { RateLimitError } from '@/common/exceptions/report';
 
 import EditorsTab from '@/client/components/logged_in/calendar-management/editors.vue';
 import CalendarService from '@/client/service/calendar';
@@ -644,8 +645,39 @@ describe('Editors Component', () => {
       wrapper.unmount();
     });
 
+    it('does not blame the address when the refusal is about another field', async () => {
+      calendarServiceMock.grantEditAccess.mockRejectedValue(
+        new ValidationError('bad', { message: ['invalid_message'] }),
+      );
+
+      const wrapper = mountEditors({}, { attachTo: document.body });
+      await openForm(wrapper);
+      await submit(wrapper, 'person@example.org');
+
+      expect(wrapper.find('#add-editor-error').text()).toBe('error_adding_editor');
+      expect(wrapper.find('#email').attributes('aria-invalid')).toBe('false');
+
+      wrapper.unmount();
+    });
+
+    it('explains an email-tagged validation refusal as an invalid email address', async () => {
+      calendarServiceMock.grantEditAccess.mockRejectedValue(
+        new ValidationError('Invalid email format', { email: ['invalid_email_format'] }),
+      );
+
+      const wrapper = mountEditors({}, { attachTo: document.body });
+      await openForm(wrapper);
+      await submit(wrapper, 'not-an-address');
+
+      expect(wrapper.find('#add-editor-error').text()).toBe('error_invalid_email');
+      expect(wrapper.find('#email').attributes('aria-invalid')).toBe('true');
+
+      wrapper.unmount();
+    });
+
     it.each([
       ['a permission refusal', () => new CalendarEditorPermissionError(), 'error_permission_denied'],
+      ['a rate limit refusal', () => new RateLimitError(), 'error_editor_rate_limited'],
       ['a generic failure', () => new Error('boom'), 'error_adding_editor'],
     ])('leaves the address valid after %s but still describes it by the error', async (_label, makeError, message) => {
       calendarServiceMock.grantEditAccess.mockRejectedValue(makeError());
@@ -982,6 +1014,22 @@ describe('Editors Component', () => {
       await flushPromises();
 
       expect(wrapper.vm.state.error).toBeTruthy();
+    });
+
+    it('explains a rate limit when resending an invitation', async () => {
+      calendarServiceMock.listCalendarEditors.mockResolvedValue({
+        activeEditors: [],
+        pendingInvitations: [testInvitation],
+      });
+      calendarServiceMock.resendInvitation.mockRejectedValue(new RateLimitError());
+
+      const wrapper = mountEditors();
+      await flushPromises();
+
+      await wrapper.vm.resendInvitation('inv-1');
+      await flushPromises();
+
+      expect(wrapper.vm.state.error).toBe('error_editor_rate_limited');
     });
   });
 });

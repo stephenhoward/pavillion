@@ -14,8 +14,8 @@ import { Calendar, CalendarContent } from '@/common/model/calendar';
  * The calendar's default date window.
  *
  * A calendar with no window of its own falls back to the instance default on
- * the public site, so the select offers "Instance default" only until the
- * owner picks a window. That Save never sends a window the owner did not
+ * the public site, so the select offers "Instance default" only until a
+ * window has been saved. That Save never sends a window the owner did not
  * choose is covered in calendar-settings-save.test.ts.
  */
 
@@ -25,6 +25,7 @@ const SETTINGS_TRANSLATIONS = {
   'settings.date_range_1week': '1 week',
   'settings.date_range_2weeks': '2 weeks',
   'settings.date_range_1month': '1 month',
+  'settings.status_unsaved': 'Unsaved changes',
 };
 
 function createCalendar(defaultDateRange?: '1month'): Calendar {
@@ -115,7 +116,7 @@ describe('CalendarSettings — default date window', () => {
     wrapper.unmount();
   });
 
-  it('stops offering "Instance default" once the owner picks a window', async () => {
+  it('keeps offering "Instance default" until a window has been saved', async () => {
     stubScreenLoads(createCalendar());
 
     const wrapper = mountSettings();
@@ -124,7 +125,25 @@ describe('CalendarSettings — default date window', () => {
     await wrapper.find('#defaultDateRange').setValue('1month');
     await flushPromises();
 
-    expect(wrapper.find('#defaultDateRange').text()).not.toContain('Instance default');
+    expect(wrapper.find('#defaultDateRange').text()).toContain('Instance default');
+    expect(wrapper.find('.save-bar__status').text()).toBe('Unsaved changes');
+
+    wrapper.unmount();
+  });
+
+  it('returns to unchanged when the owner picks "Instance default" again', async () => {
+    const update = stubScreenLoads(createCalendar());
+
+    const wrapper = mountSettings();
+    await flushPromises();
+
+    await wrapper.find('#defaultDateRange').setValue('1month');
+    await wrapper.find('#defaultDateRange').setValue('');
+    await flushPromises();
+
+    expect((wrapper.find('#defaultDateRange').element as HTMLSelectElement).value).toBe('');
+    expect(wrapper.find('.save-bar__status').text()).toBe('');
+    expect(update).not.toHaveBeenCalled();
 
     wrapper.unmount();
   });

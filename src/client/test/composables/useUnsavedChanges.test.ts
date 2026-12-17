@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import sinon from 'sinon';
-import { defineComponent, nextTick } from 'vue';
+import { defineComponent, effectScope, nextTick } from 'vue';
 import { flushPromises, mount, VueWrapper } from '@vue/test-utils';
 import { createMemoryHistory, createRouter, onBeforeRouteLeave, RouterView } from 'vue-router';
 import { useUnsavedChanges } from '@/client/composables/useUnsavedChanges';
@@ -404,6 +404,19 @@ describe('useUnsavedChanges', () => {
       router.back();
       await flushPromises();
       expect(currentUrl()).toBe('/second');
+    });
+
+    it('should let navigation through once the page has unmounted', async () => {
+      const scope = effectScope();
+      const page = scope.run(() => useUnsavedChanges())!;
+      const route = router.currentRoute.value;
+      page.isDirty.value = true;
+      const pending = page.setupNavigationGuard(route, route);
+
+      scope.stop();
+
+      await expect(pending).resolves.toBe(true);
+      expect(page.setupNavigationGuard(route, route)).toBe(true);
     });
 
     it('should complete the newer navigation when one arrives while the dialog is open', async () => {

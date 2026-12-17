@@ -15,6 +15,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import sinon from 'sinon';
+import { Transaction } from 'sequelize';
 import { EventEmitter } from 'events';
 
 import { Calendar } from '@/common/model/calendar';
@@ -77,5 +78,15 @@ describe('EventService.deleteRemoteEvent — calendar ownership', () => {
 
     expect(transactionStub.calledOnce).toBe(true);
     expect(destroyStub.calledOnce).toBe(true);
+  });
+
+  it('locks the event row before deleting its schedules', async () => {
+    const findByPk = sandbox.stub(EventEntity, 'findByPk').resolves(EventEntity.build({ id: EVENT_ID, calendar_id: null }));
+
+    await service.deleteRemoteEvent(receivingCalendar, EVENT_ID);
+
+    const locking = findByPk.getCalls().find(call => call.args[1]?.lock === Transaction.LOCK.NO_KEY_UPDATE);
+    expect(locking).toBeDefined();
+    expect(locking!.calledBefore((EventScheduleEntity.destroy as sinon.SinonStub).firstCall)).toBe(true);
   });
 });

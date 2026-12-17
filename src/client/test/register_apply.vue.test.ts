@@ -9,6 +9,7 @@ import { resolve } from 'node:path';
 import { mountComponent } from '@/client/test/lib/vue';
 import RegisterApply from '@/client/components/logged_out/register_apply.vue';
 import PolicyLink from '@/client/components/common/PolicyLink.vue';
+import enRegistration from '@/client/locales/en/registration.json';
 
 const routes: RouteRecordRaw[] = [
   { path: '/login',  component: {}, name: 'login', props: true },
@@ -103,6 +104,44 @@ describe('Register Apply Form Validation', () => {
     await flushPromises();
 
     expect(wrapper.findComponent(PolicyLink).exists()).toBe(true);
+  });
+
+  describe('server and exception failures', () => {
+    const rateLimited = {
+      message: 'Request failed with status code 429',
+      response: { status: 429, data: { errorName: 'RateLimitError', error: 'Too many requests' } },
+    };
+    const named = (errorName: string) => ({ message: 'x', response: { status: 400, data: { errorName } } });
+
+    const submitRejected = async (rejection: unknown) => {
+      const { wrapper, authn } = mountedApply();
+      currentWrapper = wrapper;
+      sandbox.stub(authn, 'register_apply').rejects(rejection);
+      await wrapper.find('input[type="email"]').setValue('user@example.com');
+      await wrapper.find('textarea').setValue('I would like to join');
+      await wrapper.find('form').trigger('submit.prevent');
+      await flushPromises();
+      return wrapper.find('[role="alert"]').text();
+    };
+
+    it.each([
+      ['RateLimitError', rateLimited, enRegistration.apply.rate_limited],
+      ['AccountApplicationsClosedError', named('AccountApplicationsClosedError'), enRegistration.apply.account_applications_closed],
+      ['ApplicationProcessingError', named('ApplicationProcessingError'), enRegistration.apply.application_processing_error],
+    ])('shows the fixed message for %s', async (_name, rejection, expected) => {
+      expect(await submitRejected(rejection)).toBe(expected);
+    });
+
+    it.each([
+      ['an unrecognised errorName', named('SomethingNew')],
+      ['a message that is a real key and no response', { message: 'account_applications_closed' }],
+      ['a thrown string', 'account_applications_closed'],
+      ['a response with only data.error', { message: 'x', response: { data: { error: 'account_applications_closed' } } }],
+    ])('shows the unknown-error copy for %s', async (_label, rejection) => {
+      const text = await submitRejected(rejection);
+      expect(text).toBe(enRegistration.apply.unknown_error);
+      expect(text).not.toContain('apply.');
+    });
   });
 
   it('valid email with message proceeds to apply', async () => {

@@ -28,7 +28,7 @@ function isRecord(value: unknown): value is WireSchedule {
  * The same exclusion test as reconcileSchedules' partition: any isException
  * other than undefined, null or false marks an exclusion row.
  */
-function isExclusionEntry(entry: WireSchedule): boolean {
+export function isExclusionEntry(entry: WireSchedule): boolean {
   return entry.isException !== undefined && entry.isException !== null && entry.isException !== false;
 }
 

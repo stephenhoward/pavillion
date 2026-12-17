@@ -10,7 +10,8 @@
     "unknown_error": "Une erreur inconnue s'est produite",
     "registration_submitted": "Si cette adresse e-mail n'est pas encore enregistrée, vous recevrez un e-mail sous peu.",
     "registration_closed": "L'inscription est actuellement fermée.",
-    "error_creating_account": "Une erreur s'est produite lors de la création de votre compte. Veuillez réessayer plus tard."
+    "error_creating_account": "Une erreur s'est produite lors de la création de votre compte. Veuillez réessayer plus tard.",
+    "rate_limited": "Trop de demandes. Veuillez réessayer plus tard."
   },
   "apply": {
     "title": "Demander un compte",
@@ -25,7 +26,8 @@
     "application_submitted": "Si votre adresse e-mail est éligible, vous recevrez un e-mail de confirmation sous peu. Veuillez cliquer sur le lien dans cet e-mail pour finaliser votre demande.",
     "account_applications_closed": "Les demandes de compte sont actuellement fermées.",
     "application_processing_error": "Une erreur s'est produite lors du traitement de votre demande. Veuillez réessayer plus tard.",
-    "invalid_request": "Demande invalide. Veuillez vérifier vos informations et réessayer."
+    "invalid_request": "Demande invalide. Veuillez vérifier vos informations et réessayer.",
+    "rate_limited": "Trop de demandes. Veuillez réessayer plus tard."
   },
   "apply_confirm": {
     "title": "Confirmez votre demande",

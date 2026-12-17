@@ -47,7 +47,7 @@ bin/deploy.sh
 
 The deploy script will:
 
-1. Detect that `.env` is absent → install mode.
+1. Detect that `.env` or `config/local.yaml` is absent → install mode.
 2. Generate all required secrets.
 3. Prompt for your domain name.
 4. Create `config/local.yaml` from the example.
@@ -164,7 +164,7 @@ docker compose --profile standalone up -d
 
 **Configuration requirements:**
 
-1. **Set `DOMAIN`** in `.env` to your public domain name. This must match the `domain:` value in `config/local.yaml`.
+1. **Set `DOMAIN`** in `.env` to your public domain name. This must match the `domain:` value in `config/local.yaml`; if the two name different hosts, `bin/deploy.sh` stops with exit 3.
 
 2. **Leave `APP_PORT` at its default.** Caddy reaches the app as `app:3000` over the Compose network, and the default `127.0.0.1:3000` keeps direct app access on the host only, so all outside traffic goes through Caddy.
 
@@ -283,6 +283,7 @@ chmod 600 secrets/*.txt
 | `S3_SECRET_KEY` | No | - | S3 secret access key |
 | `S3_ENDPOINT` | No | - | Custom S3 endpoint (for DigitalOcean Spaces, MinIO) |
 | `BACKUP_S3_*` | No | - | Off-host copy of each database backup, read by the worker only and separate from `S3_*`. See [Configuration](./configuration.md#off-host-backup-copy) and [Copy backups off the server](./backups.md#copy-backups-off-the-server) |
+| `BACKUP_HOST_DIR` | No | `/opt/pavillion/backups` | Host folder the database backups are written to. `bin/deploy.sh` sets it to `<install dir>/backups` on new installs; existing installs need nothing. See [Configuration](./configuration.md#backups-host-directory) |
 | `DOMAIN` | No | `localhost` | Public domain name (required for standalone mode) |
 | `COMPOSE_PROFILES` | No | - | Set to `standalone` to enable built-in Caddy proxy |
 | `PAVILLION_IMAGE_TAG` | No | `latest` | Tag of the `ghcr.io/stephenhoward/pavillion` image to deploy. Set to `main` on staging to track unreleased builds, or pin to a specific version (e.g., `0.12.0`) for reproducible production deploys. Image tags carry no `v`; the `v` belongs to the release name. |

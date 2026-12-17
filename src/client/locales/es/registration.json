@@ -10,7 +10,8 @@
     "unknown_error": "Ocurrió un error desconocido",
     "registration_submitted": "Si este correo no está registrado, recibirás un correo en breve.",
     "registration_closed": "El registro de cuentas está actualmente cerrado.",
-    "error_creating_account": "Ocurrió un error al crear tu cuenta. Por favor intenta más tarde."
+    "error_creating_account": "Ocurrió un error al crear tu cuenta. Por favor intenta más tarde.",
+    "rate_limited": "Demasiadas solicitudes. Por favor intenta de nuevo más tarde."
   },
   "apply": {
     "title": "Solicitar una cuenta",
@@ -25,7 +26,8 @@
     "application_submitted": "Si tu dirección de correo electrónico es elegible, recibirás un correo de confirmación en breve. Por favor haz clic en el enlace de ese correo para completar tu solicitud.",
     "account_applications_closed": "Las solicitudes de cuenta están actualmente cerradas.",
     "application_processing_error": "Ocurrió un error al procesar tu solicitud. Por favor intenta más tarde.",
-    "invalid_request": "Solicitud inválida. Por favor verifica tu información e intenta nuevamente."
+    "invalid_request": "Solicitud inválida. Por favor verifica tu información e intenta nuevamente.",
+    "rate_limited": "Demasiadas solicitudes. Por favor intenta de nuevo más tarde."
   },
   "apply_confirm": {
     "title": "Confirma tu solicitud",

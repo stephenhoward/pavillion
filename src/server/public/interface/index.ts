@@ -5,7 +5,7 @@ import { EventSeries } from '@/common/model/event_series';
 import { EventEmitter } from 'events';
 import { DateTime } from 'luxon';
 import CalendarEventInstance from '@/common/model/event_instance';
-import CalendarInterface, { type UpcomingOccurrencesResult } from '@/server/calendar/interface';
+import CalendarInterface from '@/server/calendar/interface';
 import PublicCalendarService from '@/server/public/service/calendar';
 
 /**
@@ -87,19 +87,9 @@ export default class PublicCalendarInterface {
     return this.calendarInterface.findSameDayOccurrence(event, startTime);
   }
 
-  /**
-   * Proxy — see EventInstanceService.listUpcomingOccurrences. A pass-through:
-   * no filtering or defaulting here, so every state (active, cancelled-shown,
-   * hidden) comes back. Callers filter `result.occurrences` themselves; the
-   * meta-tag code reads only `.start` of the first entry whose
-   * `state === 'active'`.
-   */
-  async listUpcomingOccurrences(
-    event: CalendarEvent,
-    afterDate: DateTime,
-    limit: number,
-  ): Promise<UpcomingOccurrencesResult> {
-    return this.calendarInterface.listUpcomingOccurrences(event, afterDate, limit);
+  /** Proxy — see EventInstanceService.findNextStoredOccurrence for semantics. */
+  async findNextStoredOccurrence(event: CalendarEvent, afterDate: DateTime): Promise<DateTime | null> {
+    return this.calendarInterface.findNextStoredOccurrence(event, afterDate);
   }
 
   async listCategoriesForCalendar(

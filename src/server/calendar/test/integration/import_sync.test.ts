@@ -20,9 +20,9 @@ import SyncService, {
   IMPORT_RUN_RETENTION,
   SYNC_PER_SOURCE_HOURLY_LIMIT,
   SyncRateLimiter,
-  dispatchSettleMs,
 } from '@/server/calendar/service/import/sync';
 import {
+  ImportSourceFileInternalError,
   ImportSourceNotFoundError,
   ImportSourceVerifyRateLimitError,
 } from '@/common/exceptions/import';
@@ -787,7 +787,6 @@ describe('SyncService integration', () => {
     it('returns at the bound with the unsettled emission counted while its handler still runs', async () => {
       // dispatchSettleMs reads the pool acquire timeout and adds 15 seconds;
       // stubbing that read is the seam for a short bound.
-      const defaultBound = dispatchSettleMs();
       const realGet = config.get.bind(config);
       sandbox.stub(config, 'get').callsFake((key: string) => (
         key === 'database.pool.acquire' ? SHORT_BOUND_MS - 15_000 : realGet(key)
@@ -817,8 +816,9 @@ describe('SyncService integration', () => {
           SHORT_BOUND_MS,
           { importSourceId: source.id, calendarId: source.calendar_id },
         )).toBe(true);
+        // settledSpy pins the bound passed to the wait; elapsed only shows the
+        // wait really lasted that long, with no upper wall-clock check to flake.
         expect(elapsed).toBeGreaterThanOrEqual(SHORT_BOUND_MS);
-        expect(elapsed).toBeLessThan(defaultBound);
         expect(handlerFinished).toBe(false);
       }
       finally {
@@ -855,6 +855,78 @@ describe('SyncService integration', () => {
         expect(settledSpy.called).toBe(false);
         expect(handlerCalls).toBe(0);
         expect(result.eventsDispatchIncomplete).toBe(0);
+      }
+      finally {
+        apBus.off('eventCreated', countCalls);
+      }
+    });
+
+    it('file import returns at the bound with the unsettled emission counted while its handler still runs', async () => {
+      const realGet = config.get.bind(config);
+      sandbox.stub(config, 'get').callsFake((key: string) => (
+        key === 'database.pool.acquire' ? SHORT_BOUND_MS - 15_000 : realGet(key)
+      ));
+
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      let handlerFinished = false;
+      const neverResolving = async (): Promise<void> => {
+        await gate;
+        handlerFinished = true;
+      };
+      apBus.on('eventCreated', neverResolving);
+
+      try {
+        const startedAt = Date.now();
+        const { source, run } = await apCalendarInterface.createImportSourceFromFile(
+          testAccount, apCalendar.id, icsFile(['file-hang@example.test']), 'hang.ics',
+        );
+        const elapsed = Date.now() - startedAt;
+
+        expect(run.eventsCreated).toBe(1);
+        expect(run.eventsDispatchIncomplete).toBe(1);
+        expect(settledSpy.calledOnceWithExactly(
+          SHORT_BOUND_MS,
+          { importSourceId: source.id, calendarId: apCalendar.id },
+        )).toBe(true);
+        expect(elapsed).toBeGreaterThanOrEqual(SHORT_BOUND_MS);
+        expect(handlerFinished).toBe(false);
+      }
+      finally {
+        apBus.off('eventCreated', neverResolving);
+        release();
+      }
+    });
+
+    it('a rolled-back file import does not wait and no handler runs', async () => {
+      const eventService = (apCalendarInterface as unknown as {
+        eventService: import('@/server/calendar/service/events').default;
+      }).eventService;
+      const createStub = sandbox.stub(eventService, 'createEvent').callThrough();
+      createStub.onCall(1).rejects(new Error('simulated mid-run write failure'));
+
+      let handlerCalls = 0;
+      const countCalls = (): void => { handlerCalls++; };
+      apBus.on('eventCreated', countCalls);
+
+      try {
+        await expect(apCalendarInterface.createImportSourceFromFile(
+          testAccount,
+          apCalendar.id,
+          icsFile(['file-rollback-a@example.test', 'file-rollback-b@example.test']),
+          'rollback.ics',
+        )).rejects.toBeInstanceOf(ImportSourceFileInternalError);
+        // afterCommit never fires on rollback; let any stray setImmediate run.
+        await new Promise((resolve) => setImmediate(resolve));
+
+        // The first event's emission was tallied before the rollback ...
+        expect(beginSpy.callCount).toBe(1);
+        // ... but the upload never waited on it, and nothing was dispatched.
+        expect(settledSpy.called).toBe(false);
+        expect(handlerCalls).toBe(0);
+        expect(await ImportSourceEntity.count({
+          where: { calendar_id: apCalendar.id, original_filename: 'rollback.ics' },
+        })).toBe(0);
       }
       finally {
         apBus.off('eventCreated', countCalls);

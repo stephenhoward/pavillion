@@ -291,12 +291,12 @@ export default class CalendarService {
   /**
    * Grant edit access to a user for a calendar
    * @param calendarId The ID of the calendar
-   * @param accountId The ID of the account to grant access
+   * @param email The email address of the person to add
    * @returns Promise<CalendarEditor> The created editor relationship
    */
   async grantEditAccess(calendarId: string, email: string): Promise<CalendarEditor> {
     if (!email || email.trim() === '') {
-      throw new EmptyValueError('accountId is empty');
+      throw new EmptyValueError('email is empty');
     }
 
     try {
