@@ -47,6 +47,7 @@ import {
   FundingPlanNotFoundError,
   CalendarFundingPlanNotFoundError,
   DuplicateCalendarFundingPlanError,
+  CalendarCoveredByAnotherPlanError,
   ActiveFundingPlanExistsError,
   FundingPlanNotResumableError,
   ProviderNotConfiguredError,
@@ -787,12 +788,10 @@ export default class FundingService {
       // calendar already open under a *different* plan and hand the index an
       // insert it must reject.
       //
-      // A plan that goes `suspended` keeps its allocations open and does not
-      // get its calendars closed. The checkout gate refuses a new plan while
-      // one is suspended, but a second plan can still arrive past it (a session
-      // opened before the suspension, or one of the races that gate's comment
-      // lists), so an account can hold a live plan while a stranded row from
-      // the suspended one still covers the calendar it is now trying to add.
+      // An account holds one unended plan (idx_funding_plan_one_unended_per_account),
+      // and a checkout completing beside it is cancelled as a duplicate, so a
+      // row open under another plan of this same account can only be legacy
+      // data: a cancelled plan whose allocations were never closed.
       const openElsewhere = await CalendarFundingPlanEntity.findOne({
         where: {
           calendar_id: calendarId,
@@ -808,6 +807,22 @@ export default class FundingService {
       }
 
       if (openElsewhere) {
+        // Only the account's own coverage may be moved. A calendar has exactly
+        // one owner today, so no other account's plan can cover a calendar that
+        // passed the ownership check, and this refusal is unreachable. It is
+        // here for an ownership-transfer or co-owner feature, under which one
+        // account could otherwise close another's coverage while that account's
+        // subscription keeps billing for it.
+        //
+        // A plain read, never FOR UPDATE: see the lock-ordering note below.
+        const coveringPlan = await FundingPlanEntity.findByPk(openElsewhere.funding_plan_id, {
+          attributes: ['account_id'],
+          transaction: tx,
+        });
+        if (coveringPlan?.account_id !== accountId) {
+          throw new CalendarCoveredByAnotherPlanError();
+        }
+
         // Coverage moves to the plan the account actually holds, the same way
         // it moves on a fresh checkout (processCheckoutCompleted). Refusing
         // instead would be a dead end rather than a safeguard: the calendar
@@ -815,11 +830,10 @@ export default class FundingService {
         // only looks under the *active* plan and would answer 404 for a row
         // stranded on the old one.
         //
-        // Deliberately local. The superseded plan's provider-side total is not
-        // adjusted from here: this transaction does not hold its row, and it is
-        // a plan already in a failed billing state whose provider reconciliation
-        // belongs to pv-ez63. What is fixed here is that the local record stops
-        // claiming two plans cover one calendar.
+        // Belt and braces, kept symmetric with the close in
+        // processCheckoutCompleted. The one-unended-plan index means the
+        // superseded plan is a cancelled one, which covers nothing and is no
+        // longer billed, so there is no provider-side total to adjust for it.
         //
         // Close-and-insert, never re-parent — and that is a lock-ordering
         // constraint, not a style choice. Writing only `end_time` leaves the

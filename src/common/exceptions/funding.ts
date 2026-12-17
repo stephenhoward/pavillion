@@ -97,6 +97,19 @@ export class DuplicateCalendarFundingPlanError extends Error {
   }
 }
 
+/**
+ * Thrown when a calendar is covered by a funding plan another account holds.
+ * Takes no arguments so the message cannot identify that plan or its holder:
+ * payment state is disclosed only to the plan-holding account (DEC-022).
+ */
+export class CalendarCoveredByAnotherPlanError extends Error {
+  constructor() {
+    super('Calendar is already covered by another funding plan');
+    this.name = 'CalendarCoveredByAnotherPlanError';
+    Object.setPrototypeOf(this, CalendarCoveredByAnotherPlanError.prototype);
+  }
+}
+
 export class ActiveFundingPlanExistsError extends Error {
   constructor(accountId: string) {
     super(`Account ${accountId} already has an active funding plan`);

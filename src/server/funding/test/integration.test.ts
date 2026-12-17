@@ -25,9 +25,11 @@ import { initI18Next } from '@/server/common/test/lib/i18next';
 import { backdatePastDue } from '@/server/funding/test/fixtures/past-due';
 import {
   ActiveFundingPlanExistsError,
+  CalendarCoveredByAnotherPlanError,
   DuplicateCalendarFundingPlanError,
   FundingPlanNotResumableError,
 } from '@/common/exceptions/funding';
+import { ValidationError } from '@/common/exceptions/base';
 
 initI18Next();
 
@@ -1232,6 +1234,91 @@ describe('Funding Plan System Integration Tests', () => {
       });
       expect(open).toHaveLength(1);
       expect(open[0].funding_plan_id).toBe(livePlan.id);
+    });
+
+    describe('when the calendar is open under another account\'s plan', () => {
+      async function seedCoverageByAnotherAccount(providerConfigId: string, calendarId: string) {
+        const otherAccount = AccountEntity.build({
+          id: uuidv4(),
+          email: 'other-holder@example.com',
+          password_hash: 'hash',
+          status: 'active',
+          languages: 'en',
+        });
+        await otherAccount.save();
+
+        const otherPlan = FundingPlanEntity.build({
+          id: uuidv4(),
+          account_id: otherAccount.id,
+          provider_config_id: providerConfigId,
+          provider_subscription_id: 'sub_other_holder',
+          provider_customer_id: 'cus_other_holder',
+          status: 'active',
+          billing_cycle: 'monthly',
+          amount: 1000000,
+          currency: 'USD',
+          current_period_start: new Date('2026-01-01T00:00:00Z'),
+          current_period_end: new Date('2026-02-01T00:00:00Z'),
+          cancelled_at: null,
+          cancel_at: null,
+          suspended_at: null,
+        });
+        await otherPlan.save();
+
+        const allocation = await CalendarFundingPlanEntity.create({
+          id: uuidv4(),
+          funding_plan_id: otherPlan.id,
+          calendar_id: calendarId,
+          amount: 1000000,
+          end_time: null,
+        });
+
+        return { otherAccount, otherPlan, allocation };
+      }
+
+      it('should refuse the add and leave that account\'s coverage open', async () => {
+        // Closing the row would end coverage the other account is still being
+        // billed for, on the say-so of an account that does not hold the plan.
+        const { account, plan, providerConfig } = await seedAccountWithPlan('active');
+        const calendarId = uuidv4();
+        const { otherAccount, otherPlan, allocation } = await seedCoverageByAnotherAccount(providerConfig.id, calendarId);
+
+        service.setCalendarInterface({
+          isCalendarOwnerById: sandbox.stub().resolves(true),
+        } as any);
+        const updateSubscriptionAmount = sandbox.stub().resolves();
+        sandbox.stub(ProviderFactory, 'getAdapter').returns({
+          supportsAmountUpdates: () => true,
+          updateSubscriptionAmount,
+        } as any);
+
+        const error = await service.addCalendarToFundingPlan(account.id, calendarId, 1000000)
+          .then(() => null, (e: Error) => e);
+
+        expect(error).toBeInstanceOf(CalendarCoveredByAnotherPlanError);
+        // The message reaches the caller, who may not learn who holds the plan.
+        expect(error!.message).not.toContain(otherAccount.id);
+        expect(error!.message).not.toContain(otherPlan.id);
+
+        await allocation.reload();
+        expect(allocation.end_time).toBeNull();
+        expect(await CalendarFundingPlanEntity.count({ where: { funding_plan_id: plan.id } })).toBe(0);
+        expect(updateSubscriptionAmount.called).toBe(false);
+      });
+
+      it('should answer a non-owner with the ownership error, not the coverage one', async () => {
+        const { account, providerConfig } = await seedAccountWithPlan('active');
+        const calendarId = uuidv4();
+        await seedCoverageByAnotherAccount(providerConfig.id, calendarId);
+
+        service.setCalendarInterface({
+          isCalendarOwnerById: sandbox.stub().resolves(false),
+        } as any);
+
+        await expect(
+          service.addCalendarToFundingPlan(account.id, calendarId, 1000000),
+        ).rejects.toThrow(ValidationError);
+      });
     });
 
     it('should still reject adding a calendar the active plan already covers', async () => {
