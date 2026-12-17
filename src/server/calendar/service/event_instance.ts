@@ -98,9 +98,6 @@ export function generationWindowEnd(now: Date, horizonMonths: number): Date {
 /** Events read per query by {@link EventInstanceService.refreshAllEventInstances}. */
 export const REFRESH_PAGE_SIZE = 100;
 
-/** Stored rows read by {@link EventInstanceService.findNextStoredOccurrence}. */
-const NEXT_STORED_OCCURRENCE_LIMIT = 10;
-
 /**
  * State tag for an entry in {@link UpcomingOccurrencesResult}:
  *   - 'active': produced by the rrule, no matching exclusion row
@@ -1811,15 +1808,15 @@ export default class EventInstanceService {
    * cancellation covers, or null. Reads event_instance only; never expands a
    * recurrence.
    *
-   * A cancelled occurrence can still have a row, so rows are checked against
-   * the event's exclusion schedules, hidden and shown alike. Null is also
-   * returned, without a query, when those schedules cannot settle which rows
-   * are cancelled: no positive schedule is loaded, or an exclusion recurs.
+   * A cancelled occurrence can still have a row, so the query leaves out the
+   * starts of the event's exclusion schedules, hidden and shown alike. Null is
+   * also returned, without a query, when those schedules cannot settle which
+   * rows are cancelled: no positive schedule is loaded, or an exclusion recurs.
    *
    * @param event - The event; its schedules must be loaded
    * @param afterDate - Only occurrences strictly after this instant count
-   * @returns The occurrence's start in UTC, or null when none of the next
-   *   {@link NEXT_STORED_OCCURRENCE_LIMIT} rows qualifies
+   * @returns The occurrence's start in UTC, or null when no stored row
+   *   qualifies
    */
   async findNextStoredOccurrence(event: CalendarEvent, afterDate: DateTime): Promise<DateTime | null> {
     const schedules = event.schedules ?? [];
@@ -1828,19 +1825,18 @@ export default class EventInstanceService {
       return null;
     }
 
-    const rows = await EventInstanceEntity.findAll({
-      attributes: ['start_time'],
-      where: { event_id: event.id, start_time: { [Op.gt]: afterDate.toJSDate() } },
-      order: [['start_time', 'ASC']],
-      limit: NEXT_STORED_OCCURRENCE_LIMIT,
-    });
-
     // Rows are stored at minute precision; an exclusion's start may carry seconds.
-    const minuteOf = (ms: number) => Math.floor(ms / 60_000);
-    const cancelledMinutes = new Set(
-      exclusions.flatMap(({ startDate }) => startDate ? [minuteOf(startDate.toMillis())] : []),
+    const cancelledStarts = exclusions.flatMap(({ startDate }) =>
+      startDate ? [startDate.startOf('minute').toJSDate()] : [],
     );
-    const next = rows.find(row => !cancelledMinutes.has(minuteOf(row.start_time.getTime())));
+    const next = await EventInstanceEntity.findOne({
+      attributes: ['start_time'],
+      where: {
+        event_id: event.id,
+        start_time: { [Op.gt]: afterDate.toJSDate(), [Op.notIn]: cancelledStarts },
+      },
+      order: [['start_time', 'ASC']],
+    });
     return next ? DateTime.fromJSDate(next.start_time, { zone: 'utc' }) : null;
   }
 

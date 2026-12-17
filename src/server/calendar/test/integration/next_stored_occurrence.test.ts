@@ -118,10 +118,17 @@ describe('EventInstanceService.findNextStoredOccurrence', () => {
     expect(await service.findNextStoredOccurrence(event, AFTER)).toBeNull();
   });
 
-  it('returns null when the next ten rows are all cancelled', async () => {
-    const cancelled = Array.from({ length: 10 }, (_, n) => occurrence(n));
+  it('finds the next row behind a long run of cancelled ones', async () => {
+    const cancelled = Array.from({ length: 12 }, (_, n) => occurrence(n));
     event.schedules.push(...cancelled.map(start => cancellation(start, false)));
-    await storeRows(...cancelled, occurrence(10));
+    await storeRows(...cancelled, occurrence(12));
+
+    expectUtcStart(await service.findNextStoredOccurrence(event, AFTER), occurrence(12));
+  });
+
+  it('returns null when every stored row is cancelled', async () => {
+    event.schedules.push(cancellation(occurrence(0), true), cancellation(occurrence(1), false));
+    await storeRows(occurrence(0), occurrence(1));
 
     expect(await service.findNextStoredOccurrence(event, AFTER)).toBeNull();
   });
@@ -129,19 +136,19 @@ describe('EventInstanceService.findNextStoredOccurrence', () => {
   it('returns null without querying when no schedules are loaded', async () => {
     event.schedules = [];
     await storeRows(occurrence(0));
-    const findAll = sinon.spy(EventInstanceEntity, 'findAll');
+    const findOne = sinon.spy(EventInstanceEntity, 'findOne');
 
     expect(await service.findNextStoredOccurrence(event, AFTER)).toBeNull();
-    expect(findAll.called).toBe(false);
+    expect(findOne.called).toBe(false);
   });
 
   it('returns null without querying when only cancellations are loaded', async () => {
     event.schedules = [cancellation(occurrence(0), false)];
     await storeRows(occurrence(0), occurrence(1));
-    const findAll = sinon.spy(EventInstanceEntity, 'findAll');
+    const findOne = sinon.spy(EventInstanceEntity, 'findOne');
 
     expect(await service.findNextStoredOccurrence(event, AFTER)).toBeNull();
-    expect(findAll.called).toBe(false);
+    expect(findOne.called).toBe(false);
   });
 
   it('returns null without querying when an exclusion recurs', async () => {
@@ -149,9 +156,9 @@ describe('EventInstanceService.findNextStoredOccurrence', () => {
     recurringExclusion.frequency = EventFrequency.WEEKLY;
     event.schedules.push(recurringExclusion);
     await storeRows(occurrence(0), occurrence(1));
-    const findAll = sinon.spy(EventInstanceEntity, 'findAll');
+    const findOne = sinon.spy(EventInstanceEntity, 'findOne');
 
     expect(await service.findNextStoredOccurrence(event, AFTER)).toBeNull();
-    expect(findAll.called).toBe(false);
+    expect(findOne.called).toBe(false);
   });
 });
