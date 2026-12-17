@@ -129,6 +129,29 @@ describe('Event description length — untrusted write paths (integration)', () 
     });
   });
 
+  describe('author-facing writes', () => {
+    it('stores an over-limit description whole on an author create and update', async () => {
+      // Author input is bounded by the request body size limit instead, so the
+      // trusted branch must not cut it.
+      const created = await calendarInterface.createEvent(testAccount, {
+        calendarId: testCalendar.id,
+        content: { en: { name: 'Author Long Event', description: overLong } },
+        start_date: '2026-08-03',
+      });
+
+      let fetched = await calendarInterface.getEventById(created.id);
+      expect(fetched.content('en').description).toBe(overLong);
+
+      const updatedLong = 'z'.repeat(EVENT_DESCRIPTION_MAX_LENGTH + 5_000);
+      await calendarInterface.updateEvent(testAccount, created.id, {
+        content: { en: { name: 'Author Long Event', description: updatedLong } },
+      });
+
+      fetched = await calendarInterface.getEventById(created.id);
+      expect(fetched.content('en').description).toBe(updatedLong);
+    });
+  });
+
   describe('ICS import writes', () => {
     it('cuts an over-long description on an import create', async () => {
       const event = await eventService.createEvent(testAccount, {
