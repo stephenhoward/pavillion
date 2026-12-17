@@ -49,10 +49,13 @@ import {
  *
  * Nothing here prints a raw SDK error, response or header: every direct SDK
  * call goes through s3Call(), which rethrows only a code and an HTTP status,
- * so a failure cannot print the endpoint, bucket or a key. A call expected to
- * be denied goes through probe(), which reduces a success to the bare fact
- * that it succeeded, so a denial that does not happen cannot print the
- * response either.
+ * so a failed SDK call cannot print a key. A call expected to be denied goes
+ * through probe(), which reduces a success to the bare fact that it
+ * succeeded, so a denial that does not happen cannot print the response
+ * either. No key value is printed. The bucket and endpoint host are not kept
+ * out of the output: the copy logs both on failure, so a failing
+ * failureLogs() assertion prints them. Treat them as public in any run whose
+ * log is public.
  */
 
 /**
@@ -328,7 +331,7 @@ describe('OffsiteCopyService against a real S3-compatible server', () => {
         Bucket: env.OFFSITE_S3_BUCKET,
         Prefix: key,
       })));
-      expect((listing.DeleteMarkers ?? []).filter((marker) => marker.Key === key)).toHaveLength(1);
+      expect((listing.DeleteMarkers ?? []).filter((marker) => marker.Key === key).length).toBe(1);
     }
     else {
       expect(await probe(() => writer.send(new DeleteObjectCommand({ Bucket: env.OFFSITE_S3_BUCKET, Key: unwritten }))))

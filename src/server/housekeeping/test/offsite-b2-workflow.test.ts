@@ -15,7 +15,30 @@ const WORKFLOW_PATH = path.join(PROJECT_ROOT, '.github/workflows/offsite_b2.ci.y
 
 const ENVIRONMENT = 'offsite-b2';
 const TEST_COMMAND = 'npm run test:offsite-s3';
-const FORBIDDEN_TRIGGERS = ['pull_request', 'pull_request_target', 'schedule'];
+const ALLOWED_TRIGGERS = ['push', 'workflow_dispatch'];
+const PUSH_BRANCHES = ['main'];
+
+/** The test step's only keys: no shell, working directory or anything else. */
+const TEST_STEP_KEYS = ['env', 'run'];
+
+/**
+ * The test step's only env: the suite's input variables, as listed in the
+ * header of src/server/housekeeping/test/offsite-s3/offsite-copy-s3.test.ts.
+ */
+const TEST_STEP_ENV = [
+  'OFFSITE_S3_PROVIDER',
+  'OFFSITE_S3_ENDPOINT',
+  'OFFSITE_S3_REGION',
+  'OFFSITE_S3_BUCKET',
+  'OFFSITE_S3_WRITER_ACCESS_KEY',
+  'OFFSITE_S3_WRITER_SECRET_KEY',
+  'OFFSITE_S3_WRITER_A_ACCESS_KEY',
+  'OFFSITE_S3_WRITER_A_SECRET_KEY',
+  'OFFSITE_S3_WRITER_B_ACCESS_KEY',
+  'OFFSITE_S3_WRITER_B_SECRET_KEY',
+  'OFFSITE_S3_READER_ACCESS_KEY',
+  'OFFSITE_S3_READER_SECRET_KEY',
+];
 
 /** A reference to a secret, in either expression syntax. */
 const SECRET_REFERENCE = /\bsecrets\s*[.[]/;
@@ -60,20 +83,34 @@ function triggersOf(workflow: Node): string[] {
   return Object.keys(on ?? {});
 }
 
+/** Whether a step runs the suite, however its run text was changed around it. */
+function isTestStep(step: Node | undefined): boolean {
+  return typeof step?.run === 'string' && step.run.includes(TEST_COMMAND);
+}
+
+function sameSet(actual: string[], expected: string[]): boolean {
+  return actual.length === expected.length && [...actual].sort().join() === [...expected].sort().join();
+}
+
 /** What makes the workflow unsafe to hold keys; empty when it is safe. */
 function violations(workflow: Node): string[] {
   const found: string[] = [];
 
   for (const trigger of triggersOf(workflow)) {
-    if (FORBIDDEN_TRIGGERS.includes(trigger)) {
+    if (!ALLOWED_TRIGGERS.includes(trigger)) {
       found.push(`trigger ${trigger}`);
     }
+  }
+  const branches = (workflow.on ?? workflow.true)?.push?.branches;
+  if (!Array.isArray(branches) || !sameSet(branches, PUSH_BRANCHES)) {
+    found.push(`push branches ${JSON.stringify(branches)}`);
   }
 
   const jobs = Object.entries<Node>(workflow.jobs ?? {});
   if (jobs.length === 0) {
     found.push('no job');
   }
+  let testSteps = 0;
   for (const [name, job] of jobs) {
     const environment = typeof job.environment === 'object' ? job.environment?.name : job.environment;
     if (environment !== ENVIRONMENT) {
@@ -87,7 +124,22 @@ function violations(workflow: Node): string[] {
       if (typeof step.run === 'string' && /\bnpm ci\b/.test(step.run) && step.env !== undefined) {
         found.push(`job ${name} step ${index}: npm ci has an env`);
       }
+      if (isTestStep(step)) {
+        testSteps++;
+        if (step.run !== TEST_COMMAND) {
+          found.push(`job ${name} step ${index}: test step run is not exactly ${TEST_COMMAND}`);
+        }
+        if (!sameSet(Object.keys(step), TEST_STEP_KEYS)) {
+          found.push(`job ${name} step ${index}: test step keys ${Object.keys(step).join(', ')}`);
+        }
+        if (!sameSet(Object.keys(step.env ?? {}), TEST_STEP_ENV)) {
+          found.push(`job ${name} step ${index}: test step env ${Object.keys(step.env ?? {}).join(', ')}`);
+        }
+      }
     }
+  }
+  if (testSteps !== 1) {
+    found.push(`${testSteps} test steps`);
   }
 
   for (const { at, text } of walk(workflow)) {
@@ -97,7 +149,7 @@ function violations(workflow: Node): string[] {
     const step = jobsKey === 'jobs' && stepsKey === 'steps'
       ? workflow.jobs?.[jobName]?.steps?.[stepIndex]
       : undefined;
-    const inTestStepEnv = at.length === 6 && envKey === 'env' && step?.run === TEST_COMMAND;
+    const inTestStepEnv = at.length === 6 && envKey === 'env' && isTestStep(step);
     if (SECRET_REFERENCE.test(text) && !inTestStepEnv) {
       found.push(`secret referenced at ${at.join('.')}`);
     }
@@ -137,9 +189,10 @@ describe('offsite_b2.ci.yaml', () => {
     stepIndex(workflow, (step) => typeof step.run === 'string' && /\bnpm ci\b/.test(step.run));
   });
 
-  // Each forbidden change, applied to the real workflow, must be caught.
+  // Each forbidden change, applied to the real workflow, must be caught by
+  // its own rule, named by the violation it reports.
   const testStep = (workflow: Node): Node => {
-    const [job, index] = stepIndex(workflow, (step) => step.run === TEST_COMMAND);
+    const [job, index] = stepIndex(workflow, isTestStep);
     return workflow.jobs[job].steps[index];
   };
   const npmCiStep = (workflow: Node): Node => {
@@ -152,32 +205,36 @@ describe('offsite_b2.ci.yaml', () => {
   };
   const firstJob = (workflow: Node): Node => Object.values<Node>(workflow.jobs)[0];
 
-  const mutations: [string, (workflow: Node) => void][] = [
-    ['a pull_request trigger', (w) => { w.on.pull_request = { branches: ['main'] }; }],
-    ['a pull_request_target trigger', (w) => { w.on.pull_request_target = null; }],
-    ['a schedule trigger', (w) => { w.on.schedule = [{ cron: '0 3 * * *' }]; }],
-    ['no environment', (w) => { delete firstJob(w).environment; }],
-    ['another environment', (w) => { firstJob(w).environment = 'production'; }],
-    ['a secret in the workflow env', (w) => { w.env = { KEY: '${{ secrets.OFFSITE_S3_WRITER_SECRET_KEY }}' }; }],
-    ['a secret in the job env', (w) => { firstJob(w).env = { KEY: '${{ secrets.OFFSITE_S3_WRITER_SECRET_KEY }}' }; }],
-    ['a secret in the test step run', (w) => { testStep(w).run = 'echo ${{ secrets.OFFSITE_S3_WRITER_SECRET_KEY }}'; }],
-    ['a secret in another step', (w) => { npmCiStep(w).run = 'npm ci --token ${{ secrets["NPM_TOKEN"] }}'; }],
-    ['checkout persisting credentials', (w) => { delete checkoutStep(w).with['persist-credentials']; }],
-    ['an env on npm ci', (w) => { npmCiStep(w).env = { NODE_ENV: 'test' }; }],
-    ['secrets: inherit', (w) => { firstJob(w).secrets = 'inherit'; }],
-    ['toJSON(secrets)', (w) => { testStep(w).env.ALL = '${{ toJSON(secrets) }}'; }],
-    ['toJSON(env)', (w) => { npmCiStep(w).run = 'echo \'${{ toJSON(env) }}\''; }],
-    ['set -x', (w) => { testStep(w).run = `set -x\n${TEST_COMMAND}`; }],
-    ['set -ex', (w) => { testStep(w).run = `set -ex\n${TEST_COMMAND}`; }],
-    ['printenv', (w) => { npmCiStep(w).run = 'printenv && npm ci'; }],
-    ['ACTIONS_STEP_DEBUG', (w) => { w.env = { ACTIONS_STEP_DEBUG: 'true' }; }],
-    ['ACTIONS_RUNNER_DEBUG', (w) => { firstJob(w).env = { ACTIONS_RUNNER_DEBUG: 'true' }; }],
-    ['actions/upload-artifact', (w) => { firstJob(w).steps.push({ uses: 'actions/upload-artifact@v4' }); }],
+  const mutations: [string, (workflow: Node) => void, RegExp][] = [
+    ['a pull_request trigger', (w) => { w.on.pull_request = { branches: ['main'] }; }, /^trigger pull_request$/],
+    ['a pull_request_target trigger', (w) => { w.on.pull_request_target = null; }, /^trigger pull_request_target$/],
+    ['a schedule trigger', (w) => { w.on.schedule = [{ cron: '0 3 * * *' }]; }, /^trigger schedule$/],
+    ['a workflow_run trigger', (w) => { w.on.workflow_run = { workflows: ['Tests'] }; }, /^trigger workflow_run$/],
+    ['an extra push branch', (w) => { w.on.push.branches.push('renovate/**'); }, /^push branches /],
+    ['no environment', (w) => { delete firstJob(w).environment; }, /is not on environment/],
+    ['another environment', (w) => { firstJob(w).environment = 'production'; }, /is not on environment/],
+    ['a secret in the workflow env', (w) => { w.env = { KEY: '${{ secrets.OFFSITE_S3_WRITER_SECRET_KEY }}' }; }, /^secret referenced at env\.KEY$/],
+    ['a secret in the job env', (w) => { firstJob(w).env = { KEY: '${{ secrets.OFFSITE_S3_WRITER_SECRET_KEY }}' }; }, /^secret referenced at jobs\.\w+\.env\.KEY$/],
+    ['a secret in the test step run', (w) => { testStep(w).run = `${TEST_COMMAND} \${{ secrets.OFFSITE_S3_WRITER_SECRET_KEY }}`; }, /^secret referenced at jobs\.\w+\.steps\.\d+\.run$/],
+    ['a secret in another step', (w) => { npmCiStep(w).run = 'npm ci --token ${{ secrets["NPM_TOKEN"] }}'; }, /^secret referenced at jobs\.\w+\.steps\.\d+\.run$/],
+    ['checkout persisting credentials', (w) => { delete checkoutStep(w).with['persist-credentials']; }, /checkout without persist-credentials: false$/],
+    ['an env on npm ci', (w) => { npmCiStep(w).env = { NODE_ENV: 'test' }; }, /npm ci has an env$/],
+    ['secrets: inherit', (w) => { firstJob(w).secrets = 'inherit'; }, /^secrets key at jobs\.\w+\.secrets$/],
+    ['toJSON(secrets)', (w) => { testStep(w).env.ALL = '${{ toJSON(secrets) }}'; }, /^toJSON\(secrets\) at /],
+    ['toJSON(env)', (w) => { npmCiStep(w).run = 'echo \'${{ toJSON(env) }}\''; }, /^toJSON\(env\) at /],
+    ['set -x', (w) => { testStep(w).run = `set -x\n${TEST_COMMAND}`; }, /^set -x at /],
+    ['set -ex', (w) => { testStep(w).run = `set -ex\n${TEST_COMMAND}`; }, /^set -x at /],
+    ['printenv', (w) => { npmCiStep(w).run = 'printenv && npm ci'; }, /^printenv at /],
+    ['ACTIONS_STEP_DEBUG', (w) => { w.env = { ACTIONS_STEP_DEBUG: 'true' }; }, /^ACTIONS_STEP_DEBUG at /],
+    ['ACTIONS_RUNNER_DEBUG', (w) => { firstJob(w).env = { ACTIONS_RUNNER_DEBUG: 'true' }; }, /^ACTIONS_RUNNER_DEBUG at /],
+    ['actions/upload-artifact', (w) => { firstJob(w).steps.push({ uses: 'actions/upload-artifact@v4' }); }, /^actions\/upload-artifact at /],
+    ['a shell on the test step', (w) => { testStep(w).shell = 'bash -x {0}'; }, /test step keys /],
+    ['an extra env entry on the test step', (w) => { testStep(w).env.NODE_OPTIONS = '--require ./hook.js'; }, /test step env /],
   ];
 
-  it.each(mutations)('should catch %s', (_label, mutate) => {
+  it.each(mutations)('should catch %s', (_label, mutate, rule) => {
     const workflow = loadWorkflow();
     mutate(workflow);
-    expect(violations(workflow)).not.toEqual([]);
+    expect(violations(workflow)).toContainEqual(expect.stringMatching(rule));
   });
 });

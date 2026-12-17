@@ -23,8 +23,11 @@
 # the next matching push or dispatch: dispatch this workflow after rotating a
 # key and before a release.
 #
-# The run's logs are public. GitHub masks the secrets, and the suite never
-# prints a key, the endpoint or the bucket (see the suite's header).
+# The run's logs are public. GitHub masks only the key IDs and secrets, and
+# the suite never prints a key value. The bucket, endpoint and region are
+# variables, not secrets, so they appear in plain text in the log: in the test
+# step's env block, in a debug re-run, and in a failing failureLogs()
+# assertion, which prints the bucket and endpoint host the copy logged.
 #
 # Environment: offsite-b2. Deployment branches: main only, no reviewer bypass.
 #   Variables (not secrets): OFFSITE_S3_BUCKET, OFFSITE_S3_ENDPOINT,
@@ -69,10 +72,11 @@
 # Now and then, check the bucket is not growing: its file count and storage
 # figure on the B2 console's Buckets page should stay roughly level.
 #
-# Accepted exposure: a dependency merged to main runs in the test step with
-# the keys in scope. That is bounded by what the keys can do: three
-# write-only keys and one read key, on a test bucket holding only synthetic
-# files.
+# Accepted exposure: any dependency code merged to main can reach the keys.
+# Not only in the test step, where they are in scope: an install script in
+# the npm ci step can leave a process running into the test step. That is
+# bounded by what the keys can do: three write-only keys and one read key, on
+# a test bucket holding only synthetic files.
 name: Off-host B2 Suite
 on:
   push:
