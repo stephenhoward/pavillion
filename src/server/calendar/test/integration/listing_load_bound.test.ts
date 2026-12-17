@@ -62,13 +62,15 @@ function project(instance: CalendarEventInstance): Projection {
   };
 }
 
+type CapturedSelect = { sql: string; rows: number };
+
 /**
  * Runs `fn` while recording every SELECT issued on the shared connection,
- * then re-runs each one raw and returns the sum of the flat rows. Sequelize
+ * then re-runs each one raw and records its flat row count. Sequelize
  * groups joined rows into nested instances, which hides how many rows the
  * database actually returned; the raw re-run exposes them.
  */
-async function countSelectedRows<T>(fn: () => Promise<T>): Promise<{ result: T; rows: number; selects: number }> {
+async function countSelectedRows<T>(fn: () => Promise<T>): Promise<{ result: T; rows: number; selects: CapturedSelect[] }> {
   const captured: string[] = [];
   const hookName = `listing-load-bound-${uuidv4()}`;
   db.addHook('afterQuery', hookName, (_options, query) => {
@@ -85,12 +87,28 @@ async function countSelectedRows<T>(fn: () => Promise<T>): Promise<{ result: T; 
     db.removeHook('afterQuery', hookName);
   }
 
-  let rows = 0;
+  const selects: CapturedSelect[] = [];
   for (const sql of captured) {
     const raw = await db.query(sql, { type: QueryTypes.SELECT, raw: true });
-    rows += raw.length;
+    selects.push({ sql, rows: raw.length });
   }
-  return { result: result!, rows, selects: captured.length };
+  const rows = selects.reduce((sum, select) => sum + select.rows, 0);
+  return { result: result!, rows, selects };
+}
+
+const OCCURRENCE_TABLE = /FROM\s+[`"]event_instance[`"]/i;
+const PER_EVENT_JOIN = /JOIN\s+[`"]?(event_content|event_schedule|event_category_assignments)[`"]?\s/i;
+
+/**
+ * The occurrence query reads one row per occurrence and joins none of the
+ * event's has-many rows (content, schedules, category assignments); those
+ * are read by their own queries, once per event.
+ */
+function expectOccurrenceQueryBounded(selects: CapturedSelect[], occurrences: number): void {
+  const occurrenceSelects = selects.filter(select => OCCURRENCE_TABLE.test(select.sql));
+  expect(occurrenceSelects).toHaveLength(1);
+  expect(occurrenceSelects[0].rows).toBeLessThanOrEqual(occurrences);
+  expect(occurrenceSelects[0].sql).not.toMatch(PER_EVENT_JOIN);
 }
 
 describe('Calendar listing load bound', () => {
@@ -271,17 +289,29 @@ describe('Calendar listing load bound', () => {
       const instances = await calendarInterface.listEventInstancesWithFilters(calendar, { categories: [unused.id] });
       expect(instances).toEqual([]);
     });
+
+    it('treats quotes, comment markers and placeholder names in filters as plain values', async () => {
+      const instances = await calendarInterface.listEventInstancesWithFilters(calendar, {
+        search: 'concert\' " -- :categoryIds',
+        categories: [music.id, '\':search', '\'); DROP TABLE event_content; --'],
+      });
+      expect(instances).toEqual([]);
+
+      // The filters bound as values: the tables are intact and a plain
+      // listing still returns every occurrence.
+      const after = await calendarInterface.listEventInstancesForCalendar(calendar);
+      expect(after.map(project)).toEqual(expectedListing([]));
+    });
   });
 
   describe('rows read for a daily event with many skipped dates', () => {
     const OCCURRENCES = 60;
     const SKIPPED_DATES = 300;
     const LANGUAGES = 2;
+    const CATEGORY_ROWS = 1;
     // Every positive and exclusion schedule row on the event.
     const SCHEDULE_ROWS = SKIPPED_DATES + 1;
-    // Visible-id lookups, the calendar and similar small reads. Kept below
-    // OCCURRENCES so content joined onto each occurrence (one row per
-    // occurrence per language) would exceed the bound too.
+    // Visible-id lookups, the calendar and similar small reads.
     const SLACK = 10;
 
     let calendar: Calendar;
@@ -308,6 +338,8 @@ describe('Calendar listing load bound', () => {
           interval: 1,
         }],
       });
+      const category = await calendarInterface.createCategory(account, calendar.id, { name: 'Sport', language: 'en' });
+      await calendarInterface.setCategoriesForEvent(account, event.id, [category.id]);
 
       await EventScheduleEntity.bulkCreate(Array.from({ length: SKIPPED_DATES }, (_, i) => {
         const skipped = scheduleStart.plus({ days: i + 1 });
@@ -339,44 +371,49 @@ describe('Calendar listing load bound', () => {
     });
 
     function bound(occurrences: number): number {
-      return occurrences + SCHEDULE_ROWS + LANGUAGES + SLACK;
+      return occurrences + SCHEDULE_ROWS + LANGUAGES + CATEGORY_ROWS + SLACK;
     }
 
     it('reads a bounded number of rows for the unfiltered listing', async () => {
-      const { result, rows } = await countSelectedRows(
+      const { result, rows, selects } = await countSelectedRows(
         () => calendarInterface.listEventInstancesForCalendar(calendar),
       );
       expect(result).toHaveLength(OCCURRENCES);
       expect(result[0].event.schedules).toHaveLength(SCHEDULE_ROWS);
       expect(rows).toBeLessThanOrEqual(bound(OCCURRENCES));
+      expectOccurrenceQueryBounded(selects, OCCURRENCES);
     });
 
     it('reads a bounded number of rows for the date-range listing', async () => {
       const days = 30;
-      const { result, rows } = await countSelectedRows(
+      const { result, rows, selects } = await countSelectedRows(
         () => calendarInterface.listEventInstancesWithFilters(calendar, {
           startDate: firstStart.toISODate()!,
           endDate: firstStart.plus({ days: days - 1 }).toISODate()!,
         }),
       );
       expect(result).toHaveLength(days);
+      expect(result[0].event.categories).toHaveLength(CATEGORY_ROWS);
       expect(rows).toBeLessThanOrEqual(bound(days));
+      expectOccurrenceQueryBounded(selects, days);
     });
 
     it('reads a bounded number of rows for the search', async () => {
-      const { result, rows } = await countSelectedRows(
+      const { result, rows, selects } = await countSelectedRows(
         () => calendarInterface.listEventInstancesWithFilters(calendar, { search: 'swim' }),
       );
       expect(result).toHaveLength(OCCURRENCES);
       expect(rows).toBeLessThanOrEqual(bound(OCCURRENCES));
+      expectOccurrenceQueryBounded(selects, OCCURRENCES);
     });
 
     it('reads a bounded number of rows for one event\'s listing', async () => {
-      const { result, rows } = await countSelectedRows(
+      const { result, rows, selects } = await countSelectedRows(
         () => calendarInterface.listEventInstances(event),
       );
       expect(result).toHaveLength(OCCURRENCES);
       expect(rows).toBeLessThanOrEqual(bound(OCCURRENCES));
+      expectOccurrenceQueryBounded(selects, OCCURRENCES);
     });
   });
 });
