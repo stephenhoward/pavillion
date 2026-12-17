@@ -571,8 +571,7 @@ print_summary() {
   echo -e "${YELLOW}  ssh ${DEPLOY_USER}@${server_ip}${NC}"
   echo ""
   if [ "$STANDALONE_MODE" = true ]; then
-    echo -e "${BOLD}Pavillion is running.${NC} The app containers are up and the bundled"
-    echo "Caddy proxy is fetching a TLS certificate for ${DOMAIN}."
+    echo -e "${BOLD}Pavillion is running.${NC} The bundled Caddy proxy is serving https://${DOMAIN}."
   else
     echo -e "${BOLD}Pavillion is running${NC} on 127.0.0.1:3000. No proxy was installed"
     echo "(no --standalone): point your own reverse proxy at 127.0.0.1:3000 first."
@@ -580,8 +579,11 @@ print_summary() {
   echo ""
   echo -e "${BOLD}Next steps:${NC}"
   echo ""
-  echo "  1. Open https://${DOMAIN} in a browser. The first load may take a few"
-  echo "     seconds while the TLS certificate is issued."
+  if [ "$STANDALONE_MODE" = true ]; then
+    echo "  1. Open https://${DOMAIN} in a browser."
+  else
+    echo "  1. Open https://${DOMAIN} in a browser once your own reverse proxy is in place."
+  fi
   echo ""
   echo "  2. Read the setup token the page asks for:"
   echo "     ssh ${DEPLOY_USER}@${server_ip}"
@@ -659,7 +661,7 @@ main() {
     exit 1
   fi
   if [ "$deploy_rc" -ne 0 ]; then
-    print_warning "Deploy had errors — see above. Complete manually if needed."
+    print_warning "Deploy had errors — see above. Fix the reported problem, then re-run ./bin/deploy.sh as the deploy user from the install directory (${APP_DIR})."
     exit 1
   fi
 
