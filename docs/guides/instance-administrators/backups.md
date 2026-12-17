@@ -261,6 +261,8 @@ BACKUP_S3_ENDPOINT=https://s3.eu-central-003.backblazeb2.com
 BACKUP_S3_ACCESS_KEY=<ID of pavillion-backup-writer>
 ```
 
+If the region doesn't match the endpoint, B2 refuses the first upload with `InvalidAccessKeyId` (403), even though the key is right.
+
 Put the secret in a file rather than in `.env`. A value passed as a plain `BACKUP_S3_SECRET_KEY` variable shows up in `docker inspect pavillion-worker` to anyone who can run Docker commands on the host. A file mounted as a Docker secret doesn't. Write the secret into `secrets/`:
 
 ```bash

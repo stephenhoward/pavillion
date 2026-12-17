@@ -24,7 +24,14 @@ import {
  *
  *   bash src/server/housekeeping/test/offsite-s3/setup.sh npm run test:offsite-s3
  *
+ * The same suite runs against Backblaze B2 from
+ * .github/workflows/offsite_b2.ci.yaml, with keys made by hand from the
+ * guide's Backblaze example.
+ *
  * Input variables (all required; beforeAll names any that are missing):
+ *   OFFSITE_S3_PROVIDER
+ *     minio (setup.sh's server) or b2; the few cases where B2 behaves
+ *     differently pin its exact behaviour in a commented branch
  *   OFFSITE_S3_ENDPOINT, OFFSITE_S3_REGION, OFFSITE_S3_BUCKET
  *   OFFSITE_S3_WRITER_ACCESS_KEY, OFFSITE_S3_WRITER_SECRET_KEY
  *     the guide's write-only key for the pavillion-backups/ prefix
@@ -42,10 +49,13 @@ import {
  *
  * Nothing here prints a raw SDK error, response or header: every direct SDK
  * call goes through s3Call(), which rethrows only a code and an HTTP status,
- * so a failure cannot print the endpoint, bucket or a key. A call expected to
- * be denied goes through probe(), which reduces a success to the bare fact
- * that it succeeded, so a denial that does not happen cannot print the
- * response either.
+ * so a failed SDK call cannot print a key. A call expected to be denied goes
+ * through probe(), which reduces a success to the bare fact that it
+ * succeeded, so a denial that does not happen cannot print the response
+ * either. No key value is printed. The bucket and endpoint host are not kept
+ * out of the output: the copy logs both on failure, so a failing
+ * failureLogs() assertion prints them. Treat them as public in any run whose
+ * log is public.
  */
 
 /**
@@ -81,6 +91,7 @@ import BackupService from '@/server/housekeeping/service/backup';
 import { BackupEntity } from '@/server/housekeeping/entity/backup';
 
 const REQUIRED_VARIABLES = [
+  'OFFSITE_S3_PROVIDER',
   'OFFSITE_S3_ENDPOINT',
   'OFFSITE_S3_REGION',
   'OFFSITE_S3_BUCKET',
@@ -93,6 +104,8 @@ const REQUIRED_VARIABLES = [
   'OFFSITE_S3_READER_ACCESS_KEY',
   'OFFSITE_S3_READER_SECRET_KEY',
 ] as const;
+
+const PROVIDERS = ['minio', 'b2'];
 
 const FAILURE_MESSAGE = 'Off-host backup copy failed';
 
@@ -228,6 +241,9 @@ describe('OffsiteCopyService against a real S3-compatible server', () => {
       );
     }
     env = Object.fromEntries(REQUIRED_VARIABLES.map((name) => [name, process.env[name]!])) as typeof env;
+    if (!PROVIDERS.includes(env.OFFSITE_S3_PROVIDER)) {
+      throw new Error(`OFFSITE_S3_PROVIDER must be one of: ${PROVIDERS.join(', ')}.`);
+    }
 
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'offsite-s3-suite-'));
     reader = await s3Call(() => new S3Client(buildClientConfig(settingsFor('READER'))));
@@ -288,6 +304,7 @@ describe('OffsiteCopyService against a real S3-compatible server', () => {
     const dump = syntheticDump();
     const key = DEFAULT_OFFSITE_KEY_PREFIX + path.basename(dump.localPath);
     expect(await copier('WRITER').copy(dump.localPath)).toBe(true);
+    const [original] = await versionsOf(key);
     const denied = { code: 'AccessDenied', httpStatus: 403 };
 
     expect(await probe(() => writer.send(new GetObjectCommand({ Bucket: env.OFFSITE_S3_BUCKET, Key: key }))))
@@ -297,19 +314,38 @@ describe('OffsiteCopyService against a real S3-compatible server', () => {
       Prefix: DEFAULT_OFFSITE_KEY_PREFIX,
     })))).toEqual(denied);
 
-    // The deletes target a key that was never written, so no Object Lock
-    // retention applies to it and a denial can only come from the key's policy.
+    // The versioned delete, and MinIO's unversioned one, target a key that
+    // was never written, so no Object Lock retention applies to it and a
+    // denial can only come from the key's policy.
     const unwritten = DEFAULT_OFFSITE_KEY_PREFIX + uniqueName();
-    expect(await probe(() => writer.send(new DeleteObjectCommand({ Bucket: env.OFFSITE_S3_BUCKET, Key: unwritten }))))
-      .toEqual(denied);
+    if (env.OFFSITE_S3_PROVIDER === 'b2') {
+      // On B2, writeFiles, the one capability an upload needs, also lets a key
+      // hide a file (the guide says so under "Versioning or Object Lock"). An
+      // unversioned DeleteObject is a hide: it succeeds and leaves a hide
+      // marker, listed as a delete marker, over the copy's version, which
+      // stays in the bucket. Sent at the written key, so the read-back below
+      // shows the hide did not touch the copy.
+      expect(await probe(() => writer.send(new DeleteObjectCommand({ Bucket: env.OFFSITE_S3_BUCKET, Key: key }))))
+        .toEqual({ outcome: 'succeeded' });
+      const listing = await s3Call(() => reader.send(new ListObjectVersionsCommand({
+        Bucket: env.OFFSITE_S3_BUCKET,
+        Prefix: key,
+      })));
+      expect((listing.DeleteMarkers ?? []).filter((marker) => marker.Key === key).length).toBe(1);
+    }
+    else {
+      expect(await probe(() => writer.send(new DeleteObjectCommand({ Bucket: env.OFFSITE_S3_BUCKET, Key: unwritten }))))
+        .toEqual(denied);
+    }
     expect(await probe(() => writer.send(new DeleteObjectCommand({
       Bucket: env.OFFSITE_S3_BUCKET,
       Key: unwritten,
       VersionId: randomUUID(),
     })))).toEqual(denied);
 
-    // The copy is still there, unchanged.
-    expect(await readBack(key)).toBe(dump.sha256);
+    // The copy is still there, unchanged. Read by version, since on B2 the
+    // name's current entry is the hide marker.
+    expect(await readBack(key, original.VersionId)).toBe(dump.sha256);
   });
 
   describe('with a key the bucket denies', () => {

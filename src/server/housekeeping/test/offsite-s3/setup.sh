@@ -198,6 +198,7 @@ if ! docker run --rm --user "$(id -u):$(id -g)" --network "container:${container
 fi
 
 {
+  printf 'OFFSITE_S3_PROVIDER=minio\n'
   printf 'OFFSITE_S3_ENDPOINT=%s\n' "$endpoint"
   printf 'OFFSITE_S3_REGION=%s\n' "$REGION"
   printf 'OFFSITE_S3_BUCKET=%s\n' "$BUCKET"

@@ -9,7 +9,11 @@
 #
 # setup.sh starts and provisions the server (MinIO, pinned by digest there and
 # only there), generates every key per run, masks them and hands them to the
-# test step through $GITHUB_ENV. No repository secret is in scope.
+# test step through $GITHUB_ENV, with OFFSITE_S3_PROVIDER=minio. No repository
+# secret is in scope.
+#
+# Its twin, offsite_b2.ci.yaml, runs the same suite against a real Backblaze
+# B2 bucket, on main and on manual dispatch only, since it holds real keys.
 name: Off-host S3 Suite
 on:
   pull_request:
