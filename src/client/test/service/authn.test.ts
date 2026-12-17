@@ -320,6 +320,27 @@ describe('check_invite_token', () => {
 
     expect(axios_get.firstCall.args[0]).toBe('/api/v1/invitations/..%2Fauth%2Fx%3Fy');
   });
+
+  it.each([
+    [404, 'InvalidInviteCodeError'],
+    [429, 'RateLimitError'],
+  ])('rejects with the same axios error for a %i response', async (status, errorName) => {
+    const authentication = makeAuth();
+    const error = new axios.AxiosError('failed', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status, data: { errorName }, statusText: '', headers: {}, config: {} as any,
+    });
+    sandbox.stub(axios, 'get').rejects(error);
+
+    await expect(authentication.check_invite_token('code-1')).rejects.toBe(error);
+  });
+
+  it('rejects with the original error when there is no response', async () => {
+    const authentication = makeAuth();
+    const error = new Error('Network Error');
+    sandbox.stub(axios, 'get').rejects(error);
+
+    await expect(authentication.check_invite_token('code-1')).rejects.toBe(error);
+  });
 });
 
 describe('Token Refresh', () => {

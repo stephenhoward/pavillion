@@ -147,6 +147,19 @@ describe('Invitation accept flow (integration)', () => {
       }
     });
 
+    it('returns the unknown-code 404 body when the invited address already has an account', async () => {
+      const code = await seedInvitation('already-registered@example.com');
+      await createAccount('already-registered@example.com');
+      const unknown = await request(env.app).get(`/api/v1/invitations/${randomBytes(16).toString('hex')}`);
+
+      const response = await request(env.app).get(`/api/v1/invitations/${code}`);
+
+      expect(response.status).toBe(404);
+      expect(response.body).toEqual(unknown.body);
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(JSON.stringify(response.body)).not.toContain('already-registered');
+    });
+
     it('returns responses without logging the email or the code', async () => {
       const email = 'quiet@example.com';
       const code = await seedInvitation(email);

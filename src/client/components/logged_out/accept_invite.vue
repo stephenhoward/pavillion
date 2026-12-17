@@ -1,8 +1,34 @@
 <template>
-  <!-- Expired Invitation State -->
-  <div v-if="!state.codeValidated" class="welcome-card">
-    <h3>{{ t('bad_invite_title') }}</h3>
-    <p class="instructions">{{ t('bad_invite_explanation') }}</p>
+  <!-- Check in flight -->
+  <div v-if="state.check === 'checking'" class="welcome-card">
+    <p class="confirm-message" role="status" aria-live="polite">{{ t('checking') }}</p>
+  </div>
+
+  <!-- Refused invitation: one message whatever the cause -->
+  <div v-else-if="state.check === 'invalid'" class="welcome-card">
+    <h3 ref="resultHeading" tabindex="-1">{{ t('bad_invite_title') }}</h3>
+    <p class="instructions" role="alert">{{ t('bad_invite_explanation') }}</p>
+
+    <router-link
+      class="forgot"
+      :to="{ name: 'login' }"
+    >
+      {{ t("go_login") }}
+    </router-link>
+  </div>
+
+  <!-- Rate limited / check could not be completed -->
+  <div v-else-if="state.check === 'rate_limited' || state.check === 'failed'" class="welcome-card">
+    <h3 ref="resultHeading" tabindex="-1">
+      {{ t(state.check === 'rate_limited' ? 'rate_limited_title' : 'check_failed_title') }}
+    </h3>
+    <p class="instructions" role="alert">
+      {{ t(state.check === 'rate_limited' ? 'rate_limited' : 'check_failed') }}
+    </p>
+
+    <button type="button" class="btn btn--pill btn--primary" @click="checkInvitationCode">
+      {{ t('try_again') }}
+    </button>
 
     <router-link
       class="forgot"
@@ -19,7 +45,7 @@
     @submit.prevent="setPassword"
     novalidate
   >
-    <h3>{{ t('new_account_password_title') }}</h3>
+    <h3 ref="resultHeading" tabindex="-1">{{ t('new_account_password_title') }}</h3>
     <p class="instructions">{{ t('registration_new_password') }}</p>
 
     <ErrorAlert id="accept-invite-error" :error="state.passwordError ? translateError(state.passwordError) : (state.form_error ? translateError(state.form_error) : '')" />
@@ -85,7 +111,7 @@
 
 
 <script setup>
-import { inject, onBeforeMount, reactive } from 'vue';
+import { inject, nextTick, onBeforeMount, reactive, ref } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useTranslation } from 'i18next-vue';
 import { validatePassword, MIN_PASSWORD_LENGTH } from '@/common/validation/password';
@@ -105,36 +131,59 @@ const state = reactive({
   form_error: '',
   passwordError: '',
   invite_code: route.query.code || '',
-  codeValidated: false,
+  // 'checking' | 'valid' | 'invalid' | 'rate_limited' | 'failed'
+  check: route.query.code ? 'checking' : 'invalid',
   email: '',
   password: '',
   password2: '',
 });
+
+// Template ref to the heading of whichever result view is showing. After the
+// check settles focus moves here so a screen reader announces the result
+// that replaced the in-flight status line.
+const resultHeading = ref(null);
 
 onBeforeMount(async () => {
   if ( state.invite_code ) {
     await checkInvitationCode();
   }
 });
+
+/**
+ * Classifies a rejected invitation check from the server's errorName and
+ * status. Only a code the server refuses is 'invalid'; anything unexplained
+ * is 'failed' so it never tells someone to ask for a new invitation.
+ */
+function checkOutcomeFor(error) {
+  if ( error?.response?.data?.errorName === 'InvalidInviteCodeError' ) {
+    return 'invalid';
+  }
+  if ( error?.response?.data?.errorName === 'RateLimitError' || error?.response?.status === 429 ) {
+    return 'rate_limited';
+  }
+  return 'failed';
+}
+
 async function checkInvitationCode() {
 
   state.form_error = '';
+  state.check = 'checking';
   try {
     const response = await authn.check_invite_token(state.invite_code);
-    if ( response.valid ) {
-      state.codeValidated = true;
+    if ( response?.valid === true ) {
+      state.check = 'valid';
       state.email = response.email;
     }
     else {
-      state.codeValidated = false;
-      state.form_error = 'bad_token';
+      state.check = 'invalid';
     }
   }
   catch (error) {
-    state.codeValidated = false;
-    state.form_error = 'bad_token';
-    console.error("Error checking invitation code:", error);
+    // Not logged: the request URL carries the invitation code.
+    state.check = checkOutcomeFor(error);
   }
+  await nextTick();
+  resultHeading.value?.focus();
 }
 
 /**
@@ -164,6 +213,7 @@ const KNOWN_ERROR_KEYS = [
   'bad_password_match',
   'password_too_short',
   'password_needs_variety',
+  'rate_limited',
   'unknown_error',
 ];
 
@@ -171,6 +221,7 @@ const KNOWN_ERROR_KEYS = [
 // The password errorNames are the validator's own keys.
 const ERROR_NAME_KEYS = {
   InvitationAcceptanceError: 'bad_token',
+  RateLimitError: 'rate_limited',
   password_too_short: 'password_too_short',
   password_needs_variety: 'password_needs_variety',
 };
@@ -189,9 +240,10 @@ function translateError(errorKey) {
  */
 function errorKeyFor(error) {
   const errorName = error?.response?.data?.errorName;
-  return (typeof errorName === 'string' && Object.hasOwn(ERROR_NAME_KEYS, errorName))
-    ? ERROR_NAME_KEYS[errorName]
-    : 'unknown_error';
+  if (typeof errorName === 'string' && Object.hasOwn(ERROR_NAME_KEYS, errorName)) {
+    return ERROR_NAME_KEYS[errorName];
+  }
+  return error?.response?.status === 429 ? 'rate_limited' : 'unknown_error';
 }
 
 async function setPassword() {

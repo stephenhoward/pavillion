@@ -56,7 +56,7 @@ describe('Password Validation Integration', () => {
       await wrapper.vm.$nextTick();
 
       // Set state to show password form
-      (wrapper.vm as any).state.codeValidated = true;
+      (wrapper.vm as any).state.check = 'valid';
       await wrapper.vm.$nextTick();
 
       // Enter a short password (less than 8 chars)
@@ -82,7 +82,7 @@ describe('Password Validation Integration', () => {
       await wrapper.vm.$nextTick();
 
       // Set state to show password form
-      (wrapper.vm as any).state.codeValidated = true;
+      (wrapper.vm as any).state.check = 'valid';
       await wrapper.vm.$nextTick();
 
       // Enter a password with only letters (no numbers or special chars)
@@ -109,7 +109,7 @@ describe('Password Validation Integration', () => {
       await wrapper.vm.$nextTick();
 
       // Set state to show password form with a code
-      (wrapper.vm as any).state.codeValidated = true;
+      (wrapper.vm as any).state.check = 'valid';
       (wrapper.vm as any).state.invite_code = 'valid-code';
       (wrapper.vm as any).state.email = 'invitee@example.com';
       await wrapper.vm.$nextTick();

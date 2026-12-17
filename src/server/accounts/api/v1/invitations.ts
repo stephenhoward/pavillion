@@ -5,6 +5,7 @@ import { ValidationError } from '@/common/exceptions/base';
 import AccountsInterface from '@/server/accounts/interface';
 import ExpressHelper from '@/server/common/helper/express';
 import { logError } from '@/server/common/helper/error-logger';
+import { noAccountInviteExistsError } from '@/server/accounts/exceptions';
 import { limitAcceptInvitationByIp, limitInvitationCheckByIp } from '@/server/common/middleware/rate-limiters';
 import { validateStringFields } from '@/server/common/middleware/validation';
 
@@ -81,17 +82,32 @@ export default class AccountInvitationRouteHandlers {
   /**
    * Reports whether an invitation code is usable and, if so, the address it
    * was sent to. The code is a bearer credential emailed to that address, so
-   * the address is the only detail disclosed. Unknown, expired and consumed
-   * codes share one 404 body.
+   * the address is the only detail disclosed. A code that can no longer
+   * create an account (unknown, expired, consumed, or one whose address
+   * already has an account) shares one 404 body; such an invitation is
+   * settled by the inviter resending it. Any other failure is a server
+   * fault, logged without the code or address and answered with a 500, so
+   * it never reads as a refused invitation.
    */
   async checkInviteCode(req: Request, res: Response) {
     try {
       const invitation = await this.service.validateInviteCode(req.params.code);
+      if ( await this.service.getAccountByEmail(invitation.email) ) {
+        res.status(404);
+        res.json({ error: 'Invalid or expired invitation code', errorName: 'InvalidInviteCodeError' });
+        return;
+      }
       res.json({ valid: true, email: invitation.email });
     }
-    catch {
-      res.status(404);
-      res.json({ error: 'Invalid or expired invitation code', errorName: 'InvalidInviteCodeError' });
+    catch (error) {
+      if (error instanceof noAccountInviteExistsError) {
+        res.status(404);
+        res.json({ error: 'Invalid or expired invitation code', errorName: 'InvalidInviteCodeError' });
+        return;
+      }
+      logError(error, 'Error checking invitation code');
+      res.status(500);
+      res.json({ error: 'Could not check invitation code', errorName: 'InvitationCheckError' });
     }
   }
 

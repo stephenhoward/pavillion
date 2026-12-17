@@ -17,20 +17,24 @@ const routes: RouteRecordRaw[] = [
 const INVITED_EMAIL = 'invitee@example.com';
 const VALID_PASSWORD = 'password123';
 
-const mountAcceptInvite = async (acceptInvitation: ReturnType<typeof vi.fn>) => {
+const mountAcceptInvite = async (
+  acceptInvitation: ReturnType<typeof vi.fn>,
+  checkInviteToken: ReturnType<typeof vi.fn> = vi.fn().mockResolvedValue({ valid: true, email: INVITED_EMAIL }),
+  options: { query?: Record<string, string>; attachTo?: HTMLElement } = {},
+) => {
   const router: Router = createRouter({
     history: createMemoryHistory(),
     routes,
   });
-  await router.push({ path: '/invitation', query: { code: 'invite-code' } });
+  await router.push({ path: '/invitation', query: options.query ?? { code: 'invite-code' } });
   await router.isReady();
 
   const authn = {
-    check_invite_token: vi.fn().mockResolvedValue({ valid: true, email: INVITED_EMAIL }),
+    check_invite_token: checkInviteToken,
     accept_invitation: acceptInvitation,
   };
 
-  const wrapper = mountComponent(AcceptInvite, router, { provide: { authn } });
+  const wrapper = mountComponent(AcceptInvite, router, { provide: { authn }, ...(options.attachTo ? { attachTo: options.attachTo } : {}) } as any);
   await flushPromises();
 
   return { wrapper, router, authn };
@@ -130,6 +134,7 @@ describe('accept_invite.vue', () => {
     ['InvitationAcceptanceError', 'bad_token'],
     ['password_too_short', 'password_too_short'],
     ['password_needs_variety', 'password_needs_variety'],
+    ['RateLimitError', 'rate_limited'],
   ])('maps the server errorName %s to its fixed message', async (errorName, key) => {
     const acceptInvitation = vi.fn().mockRejectedValue({
       message: 'Request failed with status code 400',
@@ -146,12 +151,98 @@ describe('accept_invite.vue', () => {
 
   it('shows the unknown-error copy for an unrecognised errorName', async () => {
     const acceptInvitation = vi.fn().mockRejectedValue({
-      response: { data: { errorName: 'RateLimitError' } },
+      response: { data: { errorName: 'SomeOtherError' } },
     });
     const { wrapper } = await mountAcceptInvite(acceptInvitation);
 
     await submitValidPassword(wrapper);
 
     expect(wrapper.find('#accept-invite-error').text()).toContain(enRegistration.accept_invite.unknown_error);
+  });
+
+  it('shows the rate-limit copy for a 429 on the accept with no errorName', async () => {
+    const acceptInvitation = vi.fn().mockRejectedValue({ response: { status: 429, data: {} } });
+    const { wrapper } = await mountAcceptInvite(acceptInvitation);
+
+    await submitValidPassword(wrapper);
+
+    expect(wrapper.find('#accept-invite-error').text()).toContain(enRegistration.accept_invite.rate_limited);
+  });
+
+  describe('invitation check', () => {
+    const copy = enRegistration.accept_invite as Record<string, string>;
+    const rateLimited = { response: { status: 429, data: { errorName: 'RateLimitError' } } };
+
+    it('shows a status message, not the expired card or the form, while the check is pending', async () => {
+      const { wrapper } = await mountAcceptInvite(vi.fn(), vi.fn().mockReturnValue(new Promise(() => {})));
+
+      expect(wrapper.find('[role="status"]').text()).toBe(copy.checking);
+      expect(wrapper.text()).not.toContain(copy.bad_invite_title);
+      expect(wrapper.find('form').exists()).toBe(false);
+    });
+
+    it('shows the expired card without a retry button for an InvalidInviteCodeError 404', async () => {
+      const check = vi.fn().mockRejectedValue({ response: { status: 404, data: { errorName: 'InvalidInviteCodeError' } } });
+      const { wrapper } = await mountAcceptInvite(vi.fn(), check);
+
+      expect(wrapper.text()).toContain(copy.bad_invite_title);
+      expect(wrapper.find('button').exists()).toBe(false);
+    });
+
+    it.each([
+      ['a 429 with RateLimitError', rateLimited],
+      ['a bare 429', { response: { status: 429, data: {} } }],
+    ])('shows the rate-limit card for %s', async (_label, error) => {
+      const { wrapper } = await mountAcceptInvite(vi.fn(), vi.fn().mockRejectedValue(error));
+
+      expect(wrapper.text()).toContain(copy.rate_limited_title);
+      expect(wrapper.find('[role="alert"]').text()).toBe(copy.rate_limited);
+      expect(wrapper.text()).not.toContain(copy.bad_invite_title);
+      expect(wrapper.find('button').text()).toBe(copy.try_again);
+    });
+
+    it.each([
+      ['a 500 response', { response: { status: 500, data: {} } }],
+      ['a network error', new Error('Network Error')],
+    ])('shows the could-not-check card for %s', async (_label, error) => {
+      const { wrapper } = await mountAcceptInvite(vi.fn(), vi.fn().mockRejectedValue(error));
+
+      expect(wrapper.text()).toContain(copy.check_failed_title);
+      expect(wrapper.find('[role="alert"]').text()).toBe(copy.check_failed);
+      expect(wrapper.text()).not.toContain(copy.bad_invite_title);
+    });
+
+    it('re-runs the check in place when Try again is clicked', async () => {
+      const check = vi.fn()
+        .mockRejectedValueOnce(new Error('Network Error'))
+        .mockResolvedValueOnce({ valid: true, email: INVITED_EMAIL });
+      const { wrapper } = await mountAcceptInvite(vi.fn(), check);
+
+      await wrapper.find('button').trigger('click');
+      await flushPromises();
+
+      expect(check).toHaveBeenCalledTimes(2);
+      expect((wrapper.find('#invite-email').element as HTMLInputElement).value).toBe(INVITED_EMAIL);
+    });
+
+    it('shows the expired card without a request when there is no code', async () => {
+      const check = vi.fn();
+      const { wrapper } = await mountAcceptInvite(vi.fn(), check, { query: {} });
+
+      expect(wrapper.text()).toContain(copy.bad_invite_title);
+      expect(check).not.toHaveBeenCalled();
+    });
+
+    it('moves focus to the result heading after a failed check', async () => {
+      const host = document.createElement('div');
+      document.body.appendChild(host);
+      const { wrapper } = await mountAcceptInvite(
+        vi.fn(), vi.fn().mockRejectedValue(new Error('Network Error')), { attachTo: host },
+      );
+
+      expect(document.activeElement).toBe(wrapper.find('h3').element);
+      wrapper.unmount();
+      host.remove();
+    });
   });
 });

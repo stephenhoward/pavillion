@@ -38,8 +38,8 @@
     "reapply_link": "Refaire une demande"
   },
   "accept_invite": {
-    "bad_invite_title": "Invitation expirée",
-    "bad_invite_explanation": "Votre invitation a expiré ou est invalide. Veuillez contacter l'administrateur pour une nouvelle invitation.",
+    "bad_invite_title": "Cette invitation ne peut pas être utilisée",
+    "bad_invite_explanation": "Demandez à la personne qui vous a invité de vous la renvoyer. Si vous avez déjà un compte, connectez-vous.",
     "go_login": "← retour à la connexion",
     "new_account_password_title": "Accepter l'invitation",
     "registration_new_password": "Créez un mot de passe pour terminer la configuration de votre compte.",
@@ -54,6 +54,12 @@
     "bad_token": "Code d'invitation invalide ou expiré",
     "unknown_error": "Une erreur inconnue s'est produite",
     "password_too_short": "Le mot de passe doit contenir au moins 8 caractères",
-    "password_needs_variety": "Le mot de passe doit inclure au moins deux types parmi : lettres, chiffres, caractères spéciaux"
+    "password_needs_variety": "Le mot de passe doit inclure au moins deux types parmi : lettres, chiffres, caractères spéciaux",
+    "checking": "Vérification de votre invitation…",
+    "rate_limited_title": "Trop de tentatives",
+    "rate_limited": "Trop de demandes proviennent de votre réseau. Patientez quelques minutes, puis réessayez.",
+    "check_failed_title": "Impossible de vérifier votre invitation",
+    "check_failed": "L'invitation n'a pas pu être vérifiée. Il s'agit peut-être d'un problème de connexion. Réessayez avec le même lien.",
+    "try_again": "Réessayer"
   }
 }
