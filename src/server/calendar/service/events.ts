@@ -28,6 +28,7 @@ import type ActivityPubInterface from '@/server/activitypub/interface';
 import { EventNotFoundError, InsufficientCalendarPermissionsError, CalendarNotFoundError, BulkEventsNotFoundError, MixedCalendarEventsError, CategoriesNotFoundError, LocationValidationError, InvalidExternalUrlError, SpaceLocationMismatchError } from '@/common/exceptions/calendar';
 import { ValidationError } from '@/common/exceptions/base';
 import { sanitizeImageAlt, validateContentImageAlts, validateImageAlt } from '@/server/calendar/service/image_alt';
+import { truncateDescription } from '@/server/calendar/service/description_limit';
 import { validateContentLanguages, foldContentLanguages } from '@/server/calendar/service/language_code';
 import { validateMediaTransform } from '@/server/calendar/service/media_transform';
 import { validateSchedulesByDay, validateSchedulesEndTime } from '@/server/calendar/service/schedule_by_day';
@@ -1065,8 +1066,10 @@ class EventService {
    * answered with a 400 naming the field, take the strict default. Pass
    * `true` only when a rejection would have nowhere to go.
    *
-   * Scope: the flag currently governs `imageAlt` and nothing else. `name`,
-   * `description` and `accessibilityInfo` on the same call get nothing from it.
+   * Scope: the flag governs `imageAlt` and `description`. An untrusted
+   * description is cut to `EVENT_DESCRIPTION_MAX_LENGTH`; an author's is
+   * left to the request body size limit. `name` and `accessibilityInfo` on the
+   * same call get nothing from it.
    *
    * @param {string} eventId - Event the content row belongs to
    * @param {string} language - Language code for this row
@@ -1075,7 +1078,7 @@ class EventService {
    * @param {object} [options] - Write options
    * @param {boolean} [options.untrusted] - True when there is no caller to
    *   return a validation error to, so invalid `imageAlt` must be normalized
-   *   away rather than rejected
+   *   away rather than rejected and an over-long `description` is cut
    * @returns {Promise<CalendarEventContent>} The content that was written
    */
   async createEventContent(eventId: string, language: string, contentParams: Record<string,any>, tx?: Transaction, options: { untrusted?: boolean } = {}): Promise<CalendarEventContent> {
@@ -1083,6 +1086,9 @@ class EventService {
     contentParams.imageAlt = options.untrusted
       ? sanitizeImageAlt(contentParams.imageAlt)
       : validateImageAlt(contentParams.imageAlt);
+    if (options.untrusted) {
+      contentParams.description = truncateDescription(contentParams.description);
+    }
     const content = CalendarEventContent.fromObject(contentParams);
 
     const contentEntity = EventContentEntity.fromModel(content);
@@ -1388,7 +1394,7 @@ class EventService {
             const name = c.name || c.title;
             await contentEntity.update({
               name: name,
-              description: c.description,
+              description: untrusted ? truncateDescription(c.description) : c.description,
               accessibility_info: c.accessibilityInfo ?? '',
               // Both map nullish to '', matching the `?? ''` idiom above: an
               // omitted alt text clears the stored one.
@@ -1827,7 +1833,9 @@ class EventService {
 
           await contentEntity.update({
             name: c.name,
-            description: c.description,
+            // Written from the wire, so cut to the stored limit like imageAlt
+            // is sanitized below.
+            description: truncateDescription(c.description),
             accessibility_info: c.accessibilityInfo ?? '',
             // Without this the peer's correction to its own alt text would
             // never land. sanitizeImageAlt, not validateImageAlt: this row is

@@ -30,6 +30,7 @@ import {
   EventFrequency,
 } from '@/common/model/events';
 import { createLogger } from '@/server/common/helper/logger';
+import { EVENT_DESCRIPTION_MAX_LENGTH } from '@/server/calendar/service/description_limit';
 
 const logger = createLogger('calendar.import.mapper');
 
@@ -375,6 +376,9 @@ export function mapVEvent(input: MapperInput): MapperOutput {
       ? `${description}\nLocation: ${locationBounded}`
       : `Location: ${locationBounded}`;
   }
+  // Cap the final value, Location line included, so the stored description is
+  // always bounded (EVENT_DESCRIPTION_MAX_LENGTH, shared with federation).
+  description = truncate(description, EVENT_DESCRIPTION_MAX_LENGTH);
 
   // --- Content (single-language record) ------------------------------------
 

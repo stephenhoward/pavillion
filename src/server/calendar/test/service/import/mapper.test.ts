@@ -8,6 +8,7 @@ import {
   MAX_EXTERNAL_UID_LENGTH,
   MAX_LOCATION_LENGTH,
 } from '@/server/calendar/service/import/mapper';
+import { EVENT_DESCRIPTION_MAX_LENGTH } from '@/server/calendar/service/description_limit';
 import { EventFrequency } from '@/common/model/events';
 
 /**
@@ -106,6 +107,31 @@ describe('ICS mapper: mapVEvent', () => {
   });
 
   describe('DESCRIPTION + LOCATION', () => {
+    it('cuts a DESCRIPTION over the limit to exactly EVENT_DESCRIPTION_MAX_LENGTH', () => {
+      const vevent = makeVEvent({ description: 'd'.repeat(EVENT_DESCRIPTION_MAX_LENGTH + 10_000) });
+      const out = mapVEvent({ vevent, calendarPrimaryLanguage: 'en' });
+      expect(out.content.description).toBe('d'.repeat(EVENT_DESCRIPTION_MAX_LENGTH));
+    });
+
+    it('leaves a DESCRIPTION exactly at the limit unchanged', () => {
+      const atLimit = 'd'.repeat(EVENT_DESCRIPTION_MAX_LENGTH);
+      const vevent = makeVEvent({ description: atLimit });
+      const out = mapVEvent({ vevent, calendarPrimaryLanguage: 'en' });
+      expect(out.content.description).toBe(atLimit);
+    });
+
+    it('cuts the description to the limit when the LOCATION line pushes it over', () => {
+      const vevent = makeVEvent({
+        description: 'd'.repeat(EVENT_DESCRIPTION_MAX_LENGTH - 5),
+        location: 'Community Hall',
+      });
+      const out = mapVEvent({ vevent, calendarPrimaryLanguage: 'en' });
+      expect(out.content.description.length).toBe(EVENT_DESCRIPTION_MAX_LENGTH);
+      expect(out.content.description).toBe(
+        `${'d'.repeat(EVENT_DESCRIPTION_MAX_LENGTH - 5)}\nLocation: Community Hall`.slice(0, EVENT_DESCRIPTION_MAX_LENGTH),
+      );
+    });
+
     it('maps DESCRIPTION to content.description verbatim when no location', () => {
       const vevent = makeVEvent({ description: 'Bring a dish to share' });
       const out = mapVEvent({ vevent, calendarPrimaryLanguage: 'en' });
