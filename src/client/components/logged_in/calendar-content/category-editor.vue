@@ -5,7 +5,6 @@ import i18next from 'i18next';
 import { X } from 'lucide-vue-next';
 import iso6391 from 'iso-639-1-dir';
 import { languageDisplayName } from '@/common/i18n/language-names';
-import { DEFAULT_LANGUAGE_CODE } from '@/common/i18n/languages';
 import { EventCategoryContent } from '@/common/model/event_category_content';
 import { DuplicateCategoryNameError } from '@/common/exceptions/category';
 import CategoryService from '@/client/service/category';
@@ -66,7 +65,9 @@ const {
 
 // Initialize the local category when props change. Re-seed the language
 // composable's active list from the entity so async-loaded categories
-// populate `availableLanguages` (which the picker excludes from). The
+// populate `availableLanguages` (which the picker excludes from). The list is
+// exactly the category's languages, so a language it lacks (e.g. English) stays
+// pickable. The
 // composable's `currentLanguage` is unused here — this component renders
 // all languages inline via v-for rather than via a tab selector.
 watch(() => props.category, (newCategory) => {
@@ -74,7 +75,7 @@ watch(() => props.category, (newCategory) => {
     localCategory.value = newCategory;
     const categoryLanguages = newCategory.getLanguages();
     if (categoryLanguages.length > 0) {
-      languages.value = [...new Set([DEFAULT_LANGUAGE_CODE, ...categoryLanguages])];
+      languages.value = categoryLanguages;
     }
   }
 }, { immediate: true });

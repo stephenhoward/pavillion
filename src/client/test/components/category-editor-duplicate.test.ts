@@ -51,7 +51,7 @@ function createBilingualCategory(): EventCategory {
 /**
  * Mount the CategoryEditor with stubs to bypass dialog/modal limitations in happy-dom
  */
-const mountEditor = (category: EventCategory) => {
+const mountEditor = (category: EventCategory, languagePickerStub: object = { template: '<div />' }) => {
   return mount(CategoryEditor, {
     global: {
       plugins: [
@@ -66,7 +66,7 @@ const mountEditor = (category: EventCategory) => {
           emits: ['close'],
         },
         // Stub LanguagePicker — not needed in these tests
-        LanguagePicker: { template: '<div />' },
+        LanguagePicker: languagePickerStub,
         // Stub PillButton to render as a button
         PillButton: {
           template: '<button @click="$emit(\'click\')" :disabled="disabled"><slot /></button>',
@@ -200,6 +200,54 @@ describe('CategoryEditor — language removal wiring', () => {
     // category entity via entity.dropContent.
     expect(category.getLanguages()).toEqual(['en']);
     expect(category.getLanguages()).not.toContain('es');
+
+    wrapper.unmount();
+  });
+});
+
+describe('CategoryEditor — language list matches the category', () => {
+  beforeAll(async () => {
+    await i18next.init({
+      lng: 'en',
+      resources: { en: { categories: CATEGORY_TRANSLATIONS } },
+    });
+  });
+
+  function createSpanishFrenchCategory(): EventCategory {
+    const category = new EventCategory('cat-2', 'calendar-123');
+    category.addContent(new EventCategoryContent('es', 'Tecnología'));
+    category.addContent(new EventCategoryContent('fr', 'Technologie'));
+    return category;
+  }
+
+  it('offers English in the picker when the category has no English content', async () => {
+    const pickerStub = {
+      template: '<div class="language-picker-stub" />',
+      props: ['languages', 'selectedLanguages'],
+      emits: ['select', 'close'],
+    };
+    const wrapper = mountEditor(createSpanishFrenchCategory(), pickerStub);
+    await flushPromises();
+
+    await wrapper.find('.add-language-button').trigger('click');
+    await flushPromises();
+
+    const picker = wrapper.findComponent('.language-picker-stub');
+    expect(picker.exists()).toBe(true);
+    expect(picker.props('languages')).toContain('en');
+
+    wrapper.unmount();
+  });
+
+  it('leaves no English content when a language is removed from a category without it', async () => {
+    const category = createSpanishFrenchCategory();
+    const wrapper = mountEditor(category);
+    await flushPromises();
+
+    await wrapper.findAll('.remove-language-button')[0].trigger('click');
+    await flushPromises();
+
+    expect(category.getLanguages()).toEqual(['fr']);
 
     wrapper.unmount();
   });

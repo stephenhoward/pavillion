@@ -4,7 +4,6 @@ import { useTranslation } from 'i18next-vue';
 import i18next from 'i18next';
 import iso6391 from 'iso-639-1-dir';
 import { languageDisplayName } from '@/common/i18n/language-names';
-import { DEFAULT_LANGUAGE_CODE } from '@/common/i18n/languages';
 import { EventSeriesContent } from '@/common/model/event_series_content';
 import { useLanguageManagement } from '@/client/composables/useLanguageManagement';
 import LanguagePicker from '@/client/components/common/language-picker.vue';
@@ -57,11 +56,13 @@ const {
 });
 
 // Re-seed the language composable's active list from the entity so
-// async-loaded series populate their tabs correctly.
+// async-loaded series populate their tabs correctly. The list is exactly the
+// series' languages: it is what the picker excludes and what removeLanguage
+// selects from, so a language the series lacks (e.g. English) must not be in it.
 watch(() => props.series, (newSeries) => {
   const seriesLanguages = newSeries.getLanguages();
   if (seriesLanguages.length > 0) {
-    languages.value = [...new Set([DEFAULT_LANGUAGE_CODE, ...seriesLanguages])];
+    languages.value = seriesLanguages;
     currentLanguage.value = seriesLanguages[0];
   }
 }, { immediate: true });
