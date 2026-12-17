@@ -1,0 +1,127 @@
+# The off-host backup copy suite against a real Backblaze B2 bucket.
+#
+# The B2 twin of offsite_s3.ci.yaml, which runs the same suite against a local
+# MinIO server and stays the pull-request gate. This run tests a real
+# provider's S3 interface, its Object Lock and its key model, with keys made
+# by hand from the Backblaze example in
+# docs/guides/instance-administrators/backups.md. It holds real keys, so it
+# runs only on push to main and on manual dispatch: never on a pull request,
+# where every same-repository branch (Renovate's included) could read them,
+# and never on a schedule. src/server/housekeeping/test/offsite-b2-workflow.test.ts
+# (in npm test) fails if either changes, or if the keys reach any step but
+# the suite's.
+#
+# A red run means one of three things: B2 changed how its S3 interface
+# behaves; the off-host copy regressed; or the account or a key lapsed, which
+# shows as an authentication error, or as beforeAll naming a missing variable.
+# A red run showing that the guide's protection no longer holds on B2 is fixed
+# in the guide first, and gets a bead.
+#
+# GitHub's failure email goes to whoever triggered the run. On a push that is
+# whoever merged, which for an auto-merged dependency update is not reliably
+# the maintainer. With no schedule, a lapsed key or account is found only at
+# the next matching push or dispatch: dispatch this workflow after rotating a
+# key and before a release.
+#
+# The run's logs are public. GitHub masks the secrets, and the suite never
+# prints a key, the endpoint or the bucket (see the suite's header).
+#
+# Environment: offsite-b2. Deployment branches: main only, no reviewer bypass.
+#   Variables (not secrets): OFFSITE_S3_BUCKET, OFFSITE_S3_ENDPOINT,
+#     OFFSITE_S3_REGION. The region must match the endpoint
+#     (https://s3.<region>.backblazeb2.com); a mismatch fails at the first
+#     call with InvalidAccessKeyId, 403.
+#   Secrets, one ID and one key per application key, each key restricted to
+#   the test bucket with exactly these capabilities and no others:
+#     OFFSITE_S3_WRITER_ACCESS_KEY, OFFSITE_S3_WRITER_SECRET_KEY
+#       writer: writeFiles, name prefix pavillion-backups/
+#     OFFSITE_S3_WRITER_A_ACCESS_KEY, OFFSITE_S3_WRITER_A_SECRET_KEY
+#       writer-a: writeFiles, name prefix instance-a/
+#     OFFSITE_S3_WRITER_B_ACCESS_KEY, OFFSITE_S3_WRITER_B_SECRET_KEY
+#       writer-b: writeFiles, name prefix instance-b/
+#     OFFSITE_S3_READER_ACCESS_KEY, OFFSITE_S3_READER_SECRET_KEY
+#       reader: the guide's read-key capabilities, no name prefix; never
+#       deleteFiles, writeFileRetentions, bypassGovernance or a bucket-write
+#       capability.
+#   No master key and no key with writeKeys is ever stored here.
+#
+# One-time setup, with the b2 command-line tool, signed in with the master
+# key on the maintainer's own computer and signed out after:
+#   1. A dedicated test bucket, never one holding real backups, made as the
+#      guide's Backblaze example makes one, with a compliance-mode default
+#      retention of 1 day ("1 days"). Confirm the retention before storing any
+#      key: compliance retention cannot be shortened.
+#   2. A lifecycle rule for each of pavillion-backups/, instance-a/ and
+#      instance-b/, in one b2 bucket update (it replaces every existing rule),
+#      each with both fields at 1 day (uploading to hiding, hiding to
+#      deleting), so test objects clear themselves.
+#   3. The four keys above. Check each one's capabilities, bucket and prefix
+#      with b2 key list before storing it.
+#   4. The IDs and keys as secrets on the offsite-b2 environment, never at
+#      repository level; the bucket, endpoint and region as its variables.
+# Last done 2026-12-17, with b2 command-line tool <version: maintainer fills
+# in before merge>.
+#
+# Rotating a key: make the new key with the same capabilities and prefix,
+# check it with b2 key list, replace the two secrets, delete the old key with
+# b2 key delete, then dispatch this workflow.
+#
+# Now and then, check the bucket is not growing: its file count and storage
+# figure on the B2 console's Buckets page should stay roughly level.
+#
+# Accepted exposure: a dependency merged to main runs in the test step with
+# the keys in scope. That is bounded by what the keys can do: three
+# write-only keys and one read key, on a test bucket holding only synthetic
+# files.
+name: Off-host B2 Suite
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'src/server/housekeeping/service/offsite-copy.ts'
+      - 'src/server/housekeeping/service/offsite/**'
+      - 'src/server/housekeeping/test/offsite-s3/**'
+      - 'vitest.offsite-s3.config.ts'
+      - 'docs/guides/instance-administrators/backups.md'
+      - 'package-lock.json'
+      - '.github/workflows/offsite_b2.ci.yaml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  offsite_b2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: offsite-b2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: '.node-version'
+          cache: 'npm'
+      # No secret is in scope here: an install script runs in this step.
+      - run: npm ci
+      - run: npm run test:offsite-s3
+        env:
+          OFFSITE_S3_PROVIDER: b2
+          OFFSITE_S3_BUCKET: ${{ vars.OFFSITE_S3_BUCKET }}
+          OFFSITE_S3_ENDPOINT: ${{ vars.OFFSITE_S3_ENDPOINT }}
+          OFFSITE_S3_REGION: ${{ vars.OFFSITE_S3_REGION }}
+          OFFSITE_S3_WRITER_ACCESS_KEY: ${{ secrets.OFFSITE_S3_WRITER_ACCESS_KEY }}
+          OFFSITE_S3_WRITER_SECRET_KEY: ${{ secrets.OFFSITE_S3_WRITER_SECRET_KEY }}
+          OFFSITE_S3_WRITER_A_ACCESS_KEY: ${{ secrets.OFFSITE_S3_WRITER_A_ACCESS_KEY }}
+          OFFSITE_S3_WRITER_A_SECRET_KEY: ${{ secrets.OFFSITE_S3_WRITER_A_SECRET_KEY }}
+          OFFSITE_S3_WRITER_B_ACCESS_KEY: ${{ secrets.OFFSITE_S3_WRITER_B_ACCESS_KEY }}
+          OFFSITE_S3_WRITER_B_SECRET_KEY: ${{ secrets.OFFSITE_S3_WRITER_B_SECRET_KEY }}
+          OFFSITE_S3_READER_ACCESS_KEY: ${{ secrets.OFFSITE_S3_READER_ACCESS_KEY }}
+          OFFSITE_S3_READER_SECRET_KEY: ${{ secrets.OFFSITE_S3_READER_SECRET_KEY }}
