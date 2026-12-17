@@ -466,12 +466,14 @@ behaviour.
 | `passwordReset.confirm.byIp` | IP address | 20 per 15 minutes |
 | `login.byIp` | IP address | 10 per 15 minutes |
 | `login.byEmail` | Email address | 5 per hour |
+| `setup.byIp` | IP address | 10 setup attempts per 15 minutes |
 | `register.byIp` | IP address | 5 per 15 minutes |
 | `register.byEmail` | Email address | 3 per hour |
 | `application.byIp` | IP address | 5 per 15 minutes |
 | `application.byEmail` | Email address | 3 per hour |
 | `application.confirm.byIp` | IP address | 20 per 15 minutes |
 | `invitation.accept.byIp` | IP address | 20 per 15 minutes |
+| `invitation.check.byIp` | IP address | 20 invitation checks per 15 minutes |
 | `emailChange.byAccount` | Account | 10 per hour |
 | `emailChange.byDestination` | New email address, across all accounts | 2 per 24 hours |
 | `emailChange.confirm.byIp` | IP address | 20 per 15 minutes |
@@ -495,6 +497,7 @@ behaviour.
 | `calendarFundingPlan.byAccount` | Account | 30 per 15 minutes |
 | `checkoutSession.byAccount` | Account | 10 per 15 minutes |
 | `checkoutSessionStatus.byAccount` | Account | 30 checkout status checks per 15 minutes |
+| `fundingPlanChange.byAccount` | Account | 10 cancel or resume requests per 15 minutes |
 | `billingPortal.byAccount` | Account | 10 billing portal opens per 15 minutes |
 | `fundingWebhook.byIp` | IP address | 300 per minute |
 | `importSource.createByAccount` | Account | 15 new import sources per hour |
