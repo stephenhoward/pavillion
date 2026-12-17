@@ -238,9 +238,11 @@ const DATE_PREFIX_FORMAT: Intl.DateTimeFormatOptions = {
  * @returns Plain-text description
  */
 function toPlainText(raw: string): string {
-  const decoded = decodeHtmlEntities(raw);
-  const stripped = stripHtmlTags(decoded);
-  return stripped.replace(/\s+/g, ' ').trim();
+  // Strip first: an escaped '&lt;' is author text, not markup, and must
+  // survive. The template escapes the description on output.
+  const stripped = stripHtmlTags(raw);
+  const decoded = decodeHtmlEntities(stripped);
+  return decoded.replace(/\s+/g, ' ').trim();
 }
 
 /**
