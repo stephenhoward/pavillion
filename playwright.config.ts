@@ -23,7 +23,7 @@ import { defineConfig, devices } from '@playwright/test';
  * - This creates cross-origin testing (port 8080 vs port 3100-3200)
  *
  * Usage:
- *   npm run test:e2e          (Chromium, every spec)
+ *   npm run test:e2e          (Chromium, every spec except those in the chromium project's testIgnore)
  *   npm run test:e2e:webkit   (iPhone 13 WebKit, the specs listed in the webkit project's testMatch)
  *
  * For federation tests (requires Docker):
@@ -79,11 +79,14 @@ export default defineConfig({
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
+      // A project's testIgnore replaces the top-level one, so federation is
+      // listed again. calendar-settings-save taps, which needs a touch device.
+      testIgnore: ['**/federation/**', '**/calendar-settings-save.spec.ts'],
     },
     {
       name: 'webkit',
       use: { ...devices['iPhone 13'] },
-      testMatch: ['**/widget-embedding.spec.ts', '**/public-calendar.spec.ts', '**/calendar-export.spec.ts', '**/recurrence-editor-phone.spec.ts', '**/event-editor-phone.spec.ts'],
+      testMatch: ['**/widget-embedding.spec.ts', '**/public-calendar.spec.ts', '**/calendar-export.spec.ts', '**/recurrence-editor-phone.spec.ts', '**/event-editor-phone.spec.ts', '**/calendar-settings-save.spec.ts'],
     },
   ],
 
