@@ -19,7 +19,7 @@ import { EventSeriesEntity, EventSeriesContentEntity } from '@/server/calendar/e
 import CalendarService from "./calendar";
 import CategoryService from "./categories";
 import EventService from "./events";
-import { Op, literal, where, fn, col } from 'sequelize';
+import { Op, literal } from 'sequelize';
 import { resolveSourceCalendars, type RepostContext } from '../helper/source_calendar';
 // The AP interface module is the only door onto ActivityPub state from this
 // domain (DEC-003); `EventSourceActor` is re-exported there for that reason.
@@ -54,6 +54,19 @@ const EVENT_DETAIL_INCLUDES = [
   MediaEntity,
   CalendarEntity,
   { model: EventSeriesEntity, include: [EventSeriesContentEntity] },
+];
+
+/**
+ * The parent event's has-many rows that every listing query attaches —
+ * content (one row per language) and schedules (including exclusion rows).
+ * Loaded with `separate: true`, so each is read once per event in its own
+ * query instead of being joined onto every occurrence row, which would
+ * return occurrences x schedules x languages rows. Sequelize honours
+ * `separate` under the non-separate belongs-to `event` include.
+ */
+const PER_EVENT_SEPARATE_INCLUDES = [
+  { model: EventContentEntity, separate: true },
+  { model: EventScheduleEntity, separate: true },
 ];
 
 const { RRule, Weekday } = rrule;
@@ -533,7 +546,7 @@ export default class EventInstanceService {
       where: { event_id: event.id },
       include: [{
         model: EventEntity,
-        include: [EventContentEntity, LocationEntity, EventScheduleEntity, MediaEntity],
+        include: [...PER_EVENT_SEPARATE_INCLUDES, LocationEntity, MediaEntity],
       }],
     });
     const instances = eventInstances.map((instanceEntity) => {
@@ -564,10 +577,9 @@ export default class EventInstanceService {
       include: [{
         model: EventEntity,
         include: [
-          EventContentEntity,
+          ...PER_EVENT_SEPARATE_INCLUDES,
           LocationEntity,
           { model: LocationSpaceEntity, include: [LocationSpaceContentEntity] },
-          EventScheduleEntity,
           MediaEntity,
           CalendarEntity,
         ],
@@ -612,10 +624,9 @@ export default class EventInstanceService {
       include: [{
         model: EventEntity,
         include: [
-          EventContentEntity,
+          ...PER_EVENT_SEPARATE_INCLUDES,
           LocationEntity,
           { model: LocationSpaceEntity, include: [LocationSpaceContentEntity] },
-          EventScheduleEntity,
           MediaEntity,
           { model: EventSeriesEntity, include: [EventSeriesContentEntity] },
         ],
@@ -656,9 +667,26 @@ export default class EventInstanceService {
       return [];
     }
 
+    // Each event's content, schedules and category assignments are loaded
+    // with `separate: true` (one query per association, once per event), so
+    // the instance query never joins them onto every occurrence row. Filters
+    // on those rows therefore go in the instance where as EXISTS subqueries.
+    const categoryAssignmentInclude: any = {
+      model: EventCategoryAssignmentEntity,
+      as: 'categoryAssignments',
+      separate: true,
+      include: [{
+        model: EventCategoryEntity,
+        as: 'category',
+        include: [EventCategoryContentEntity],
+      }],
+    };
+    const instanceFilters: any[] = [];
+    const replacements: Record<string, unknown> = {};
+
     // Build the query for event instances
     const queryOptions: any = {
-      where: { event_id: { [Op.in]: visibleEventIds } },
+      where: { event_id: { [Op.in]: visibleEventIds }, [Op.and]: instanceFilters },
       order: [['start_time', 'ASC'], ['id', 'ASC']],
       include: [
         {
@@ -675,22 +703,12 @@ export default class EventInstanceService {
             ],
           },
           include: [
+            ...PER_EVENT_SEPARATE_INCLUDES,
             LocationEntity,
             { model: LocationSpaceEntity, include: [LocationSpaceContentEntity] },
             MediaEntity,
             CalendarEntity,
-            // Schedules are required to mark shown-cancellation instances in-memory.
-            // Load here so markShownCancellations() has no extra query to make.
-            EventScheduleEntity,
-            {
-              model: EventCategoryAssignmentEntity,
-              as: 'categoryAssignments',
-              include: [{
-                model: EventCategoryEntity,
-                as: 'category',
-                include: [EventCategoryContentEntity],
-              }],
-            },
+            categoryAssignmentInclude,
           ],
         },
       ],
@@ -698,61 +716,35 @@ export default class EventInstanceService {
 
     // Handle search parameter - search in event title/description.
     // Cap at 200 chars at the service boundary to bound query cost on
-    // pathological public input. Uses parameterized Op.like via Sequelize's
-    // where(fn('LOWER', col(...))) pattern so user input is bound rather than
-    // interpolated into SQL — see security-playbook/database-injection.md.
-    // LOWER(col) LIKE lower_pattern is dialect-neutral (Op.iLike is
-    // PostgreSQL-only; the test suite uses SQLite).
+    // pathological public input. The subquery is a static literal and the
+    // term is bound through `replacements`, never interpolated into SQL —
+    // see security-playbook/database-injection.md. LOWER(col) LIKE
+    // lower_pattern is dialect-neutral (ILIKE is PostgreSQL-only; the test
+    // suite uses SQLite). A matching event gets all of its content rows.
     if (options.search && options.search.trim()) {
       const searchTerm = options.search.trim().substring(0, 200).toLowerCase();
-
-      // Add content to the event include with search filter
-      const eventInclude = queryOptions.include[0];
-      eventInclude.include.push({
-        model: EventContentEntity,
-        as: 'content',
-        where: {
-          [Op.or]: [
-            where(fn('LOWER', col('event->content.name')), {
-              [Op.like]: `%${searchTerm}%`,
-            }),
-            where(fn('LOWER', col('event->content.description')), {
-              [Op.like]: `%${searchTerm}%`,
-            }),
-          ],
-        },
-        required: true, // INNER JOIN to only include events with matching content
-      });
-    }
-    else {
-      // Always include content, but without search filter
-      const eventInclude = queryOptions.include[0];
-      eventInclude.include.push(EventContentEntity);
+      instanceFilters.push(literal(
+        'EXISTS (SELECT 1 FROM event_content WHERE event_content.event_id = "EventInstanceEntity"."event_id" '
+        + 'AND (LOWER(event_content.name) LIKE :search OR LOWER(event_content.description) LIKE :search))',
+      ));
+      replacements.search = `%${searchTerm}%`;
     }
 
-    // Handle category filter — categories are UUIDs per DEC-005
+    // Handle category filter — categories are UUIDs per DEC-005. The EXISTS
+    // keeps only events with a matching category; the where on the
+    // assignments include attaches only the matching categories to them.
     if (options.categories && options.categories.length > 0) {
       const categoryIds = options.categories;
-
-      // Find the category assignment include in the event include
-      const eventInclude = queryOptions.include[0];
-      const categoryAssignmentInclude = eventInclude.include.find(
-        (inc: any) => inc.model === EventCategoryAssignmentEntity || inc === EventCategoryAssignmentEntity,
-      );
-
-      if (categoryAssignmentInclude && typeof categoryAssignmentInclude === 'object') {
-        categoryAssignmentInclude.where = {
-          category_id: {
-            [Op.in]: categoryIds,
-          },
-        };
-        categoryAssignmentInclude.required = true;
-        // Also require the event include so that Sequelize propagates the INNER JOIN
-        // correctly. Without this, Sequelize may return EventInstance rows where the
-        // event association is null when the nested categoryAssignments filter
-        // eliminates all matching rows for that event.
-        eventInclude.required = true;
-      }
+      instanceFilters.push(literal(
+        'EXISTS (SELECT 1 FROM event_category_assignments WHERE event_category_assignments.event_id = "EventInstanceEntity"."event_id" '
+        + 'AND event_category_assignments.category_id IN (:categoryIds))',
+      ));
+      replacements.categoryIds = categoryIds;
+      categoryAssignmentInclude.where = {
+        category_id: {
+          [Op.in]: categoryIds,
+        },
+      };
     }
 
     // Handle date range filter
@@ -789,13 +781,19 @@ export default class EventInstanceService {
       Object.assign(queryOptions.where, instanceWhere);
     }
 
+    // Only pass replacements when a filter uses them, so an unfiltered
+    // query's SQL is never scanned for placeholders.
+    if (Object.keys(replacements).length > 0) {
+      queryOptions.replacements = replacements;
+    }
+
     // Execute the query
     const instanceEntities = await EventInstanceEntity.findAll(queryOptions);
 
     // Convert entities to models and augment with isRecurring
     const mappedInstances = instanceEntities
-      // Belt-and-suspenders: eventInclude.required=true should prevent null events,
-      // but guard defensively since Sequelize JOIN propagation can vary by dialect.
+      // Defensive: an instance row always has its event (foreign key), but a
+      // missing event would otherwise crash the mapping below.
       .filter(instanceEntity => instanceEntity.event != null)
       .map(instanceEntity => {
         const instance = instanceEntity.toModel();
