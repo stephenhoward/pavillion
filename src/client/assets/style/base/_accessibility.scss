@@ -331,6 +331,17 @@ legend {
   border: 1px solid var(--pav-color-status-error);
 }
 
+/* An alert region kept mounted so screen readers are already watching it draws
+   nothing until text arrives. Deliberately not display:none or
+   visibility:hidden: a hidden live region does not announce arriving text.
+   :empty is enough because Vue leaves only a comment node (ignored by :empty)
+   for a v-if'd-out child and renders an empty interpolation as no text. */
+[role="alert"]:empty {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
 /* Success message styling */
 [role="status"].success,
 .success-message {
