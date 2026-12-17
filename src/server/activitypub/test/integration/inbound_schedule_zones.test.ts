@@ -195,18 +195,21 @@ describe('Inbound mixed-zone schedules are stored in the base zone (integration)
     expectExclusionUntouched(stored);
   });
 
-  it('stores an Update(Event) that names stored schedule ids in the base zone at unchanged instants', async () => {
-    const eventId = await createRemote('mixed-update-ids', [
-      weeklyNewYorkSchedule(),
-      berlinSchedule('2030-04-20T18:00:00+02:00', '2030-04-20T20:00:00+02:00'),
-    ]);
+  it('stores a remote editor\'s Update(Event) that names stored schedule ids in the base zone at unchanged instants', async () => {
+    // An event this instance owns: the only kind whose stored rows an inbound
+    // Update names by id.
+    const { id: eventId } = await calendarInterface.createEvent(testAccount, {
+      calendarId: receiverCalendar.id,
+      content: { en: { name: 'Mixed Zone Event', description: '' } },
+      schedules: [
+        weeklyNewYorkSchedule(),
+        berlinSchedule('2030-04-20T18:00:00+02:00', '2030-04-20T20:00:00+02:00'),
+      ],
+    });
     const created = await calendarInterface.getEventById(eventId);
     const baseId = positiveStartingAt(created, '2030-04-01T13:00:00.000Z').id;
     const otherId = positiveStartingAt(created, '2030-04-20T16:00:00.000Z').id;
 
-    // Uses the receiver's local schedule ids, as remote_editor_envelope.test.ts
-    // does. A calendar-actor Update carrying the peer's own schedule ids
-    // throws "Schedule not found for event" (pv-jids), out of scope here.
     const stored = await updateRemote(eventId, 'mixed-update-ids', [
       weeklyNewYorkSchedule(baseId),
       berlinSchedule('2030-04-21T08:00:00+02:00', '2030-04-21T09:00:00+02:00', otherId),
