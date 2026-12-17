@@ -220,8 +220,6 @@ function stripHtmlTags(text: string): string {
 const DESCRIPTION_BUDGET = 200;
 const ELLIPSIS = '…';
 const DATE_SEPARATOR = ' · ';
-/** How many upcoming occurrences an undated recurring event's lookup reads. */
-const UPCOMING_LOOKUP_LIMIT = 10;
 const DATE_PREFIX_FORMAT: Intl.DateTimeFormatOptions = {
   weekday: 'long',
   month: 'long',
@@ -299,11 +297,11 @@ function formatDatePrefix(start: DateTime, zone: string, language: string): stri
  * Picks the instant a link preview states for an event.
  *
  * - An occurrence page states its own occurrence.
- * - An undated recurring event states the first 'active' entry among its next
- *   UPCOMING_LOOKUP_LIMIT occurrences. Hidden and shown cancellations are
- *   skipped without trace, and a window with no active entry states nothing,
- *   so a preview never reveals a hidden date (DEC-023). A failed lookup is
- *   caught here so the rest of the meta tags survive it.
+ * - An undated recurring event states its next stored occurrence that is not
+ *   cancelled. Hidden and shown cancellations are skipped without trace, and
+ *   with no such occurrence stored it states nothing, so a preview never
+ *   reveals a hidden date (DEC-023). A failed lookup is caught here so the
+ *   rest of the meta tags survive it.
  * - An undated one-off states its start, unless a cancellation row (hidden or
  *   shown) sits on that start.
  */
@@ -323,8 +321,7 @@ async function resolvePreviewStart(
   const isRecurring = schedules.some(s => !s.isExclusion && s.frequency);
   if (isRecurring) {
     try {
-      const result = await iface.listUpcomingOccurrences(event, DateTime.utc(), UPCOMING_LOOKUP_LIMIT);
-      return result.occurrences.find(o => o.state === 'active')?.start ?? null;
+      return await iface.findNextStoredOccurrence(event, DateTime.utc());
     }
     catch (err) {
       logger.warn({ err, eventId: event.id }, 'Failed to look up the next occurrence for meta tags');
@@ -458,9 +455,9 @@ function resolveField<T extends TranslatedContentModel>(
  * Wrapped in a 2-second timeout and try/catch -- returns null on any failure
  * so that pages degrade gracefully to no meta tags rather than erroring. The
  * timeout bounds asynchronous waits only: its timer cannot preempt synchronous
- * work, so the occurrence lookup's recurrence walk is bounded by the calendar
- * domain, not by this race. A lookup that throws only drops the date, not the
- * meta tags.
+ * work. An undated page expands no recurrence: a recurring event's date is read
+ * from its stored occurrences. A lookup that throws only drops the date, not
+ * the meta tags.
  *
  * @param publicInterface - Holder containing the public calendar interface
  * @param params - Parsed event page parameters from parseEventPageParams

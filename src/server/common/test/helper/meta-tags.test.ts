@@ -95,7 +95,7 @@ describe('MetaTags Helper', () => {
         getEventById: sandbox.stub(),
         getEventInstanceById: sandbox.stub(),
         findOrMaterializeInstanceWithDetails: sandbox.stub(),
-        listUpcomingOccurrences: sandbox.stub(),
+        findNextStoredOccurrence: sandbox.stub(),
       },
     } as unknown as PublicInterfaceHolder;
   }
@@ -526,14 +526,6 @@ describe('MetaTags Helper', () => {
         return buildEventMetaTags(iface, params, locale, baseUrl);
       }
 
-      function occurrence(utcIso: string, state: 'active' | 'cancelled-shown' | 'hidden') {
-        return {
-          start: DateTime.fromISO(utcIso, { zone: 'utc' }),
-          state,
-          scheduleId: state === 'active' ? null : `cancel-${utcIso}`,
-        };
-      }
-
       it('prefixes the description with the occurrence date on an instance page', async () => {
         const iface = createMockInterface();
         const event = createMockEvent();
@@ -556,25 +548,24 @@ describe('MetaTags Helper', () => {
         );
 
         expect(result!.description).toMatch(new RegExp(`^${datePattern('Friday, May 8', '6:00 PM', 'EDT')} · A great event$`));
-        expect((iface.current!.listUpcomingOccurrences as sinon.SinonStub).called).toBe(false);
+        expect((iface.current!.findNextStoredOccurrence as sinon.SinonStub).called).toBe(false);
       });
 
-      it('prefixes the description with the next active occurrence on an undated recurring event', async () => {
+      it('prefixes the description with the next occurrence on an undated recurring event', async () => {
         const iface = createMockInterface();
         const event = createMockEvent();
         addSchedule(event, '2025-01-02T23:00:00Z', NEW_YORK, { frequency: EventFrequency.WEEKLY });
-        (iface.current!.listUpcomingOccurrences as sinon.SinonStub).resolves({
-          occurrences: [occurrence('2026-11-26T23:00:00Z', 'active')],
-          hasMore: true,
-        });
+        (iface.current!.findNextStoredOccurrence as sinon.SinonStub).resolves(
+          DateTime.fromISO('2026-11-26T23:00:00Z', { zone: 'utc' }),
+        );
 
         const result = await buildUndated(event, iface);
 
         expect(result!.description).toMatch(new RegExp(`^${datePattern('Thursday, November 26', '6:00 PM', 'EST')} · A great event$`));
-        const call = (iface.current!.listUpcomingOccurrences as sinon.SinonStub).getCall(0);
+        const call = (iface.current!.findNextStoredOccurrence as sinon.SinonStub).getCall(0);
+        expect(call.args).toHaveLength(2);
         expect(call.args[0]).toBe(event);
         expect(DateTime.isDateTime(call.args[1])).toBe(true);
-        expect(call.args[2]).toBe(10);
       });
 
       it('prefixes the description with the start of a non-recurring event', async () => {
@@ -585,7 +576,7 @@ describe('MetaTags Helper', () => {
         const result = await buildUndated(event, iface);
 
         expect(result!.description).toMatch(new RegExp(`^${datePattern('Wednesday, November 26', '6:00 PM', 'EST')} · A great event$`));
-        expect((iface.current!.listUpcomingOccurrences as sinon.SinonStub).called).toBe(false);
+        expect((iface.current!.findNextStoredOccurrence as sinon.SinonStub).called).toBe(false);
       });
 
       it('keeps the date prefix whole within the 200-character budget', async () => {
@@ -658,7 +649,7 @@ describe('MetaTags Helper', () => {
         const result = await buildUndated(event, iface);
 
         expect(result!.description).toBe('A great event');
-        expect((iface.current!.listUpcomingOccurrences as sinon.SinonStub).called).toBe(false);
+        expect((iface.current!.findNextStoredOccurrence as sinon.SinonStub).called).toBe(false);
       });
 
       it('formats the date in the default language when the resolved language is not enabled', async () => {
@@ -690,11 +681,11 @@ describe('MetaTags Helper', () => {
         const iface = createMockInterface();
         const event = createMockEvent();
         addSchedule(event, '2025-01-02T23:00:00Z', NEW_YORK, { frequency: EventFrequency.WEEKLY });
-        (iface.current!.listUpcomingOccurrences as sinon.SinonStub).rejects(new Error('Database error'));
+        (iface.current!.findNextStoredOccurrence as sinon.SinonStub).rejects(new Error('Database error'));
 
         const result = await buildUndated(event, iface);
 
-        expect((iface.current!.listUpcomingOccurrences as sinon.SinonStub).called).toBe(true);
+        expect((iface.current!.findNextStoredOccurrence as sinon.SinonStub).called).toBe(true);
         expect(result).not.toBeNull();
         expect(result!.title).toBe('Test Event');
         expect(result!.description).toBe('A great event');
@@ -704,9 +695,9 @@ describe('MetaTags Helper', () => {
         const iface = createMockInterface();
         const event = createMockEvent();
         addSchedule(event, '2025-01-02T23:00:00Z', NEW_YORK, { frequency: EventFrequency.WEEKLY });
-        (iface.current!.listUpcomingOccurrences as sinon.SinonStub).returns(
+        (iface.current!.findNextStoredOccurrence as sinon.SinonStub).returns(
           new Promise((resolve) => {
-            setTimeout(() => resolve({ occurrences: [], hasMore: false }), 5000);
+            setTimeout(() => resolve(null), 5000);
           }),
         );
 
@@ -715,37 +706,16 @@ describe('MetaTags Helper', () => {
         expect(result).toBeNull();
       }, 10000);
 
-      it('gives no prefix when none of the upcoming occurrences is active', async () => {
+      it('keeps the meta tags without a prefix when no next occurrence is found', async () => {
         const iface = createMockInterface();
         const event = createMockEvent();
         addSchedule(event, '2025-01-02T23:00:00Z', NEW_YORK, { frequency: EventFrequency.WEEKLY });
-        const occurrences = Array.from({ length: 10 }, (_, i) => occurrence(
-          DateTime.fromISO('2026-11-26T23:00:00Z', { zone: 'utc' }).plus({ weeks: i }).toISO()!,
-          i % 2 === 0 ? 'hidden' : 'cancelled-shown',
-        ));
-        (iface.current!.listUpcomingOccurrences as sinon.SinonStub).resolves({ occurrences, hasMore: true });
+        (iface.current!.findNextStoredOccurrence as sinon.SinonStub).resolves(null);
 
         const result = await buildUndated(event, iface);
 
+        expect(result!.title).toBe('Test Event');
         expect(result!.description).toBe('A great event');
-      });
-
-      it('skips a hidden cancellation at the head of the list for the next active occurrence', async () => {
-        const iface = createMockInterface();
-        const event = createMockEvent();
-        addSchedule(event, '2025-01-02T23:00:00Z', NEW_YORK, { frequency: EventFrequency.WEEKLY });
-        (iface.current!.listUpcomingOccurrences as sinon.SinonStub).resolves({
-          occurrences: [
-            occurrence('2026-11-19T23:00:00Z', 'hidden'),
-            occurrence('2026-11-26T23:00:00Z', 'active'),
-          ],
-          hasMore: false,
-        });
-
-        const result = await buildUndated(event, iface);
-
-        expect(result!.description).toMatch(/^Thursday, November 26\b/);
-        expect(result!.description).not.toContain('November 19');
       });
 
       it.each([
