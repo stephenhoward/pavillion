@@ -12,6 +12,13 @@ function createExistingSeries(): EventSeries {
   return series;
 }
 
+function createSpanishFrenchSeries(): EventSeries {
+  const series = new EventSeries('series-2', 'calendar-123', 'serie-de-verano', null);
+  series.addContent(EventSeriesContent.fromObject({ language: 'es', name: 'Serie de verano', description: '' }));
+  series.addContent(EventSeriesContent.fromObject({ language: 'fr', name: 'Serie d\'ete', description: '' }));
+  return series;
+}
+
 function createNewSeries(): EventSeries {
   const series = new EventSeries(null, 'calendar-123', '', null);
   series.addContent(EventSeriesContent.fromObject({ language: 'en', name: '', description: '' }));
@@ -141,5 +148,41 @@ describe('SeriesDetailsForm', () => {
     await nextTick();
     expect(series.getLanguages()).toContain('fr');
     expect(wrapper.find('.language-picker-stub').exists()).toBe(false);
+  });
+
+  it('selects a language the series has when one is removed', async () => {
+    const series = createSpanishFrenchSeries();
+    wrapper = createWrapper(series);
+    await nextTick();
+
+    const tabs = wrapper.findComponent('.language-tab-stub');
+    tabs.vm.$emit('remove-language', 'es');
+    await nextTick();
+
+    expect(series.getLanguages()).toEqual(['fr']);
+    expect(wrapper.findComponent('.language-tab-stub').props('modelValue')).toBe('fr');
+    expect(wrapper.find('#name-fr').exists()).toBe(true);
+    expect(wrapper.find('#name-en').exists()).toBe(false);
+    const changes = wrapper.emitted('language-change');
+    expect(changes?.[changes.length - 1]).toEqual(['fr']);
+  });
+
+  it('offers English in the picker when the series has no English content', async () => {
+    wrapper = createWrapper(createSpanishFrenchSeries());
+    await nextTick();
+
+    wrapper.findComponent('.language-tab-stub').vm.$emit('add-language');
+    await nextTick();
+
+    const picker = wrapper.findComponent('.language-picker-stub');
+    expect(picker.exists()).toBe(true);
+    expect(picker.props('languages')).toContain('en');
+  });
+
+  it('still opens a new series with no content on the English tab', async () => {
+    const series = new EventSeries(null, 'calendar-123', '', null);
+    wrapper = createWrapper(series);
+    await nextTick();
+    expect(wrapper.find('#name-en').exists()).toBe(true);
   });
 });
