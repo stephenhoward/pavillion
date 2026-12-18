@@ -132,7 +132,6 @@ describe('accept_invite.vue', () => {
 
   it.each([
     ['InvitationAcceptanceError', 'bad_token'],
-    ['password_too_short', 'password_too_short'],
     ['password_needs_variety', 'password_needs_variety'],
     ['RateLimitError', 'rate_limited'],
   ])('maps the server errorName %s to its fixed message', async (errorName, key) => {
@@ -147,6 +146,19 @@ describe('accept_invite.vue', () => {
     const text = wrapper.find('#accept-invite-error').text();
     expect(text).toContain(enRegistration.accept_invite[key]);
     expect(text).not.toContain('Request failed');
+  });
+
+  it('states the shared minimum length in the too-short message', async () => {
+    const acceptInvitation = vi.fn().mockRejectedValue({
+      response: { data: { errorName: 'password_too_short' } },
+    });
+    const { wrapper } = await mountAcceptInvite(acceptInvitation);
+
+    await submitValidPassword(wrapper);
+
+    const text = wrapper.find('#accept-invite-error').text();
+    expect(text).toContain(String(MIN_PASSWORD_LENGTH));
+    expect(text).not.toContain('{{min}}');
   });
 
   it('shows the unknown-error copy for an unrecognised errorName', async () => {

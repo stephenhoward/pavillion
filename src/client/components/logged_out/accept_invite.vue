@@ -231,7 +231,7 @@ const ERROR_NAME_KEYS = {
  * copy for any key this page does not know.
  */
 function translateError(errorKey) {
-  return t(KNOWN_ERROR_KEYS.includes(errorKey) ? errorKey : 'unknown_error');
+  return t(KNOWN_ERROR_KEYS.includes(errorKey) ? errorKey : 'unknown_error', { min: MIN_PASSWORD_LENGTH });
 }
 
 /**

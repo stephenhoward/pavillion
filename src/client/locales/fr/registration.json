@@ -53,7 +53,7 @@
     "bad_password_match": "Les mots de passe ne correspondent pas",
     "bad_token": "Code d'invitation invalide ou expiré",
     "unknown_error": "Une erreur inconnue s'est produite",
-    "password_too_short": "Le mot de passe doit contenir au moins 8 caractères",
+    "password_too_short": "Le mot de passe doit contenir au moins {{min}} caractères",
     "password_needs_variety": "Le mot de passe doit inclure au moins deux types parmi : lettres, chiffres, caractères spéciaux",
     "checking": "Vérification de votre invitation…",
     "rate_limited_title": "Trop de tentatives",

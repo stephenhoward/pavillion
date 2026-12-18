@@ -53,7 +53,7 @@
     "bad_password_match": "Passwords do not match",
     "bad_token": "Invalid or expired invitation code",
     "unknown_error": "An unknown error occurred",
-    "password_too_short": "Password must be at least 8 characters",
+    "password_too_short": "Password must be at least {{min}} characters",
     "password_needs_variety": "Password must include at least two of: letters, numbers, special characters",
     "checking": "Checking your invitation…",
     "rate_limited_title": "Too many attempts",
