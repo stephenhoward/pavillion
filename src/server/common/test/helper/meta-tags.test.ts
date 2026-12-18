@@ -379,11 +379,25 @@ describe('MetaTags Helper', () => {
       expect(result).toBeNull();
     });
 
-    it('should decode HTML entities before stripping tags', async () => {
+    it('keeps author-escaped angle brackets as text', async () => {
+      const iface = createMockInterface();
+      const calendar = createMockCalendar();
+      const event = createMockEvent({ description: 'a &lt; b &gt; c' });
+
+      (iface.current!.getCalendarByName as sinon.SinonStub).resolves(calendar);
+      (iface.current!.getEventById as sinon.SinonStub).resolves(event);
+
+      const params = { calendarUrlName: 'my-calendar', eventId: 'event-uuid-1' };
+      const result = await buildEventMetaTags(iface, params, 'en', baseUrl);
+
+      expect(result!.description).toBe('a < b > c');
+    });
+
+    it('strips real tags, decodes entities, and keeps an unclosed <', async () => {
       const iface = createMockInterface();
       const calendar = createMockCalendar();
       const event = createMockEvent({
-        description: '&lt;b&gt;Bold text&lt;/b&gt; &amp; more',
+        description: '<p>Bold <b>text</b> &amp; more</p> 1 < 2',
       });
 
       (iface.current!.getCalendarByName as sinon.SinonStub).resolves(calendar);
@@ -392,8 +406,7 @@ describe('MetaTags Helper', () => {
       const params = { calendarUrlName: 'my-calendar', eventId: 'event-uuid-1' };
       const result = await buildEventMetaTags(iface, params, 'en', baseUrl);
 
-      expect(result).not.toBeNull();
-      expect(result!.description).toBe('Bold text & more');
+      expect(result!.description).toBe('Bold text & more 1 < 2');
     });
 
     it('decodes an encoded entity once, so &amp;lt; previews as the literal &lt;', async () => {
@@ -1038,6 +1051,13 @@ describe('MetaTags Helper', () => {
         },
       });
     }
+
+    it('renders a description holding a decoded script tag only in escaped form', async () => {
+      const html = await render({ description: '<script>alert(1)</script>' });
+
+      expect(html).not.toContain('<script>alert(1)');
+      expect(html).toContain('content="&lt;script&gt;alert(1)&lt;/script&gt;"');
+    });
 
     it('emits an absolute canonical link equal to og:url', async () => {
       const url = 'https://example.com/my-calendar/events/event-uuid-1/20261111-1800';

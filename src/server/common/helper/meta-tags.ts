@@ -230,7 +230,7 @@ const DATE_PREFIX_FORMAT: Intl.DateTimeFormatOptions = {
 };
 
 /**
- * Reduces a raw description to plain text: decode entities, strip tags,
+ * Reduces a raw description to plain text: strip tags, decode entities,
  * collapse whitespace, trim. The result is unescaped -- the template escapes
  * it at output -- so later truncation can never split an entity.
  *
@@ -238,9 +238,11 @@ const DATE_PREFIX_FORMAT: Intl.DateTimeFormatOptions = {
  * @returns Plain-text description
  */
 function toPlainText(raw: string): string {
-  const decoded = decodeHtmlEntities(raw);
-  const stripped = stripHtmlTags(decoded);
-  return stripped.replace(/\s+/g, ' ').trim();
+  // Strip first: an escaped '&lt;' is author text, not markup, and must
+  // survive. The template escapes the description on output.
+  const stripped = stripHtmlTags(raw);
+  const decoded = decodeHtmlEntities(stripped);
+  return decoded.replace(/\s+/g, ' ').trim();
 }
 
 /**
