@@ -2051,11 +2051,11 @@ describe('EventInstanceService.findOrMaterializeInstanceWithDetails', () => {
 /**
  * Tests for the search predicate built by listEventInstancesWithFilters.
  *
- * Guards against regressing the SQL-injection fix from pv-qynz: user input
- * must flow through Sequelize's parameterized where(fn, op) helper, never
- * via Sequelize.literal() with string interpolation. Also asserts the
- * 200-char service-boundary cap that bounds query cost on hostile public
- * input — see security-playbook/database-injection.md and
+ * Guards against regressing the SQL-injection fix from pv-qynz: the search
+ * subquery must be a static literal with the user's term bound through
+ * `replacements`, never interpolated into SQL. Also asserts the 200-char
+ * service-boundary cap that bounds query cost on hostile public input —
+ * see security-playbook/database-injection.md and
  * security-playbook/public-api.md.
  */
 describe('EventInstanceService.listEventInstancesWithFilters — search predicate safety', () => {
@@ -2063,23 +2063,10 @@ describe('EventInstanceService.listEventInstancesWithFilters — search predicat
   let sandbox: sinon.SinonSandbox;
   let testCalendar: Calendar;
 
-  /**
-   * Walks the where clause produced for the search filter and returns the
-   * LIKE patterns bound to each branch. The branches are Sequelize Where
-   * instances created via where(fn(...), { [Op.like]: pattern }), so the
-   * bound value lives on `.logic[Op.like]`.
-   */
-  function extractLikePatterns(whereClause: any): string[] {
-    const patterns: string[] = [];
-    const orConditions = whereClause?.[Op.or];
-    if (!Array.isArray(orConditions)) return patterns;
-    for (const condition of orConditions) {
-      const pattern = condition?.logic?.[Op.like];
-      if (typeof pattern === 'string') {
-        patterns.push(pattern);
-      }
-    }
-    return patterns;
+  /** The raw SQL of every literal in the instance where's Op.and list. */
+  function instanceFilterLiterals(queryOptions: any): any[] {
+    const filters = queryOptions.where?.[Op.and];
+    return Array.isArray(filters) ? filters : [];
   }
 
   beforeEach(() => {
@@ -2105,7 +2092,7 @@ describe('EventInstanceService.listEventInstancesWithFilters — search predicat
     expect(findAllStub.lastCall.args[0].order).toEqual([['start_time', 'ASC'], ['id', 'ASC']]);
   });
 
-  it('builds a parameterized Op.or predicate, not a Sequelize.literal, for the search filter', async () => {
+  it('filters by a static EXISTS literal with the search term bound as a replacement', async () => {
     const findAllStub = sandbox.stub(EventInstanceEntity, 'findAll').resolves([]);
 
     // Hostile input: every metacharacter that previously had to be escaped
@@ -2114,38 +2101,31 @@ describe('EventInstanceService.listEventInstancesWithFilters — search predicat
     const hostile = "'; DROP TABLE event_content; --\\E'\\x27";
     await service.listEventInstancesWithFilters(testCalendar, { search: hostile });
 
-    const queryOptions = findAllStub.lastCall.args[0];
-    const eventInclude = queryOptions.include[0];
-    const contentInclude = eventInclude.include.find(
+    const queryOptions: any = findAllStub.lastCall.args[0];
+    const filters = instanceFilterLiterals(queryOptions);
+    expect(filters).toHaveLength(1);
+    expect(filters[0]).toBeInstanceOf(Utils.Literal);
+
+    // The literal's SQL is static: it names the :search placeholder and
+    // carries none of the user's text.
+    const sql: string = filters[0].val;
+    expect(sql).toContain('EXISTS');
+    expect(sql).toContain(':search');
+    expect(sql).not.toContain('DROP TABLE');
+    expect(sql).not.toContain(hostile.toLowerCase());
+
+    // The term reaches the database only as a bound replacement, lowercased
+    // and sandwiched between % wildcards; its metacharacters survive verbatim
+    // because they are bound, not interpolated.
+    expect(queryOptions.replacements.search).toBe(`%${hostile.toLowerCase()}%`);
+
+    // The content include is unfiltered: a matching event gets all its text.
+    const contentInclude = queryOptions.include[0].include.find(
       (inc: any) => inc.model === EventContentEntity,
     );
-
     expect(contentInclude).toBeDefined();
-    expect(contentInclude.required).toBe(true);
-
-    // The where clause must be a plain object keyed by Op.or (parameterized),
-    // never a Sequelize.literal — literal() with user input is the documented
-    // injection vector the fix removed.
-    expect(contentInclude.where).toBeInstanceOf(Object);
-    expect(contentInclude.where).not.toBeInstanceOf(Utils.Literal);
-    expect(contentInclude.where[Op.or]).toBeDefined();
-    expect(Array.isArray(contentInclude.where[Op.or])).toBe(true);
-    expect(contentInclude.where[Op.or]).toHaveLength(2);
-
-    // The hostile input flows through unchanged into the bound LIKE pattern
-    // (Sequelize parameterizes it; query semantics are unaffected). Each
-    // branch is a Where instance, never a Literal.
-    for (const branch of contentInclude.where[Op.or]) {
-      expect(branch).toBeInstanceOf(Utils.Where);
-      expect(branch).not.toBeInstanceOf(Utils.Literal);
-    }
-    const patterns = extractLikePatterns(contentInclude.where);
-    expect(patterns).toHaveLength(2);
-    // Lowercased and sandwiched between % wildcards. Single quotes and other
-    // SQL metacharacters survive verbatim because they are bound, not
-    // interpolated — they cannot break out of the LIKE pattern.
-    expect(patterns[0]).toBe(`%${hostile.toLowerCase()}%`);
-    expect(patterns[1]).toBe(`%${hostile.toLowerCase()}%`);
+    expect(contentInclude.where).toBeUndefined();
+    expect(contentInclude.required).toBeUndefined();
   });
 
   it('caps the search term at 200 characters at the service boundary', async () => {
@@ -2157,21 +2137,12 @@ describe('EventInstanceService.listEventInstancesWithFilters — search predicat
     const longSearch = 'a'.repeat(250);
     await service.listEventInstancesWithFilters(testCalendar, { search: longSearch });
 
-    const queryOptions = findAllStub.lastCall.args[0];
-    const eventInclude = queryOptions.include[0];
-    const contentInclude = eventInclude.include.find(
-      (inc: any) => inc.model === EventContentEntity,
-    );
-
-    const patterns = extractLikePatterns(contentInclude.where);
-    expect(patterns).toHaveLength(2);
+    const pattern: string = (findAllStub.lastCall.args[0] as any).replacements.search;
     // Pattern is `%${searchTerm}%` — 200 capped chars + 2 wildcard chars.
-    for (const pattern of patterns) {
-      expect(pattern).toHaveLength(202);
-      expect(pattern.startsWith('%')).toBe(true);
-      expect(pattern.endsWith('%')).toBe(true);
-      expect(pattern.slice(1, -1)).toBe('a'.repeat(200));
-    }
+    expect(pattern).toHaveLength(202);
+    expect(pattern.startsWith('%')).toBe(true);
+    expect(pattern.endsWith('%')).toBe(true);
+    expect(pattern.slice(1, -1)).toBe('a'.repeat(200));
   });
 });
 
