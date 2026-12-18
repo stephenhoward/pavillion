@@ -430,6 +430,14 @@ describe('ProcessInboxService - Blocked Instance Filtering against the real bloc
       blocked_at: new Date(),
       blocked_by: adminId,
     });
+
+    await BlockedInstanceEntity.create({
+      id: uuidv4(),
+      domain: 'evil.example',
+      reason: 'Blocked peer',
+      blocked_at: new Date(),
+      blocked_by: adminId,
+    });
   });
 
   afterAll(async () => {
@@ -481,5 +489,33 @@ describe('ProcessInboxService - Blocked Instance Filtering against the real bloc
     const settled = await ActivityPubInboxMessageEntity.findByPk(activityId);
     expect(settled!.processed_status).not.toBe('blocked');
     expect(settled!.processed_status).toBe('ok');
+  });
+
+  // The URL parser accepts hosts that strict DNS validation rejects.
+  it.each([
+    ['its verified origin', 'https://a-.evil.example', 'https://peer.example/calendars/sender'],
+    ['its actor alone', 'https://peer.example', 'https://a-.evil.example/calendars/sender'],
+  ])('rejects a row when %s is a host with a hyphen-edged label under a blocked domain', async (_label, authOrigin, actor) => {
+    const activityId = `https://peer.example/activities/${uuidv4()}`;
+    const row = await ActivityPubInboxMessageEntity.create({
+      id: activityId,
+      calendar_id: calendarId,
+      type: 'Ignore',
+      message_time: new Date(),
+      auth_source: 'http_signature',
+      auth_origin: authOrigin,
+      message: {
+        '@context': 'https://www.w3.org/ns/activitystreams',
+        id: activityId,
+        type: 'Ignore',
+        actor,
+        object: 'https://peer.example/activities/some-join',
+      },
+    });
+
+    await inboxService.processInboxMessage(row);
+
+    const settled = await ActivityPubInboxMessageEntity.findOne({ where: { id: activityId, calendar_id: calendarId } });
+    expect(settled!.processed_status).toBe('blocked');
   });
 });
