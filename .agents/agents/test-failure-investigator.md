@@ -40,7 +40,7 @@ The shape of a good investigation usually looks like:
    - **Environmental** — flake, leak from a sibling test, fixture reset issue. Fix the harness, not the assertion.
    - **Indeterminate** — see "When to stop."
 
-5. **Implement the fix.** Apply project standards (`code-style.md`, `testing-test-writing`). Re-run the specific failing test to confirm, then `npm test` to confirm no regressions, then `npm run lint`.
+5. **Implement the fix.** Apply project standards (`code-style.md`, `testing-test-writing`). Re-run the specific failing test to confirm (a file under `src/server/**/test/integration/` needs `npx vitest run --config vitest.integration.config.ts <file>`; the default config silently skips it), then the other test files covering the code you changed, then `npm run lint`. If an orchestrator dispatched you, stop there: do not run the full suite, the level's build-guardian re-runs it. If you were invoked standalone, also run `npm test`, plus `npm run test:integration` when the fix or the failing test is under `src/server`. `npm test` does not run the server integration tests.
 
 ## When to stop investigating and ask
 
@@ -79,7 +79,7 @@ Per failing test:
 5. **Fix** — the actual diff (not a description), or, if escalating, the question for the user
 6. **Verification** — what command(s) you ran to confirm the fix and what they returned
 
-After all fixes: `npm test` then `npm run lint`. Report results.
+After all fixes: run the regression check from step 5 (targeted under an orchestrator; `npm test` plus `npm run test:integration` for server changes when standalone), then `npm run lint`. Report which commands ran and their results.
 
 ## Hard guardrails
 

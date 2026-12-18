@@ -198,8 +198,10 @@ Select standards whose descriptions are relevant to the bead's scope (e.g. a bea
 - Derive from spec requirements
 - Add standard criteria:
   - `npm run lint` passes
-  - `npm test` passes (or relevant subset)
+  - Tests listed under "Relevant Tests" pass (`npx vitest run <files>`; files under `src/server/**/test/integration/` need `--config vitest.integration.config.ts`)
   - No regressions
+
+  Do not write `npm test` as a criterion: implementers never run the full suite (see `implementer-prompt-template`), and `npm test` skips the server integration tests; the build-guardian runs both suites per level.
 
 **Estimated Complexity:**
 - **Small:** Single file change, clear pattern exists, <30 min
@@ -264,7 +266,7 @@ Generated: [timestamp]
 - [ ] Empty filter returns all events (no filtering)
 - [ ] Unit tests cover filter logic
 - [ ] `npm run lint` passes
-- [ ] `npm test` passes
+- [ ] Tests listed under Relevant Tests pass
 
 ## Estimated Complexity
 small (< 30 min)
@@ -354,7 +356,7 @@ Generated: [timestamp]
 - [ ] Empty filter returns all events (no filtering)
 - [ ] Unit tests cover filter logic
 - [ ] `npm run lint` passes
-- [ ] `npm test` passes
+- [ ] Tests listed under Relevant Tests pass
 
 ## Estimated Complexity
 small (< 30 min)

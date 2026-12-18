@@ -82,8 +82,10 @@ Read your bead for full implementation context:
 
 Your notes contain files to modify, skills, standards, and acceptance criteria.
 
-On completion: `npm run lint && npm test && bd close beads-XXX`
+On completion: `npm run lint`, then the targeted tests in your notes' Relevant Tests, then `bd close beads-XXX`. Do not run the full suite.
 ```
+
+This is a sketch; the canonical prompt, including how to run server integration files, is `.agents/skills/implementer-prompt-template/SKILL.md`.
 
 **Implementers must refuse unenriched beads.** If an implementer runs `bd show` and the bead has no notes with implementation context, it must stop immediately and report back to the orchestrator. The implementer should not attempt to enrich the bead itself — that wastes implementation context on research work.
 
@@ -115,13 +117,15 @@ Leaf beads should be sized for single-agent completion without context overflow:
 Only close a bead when ALL of these are true:
 - Implementation complete per acceptance criteria
 - Lint passes (`npm run lint`)
-- Tests pass (`npm test`)
+- The bead's targeted tests pass (files under "Relevant Tests"; server integration files with `npx vitest run --config vitest.integration.config.ts <file>`)
 - No regressions introduced
 
 ```bash
 # Verify before closing
-npm run lint && npm test && bd close beads-XXX
+npm run lint && npx vitest run <relevant test files> && bd close beads-XXX
 ```
+
+Closing a bead does not prove the suite passes. The full suite is the build-guardian's gate, once per stack level before submit: `npm run test:unit` and `npm run test:integration`. `npm test` alone never covers server code, because it excludes the server integration tests. A session working without an orchestrator runs both itself before opening a PR when the change touches `src/server`.
 
 If tests fail or verification fails:
 - Do NOT close the bead
@@ -146,9 +150,9 @@ bd update <ready-bead-id> --status=in_progress
 ### Completing a Bead and Cascading
 
 ```bash
-# 1. Verify work
+# 1. Verify work (lint + the bead's targeted tests; full suite is the build-guardian's)
 npm run lint
-npm test
+npx vitest run <relevant test files>
 
 # 2. Close the bead
 bd close <bead-id>
