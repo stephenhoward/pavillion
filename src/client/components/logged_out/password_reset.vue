@@ -79,7 +79,6 @@
         :aria-invalid="(state.passwordError || state.form_error) ? 'true' : 'false'"
         :aria-describedby="(state.passwordError || state.form_error) ? 'reset-password-error' : undefined"
         autocomplete="new-password"
-        @keyup.enter="setPassword"
         required
       />
 
