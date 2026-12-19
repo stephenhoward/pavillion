@@ -622,7 +622,9 @@ export default class AuthenticationService {
    * @param {string} token - Password reset token
    * @param {string} password - New password to set
    * @returns {Promise<any>} Response data from the server
-   * @throws Will throw an error if token or password is not provided or request fails
+   * @throws {EmptyValueError} if token or password is not provided
+   * @throws the axios error unchanged if the request fails, so callers can read
+   *   `response.data.errorName` (no `response` means the server was never reached)
    */
   async use_password_reset_token( token: string, password: string ) {
 
@@ -634,18 +636,8 @@ export default class AuthenticationService {
       throw new EmptyValueError('no_password_provided');
     }
 
-    try {
-      let response = await axios.post( this._authUrl('/reset-password/' + token), { password: password });
-      return response.data;
-    }
-    catch (error) {
-      if ( axios.isAxiosError(error) ) {
-        const axiosError = error as AxiosError;
-        if ( axiosError.response ) {
-          throw new Error(`Request failed with status ${axiosError.response.status}`);
-        }
-      }
-    }
+    let response = await axios.post( this._authUrl('/reset-password/' + token), { password: password });
+    return response.data;
   }
 
   /**
