@@ -1,7 +1,9 @@
-import { describe, it, expect } from 'vitest';
-import { DateTime } from 'luxon';
+import { describe, it, expect, afterEach } from 'vitest';
+import { DateTime, Settings } from 'luxon';
+import { CalendarEventSchedule, EventFrequency } from '@/common/model/events';
 import {
   hasFewerThanTwoOccurrences,
+  scheduleEnd,
   type RecurrenceOccurrenceInput,
 } from '@/client/components/logged_in/calendar/recurrence-occurrences';
 
@@ -138,5 +140,90 @@ describe('hasFewerThanTwoOccurrences', () => {
       frequency: 'daily', interval: 1, byDay: [], startDate: start('2026-03-03T10:00'),
       endType: 'after', count: 0, endDate: '',
     })).toBe(true);
+  });
+});
+
+describe('scheduleEnd', () => {
+  const originalZone = Settings.defaultZone;
+
+  afterEach(() => {
+    Settings.defaultZone = originalZone;
+  });
+
+  /** A saved schedule; weekly from Tuesday 2026-03-03 10:00 Los Angeles unless overridden. */
+  const schedule = (overrides: Partial<CalendarEventSchedule>): CalendarEventSchedule => {
+    const s = new CalendarEventSchedule('s1', start('2026-03-03T10:00'));
+    s.frequency = EventFrequency.WEEKLY;
+    s.interval = 1;
+    return Object.assign(s, overrides);
+  };
+
+  it('returns the count when both a count and an end date are set', () => {
+    const s = schedule({ count: 5, endDate: start('2026-03-17T00:00') });
+    expect(scheduleEnd(s, ZONE)).toEqual({ kind: 'count', count: 5 });
+  });
+
+  it('excludes the end date\'s own occurrence for a 00:00 until, as the sheet stores it', () => {
+    const result = scheduleEnd(schedule({ endDate: DateTime.fromISO('2026-03-17', { zone: ZONE }) }), ZONE);
+    expect(result?.kind).toBe('until');
+    const last = result?.kind === 'until' ? result.last : null;
+    expect(last?.toMillis()).toBe(start('2026-03-10T10:00').toMillis());
+  });
+
+  it('includes the end date\'s own occurrence for a 23:59 until, as an ICS import may store it', () => {
+    const result = scheduleEnd(schedule({ endDate: start('2026-03-17T23:59') }), ZONE);
+    const last = result?.kind === 'until' ? result.last : null;
+    expect(last?.toMillis()).toBe(start('2026-03-17T10:00').toMillis());
+  });
+
+  it('gives no last occurrence for an unreachable BYDAY ordinal', () => {
+    const s = schedule({
+      frequency: EventFrequency.MONTHLY,
+      byDay: ['6MO'],
+      endDate: start('2027-03-01T00:00'),
+    });
+    expect(scheduleEnd(s, ZONE)).toEqual({ kind: 'until', last: null });
+  });
+
+  it('gives no last occurrence when the until falls before the first occurrence', () => {
+    const s = schedule({ endDate: start('2026-03-02T00:00') });
+    expect(scheduleEnd(s, ZONE)).toEqual({ kind: 'until', last: null });
+  });
+
+  it('is null for a schedule with no frequency, even though a one-off carries an end date', () => {
+    const s = schedule({ frequency: null, endDate: start('2026-03-03T12:00') });
+    expect(scheduleEnd(s, ZONE)).toBeNull();
+  });
+
+  it('is null for an open-ended rule', () => {
+    expect(scheduleEnd(schedule({}), ZONE)).toBeNull();
+  });
+
+  it('finds a late-evening Los Angeles occurrence on its Los Angeles date when the process zone is UTC', () => {
+    Settings.defaultZone = 'UTC';
+    // 22:00 in Los Angeles is 06:00 the next day in UTC. The series crosses
+    // the 2026-03-08 daylight-saving change, so stepping in any zone but Los
+    // Angeles would land the last occurrence an hour off.
+    const s = schedule({
+      startDate: start('2026-03-03T22:00'),
+      endDate: start('2026-03-17T23:59'),
+    });
+    const result = scheduleEnd(s, ZONE);
+    const last = result?.kind === 'until' ? result.last : null;
+    expect(last?.setZone(ZONE).toISODate()).toBe('2026-03-17');
+    expect(last?.toMillis()).toBe(start('2026-03-17T22:00').toMillis());
+  });
+
+  it('steps in the zone it is given, not the zone the schedule\'s dates carry', () => {
+    // The same instants as above, held in UTC. Stepping in UTC would keep
+    // 06:00 UTC across the 2026-03-08 change and end at 23:00 Los Angeles.
+    const utc = (iso: string) => start(iso).setZone('UTC');
+    const s = schedule({
+      startDate: utc('2026-03-03T22:00'),
+      endDate: utc('2026-03-17T23:59'),
+    });
+    const result = scheduleEnd(s, ZONE);
+    const last = result?.kind === 'until' ? result.last : null;
+    expect(last?.toMillis()).toBe(start('2026-03-17T22:00').toMillis());
   });
 });

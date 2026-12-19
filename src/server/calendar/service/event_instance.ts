@@ -329,9 +329,10 @@ const FREQUENCY_MAP: Record<EventFrequency, number> = {
  * The rrule a recurring schedule expands by, stepping in `frame`; null when
  * the schedule has no mapped frequency (a one-off date).
  *
- * The recurrence sheet's `hasFewerThanTwoOccurrences()`
+ * The client's `buildRule()`
  * (`src/client/components/logged_in/calendar/recurrence-occurrences.ts`)
- * mirrors these options to predict the occurrence count before save. The
+ * mirrors these options, for the recurrence sheet's occurrence-count warning
+ * and for how a saved schedule's series ends. The
  * calendar export mirrors them too: `recurrenceRule()` writes the same
  * options as an RFC 5545 RRULE and `assertSerializable()` refuses what they
  * cannot express (`src/server/calendar/service/export/ics_serializer.ts`).
