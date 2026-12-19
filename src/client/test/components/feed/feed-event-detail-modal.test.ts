@@ -100,6 +100,45 @@ describe('FeedEventDetailModal', () => {
     wrapper.unmount();
   });
 
+  it('emits close once on escape key', async () => {
+    const wrapper = mountModal(makeEvent());
+    await flushPromises();
+
+    await wrapper.find('dialog').trigger('keydown.esc');
+
+    expect(wrapper.emitted('close')).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  it('emits close once and syncs state on a native cancel event', async () => {
+    const wrapper = mountModal(makeEvent());
+    await flushPromises();
+
+    const dialog = wrapper.find('dialog').element as HTMLDialogElement;
+    expect(dialog.open).toBe(true);
+
+    const cancel = new Event('cancel', { cancelable: true });
+    dialog.dispatchEvent(cancel);
+
+    expect(wrapper.emitted('close')).toHaveLength(1);
+    expect(cancel.defaultPrevented).toBe(true);
+    expect(dialog.open).toBe(false);
+    expect(document.body.classList.contains('modal-open')).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('emits close once when escape is followed by cancel', async () => {
+    const wrapper = mountModal(makeEvent());
+    await flushPromises();
+
+    const dialog = wrapper.find('dialog');
+    await dialog.trigger('keydown.esc');
+    dialog.element.dispatchEvent(new Event('cancel', { cancelable: true }));
+
+    expect(wrapper.emitted('close')).toHaveLength(1);
+    wrapper.unmount();
+  });
+
   it('renders the event title, date, location and description', async () => {
     const event = makeEvent();
     Object.assign(event, { location: { name: 'Riverside Park' } });

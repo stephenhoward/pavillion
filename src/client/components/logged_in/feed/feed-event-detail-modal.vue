@@ -111,6 +111,7 @@ defineExpose({ open, close });
     :aria-labelledby="titleId"
     :aria-modal="true"
     @keydown.esc="close"
+    @cancel.prevent="close"
     @click="handleBackdropClick"
   >
     <div class="feed-detail-dialog__content">
