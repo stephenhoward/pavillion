@@ -10,7 +10,9 @@ export const EVENT_DESCRIPTION_MAX_LENGTH = 50_000;
 
 /**
  * Cuts a description that arrived from an ICS feed or a peer to
- * {@link EVENT_DESCRIPTION_MAX_LENGTH}.
+ * {@link EVENT_DESCRIPTION_MAX_LENGTH}. Callers apply it on untrusted writes
+ * only; author writes skip it, so the limit is not an invariant of every
+ * stored description.
  *
  * Unlike `sanitizeImageAlt`, which drops an over-long alt text, a description
  * is cut: the leading text of a long description is still useful, while an
