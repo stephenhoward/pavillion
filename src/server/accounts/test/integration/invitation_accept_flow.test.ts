@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
 import request from 'supertest';
 import sinon from 'sinon';
+import pino from 'pino';
 import { randomBytes, randomUUID } from 'crypto';
 import { DateTime } from 'luxon';
 import { EventEmitter } from 'events';
@@ -12,7 +13,8 @@ import { AccountEntity } from '@/server/common/entity/account';
 import ConfigurationInterface from '@/server/configuration/interface';
 import EmailInterface from '@/server/email/interface';
 import SetupInterface from '@/server/setup/interface';
-import logger from '@/server/common/helper/logger';
+import logger, { createLogger } from '@/server/common/helper/logger';
+import { logError } from '@/server/common/helper/error-logger';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 
 /**
@@ -30,6 +32,7 @@ describe('Invitation accept flow (integration)', () => {
   let env: TestEnvironment;
   let sandbox: sinon.SinonSandbox;
   let inviterId: string;
+  let restoreLogger: (() => void) | undefined;
 
   beforeAll(async () => {
     env = new TestEnvironment();
@@ -50,6 +53,8 @@ describe('Invitation accept flow (integration)', () => {
   });
 
   afterEach(() => {
+    restoreLogger?.();
+    restoreLogger = undefined;
     sandbox.restore();
   });
 
@@ -85,23 +90,48 @@ describe('Invitation accept flow (integration)', () => {
   }
 
   /**
-   * Spies on every level of the root logger and returns a function that
-   * reports whether any recorded call argument contains one of the needles.
+   * Captures what pino would write, for the root logger and every child
+   * (the accounts service logs through createLogger('accounts')). The root
+   * logger is silent under test, so this redirects its stream and lowers its
+   * level; children share the stream and follow the level. Returns a function
+   * that reports whether any written line contains one of the needles, so
+   * serialized errors (message, stack) are covered, not just call arguments.
+   * The sandbox restores the logger after each test.
    */
   function spyOnLogs(): (needles: string[]) => boolean {
-    const spies = [
-      sandbox.spy(logger, 'debug'),
-      sandbox.spy(logger, 'info'),
-      sandbox.spy(logger, 'warn'),
-      sandbox.spy(logger, 'error'),
-    ];
-    return (needles: string[]) => spies
-      .flatMap(spy => spy.getCalls())
-      .some(call => {
-        const logged = JSON.stringify(call.args);
-        return needles.some(needle => logged.includes(needle));
-      });
+    const lines: string[] = [];
+    const streamSym = pino.symbols.streamSym;
+    const loggerState = logger as any;
+    const originalStream = loggerState[streamSym];
+    const originalLevel = logger.level;
+    loggerState[streamSym] = { write: (chunk: string) => { lines.push(chunk); } };
+    logger.level = 'debug';
+    restoreLogger = () => {
+      loggerState[streamSym] = originalStream;
+      logger.level = originalLevel;
+    };
+    return (needles: string[]) => lines.some(line => needles.some(needle => line.includes(needle)));
   }
+
+  describe('spyOnLogs', () => {
+    it('sees an email inside an exception message passed to logError', () => {
+      const loggedAny = spyOnLogs();
+      logError(new Error('failed for planted-error@example.com'), 'Error accepting invitation');
+      expect(loggedAny(['planted-error@example.com'])).toBe(true);
+    });
+
+    it('sees an email in a child logger call', () => {
+      const loggedAny = spyOnLogs();
+      createLogger('accounts').error({ email: 'planted-child@example.com' }, 'child call');
+      expect(loggedAny(['planted-child@example.com'])).toBe(true);
+    });
+
+    it('reports false when nothing matching was written', () => {
+      const loggedAny = spyOnLogs();
+      createLogger('accounts').error({ id: 'x' }, 'child call');
+      expect(loggedAny(['planted-child@example.com'])).toBe(false);
+    });
+  });
 
   describe('GET /api/v1/invitations/:code', () => {
     it('returns exactly { valid: true, email } with Cache-Control: no-store for a valid code', async () => {
