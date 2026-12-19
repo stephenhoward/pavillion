@@ -1,4 +1,3 @@
-import pino from 'pino';
 import { BaseError, ConnectionError } from 'sequelize';
 
 /**
@@ -101,6 +100,11 @@ function serializeDatabaseError(err: ErrorLike): Record<string, unknown> {
   return out;
 }
 
+const SCALAR_KEYS = ['code', 'errno', 'syscall', 'status', 'statusCode'];
+
+// Allowlist for every non-database error. Body-parser errors carry the raw
+// request text, axios errors carry request and response objects; anything
+// not named here is dropped rather than copied.
 export function serializeError(err: unknown): unknown {
   if (!isErrorLike(err)) {
     return err;
@@ -108,11 +112,22 @@ export function serializeError(err: unknown): unknown {
   if (isDatabaseError(err)) {
     return serializeDatabaseError(err);
   }
-  const out = pino.stdSerializers.err(err) as Record<string, unknown>;
-  if (isErrorLike(err.cause) && isDatabaseError(err.cause)) {
-    out.message = err.message;
-    out.stack = err.stack;
+  const out: Record<string, unknown> = {
+    type: typeof err.type === 'string' ? err.type : err.constructor?.name,
+    message: err.message,
+    stack: err.stack,
+  };
+  for (const key of SCALAR_KEYS) {
+    const value = err[key];
+    if (typeof value === 'string' || typeof value === 'number') {
+      out[key] = value;
+    }
+  }
+  if (isErrorLike(err.cause)) {
     out.cause = serializeError(err.cause);
+  }
+  if (Array.isArray(err.aggregateErrors)) {
+    out.aggregateErrors = err.aggregateErrors.map(serializeError);
   }
   return out;
 }
