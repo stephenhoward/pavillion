@@ -650,7 +650,6 @@
     "loading": "Chargement des instances bloquées...",
     "load_error": "Échec du chargement des instances bloquées : {{error}}",
     "form": {
-      "required_aria": "obligatoire",
       "title": "Bloquer une nouvelle instance",
       "domain_label": "Domaine de l’instance",
       "domain_placeholder": "exemple.com",

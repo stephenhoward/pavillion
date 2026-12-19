@@ -227,6 +227,7 @@ function formatDate(dateString: string): string {
               />
               <p id="domain-error"
                  class="error-text"
+                 :class="{ 'is-empty': !state.validationErrors.domain }"
                  role="alert">
                 {{ state.validationErrors.domain }}
               </p>
@@ -239,7 +240,7 @@ function formatDate(dateString: string): string {
             <div class="form-group">
               <label for="reason-input" class="form-label">
                 {{ t('form.reason_label') }}
-                <span class="required-indicator" :aria-label="t('form.required_aria')">*</span>
+                <span class="required-indicator" aria-hidden="true">*</span>
               </label>
               <textarea
                 id="reason-input"
@@ -256,6 +257,7 @@ function formatDate(dateString: string): string {
               />
               <p id="reason-error"
                  class="error-text"
+                 :class="{ 'is-empty': !state.validationErrors.reason }"
                  role="alert">
                 {{ state.validationErrors.reason }}
               </p>
@@ -537,6 +539,14 @@ function formatDate(dateString: string): string {
         margin: 0;
         font-size: var(--pav-font-size-2xs);
         color: var(--pav-color-error);
+
+        // Stays mounted so role="alert" announces new errors, but an empty
+        // one must not add a flex gap above the help line.
+        &.is-empty {
+          block-size: 0;
+          overflow: hidden;
+          margin-block-start: calc(-1 * var(--pav-space-2));
+        }
       }
 
       .help-text {

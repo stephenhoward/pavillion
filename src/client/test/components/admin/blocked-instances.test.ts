@@ -100,9 +100,20 @@ describe('BlockedInstances', () => {
     expect(wrapper.find('.error-message').text()).toContain('"error":"Network error"');
   });
 
-  it('should translate the required indicator label', () => {
+  it('should hide the required asterisk from assistive technology', () => {
     const indicator = wrapper.find('.required-indicator');
-    expect(indicator.attributes('aria-label')).toBe('blocked_instances.form.required_aria');
+    expect(indicator.attributes('aria-hidden')).toBe('true');
+    expect(indicator.attributes('aria-label')).toBeUndefined();
+    expect(wrapper.find('#reason-input').attributes('aria-required')).toBe('true');
+  });
+
+  it('should keep empty error paragraphs mounted and marked empty', () => {
+    ['domain', 'reason'].forEach((f) => {
+      const el = wrapper.find(`#${f}-error`);
+      expect(el.exists()).toBe(true);
+      expect(el.attributes('role')).toBe('alert');
+      expect(el.classes()).toContain('is-empty');
+    });
   });
 
   it('should hide decorative icons from assistive technology', () => {
