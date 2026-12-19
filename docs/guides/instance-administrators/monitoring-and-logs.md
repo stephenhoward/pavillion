@@ -246,6 +246,8 @@ If the app restarts while it's delivering, the rows it hadn't finished stay empt
 
 Each row marked `error:` writes a log line naming the activity and the calendar, and each catch-up pass logs a summary (`Outbox drain finished`) with how many rows it delivered, failed and skipped.
 
+An ICS import that tells its owner events *may not have finished processing* writes its own lines to the app container's log, ahead of the outbox. [Troubleshooting](./troubleshooting#an-import-says-events-may-not-have-finished-processing) covers how to find that import's lines from the calendar's name and the time of the import.
+
 **Counting what's waiting.** To see how many rows are waiting, by type, from the server:
 
 ```bash
