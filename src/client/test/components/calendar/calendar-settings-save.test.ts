@@ -325,6 +325,47 @@ describe('CalendarSettings — explicit Save', () => {
     wrapper.unmount();
   });
 
+  it('moves focus to the Remove button when an upload replaces the upload control', async () => {
+    stubScreenLoads(createCalendar({ withImage: false }));
+    const wrapper = await mountSettings();
+
+    await completeUpload(wrapper, uploaded('media-2'));
+
+    expect(document.activeElement).toBe(wrapper.find('.remove-image-btn').element);
+
+    wrapper.unmount();
+  });
+
+  it('keeps the preview and the unsaved state when a Save with a staged upload fails', async () => {
+    const update = stubScreenLoads(createCalendar({ withImage: false }));
+    update.rejects(new Error('boom'));
+    const wrapper = await mountSettings();
+
+    await completeUpload(wrapper, uploaded('media-2'));
+    await clickSave(wrapper);
+
+    expect(wrapper.find('.default-image-preview img').attributes('src')).toBe('blob:media-2');
+    expect(statusText(wrapper)).toBe(STATUS_UNSAVED);
+
+    wrapper.unmount();
+  });
+
+  it('returns to saved when an upload that was never saved is removed', async () => {
+    const update = stubScreenLoads(createCalendar({ withImage: false }));
+    const wrapper = await mountSettings();
+
+    await completeUpload(wrapper, uploaded('media-2'));
+    expect(statusText(wrapper)).toBe(STATUS_UNSAVED);
+    await wrapper.find('.remove-image-btn').trigger('click');
+    await flushPromises();
+
+    expect(statusText(wrapper)).toBe('');
+    expect(wrapper.find('.default-image-preview').exists()).toBe(false);
+    expect(update.called).toBe(false);
+
+    wrapper.unmount();
+  });
+
   it('keeps an image uploaded while a Save is in flight staged', async () => {
     const update = stubScreenLoads(createCalendar({ withImage: false }));
     let finish: (calendar: Calendar) => void = () => {};
