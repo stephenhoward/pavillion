@@ -100,9 +100,40 @@ describe('log serializers', () => {
     expect(safeErrorMessage(err)).toBe('column "foo" does not exist');
   });
 
-  it('matches pino for plain errors', () => {
-    const err = Object.assign(new Error('boom'), { custom: 'x' });
-    expect(serializeError(err)).toEqual(pino.stdSerializers.err(err));
+  it('keeps diagnostic fields of a plain error and drops everything else', () => {
+    const err = Object.assign(new Error('boom'), {
+      custom: 'x',
+      body: 'raw request text',
+      code: 'EPIPE',
+      status: 400,
+      statusCode: {} as any,
+      errno: {} as any,
+    });
+    const out = serializeError(err) as Record<string, any>;
+    expect(out.type).toBe('Error');
+    expect(out.message).toBe('boom');
+    expect(out.stack).toContain('boom');
+    expect(out.code).toBe('EPIPE');
+    expect(out.status).toBe(400);
+    expect(out).not.toHaveProperty('custom');
+    expect(out).not.toHaveProperty('body');
+    expect(out).not.toHaveProperty('statusCode');
+    expect(out).not.toHaveProperty('errno');
+  });
+
+  it('drops axios-style config, request and response', () => {
+    const err = Object.assign(new Error('Request failed'), {
+      config: { data: 'SECRET' }, request: {}, response: { data: 'SECRET' },
+    });
+    expect(JSON.stringify(serializeError(err))).not.toContain('SECRET');
+  });
+
+  it('serializes a plain cause recursively through the allowlist', () => {
+    const cause = Object.assign(new Error('inner'), { body: 'SECRET', code: 'E1' });
+    const out = serializeError(new Error('outer', { cause })) as Record<string, any>;
+    expect(out.cause.message).toBe('inner');
+    expect(out.cause.code).toBe('E1');
+    expect(JSON.stringify(out)).not.toContain('SECRET');
   });
 
   it('returns non-errors unchanged', () => {
