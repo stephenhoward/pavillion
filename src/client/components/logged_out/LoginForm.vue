@@ -97,7 +97,6 @@ async function doLogin() {
              :aria-invalid="state.err ? 'true' : 'false'"
              :aria-describedby="state.err ? 'login-error' : undefined"
              autocomplete="current-password"
-             @keyup.enter="doLogin"
              required/>
 
       <button class="btn btn--pill btn--primary"
