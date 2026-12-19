@@ -27,6 +27,20 @@ docker compose logs app | grep -E 'dispatch_incomplete|late_settled|Domain-event
 
 After a large import, wait for the `late_settled` line before acting on the number: it can come back `0`, or lower than the number the owner saw. If no `late_settled` line follows a `dispatch_incomplete` line, either nothing was still running when the wait ran out, so every counted event failed and the error lines say why, or some of the work has still not finished.
 
+**Finding the owner's import.** Ask the owner for the calendar's name and the time the import ran. The log lines carry the calendar's `calendarId`, never its name, so look the id up first. The name in the calendar's web address is the `url_name`:
+
+```bash
+docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c \
+  "SELECT id FROM calendar WHERE url_name = '"'"'their-calendar'"'"';"'
+```
+
+Then find the `ics.sync.dispatch_incomplete` line with that `calendarId` whose time (the `time` field, in milliseconds since 1970) falls at the import's time. The `importSourceId` on it is how you match that import's `late_settled` and error lines. The error lines carry no ids of their own, so read them by when they were written, around the import's time.
+
+**What to tell the owner:**
+
+- **Everything finished after all.** The matching `late_settled` line reads `incomplete: 0`. Nothing is missing; the sentence appeared because the wait ran out first.
+- **Some events failed.** The `late_settled` line reads more than `0`, or there is none and error lines sit around the import's time. Tell the owner that those events are saved on their calendar but didn't all get ready to send to their followers, and give the reason the error line names. Pavillion won't retry them. Editing an affected event on Pavillion runs the follow-up work again, and sends followers the event's current version as an update.
+
 There is no automatic remedy yet. Pavillion doesn't retry the failed work, and running the same import again won't either: an event that hasn't changed at the source is left as it is, so its follow-up work doesn't run a second time. Fix the cause the error lines name before the owner's next import.
 
 ## Planned scope

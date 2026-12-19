@@ -136,7 +136,7 @@ After an import saves your events, Pavillion does some follow-up work on each ne
 
 The events are on your calendar either way. The sentence is about whether Pavillion finished getting them ready to send to the calendars that follow yours.
 
-A large import can show this sentence while the work is still going, because a big file can need longer than the import waits. Wait a few minutes before contacting anyone, then look for the events on a calendar that follows yours. If they still haven't arrived, your instance administrator can check the server's logs for what went wrong — the [troubleshooting guide](/guides/instance-administrators/troubleshooting#an-import-says-events-may-not-have-finished-processing) covers what to look for. If you run your own instance, that's you.
+A large import can show this sentence while the work is still going, because a big file can need longer than the import waits. Wait a few minutes before contacting anyone, then look for the events on a calendar that follows yours. If they still haven't arrived, contact your instance administrator and send them the calendar's name and the time the import ran. With those two facts they can find your import in the server's logs and see what went wrong — the [troubleshooting guide](/guides/instance-administrators/troubleshooting#an-import-says-events-may-not-have-finished-processing) covers what to look for. If you run your own instance, that's you.
 
 Importing the same file or syncing the same feed again won't resend those events. A second import leaves events that haven't changed at the source as they are.
 
