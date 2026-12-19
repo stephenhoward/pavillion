@@ -182,7 +182,10 @@
     "nth_weekdays_of_month": "Le {{groups}} de chaque mois",
     "nth_weekdays_every_n_months": "Le {{groups}} tous les {{n}} mois",
     "yearly": "Tous les ans",
-    "every_n_years": "Tous les {{n}} ans"
+    "every_n_years": "Tous les {{n}} ans",
+    "summary_until": "{{rule}} jusqu'au {{date}}",
+    "summary_count_one": "{{rule}}, une fois",
+    "summary_count_other": "{{rule}}, {{count}} fois"
   },
   "cancellations": {
     "panel_title": "Annulations",
