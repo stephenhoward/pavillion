@@ -832,6 +832,8 @@ For anyone running the drill from a script or monitor. Alert on anything other t
 
 The restore command has two forms. Both run `pg_restore -c --if-exists` against the configured database after a confirmation prompt. `-c` drops existing objects first, so **all current data is replaced**. Both must be run from an interactive terminal: they refuse a confirmation piped in.
 
+**Restore only a dump you made.** `pg_restore` connects as the database role Compose creates from `DB_USER`, and the official PostgreSQL image makes that role a superuser. A dump restored this way runs with those rights, so a planted dump could run commands inside the database container, not just rewrite your data. This applies to a restore by ID and most of all to `--file`, whose dump comes from outside the instance. Restore only dumps your own instance produced, and keep a copy you fetched from a bucket under the rules in [Restoring after a suspected compromise](#restoring-after-a-suspected-compromise). Running the restore as a non-superuser role is not done yet.
+
 ### Rolling back a running instance
 
 ```bash
