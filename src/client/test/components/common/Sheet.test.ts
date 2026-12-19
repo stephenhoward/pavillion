@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { flushPromises } from '@vue/test-utils';
 import { createMemoryHistory, createRouter, Router } from 'vue-router';
 import { RouteRecordRaw } from 'vue-router';
@@ -78,7 +78,51 @@ describe('Sheet', () => {
     const dialog = wrapper.find('dialog');
     await dialog.trigger('keydown.esc');
 
-    expect(wrapper.emitted('close')).toBeTruthy();
+    expect(wrapper.emitted('close')).toHaveLength(1);
+  });
+
+  describe('native close requests', () => {
+    beforeEach(() => {
+      vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(
+        function (this: HTMLDialogElement) {
+          this.open = true;
+        },
+      );
+      vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(
+        function (this: HTMLDialogElement) {
+          this.open = false;
+        },
+      );
+    });
+
+    it('emits close once and syncs state on a native cancel event', async () => {
+      const wrapper = await mountSheet();
+      currentWrapper = wrapper;
+      await flushPromises();
+
+      const dialog = wrapper.find('dialog').element as HTMLDialogElement;
+      expect(dialog.open).toBe(true);
+
+      const cancel = new Event('cancel', { cancelable: true });
+      dialog.dispatchEvent(cancel);
+
+      expect(wrapper.emitted('close')).toHaveLength(1);
+      expect(cancel.defaultPrevented).toBe(true);
+      expect(dialog.open).toBe(false);
+      expect(document.body.classList.contains('modal-open')).toBe(false);
+    });
+
+    it('emits close once when escape is followed by cancel', async () => {
+      const wrapper = await mountSheet();
+      currentWrapper = wrapper;
+      await flushPromises();
+
+      const dialog = wrapper.find('dialog');
+      await dialog.trigger('keydown.esc');
+      dialog.element.dispatchEvent(new Event('cancel', { cancelable: true }));
+
+      expect(wrapper.emitted('close')).toHaveLength(1);
+    });
   });
 
   it('renders slot content', async () => {

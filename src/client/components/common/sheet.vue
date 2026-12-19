@@ -5,6 +5,7 @@
     :aria-labelledby="titleId"
     :aria-modal="true"
     @keydown.esc="close"
+    @cancel.prevent="close"
     @click="handleBackdropClick"
   >
     <div class="sheet-content">
