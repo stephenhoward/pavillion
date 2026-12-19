@@ -301,6 +301,41 @@ describe('accept_invitation', () => {
   });
 });
 
+describe('use_password_reset_token', () => {
+  it('posts the password to the reset URL and returns the response data', async () => {
+    const authentication = makeAuth();
+    const axios_post = sandbox.stub(axios, 'post').resolves({ status: 200, data: { ok: true } });
+
+    const result = await authentication.use_password_reset_token('code-1', 'Password-1!');
+
+    expect(result).toEqual({ ok: true });
+    expect(axios_post.firstCall.args[0]).toBe('/api/auth/v1/reset-password/code-1');
+    expect(axios_post.firstCall.args[1]).toEqual({ password: 'Password-1!' });
+  });
+
+  it('rejects with the original error when the request got no response', async () => {
+    const authentication = makeAuth();
+    const error = new axios.AxiosError('Network Error', 'ERR_NETWORK');
+    sandbox.stub(axios, 'post').rejects(error);
+
+    await expect(authentication.use_password_reset_token('code-1', 'Password-1!')).rejects.toBe(error);
+  });
+
+  it('rejects with the original error, errorName intact, on a rate limit', async () => {
+    const authentication = makeAuth();
+    const error = new axios.AxiosError('Too many requests', '429', undefined, undefined, {
+      status: 429,
+      data: { errorName: 'RateLimitError' },
+      statusText: 'Too Many Requests',
+      headers: {},
+      config: {} as any,
+    } as any);
+    sandbox.stub(axios, 'post').rejects(error);
+
+    await expect(authentication.use_password_reset_token('code-1', 'Password-1!')).rejects.toBe(error);
+  });
+});
+
 describe('check_invite_token', () => {
   it('returns the response data unchanged, including the invited email', async () => {
     const authentication = makeAuth();

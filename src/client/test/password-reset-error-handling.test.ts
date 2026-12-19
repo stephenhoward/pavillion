@@ -3,6 +3,8 @@ import { flushPromises } from '@vue/test-utils';
 import { createMemoryHistory, createRouter, Router } from 'vue-router';
 import { RouteRecordRaw } from 'vue-router';
 import sinon from 'sinon';
+import { AxiosError } from 'axios';
+import { MIN_PASSWORD_LENGTH } from '@/common/validation/password';
 
 import { mountComponent } from '@/client/test/lib/vue';
 import PasswordReset from '@/client/components/logged_out/password_reset.vue';
@@ -50,6 +52,7 @@ describe('Password Reset Error Handling Security', () => {
     describe('fixed messages', () => {
       const reset = enAuthentication.reset_password;
 
+      let pushSpy: ReturnType<typeof sandbox.stub>;
       const submitFailedReset = async (rejection: unknown) => {
         const { wrapper, router } = mountPasswordReset({
           check_password_reset_token: vi.fn().mockResolvedValue({ valid: true }),
@@ -61,14 +64,28 @@ describe('Password Reset Error Handling Security', () => {
         await wrapper.vm.$nextTick();
         await wrapper.find('#new-password').setValue('password123');
         await wrapper.find('#confirm-password').setValue('password123');
-        sandbox.stub(router, 'push');
+        pushSpy = sandbox.stub(router, 'push');
         await wrapper.find('form').trigger('submit.prevent');
         await flushPromises();
         return wrapper;
       };
+      const namedError = (errorName: string, status = 400) => ({ response: { status, data: { errorName, error: 'server text' } } });
 
       it.each([
-        ['what the service really throws', new Error('Request failed with status 400')],
+        ['a 429 with RateLimitError', namedError('RateLimitError', 429), reset.RateLimitError],
+        ['a bare 429 with no errorName', { response: { status: 429, data: {} } }, reset.RateLimitError],
+        ['PasswordResetError', namedError('PasswordResetError'), reset.PasswordResetError],
+        ['password_too_short', namedError('password_too_short'), reset.password_too_short],
+        ['no response at all', new AxiosError('Network Error', 'ERR_NETWORK'), reset.unknown_error],
+      ])('shows the fixed message for %s and does not navigate', async (_label, rejection, expected) => {
+        const wrapper = await submitFailedReset(rejection);
+        const text = wrapper.find('[role="alert"]').text();
+        expect(text).toContain(expected.replace('{{min}}', String(MIN_PASSWORD_LENGTH)));
+        expect(pushSpy.called).toBe(false);
+      });
+
+      it.each([
+        ['an HTTP failure whose response carried no errorName', new Error('Request failed with status 400')],
         ['a response with errorName, error and a stack', {
           response: { data: {
             errorName: 'InvalidResetTokenError',
