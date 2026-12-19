@@ -182,7 +182,10 @@
     "nth_weekdays_of_month": "{{groups}} of the month",
     "nth_weekdays_every_n_months": "{{groups}} every {{n}} months",
     "yearly": "Yearly",
-    "every_n_years": "Every {{n}} years"
+    "every_n_years": "Every {{n}} years",
+    "summary_until": "{{rule}} until {{date}}",
+    "summary_count_one": "{{rule}}, once",
+    "summary_count_other": "{{rule}}, {{count}} times"
   },
   "cancellations": {
     "panel_title": "Cancellations",
