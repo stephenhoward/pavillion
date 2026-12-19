@@ -213,4 +213,17 @@ describe('scheduleEnd', () => {
     expect(last?.setZone(ZONE).toISODate()).toBe('2026-03-17');
     expect(last?.toMillis()).toBe(start('2026-03-17T22:00').toMillis());
   });
+
+  it('steps in the zone it is given, not the zone the schedule\'s dates carry', () => {
+    // The same instants as above, held in UTC. Stepping in UTC would keep
+    // 06:00 UTC across the 2026-03-08 change and end at 23:00 Los Angeles.
+    const utc = (iso: string) => start(iso).setZone('UTC');
+    const s = schedule({
+      startDate: utc('2026-03-03T22:00'),
+      endDate: utc('2026-03-17T23:59'),
+    });
+    const result = scheduleEnd(s, ZONE);
+    const last = result?.kind === 'until' ? result.last : null;
+    expect(last?.toMillis()).toBe(start('2026-03-17T22:00').toMillis());
+  });
 });

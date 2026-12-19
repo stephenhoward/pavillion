@@ -14,7 +14,8 @@
  * the server's is bound to its wall-clock frame and the client may not import
  * server code.
  *
- * Every function takes its zone explicitly and never reads the process zone.
+ * Every function works in an explicit zone (the input's own, or the caller's)
+ * and never reads the process zone.
  * Exclusions are not consulted: both callers ask about one rule.
  */
 import { RRule, Weekday } from 'rrule';
