@@ -5,9 +5,10 @@
  *   being edited would expand to fewer than two occurrences — a "recurring"
  *   event that never recurs — and warns on it.
  * - Saved-schedule summaries ask `scheduleEnd()` how a stored schedule's
- *   series ends.
+ *   series ends, and `eventHasNoDates()` whether an event's schedules yield
+ *   any date at all.
  *
- * Both build their rule through one private `buildRule()`. The answers must
+ * All build their rule through one private `buildRule()`. The answers must
  * match what the server stores and expands, so its rrule options mirror
  * `buildScheduleRule()` in `src/server/calendar/service/event_instance.ts`
  * field for field. Change the two together. A shared builder was rejected:
@@ -16,7 +17,7 @@
  *
  * Every function works in an explicit zone (the input's own, or the caller's)
  * and never reads the process zone.
- * Exclusions are not consulted: both callers ask about one rule.
+ * Only `eventHasNoDates()` consults exclusions; the others ask about one rule.
  */
 import { RRule, Weekday } from 'rrule';
 import { DateTime } from 'luxon';
@@ -209,4 +210,78 @@ export function scheduleEnd(schedule: CalendarEventSchedule, zone: string): Sche
   }, zone)!;
   const last = rule.before(toFloating(schedule.endDate, zone), true);
   return { kind: 'until', last: last ? fromFloating(last, zone) : null };
+}
+
+/**
+ * How many occurrences `eventHasNoDates()` walks past hidden cancellations
+ * before it stops and answers "has dates". That is the safe answer: a wrong
+ * "no dates" warning costs the owner more than a missing one, and no real
+ * event hides a thousand dates in a row.
+ */
+export const NO_DATES_WALK_LIMIT = 1000;
+
+/**
+ * True when an event's saved schedules produce no date once hidden
+ * cancellations are applied, expanded in `zone` — the event's base schedule
+ * zone (DEC-023), which the caller supplies; no schedule's own zone is read.
+ *
+ * - No positive schedule with a start: false (nothing entered yet).
+ * - Only hidden cancellations (isExclusion && hideFromPublic) remove a date,
+ *   matched by UTC instant as the server's exdates are; shown cancellations
+ *   are not consulted.
+ * - A one-off yields its start; a recurring schedule yields its occurrences,
+ *   walked up to the first one not hidden-cancelled or NO_DATES_WALK_LIMIT
+ *   steps; an unreachable BYDAY ordinal yields none.
+ *
+ * Known gap: the server turns a hidden cancellation that carries a frequency
+ * into an exrule. Only single-date cancellations are matched here, so a
+ * recurring one is ignored and the answer leans to "has dates", the safe
+ * direction. The editor and imports write single-date cancellations only.
+ */
+export function eventHasNoDates(schedules: CalendarEventSchedule[], zone: string): boolean {
+  const positives = schedules.filter((s) => !s.isExclusion && s.startDate);
+  if (!positives.length) {
+    return false;
+  }
+
+  // Exclusion rows are stored as UTC instants (DEC-023 rule 3).
+  const hidden = new Set(
+    schedules
+      .filter((s) => s.isExclusion && s.hideFromPublic && s.startDate && ruleFrequency(s.frequency) === undefined)
+      .map((s) => s.startDate!.toMillis()),
+  );
+
+  return !positives.some((schedule) => scheduleHasDate(schedule, hidden, zone));
+}
+
+/** Whether one positive schedule yields a date that `hidden` does not cancel. */
+function scheduleHasDate(schedule: CalendarEventSchedule, hidden: Set<number>, zone: string): boolean {
+  // Checked before building: an unreachable ordinal walks rrule to year 9999,
+  // and a zero ordinal throws.
+  if (hasUnreachableByDayOrdinal(schedule.frequency, schedule.byDay)) {
+    return false;
+  }
+
+  const start = schedule.startDate!;
+  const rule = buildRule({
+    frequency: schedule.frequency,
+    interval: schedule.interval,
+    byDay: schedule.byDay,
+    start,
+    until: schedule.endDate,
+    count: schedule.count,
+  }, zone);
+  if (!rule) {
+    return !hidden.has(start.toMillis());
+  }
+
+  let found = false;
+  rule.all((floating, i) => {
+    if (i >= NO_DATES_WALK_LIMIT || !hidden.has(fromFloating(floating, zone).toMillis())) {
+      found = true;
+      return false;
+    }
+    return true;
+  });
+  return found;
 }
