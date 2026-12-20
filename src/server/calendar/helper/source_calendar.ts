@@ -1,6 +1,7 @@
 import config from 'config';
 import { CalendarEvent } from '@/common/model/events';
 import { calendarPath } from '@/common/routing/public-paths';
+import { isResolvableCalendarUrlName } from '@/common/validation/calendarUrlName';
 import type { EventSourceActor } from '@/server/activitypub/interface';
 
 /**
@@ -81,7 +82,11 @@ export async function resolveSourceCalendars(
  *
  * `urlName` and `host` always come from the URI path — the site renders them as
  * the `urlName@host` label — so a peer that declares no page URL still gets its
- * repost attribution shown, just with a guessed link.
+ * repost attribution shown, just with a guessed link. Because the peer chooses
+ * that segment, it must pass our calendar url-name shape rule
+ * (`isResolvableCalendarUrlName`); a non-conforming segment yields null, so
+ * the event shows no source label and no link rather than one that reads
+ * deceptively.
  *
  * The URI is trimmed before it is parsed, for the same reason the ActivityPub
  * domain trims it before pinning against it: `String.prototype.trim()` strips
@@ -94,7 +99,8 @@ export async function resolveSourceCalendars(
  * @param uri - The attributed_to URI to parse
  * @param declaredPageUrl - The page URL the peer declared in its actor
  *   document, cached by the ActivityPub domain; null when we have none
- * @returns Source calendar info or null if parsing fails
+ * @returns Source calendar info, or null if parsing fails or the url-name
+ *   segment does not conform to the calendar url-name shape
  */
 export function parseAttributedToUri(
   uri: string,
@@ -119,6 +125,13 @@ export function parseAttributedToUri(
     }
 
     const urlName = segments[calendarIndex + 1];
+
+    // The raw segment, deliberately not decoded: a percent-encoded name fails
+    // the shape rule rather than decoding into a passing one. Resolver
+    // predicate, not the claim one — DEC-018 keeps the reserved list off reads.
+    if (!isResolvableCalendarUrlName(urlName)) {
+      return null;
+    }
 
     // The peer's own declared `url` is the source of truth for its public page;
     // see DEC-018 rule 2. We fall back to guessing only when the peer declared
