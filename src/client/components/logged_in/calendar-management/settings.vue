@@ -146,6 +146,7 @@
               />
             </div>
             <button
+              ref="removeImageButton"
               type="button"
               class="remove-image-btn"
               @click="removeDefaultImage"
@@ -361,6 +362,7 @@ const {
 const localCalendar = ref<Calendar | null>(null);
 const contentLangTabs = ref<InstanceType<typeof LanguageTabSelector> | null>(null);
 const imageUploadArea = ref<HTMLElement | null>(null);
+const removeImageButton = ref<HTMLButtonElement | null>(null);
 const saveButton = ref<HTMLButtonElement | null>(null);
 const leaveMessageId = useId();
 
@@ -833,14 +835,19 @@ const handleAddLanguage = (language: string) => {
  * Stage an uploaded default image for the next Save.
  *
  * A failed upload stages nothing; ImageUpload reports it in its own alert.
+ * Focus moves to the Remove button, the first control of the preview that
+ * replaces the upload control, so it does not fall to the page body.
  */
-const handleDefaultImageUpload = (results: UploadResult[]) => {
+const handleDefaultImageUpload = async (results: UploadResult[]) => {
   const uploaded = results.find((r) => r.success && r.media);
   if (!uploaded?.media) return;
 
   state.defaultEventImage = uploaded.media;
   state.defaultEventImageId = uploaded.media.id;
   state.uploadPreviewUrl = uploaded.previewUrl ?? null;
+
+  await nextTick();
+  removeImageButton.value?.focus();
 };
 
 /**
@@ -1132,11 +1139,6 @@ onMounted(() => {
   &:hover {
     background: var(--pav-surface-error);
     color: var(--pav-text-error-hover);
-  }
-
-  &:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
   }
 }
 
