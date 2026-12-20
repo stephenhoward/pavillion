@@ -932,6 +932,30 @@ class ProcessInboxService {
   }
 
   /**
+   * The one shape rule for an ActivityStreams `attributedTo` value: a URI
+   * string, an object carrying a string `id`, or an array of either. Returns
+   * the non-empty URI strings found, in order; any other shape — including a
+   * nested array or a non-string `id` — contributes nothing. Values are not
+   * trimmed.
+   *
+   * @param value - A raw `attributedTo` value from an ActivityPub object
+   * @returns The candidate actor URIs
+   */
+  private attributedToCandidates(value: unknown): string[] {
+    const entries = Array.isArray(value) ? value : [value];
+    const candidates: string[] = [];
+    for (const entry of entries) {
+      const uri = typeof entry === 'string'
+        ? entry
+        : (typeof entry === 'object' && entry !== null ? (entry as { id?: unknown }).id : undefined);
+      if (typeof uri === 'string' && uri.length > 0) {
+        candidates.push(uri);
+      }
+    }
+    return candidates;
+  }
+
+  /**
    * Verifies that an actor owns the object they're trying to modify by fetching
    * the object from its origin server and checking the attributedTo field.
    *
@@ -1005,33 +1029,14 @@ class ProcessInboxService {
       return false;
     }
 
-    // attributedTo can be a string or an array of strings
-    if (Array.isArray(attributedTo)) {
-      // Check if the actor is in the array
-      return attributedTo.some((attr) => {
-        // Each element could be a string URI or an object with id
-        if (typeof attr === 'string') {
-          return attr === actorUri;
-        }
-        if (typeof attr === 'object' && attr !== null && 'id' in attr) {
-          return (attr as { id: string }).id === actorUri;
-        }
-        return false;
-      });
+    const candidates = this.attributedToCandidates(attributedTo);
+
+    if (candidates.length === 0) {
+      logger.warn({ objectUri }, '[INBOX] actorOwnsObject: Unexpected attributedTo format on remote object');
+      return false;
     }
 
-    // attributedTo is a single value
-    if (typeof attributedTo === 'string') {
-      return attributedTo === actorUri;
-    }
-
-    // attributedTo could be an object with an id
-    if (typeof attributedTo === 'object' && attributedTo !== null && 'id' in attributedTo) {
-      return (attributedTo as { id: string }).id === actorUri;
-    }
-
-    logger.warn({ objectUri }, '[INBOX] actorOwnsObject: Unexpected attributedTo format on remote object');
-    return false;
+    return candidates.includes(actorUri);
   }
 
   /**
