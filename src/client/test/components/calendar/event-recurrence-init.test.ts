@@ -15,10 +15,10 @@
  *     logic (`useEventDuplication`) that is independent of the sheet refactor.
  *     Each retained block is annotated below.
  */
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { CalendarEvent, CalendarEventSchedule, EventFrequency } from '@/common/model/events';
-import { DateTime } from 'luxon';
+import { DateTime, Settings } from 'luxon';
 import I18NextVue from 'i18next-vue';
 import i18next from 'i18next';
 import { initI18Next } from '@/client/service/locale';
@@ -37,8 +37,10 @@ vi.mock('lucide-vue-next', () => ({
   },
 }));
 
-const mountRecurrence = (schedule: CalendarEventSchedule, timezone = 'America/New_York') => {
+const mountRecurrence = (schedule: CalendarEventSchedule, timezone = 'America/New_York', language = 'en') => {
   initI18Next();
+  // Resources are bundled, so the switch completes synchronously.
+  i18next.changeLanguage(language);
   return mount(EventRecurrence, {
     global: {
       plugins: [[I18NextVue, { i18next }]],
@@ -211,6 +213,80 @@ describe('event_recurrence.vue — initialization from existing schedule data', 
       expect(findTimeFields(wrapper).time.value).toBe('10:15');
       expect(schedule.startDate?.zoneName).toBe('Europe/Berlin');
       expect(schedule.startDate?.toISO()).toBe('2026-10-27T10:15:00.000+01:00');
+    });
+  });
+
+  // The summary composes the end clause around the rule text: the date is the
+  // rule's last actual occurrence, in the interface language and the event's
+  // zone (the timezone prop), never the process zone.
+  describe('recurrence summary end clause', () => {
+    const summaryText = (wrapper: ReturnType<typeof mountRecurrence>) =>
+      wrapper.find('.recurrence-summary .summary-text').text();
+
+    const weeklyOnWednesdays = (time: string, zone: string) => {
+      const schedule = new CalendarEventSchedule(
+        'sched-wed',
+        DateTime.fromISO(`2026-11-04T${time}`, { zone }),
+        // After the December 2 occurrence, so that occurrence is the last.
+        DateTime.fromISO('2026-12-03T00:00', { zone }),
+      );
+      schedule.frequency = EventFrequency.WEEKLY;
+      schedule.interval = 1;
+      schedule.byDay = ['WE'];
+      return schedule;
+    };
+
+    const originalZone = Settings.defaultZone;
+
+    beforeEach(() => {
+      Settings.defaultZone = 'UTC';
+    });
+
+    afterEach(() => {
+      Settings.defaultZone = originalZone;
+    });
+
+    it('the summary states when a weekly rule ends', () => {
+      const wrapper = mountRecurrence(weeklyOnWednesdays('10:00', 'America/New_York'));
+
+      expect(summaryText(wrapper)).toBe('Every Wednesday until December 2, 2026');
+    });
+
+    it('shows the last occurrence\'s date in the event zone, not the process zone', () => {
+      // 22:00 in New York on December 2 is already December 3 in UTC.
+      const wrapper = mountRecurrence(weeklyOnWednesdays('22:00', 'America/New_York'), 'America/New_York');
+
+      expect(summaryText(wrapper)).toBe('Every Wednesday until December 2, 2026');
+    });
+
+    it('formats the until date in the interface language', () => {
+      const wrapper = mountRecurrence(weeklyOnWednesdays('10:00', 'America/New_York'), 'America/New_York', 'fr');
+
+      expect(summaryText(wrapper)).toMatch(/ jusqu'au 2 décembre 2026$/);
+    });
+
+    it('states the count of a count-bound rule', () => {
+      const schedule = new CalendarEventSchedule(
+        'sched-count',
+        DateTime.fromISO('2026-11-04T10:00', { zone: 'America/New_York' }),
+      );
+      schedule.frequency = EventFrequency.WEEKLY;
+      schedule.interval = 1;
+      schedule.count = 5;
+
+      expect(summaryText(mountRecurrence(schedule))).toBe('Every week, 5 times');
+    });
+
+    it('leaves an open-ended rule\'s summary unchanged', () => {
+      const schedule = new CalendarEventSchedule(
+        'sched-open',
+        DateTime.fromISO('2026-11-04T10:00', { zone: 'America/New_York' }),
+      );
+      schedule.frequency = EventFrequency.WEEKLY;
+      schedule.interval = 1;
+      schedule.byDay = ['WE'];
+
+      expect(summaryText(mountRecurrence(schedule))).toBe('Every Wednesday');
     });
   });
 
