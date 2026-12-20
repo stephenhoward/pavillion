@@ -1,5 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { logError } from '@/server/common/helper/error-logger';
+import logger from '@/server/common/helper/logger';
+import { redactPathSecrets } from '@/server/common/helpers/redact-path';
 
 /**
  * Global error handling middleware for Express.
@@ -17,13 +19,25 @@ export function globalErrorHandler(
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   next: NextFunction,
 ): void {
-  // Log the full error details server-side
-  logError(err, `Unhandled error in ${req.method} ${req.path}`);
+  const path = redactPathSecrets(req.path);
+  const upstreamStatus = err.status ?? err.statusCode;
+
+  // A body-parser error carries the raw request text in its body and message,
+  // so it is logged with fixed text and no error object.
+  if (typeof err.type === 'string'
+    && typeof upstreamStatus === 'number' && upstreamStatus >= 400 && upstreamStatus < 500) {
+    logger.warn(
+      { status: upstreamStatus, errorType: err.type, method: req.method, path },
+      'Request rejected by body parser',
+    );
+  }
+  else {
+    logError(err, `Unhandled error in ${req.method} ${path}`);
+  }
 
   // Honor 4xx status codes set by upstream middleware (body-parser produces
   // 413 for payload too large, 400 for malformed JSON, etc.). Anything 5xx
   // or unset collapses to a generic 500 to avoid leaking internals.
-  const upstreamStatus = err.status ?? err.statusCode;
   const status = (typeof upstreamStatus === 'number' && upstreamStatus >= 400 && upstreamStatus < 500)
     ? upstreamStatus
     : 500;
