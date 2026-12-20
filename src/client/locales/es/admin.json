@@ -650,7 +650,6 @@
     "loading": "Cargando instancias bloqueadas...",
     "load_error": "Error al cargar las instancias bloqueadas: {{error}}",
     "form": {
-      "required_aria": "obligatorio",
       "title": "Bloquear nueva instancia",
       "domain_label": "Dominio de la instancia",
       "domain_placeholder": "ejemplo.com",
