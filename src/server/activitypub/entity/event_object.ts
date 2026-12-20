@@ -12,7 +12,20 @@ import db from '@/server/common/entity/db';
  * attributing them to their originating calendar actors.
  *
  * For local events: ap_id is the local AP URL, attributed_to is the local calendar actor.
- * For remote events: ap_id is the remote AP URL, attributed_to is the remote calendar actor.
+ * For remote events: ap_id is the remote AP URL, attributed_to is the actor the
+ * object's author claims, which depends on the activity that brought it in:
+ *   - Create: the verified signer of the activity. From a calendar actor, the
+ *     object fetched from ap_id names that signer as its author; from a remote
+ *     editor, the signer is an authorized editor of the receiving calendar.
+ *     The signer's host need not match ap_id's host.
+ *   - Announce: an actor on the host that served the object (ap_id's host),
+ *     taken from the fetched object's attributedTo and preferring the
+ *     announcer (see pinAnnounceAttribution in service/inbox.ts).
+ *
+ * attributed_to is not a verified identity. A row may hold an author URI the
+ * peer supplied and this instance did not verify — an Announce records what
+ * the object's host says about authorship, not proof the named actor exists
+ * or wrote it. Consumers must not treat the column as proof of identity.
  *
  * Lifecycle: the row exists before the event is dispatched anywhere. Local
  * events get their row in the eventCreated handler (see
@@ -62,8 +75,15 @@ export class EventObjectEntity extends Model {
   declare ap_id: string;
 
   /**
-   * The ActivityPub actor URI of the calendar that created/owns this event.
+   * The ActivityPub actor URI this event is attributed to.
    * e.g., https://example.com/calendars/name
+   *
+   * For a local event, the local calendar actor that owns it. For a remote
+   * event, the actor the object's author claims: on Create, the verified
+   * signer, which the fetched object names as its author; on Announce, an
+   * actor on the object's host, preferring the announcer. It may hold an
+   * author URI the peer supplied and this instance did not verify, so it is
+   * not a verified identity (see the class comment).
    */
   @Index('idx_event_object_attributed_to')
   @Column({

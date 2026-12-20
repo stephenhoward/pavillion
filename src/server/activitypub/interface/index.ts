@@ -513,9 +513,13 @@ export default class ActivityPubInterface {
   }
 
   /**
-   * Looks up the ActivityPub actor URI that owns a given event.
-   * Returns the attributed_to field from the EventObjectEntity, which is
-   * the authoritative source for the calendar actor that created/owns the event.
+   * Looks up the ActivityPub actor URI a given event is attributed to.
+   * Returns the attributed_to field from the EventObjectEntity: for a local
+   * event, the owning local calendar actor; for a remote event, the actor the
+   * object's author claims (on Create, the verified signer the fetched object
+   * names as its author; on Announce, an actor on the object's host,
+   * preferring the announcer). The value may be peer-supplied and unverified,
+   * so it is not a verified identity.
    *
    * @param eventId - The local event UUID
    * @returns The actor URI string, or null if no AP identity exists for this event

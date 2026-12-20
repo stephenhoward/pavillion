@@ -140,7 +140,10 @@ export interface FetchRemoteObjectOptions {
  *
  * SECURITY: maxRedirects is set to 0 to prevent redirect-based SSRF attacks
  * where a redirect could lead to a private IP address after the initial URL
- * validation has passed.
+ * validation has passed. It also guarantees the returned body came from the
+ * requested URI's host, which `pinAnnounceAttribution` and `actorOwnsObject`
+ * (service/inbox.ts) rely on to trust a fetched object's `id` and
+ * `attributedTo` as that host's claim. Following redirects would break both.
  *
  * SECURITY: the response body is always capped — at
  * {@link REMOTE_OBJECT_MAX_BYTES} unless the caller passes its own
