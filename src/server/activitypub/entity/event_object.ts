@@ -14,13 +14,16 @@ import db from '@/server/common/entity/db';
  * For local events: ap_id is the local AP URL, attributed_to is the local calendar actor.
  * For remote events: ap_id is the remote AP URL, attributed_to is the actor the
  * object's author claims, which depends on the activity that brought it in:
- *   - Create: the verified signer of the activity. From a calendar actor, the
- *     object fetched from ap_id names that signer as its author; from a remote
- *     editor, the signer is an authorized editor of the receiving calendar.
- *     The signer's host need not match ap_id's host.
+ *   - Create: the activity's actor as authenticated on its ingest path — the
+ *     HTTP-signature signer on a live POST, an actor on the pulled outbox's
+ *     origin on backfill, our own calendar's actor on local dispatch. From a
+ *     remote calendar actor, the object fetched from ap_id names that actor as
+ *     its author; from a remote editor, the actor is an authorized editor of
+ *     the receiving calendar. The actor's host need not match ap_id's host.
  *   - Announce: an actor on the host that served the object (ap_id's host),
  *     taken from the fetched object's attributedTo and preferring the
- *     announcer (see pinAnnounceAttribution in service/inbox.ts).
+ *     announcer; with no attributedTo, the announcer, when it is on the
+ *     object's host (see pinAnnounceAttribution in service/inbox.ts).
  *
  * attributed_to is not a verified identity. A row may hold an author URI the
  * peer supplied and this instance did not verify — an Announce records what
@@ -79,11 +82,8 @@ export class EventObjectEntity extends Model {
    * e.g., https://example.com/calendars/name
    *
    * For a local event, the local calendar actor that owns it. For a remote
-   * event, the actor the object's author claims: on Create, the verified
-   * signer, which the fetched object names as its author; on Announce, an
-   * actor on the object's host, preferring the announcer. It may hold an
-   * author URI the peer supplied and this instance did not verify, so it is
-   * not a verified identity (see the class comment).
+   * event, the actor the object's author claims, which depends on the
+   * ingest path (see the class comment). It is not a verified identity.
    */
   @Index('idx_event_object_attributed_to')
   @Column({
