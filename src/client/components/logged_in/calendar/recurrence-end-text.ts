@@ -1,17 +1,11 @@
-import type { DateTime } from 'luxon';
 import type { TranslateFn } from '@/common/utils/recurrence-text';
+import type { ScheduleEnd } from './recurrence-occurrences';
 
 /**
- * How a recurrence ends: after a number of occurrences, or on a last date
- * (null when the schedule produces no date at all). A null end is an
- * open-ended recurrence.
- *
- * Mirrors the return type of scheduleEnd in recurrence-occurrences.ts.
+ * How a recurrence ends, as scheduleEnd in recurrence-occurrences.ts reports
+ * it. A null end is an open-ended recurrence.
  */
-export type RecurrenceEnd =
-  | { kind: 'count'; count: number }
-  | { kind: 'until'; last: DateTime | null }
-  | null;
+export type RecurrenceEnd = ScheduleEnd | null;
 
 export interface RecurrenceEndOptions {
   /** Translator bound to the namespace that holds the end-clause keys. */

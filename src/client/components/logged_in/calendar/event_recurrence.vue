@@ -184,7 +184,7 @@
     <!-- Recurrence summary + trigger -->
     <div class="recurrence-summary">
       <template v-if="props.schedule.frequency">
-        <span class="summary-text">{{ generateRecurrenceText(props.schedule, tEventEditor, i18next.language) }}</span>
+        <span class="summary-text">{{ summaryText }}</span>
         <button type="button" class="btn btn--secondary" @click="openRecurrenceSheet">
           <CalendarSync :size="16" aria-hidden="true" />
           {{ t('edit_recurrence') }}
@@ -215,6 +215,8 @@ import { DateTime } from 'luxon';
 import { CalendarSync, Trash2 } from 'lucide-vue-next';
 import RecurrenceEditorSheet from './RecurrenceEditorSheet.vue';
 import { generateRecurrenceText } from '@/common/utils/recurrence-text';
+import { scheduleEnd } from './recurrence-occurrences';
+import { withRecurrenceEnd } from './recurrence-end-text';
 
 const props = defineProps({
   schedule: CalendarEventSchedule,
@@ -243,6 +245,15 @@ const { t } = useTranslation('event_editor', {
 // Unprefixed translator for full-key lookups (e.g. when handing `t` to
 // utilities that resolve their own keys, such as generateRecurrenceText).
 const { t: tEventEditor } = useTranslation('event_editor');
+
+// The rule text with its end clause ("until December 2, 2026", ", 5 times").
+// The until date is the rule's last occurrence, expanded and shown in the
+// event's zone (the base schedule's, DEC-023).
+const summaryText = computed(() => withRecurrenceEnd(
+  generateRecurrenceText(props.schedule, tEventEditor, i18next.language),
+  scheduleEnd(props.schedule, props.timezone),
+  { t: tEventEditor, keyPrefix: 'recurrence.summary', language: i18next.language, zone: props.timezone },
+));
 
 // Initialize date/time fields from startDate, shown in the event's zone at the
 // schedule's own instant (a schedule stored in another zone shows its instant
