@@ -956,6 +956,63 @@ class ProcessInboxService {
   }
 
   /**
+   * Picks the author to record for an object fetched on an Announce, pinned
+   * to the host that served the object. The trust anchor is the fetch
+   * origin: `fetchRemoteObject` follows no redirects, so the body came from
+   * `apObjectId`'s host. Hosts compare by `URL.hostname`; ports are not
+   * significant.
+   *
+   * - A body whose own `id` names another host yields null.
+   * - With no `attributedTo` (absent or null), the announcer is used if it is
+   *   a valid actor URI on the object host. `announcer` is the verified sender
+   *   on every path that reaches `processShareEvent`, so this bounds the stored
+   *   value by the fetch origin rather than re-deriving a sender gate.
+   * - Otherwise, among the trimmed `attributedTo` candidates that are valid
+   *   actor URIs on the object host, the announcer is preferred (keeping
+   *   `isOriginal` correct for a multi-valued `[person, group]`), then the
+   *   first. A present value with no usable candidate yields null and never
+   *   falls back to the announcer.
+   *
+   * @param remoteData - The fetched object body
+   * @param apObjectId - The IRI the object was fetched from
+   * @param announcer - The Announce's actor
+   * @returns The actor URI to store as `attributed_to`, or null to reject
+   */
+  private pinAnnounceAttribution(remoteData: Record<string, any>, apObjectId: string, announcer: string): string | null {
+    const hostOf = (uri: string): string | null => {
+      try {
+        return new URL(uri).hostname;
+      }
+      catch {
+        return null;
+      }
+    };
+    const objectHost = hostOf(apObjectId);
+    if (!objectHost) {
+      return null;
+    }
+    const onObjectHost = (uri: string): boolean =>
+      validateActorUriProtocol(uri) && hostOf(uri) === objectHost;
+
+    if (remoteData.id !== undefined && remoteData.id !== null
+      && (typeof remoteData.id !== 'string' || hostOf(remoteData.id) !== objectHost)) {
+      return null;
+    }
+
+    if (remoteData.attributedTo === undefined || remoteData.attributedTo === null) {
+      return onObjectHost(announcer) ? announcer : null;
+    }
+
+    const kept = this.attributedToCandidates(remoteData.attributedTo)
+      .map((uri) => uri.trim())
+      .filter(onObjectHost);
+    if (kept.includes(announcer)) {
+      return announcer;
+    }
+    return kept[0] ?? null;
+  }
+
+  /**
    * Verifies that an actor owns the object they're trying to modify by fetching
    * the object from its origin server and checking the attributedTo field.
    *
@@ -2983,19 +3040,34 @@ class ProcessInboxService {
         return;
       }
 
+      // SECURITY: the stored author is the object host's claim about its own
+      // author, so it must live on the host that served the object.
+      const attributedTo = this.pinAnnounceAttribution(remoteData, apObjectId, message.actor);
+      if (!attributedTo) {
+        const objectHost = this.extractDomain(apObjectId);
+        const announcerHost = this.extractDomain(message.actor);
+        logActivityRejection({
+          rejection_type: 'domain_mismatch',
+          activity_type: 'Announce',
+          actor_uri: message.actor,
+          actor_domain: announcerHost,
+          calendar_id: calendar.id,
+          calendar_url_name: calendar.urlName,
+          reason: `attributedTo not pinned to object host ${objectHost} (announcer host ${announcerHost === 'unknown' ? 'unparseable' : announcerHost})`,
+        });
+        logger.warn({ apObjectId, actorUri: message.actor }, '[INBOX] Announce object attribution is not on the object host');
+        return;
+      }
+
       // Generate a new UUID for the local event record
       const localEventId = uuidv4();
 
-      // Determine the attributed_to from the fetched object or the announcer
-      const attributedTo = remoteData.attributedTo || message.actor;
-
       // Store the event locally with null calendar_id (remote event).
       // Normalize the fetched AP object into internal eventParams shape.
-      // Pass attributedTo (the owning actor URI on the fetched object) so
-      // parseInboundEvent can origin-gate privileged schedule fields
-      // (hideFromPublic). An Announce reshared into this calendar can carry
-      // arbitrary payload, but cancellation state must only stick when the
-      // owning-actor domain matches the event origin.
+      // Pass the pinned attributedTo so parseInboundEvent can origin-gate
+      // privileged schedule fields (hideFromPublic). An Announce reshared into
+      // this calendar can carry arbitrary payload, but cancellation state must
+      // only stick when the owning-actor domain matches the event origin.
       const eventParams = {
         ...EventObject.parseInboundEvent(
           remoteData as Record<string, any>,
