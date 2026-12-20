@@ -93,7 +93,6 @@
         :aria-invalid="(state.passwordError || state.form_error) ? 'true' : 'false'"
         :aria-describedby="(state.passwordError || state.form_error) ? 'accept-invite-error' : undefined"
         autocomplete="new-password"
-        @keyup.enter="setPassword"
         required
       />
 
@@ -136,6 +135,7 @@ const state = reactive({
   email: '',
   password: '',
   password2: '',
+  submitting: false,
 });
 
 // Template ref to the heading of whichever result view is showing. After the
@@ -247,6 +247,9 @@ function errorKeyFor(error) {
 }
 
 async function setPassword() {
+  if ( state.submitting ) {
+    return;
+  }
   if ( ! state.password.length ) {
     state.form_error = 'missing_password';
     return;
@@ -268,6 +271,7 @@ async function setPassword() {
   }
 
   state.form_error = '';
+  state.submitting = true;
   try {
     const { signedIn } = await authn.accept_invitation(state.invite_code, state.password, state.email);
 
@@ -281,6 +285,9 @@ async function setPassword() {
   }
   catch (error) {
     state.form_error = errorKeyFor(error);
+  }
+  finally {
+    state.submitting = false;
   }
 }
 </script>
