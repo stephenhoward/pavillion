@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { DateTime, Settings } from 'luxon';
 import { CalendarEventSchedule, EventFrequency } from '@/common/model/events';
 import {
+  eventHasNoDates,
   hasFewerThanTwoOccurrences,
   scheduleEnd,
   type RecurrenceOccurrenceInput,
@@ -225,5 +226,109 @@ describe('scheduleEnd', () => {
     const result = scheduleEnd(s, ZONE);
     const last = result?.kind === 'until' ? result.last : null;
     expect(last?.toMillis()).toBe(start('2026-03-17T22:00').toMillis());
+  });
+});
+
+describe('eventHasNoDates', () => {
+  const originalZone = Settings.defaultZone;
+
+  afterEach(() => {
+    Settings.defaultZone = originalZone;
+  });
+
+  /** A positive schedule; weekly from Tuesday 2026-03-03 10:00 Los Angeles unless overridden. */
+  const positive = (overrides: Partial<CalendarEventSchedule>): CalendarEventSchedule => {
+    const s = new CalendarEventSchedule('s1', start('2026-03-03T10:00'));
+    s.frequency = EventFrequency.WEEKLY;
+    s.interval = 1;
+    return Object.assign(s, overrides);
+  };
+
+  /** A single-date cancellation row at `instant`, hidden unless overridden. */
+  const cancellation = (instant: DateTime, overrides: Partial<CalendarEventSchedule> = {}): CalendarEventSchedule => {
+    const s = new CalendarEventSchedule('x', instant);
+    s.isExclusion = true;
+    s.hideFromPublic = true;
+    return Object.assign(s, overrides);
+  };
+
+  /** A one-off positive at 2026-03-03 10:00 Los Angeles. */
+  const oneOff = () => positive({ frequency: null });
+
+  it('is true when the until falls before the first occurrence', () => {
+    expect(eventHasNoDates([positive({ endDate: start('2026-03-02T00:00') })], ZONE)).toBe(true);
+  });
+
+  it('is true for a one-off whose date carries a hidden cancellation', () => {
+    const cancelled = cancellation(start('2026-03-03T10:00').toUTC());
+    expect(eventHasNoDates([oneOff(), cancelled], ZONE)).toBe(true);
+  });
+
+  it('is false for a one-off whose date carries only a shown cancellation', () => {
+    const cancelled = cancellation(start('2026-03-03T10:00').toUTC(), { hideFromPublic: false });
+    expect(eventHasNoDates([oneOff(), cancelled], ZONE)).toBe(false);
+  });
+
+  it('is false when a hidden cancellation falls on a different instant from the one-off', () => {
+    const cancelled = cancellation(start('2026-03-03T11:00').toUTC());
+    expect(eventHasNoDates([oneOff(), cancelled], ZONE)).toBe(false);
+  });
+
+  describe('a weekly Europe/Paris event across the 29 March daylight-saving change', () => {
+    const PARIS = 'Europe/Paris';
+    const paris = (iso: string) => DateTime.fromISO(iso, { zone: PARIS });
+    const weekly = () => positive({ startDate: paris('2026-03-24T19:00'), count: 2 });
+    // Exclusion rows are stored as UTC instants (DEC-023): 18:00 UTC before the
+    // change, 17:00 UTC after it.
+    const firstRow = () => cancellation(DateTime.fromISO('2026-03-24T18:00', { zone: 'utc' }));
+    const secondRow = () => cancellation(DateTime.fromISO('2026-03-31T17:00', { zone: 'utc' }));
+
+    it('is true when both of its dates are hidden-cancelled', () => {
+      Settings.defaultZone = 'UTC';
+      expect(eventHasNoDates([weekly(), firstRow(), secondRow()], PARIS)).toBe(true);
+    });
+
+    it('is false when one of its dates is not cancelled', () => {
+      Settings.defaultZone = 'UTC';
+      expect(eventHasNoDates([weekly(), firstRow()], PARIS)).toBe(false);
+    });
+  });
+
+  it('is false for an open-ended weekly rule', () => {
+    expect(eventHasNoDates([positive({})], ZONE)).toBe(false);
+  });
+
+  it('is false when no positive schedule has a start yet', () => {
+    expect(eventHasNoDates([positive({ startDate: null })], ZONE)).toBe(false);
+  });
+
+  it('is false for no schedules at all', () => {
+    expect(eventHasNoDates([], ZONE)).toBe(false);
+  });
+
+  it('is false when one of two schedules has dates', () => {
+    const empty = positive({ id: 's1', endDate: start('2026-03-02T00:00') });
+    const dated = positive({ id: 's2', startDate: start('2026-04-07T10:00'), count: 3 });
+    expect(eventHasNoDates([empty, dated], ZONE)).toBe(false);
+  });
+
+  it('is true when an unreachable BYDAY ordinal is the only schedule', () => {
+    const s = positive({ frequency: EventFrequency.MONTHLY, byDay: ['6MO'] });
+    expect(eventHasNoDates([s], ZONE)).toBe(true);
+  });
+
+  it('answers has dates once the walk passes NO_DATES_WALK_LIMIT hidden dates', () => {
+    // Every one of the 1001 dates is hidden, so only the limit makes this false.
+    const daily = positive({ frequency: EventFrequency.DAILY, count: 1001, startDate: start('2026-03-03T10:00') });
+    const rows = Array.from({ length: 1001 }, (_, i) =>
+      cancellation(start('2026-03-03T10:00').plus({ days: i }).toUTC()));
+    expect(eventHasNoDates([daily, ...rows], ZONE)).toBe(false);
+  });
+
+  it('finds the 1000th date of a daily rule whose first 999 are hidden-cancelled', () => {
+    const daily = positive({ frequency: EventFrequency.DAILY, count: 1000, startDate: start('2026-03-03T10:00') });
+    const rows = Array.from({ length: 999 }, (_, i) =>
+      cancellation(start('2026-03-03T10:00').plus({ days: i }).toUTC()));
+    expect(eventHasNoDates([daily, ...rows], ZONE)).toBe(false);
   });
 });
