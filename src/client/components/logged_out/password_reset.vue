@@ -116,6 +116,7 @@ import { reactive, onBeforeMount, inject } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useTranslation } from 'i18next-vue';
 import { MIN_PASSWORD_LENGTH, validatePassword } from '@/common/validation/password';
+import { errorNameKey } from '@/client/composables/errorNameKey';
 import ErrorAlert from './error-alert.vue';
 
 const router = useRouter();
@@ -133,8 +134,18 @@ const KNOWN_ERROR_KEYS = [
   'bad_password_match',
   'password_too_short',
   'password_needs_variety',
+  'RateLimitError',
+  'PasswordResetError',
   'unknown_error',
 ];
+
+// Server errorName values this page shows a message for.
+const ERROR_NAME_KEYS = {
+  RateLimitError: 'RateLimitError',
+  PasswordResetError: 'PasswordResetError',
+  password_too_short: 'password_too_short',
+  password_needs_variety: 'password_needs_variety',
+};
 
 const state = reactive({
   reset_code: typeof route.query.code === 'string' ? route.query.code : '',
@@ -219,8 +230,9 @@ async function setPassword() {
       await authn.use_password_reset_token(state.reset_code, state.password);
       router.push('/auth/login');
     }
-    catch {
-      state.form_error = 'unknown_error';
+    catch (error: any) {
+      const key = errorNameKey(error, ERROR_NAME_KEYS);
+      state.form_error = key === 'unknown_error' && error?.response?.status === 429 ? 'RateLimitError' : key;
     }
   }
 }

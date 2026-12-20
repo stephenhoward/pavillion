@@ -62,6 +62,7 @@
     "unknown_error": "An unknown error occurred",
     "password_too_short": "Password must be at least {{min}} characters",
     "password_needs_variety": "Password must include at least two of: letters, numbers, special characters",
+    "RateLimitError": "Too many requests. Please try again later.",
     "PasswordResetError": "Unable to reset password. The code may be invalid or expired.",
     "TokenRefreshError": "Session expired. Please log in again."
   },

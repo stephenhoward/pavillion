@@ -62,6 +62,7 @@
     "unknown_error": "Ocurrió un error desconocido",
     "password_too_short": "La contraseña debe tener al menos {{min}} caracteres",
     "password_needs_variety": "La contraseña debe incluir al menos dos de: letras, números, caracteres especiales",
+    "RateLimitError": "Demasiadas solicitudes. Por favor intenta de nuevo más tarde.",
     "PasswordResetError": "No se pudo restablecer la contraseña. El código puede ser inválido o haber expirado.",
     "TokenRefreshError": "La sesión expiró. Por favor inicia sesión nuevamente."
   },

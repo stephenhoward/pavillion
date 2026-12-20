@@ -62,6 +62,7 @@
     "unknown_error": "Une erreur inconnue s'est produite",
     "password_too_short": "Le mot de passe doit contenir au moins {{min}} caractères",
     "password_needs_variety": "Le mot de passe doit inclure au moins deux types parmi : lettres, chiffres, caractères spéciaux",
+    "RateLimitError": "Trop de demandes. Veuillez réessayer plus tard.",
     "PasswordResetError": "Impossible de réinitialiser le mot de passe. Le code peut être invalide ou expiré.",
     "TokenRefreshError": "Session expirée. Veuillez vous reconnecter."
   },
