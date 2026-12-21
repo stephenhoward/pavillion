@@ -1020,6 +1020,13 @@ form {
                 </div>
               </div>
 
+              <!-- Always mounted so the live region exists before it is filled. -->
+              <p role="status"
+                 class="recurrence-warning recurrence-warning--fit"
+                 :class="{ 'recurrence-warning--active': hasNoDates }">
+                {{ hasNoDates ? tRecurrence('no_dates') : '' }}
+              </p>
+
               <button
                 type="button"
                 class="add-schedule-btn"
@@ -1170,6 +1177,7 @@ import i18next from 'i18next';
 import { ArrowLeft, Plus } from 'lucide-vue-next';
 import EventRecurrenceView from './event_recurrence.vue';
 import { browserTimezone, formatTimezone, timezoneOptions } from './event-zones';
+import { eventHasNoDates } from './recurrence-occurrences';
 import EventCancellationsPanel from './EventCancellationsPanel.vue';
 import SingleEventCancelControl from './SingleEventCancelControl.vue';
 import languagePicker from '@/client/components/common/language-picker.vue';
@@ -1369,6 +1377,14 @@ const urlPromptProxy = computed({
 const positiveSchedules = computed(() => {
   return (editorState.event?.schedules ?? []).filter((schedule) => !schedule.isExclusion);
 });
+
+/**
+ * Whether the schedules being edited produce no date (an end before the start,
+ * say). Judged on the rules alone: the editor holds no exclusion rows, so a
+ * hidden cancellation does not count here as it does in the event list. Save
+ * stays enabled; an owner may save such a draft on purpose.
+ */
+const hasNoDates = computed(() => eventHasNoDates(positiveSchedules.value, eventZone.value));
 
 /**
  * Whether the event has been persisted (has a server-assigned id). The cancel
