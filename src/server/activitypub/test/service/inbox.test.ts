@@ -899,6 +899,104 @@ describe('actorOwnsObject', () => {
     expect(result).toBe(false);
   });
 
+  // ---------- attributedTo shape corner cases ----------
+  //
+  // Each case below gives the remote object an attributedTo that names no
+  // usable actor URI, while the message's actor is a well-formed URI. All
+  // must fail closed.
+
+  it('should return false when attributedTo is an empty array', async () => {
+    mockFetchRemoteObject.mockResolvedValue({
+      id: REMOTE_EVENT_URL,
+      type: 'Event',
+      attributedTo: [],
+    });
+
+    const result = await service.actorOwnsObject({
+      actor: REMOTE_ACTOR_URL,
+      object: { id: REMOTE_EVENT_URL },
+    });
+
+    expect(result).toBe(false);
+  });
+
+  it('should return false when attributedTo is an empty string', async () => {
+    mockFetchRemoteObject.mockResolvedValue({
+      id: REMOTE_EVENT_URL,
+      type: 'Event',
+      attributedTo: '',
+    });
+
+    const result = await service.actorOwnsObject({
+      actor: REMOTE_ACTOR_URL,
+      object: { id: REMOTE_EVENT_URL },
+    });
+
+    expect(result).toBe(false);
+  });
+
+  it('should return false when attributedTo is an object with a non-string id', async () => {
+    mockFetchRemoteObject.mockResolvedValue({
+      id: REMOTE_EVENT_URL,
+      type: 'Event',
+      attributedTo: { id: 42 },
+    });
+
+    const result = await service.actorOwnsObject({
+      actor: REMOTE_ACTOR_URL,
+      object: { id: REMOTE_EVENT_URL },
+    });
+
+    expect(result).toBe(false);
+  });
+
+  it('should return false when attributedTo is a nested array containing the actor', async () => {
+    // Only one level of array is a recognised shape: an inner array is not
+    // a candidate, even when it holds the actor's URI.
+    mockFetchRemoteObject.mockResolvedValue({
+      id: REMOTE_EVENT_URL,
+      type: 'Event',
+      attributedTo: [[REMOTE_ACTOR_URL]],
+    });
+
+    const result = await service.actorOwnsObject({
+      actor: REMOTE_ACTOR_URL,
+      object: { id: REMOTE_EVENT_URL },
+    });
+
+    expect(result).toBe(false);
+  });
+
+  it('should return false when attributedTo is an empty object', async () => {
+    mockFetchRemoteObject.mockResolvedValue({
+      id: REMOTE_EVENT_URL,
+      type: 'Event',
+      attributedTo: {},
+    });
+
+    const result = await service.actorOwnsObject({
+      actor: REMOTE_ACTOR_URL,
+      object: { id: REMOTE_EVENT_URL },
+    });
+
+    expect(result).toBe(false);
+  });
+
+  it('should return true when actor is in a mixed array of {id} objects and strings', async () => {
+    mockFetchRemoteObject.mockResolvedValue({
+      id: REMOTE_EVENT_URL,
+      type: 'Event',
+      attributedTo: [{ id: REMOTE_ACTOR_URL }, 'https://other.example/calendars/other'],
+    });
+
+    const result = await service.actorOwnsObject({
+      actor: REMOTE_ACTOR_URL,
+      object: { id: REMOTE_EVENT_URL },
+    });
+
+    expect(result).toBe(true);
+  });
+
   // ---------- trustLocalOrigin short-circuit ----------
   //
   // The local in-process dispatch path (handleLocalActivityDispatch) passes
