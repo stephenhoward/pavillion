@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import config from 'config';
 import { CalendarEvent } from '@/common/model/events';
+import { isResolvableCalendarUrlName } from '@/common/validation/calendarUrlName';
 import { resolveSourceCalendars, parseAttributedToUri, type RepostContext } from '../../helper/source_calendar';
 import type { EventSourceActor } from '@/server/activitypub/interface';
 
@@ -300,6 +301,48 @@ describe('parseAttributedToUri', () => {
     expect(result!.urlName).toBe('remote-cal');
   });
 
+  /**
+   * The url-name segment becomes the `urlName@host` label on our public pages,
+   * so a peer may not pick one outside our calendar url-name shape to make that
+   * label read deceptively. The segment is checked raw, never decoded, so a
+   * percent-encoded name fails the shape rule rather than decoding into a
+   * passing one.
+   */
+  describe('url-name shape', () => {
+    it.each([
+      ['a leading hyphen', '-bad'],
+      ['a leading underscore', '_x1'],
+      ['a 25-character name', 'a'.repeat(25)],
+      ['a percent-encoded name', 'caf%C3%A9'],
+      ['a two-character name', 'ab'],
+    ])('returns null for %s', (_label, urlName) => {
+      expect(isResolvableCalendarUrlName(urlName)).toBe(false);
+      expect(parseAttributedToUri(`https://remote.example.com/calendars/${urlName}`)).toBeNull();
+    });
+
+    /**
+     * The resolver predicate, not the claim one: DEC-018 forbids applying the
+     * reserved list on a read path, so a peer calendar named after one of our
+     * reserved segments keeps its label.
+     */
+    it('still parses a reserved name', () => {
+      const result = parseAttributedToUri('https://remote.example.com/calendars/admin');
+
+      expect(result!.urlName).toBe('admin');
+      expect(result!.host).toBe('remote.example.com');
+    });
+
+    it.each([
+      ['a trailing path segment', 'https://remote.example.com/calendars/remote-cal/extra'],
+      ['a query string', 'https://remote.example.com/calendars/remote-cal?x=1'],
+    ])('takes only the name segment when the URI has %s', (_label, uri) => {
+      const result = parseAttributedToUri(uri);
+
+      expect(result!.urlName).toBe('remote-cal');
+      expect(result!.url).toBe('https://remote.example.com/view/remote-cal');
+    });
+  });
+
   it('should return null for malformed URI', () => {
     expect(parseAttributedToUri('not-a-valid-url')).toBeNull();
   });
@@ -313,14 +356,14 @@ describe('parseAttributedToUri', () => {
   });
 
   it('should reject javascript: scheme URIs', () => {
-    expect(parseAttributedToUri('javascript://evil.example.com/calendars/x')).toBeNull();
+    expect(parseAttributedToUri('javascript://evil.example.com/calendars/evil')).toBeNull();
   });
 
   it('should reject data: scheme URIs', () => {
-    expect(parseAttributedToUri('data://evil.example.com/calendars/x')).toBeNull();
+    expect(parseAttributedToUri('data://evil.example.com/calendars/evil')).toBeNull();
   });
 
   it('should reject ftp: scheme URIs', () => {
-    expect(parseAttributedToUri('ftp://evil.example.com/calendars/x')).toBeNull();
+    expect(parseAttributedToUri('ftp://evil.example.com/calendars/evil')).toBeNull();
   });
 });
