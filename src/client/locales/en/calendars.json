@@ -88,6 +88,7 @@
     "recurrence_summary_until": "{{rule}} until {{date}}",
     "recurrence_summary_count_one": "{{rule}}, once",
     "recurrence_summary_count_other": "{{rule}}, {{count}} times",
+    "no_dates": "No dates",
     "language_count": "{{count}} languages",
     "guide_link": "Create your first event",
     "not_found": "No calendar named {{name}} is yours to edit.",

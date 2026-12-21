@@ -21,8 +21,11 @@ import CategorySelectionDialog from '@/client/components/logged_in/calendar/cate
 import SearchFilter from '@/client/components/logged_in/calendar/search-filter.vue';
 import ReportEvent from '@/client/components/report-event.vue';
 import RepostCategoriesModal from '@/client/components/logged_in/repost-categories-modal.vue';
+import { scheduleEnd, eventHasNoDates } from '@/client/components/logged_in/calendar/recurrence-occurrences';
+import { withRecurrenceEnd } from '@/client/components/logged_in/calendar/recurrence-end-text';
 import ShareLink from '@/common/ui/components/ShareLink.vue';
 import { eventPath } from '@/common/routing/public-paths';
+import type { CalendarEvent, CalendarEventSchedule } from '@/common/model/events';
 
 const props = defineProps({
   calendar: {
@@ -37,7 +40,7 @@ const props = defineProps({
 
 const emit = defineEmits(['loadEvents']);
 
-const { t } = useTranslation('calendars', {
+const { t, i18next } = useTranslation('calendars', {
   keyPrefix: 'calendar',
 });
 
@@ -417,40 +420,62 @@ const handleUnpostConfirm = async () => {
   }
 };
 
-// Format event date for display
-const formatEventDate = (event) => {
-  const schedule = event.baseSchedule();
-  if (!schedule?.startDate) {
+/**
+ * The base schedule's recurrence text with its end clause ("Repeats weekly
+ * until June 25, 2026", "Repeats weekly, 5 times"), or null for a one-off.
+ * The rule expands in the base schedule's zone and the until date is shown in
+ * the viewer's, the zone the date line uses (DEC-023).
+ */
+const getRecurrenceText = (schedule: CalendarEventSchedule, baseZone: string): string | null => {
+  if (!schedule.frequency) {
     return null;
   }
 
-  // Shown in the viewer's zone, like the calendar view's instances.
-  return schedule.startDate.toLocal().toLocaleString(DateTime.DATETIME_MED);
-};
-
-// Check if event is recurring
-const isRecurring = (event) => {
-  const frequency = event.baseSchedule()?.frequency;
-  return frequency !== null && frequency !== undefined;
-};
-
-// Get recurrence description
-const getRecurrenceText = (event) => {
-  if (!isRecurring(event)) {
-    return null;
-  }
-
-  const frequency = event.baseSchedule().frequency;
-
-  const labels = {
+  const labels: Record<string, string> = {
     daily: t('recurrence_daily'),
     weekly: t('recurrence_weekly'),
     monthly: t('recurrence_monthly'),
     yearly: t('recurrence_yearly'),
   };
 
-  return labels[frequency] || t('recurrence_generic');
+  return withRecurrenceEnd(
+    labels[schedule.frequency] || t('recurrence_generic'),
+    scheduleEnd(schedule, baseZone),
+    { t, keyPrefix: 'recurrence_summary', language: i18next.language, zone: DateTime.local().zoneName },
+  );
 };
+
+type DateLine = { text: string; recurrence: string | null };
+
+/**
+ * The row's date line: the base schedule's start in the viewer's zone, like
+ * the calendar view's instances, with its recurrence text; or "No dates" and
+ * no recurrence text when the saved schedules produce no date once hidden
+ * cancellations are applied. Null when no schedule has a start yet.
+ */
+const dateLineFor = (event: CalendarEvent): DateLine | null => {
+  const schedule = event.baseSchedule();
+  if (!schedule?.startDate) {
+    return null;
+  }
+
+  const baseZone = schedule.startDate.zoneName ?? 'UTC';
+  if (eventHasNoDates(event.schedules, baseZone)) {
+    return { text: t('no_dates'), recurrence: null };
+  }
+
+  return {
+    text: schedule.startDate.toLocal().toLocaleString(DateTime.DATETIME_MED),
+    recurrence: getRecurrenceText(schedule, baseZone),
+  };
+};
+
+// One date line per event, so the expansion runs once per row, not per binding.
+const dateLines = computed(() => new Map(
+  (calendarEvents.value ?? []).map((event) => [event.id, dateLineFor(event)]),
+));
+
+const dateLineOf = (event: CalendarEvent): DateLine | null => dateLines.value.get(event.id) ?? null;
 
 // Check if any filters are currently active
 const hasActiveFilters = computed(() => {
@@ -578,12 +603,12 @@ initializeFiltersFromURL();
                   {{ t('language_count', { count: event.languages.length }) }}
                 </span>
               </div>
-              <div v-if="formatEventDate(event)" class="event-date">
+              <div v-if="dateLineOf(event)" class="event-date">
                 <Calendar :size="16" class="date-icon" aria-hidden="true" />
-                <span class="date-text">{{ formatEventDate(event) }}</span>
-                <span v-if="isRecurring(event)" class="recurrence-badge">
+                <span class="date-text">{{ dateLineOf(event)!.text }}</span>
+                <span v-if="dateLineOf(event)!.recurrence" class="recurrence-badge">
                   <Repeat :size="14" aria-hidden="true" />
-                  {{ getRecurrenceText(event) }}
+                  {{ dateLineOf(event)!.recurrence }}
                 </span>
               </div>
               <p v-if="localizedContent(event).description" class="event-description">{{ localizedContent(event).description }}</p>
@@ -1047,11 +1072,13 @@ initializeFiltersFromURL();
 
         .recurrence-badge {
           display: inline-flex;
-          align-items: center;
+          align-items: flex-start;
           gap: 0.25rem;
+          min-inline-size: 0;
           padding: 0.125rem 0.5rem;
+          overflow-wrap: anywhere;
           background: var(--pav-color-sky-100);
-          border-radius: 9999px;
+          border-radius: var(--pav-border-radius-md);
           color: var(--pav-color-sky-700);
           font-size: 0.75rem;
           font-weight: 500;
