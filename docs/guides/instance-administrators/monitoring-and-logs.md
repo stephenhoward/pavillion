@@ -231,7 +231,7 @@ Every event a calendar publishes, edits, deletes or reposts is written to the `a
 | Status | What it means |
 |---|---|
 | `ok` | Delivered to every follower. |
-| `partial: …` | Delivered, but one or more followers couldn't be reached. The text after the colon names them and says why. The activity still appears in the calendar's public outbox, so anyone who follows the calendar later will see it when they load the outbox. |
+| `partial: …` | Delivered, but one or more followers couldn't be reached. The text after the colon names them and says why. One of the failures it records is a follower whose inbox Pavillion couldn't find, written as `no inbox found for <host>`; for that failure the text names only the follower's host. A public activity still appears in the calendar's public outbox, so anyone who follows the calendar later will see it when they load the outbox. Non-public rows, such as the Accept that answers a follow, never appear in the public outbox, whatever their status. |
 | `error: …` | Pavillion couldn't finish processing the activity, so it isn't published and isn't in the public outbox, though followers it reached before the failure may already have it. The text says what failed. One error never stops the rows behind it. |
 | `skipped: superseded` | A delivery that was interrupted (by a restart, say) and that the calendar had already taken back by the time Pavillion got to it — an event deleted, a repost undone, a follow withdrawn, or an event edited again by a later update. Pavillion sends the deletion or undo instead of resurrecting the original, and the original stays out of the public outbox. |
 | `bad message type` | An activity type Pavillion doesn't know how to send. Not delivered and not in the public outbox. |

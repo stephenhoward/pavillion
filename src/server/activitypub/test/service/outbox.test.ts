@@ -535,7 +535,7 @@ describe('processOutboxMessage', () => {
     expect(postStub.called).toBe(false);
     expect(updateStub.calledOnce).toBe(true);
     expect(updateStub.getCalls()[0].args[0]['processed_time']).toBeDefined();
-    expect(updateStub.getCalls()[0].args[0]['processed_status']).toBe('ok');
+    expect(updateStub.getCalls()[0].args[0]['processed_status']).toBe('partial: no inbox found for remotedomain.test');
   });
 
   it('should send message to each recipient with signed headers', async () => {
@@ -831,8 +831,41 @@ describe('processOutboxMessage — a failing recipient does not stop delivery to
 
     expect(postStub.getCalls().map(call => call.args[0])).toEqual([`${SECOND_ACTOR}/inbox`]);
     const status = storedStatus();
-    expect(status).toBe(`partial: Failed to resolve inbox for ${THIRD_ACTOR}: Request failed with status code 410`);
+    expect(status).toBe(`partial: no inbox found for gone.example; Failed to resolve inbox for ${THIRD_ACTOR}: Request failed with status code 410`);
+    expect(status).toContain('gone.example');
     expect(status).not.toContain(GONE_ACTOR);
+  });
+
+  it('records an unresolvable inbox as a failed delivery naming only its host', async () => {
+    sandbox.stub(service, 'getRecipients').resolves([GONE_ACTOR]);
+    stubActorFetch({});
+    vi.mocked(validateUrlNotPrivate).mockRejectedValueOnce(
+      new Error(`Hostname resolves to a private IP: ${GONE_ACTOR}`),
+    );
+
+    await service.processOutboxMessage(createMessage());
+
+    expect(postStub.called).toBe(false);
+    const status = storedStatus();
+    expect(status).toMatch(/^partial: /);
+    expect(status).toContain('gone.example');
+    expect(status).not.toContain('/calendars/gone');
+    expect(status).not.toContain('private IP');
+  });
+
+  it('delivers to the other recipients when one inbox cannot be resolved', async () => {
+    sandbox.stub(service, 'getRecipients').resolves([SECOND_ACTOR, GONE_ACTOR, THIRD_ACTOR]);
+    sandbox.stub(service, 'resolveInboxUrl').callsFake(async (recipient: string) => {
+      return recipient === GONE_ACTOR ? null : `${recipient}/inbox`;
+    });
+
+    await service.processOutboxMessage(createMessage());
+
+    expect(postStub.getCalls().map(call => call.args[0])).toEqual([
+      `${SECOND_ACTOR}/inbox`,
+      `${THIRD_ACTOR}/inbox`,
+    ]);
+    expect(storedStatus()).toMatch(/^partial: /);
   });
 
   it('ends partial when every recipient fails', async () => {
@@ -1865,6 +1898,7 @@ describe('processOutboxMessage — local/remote dispatcher split', () => {
       'HTTP fallback must not run for null-calendar case',
     ).toBe(false);
     expect(updateStub.calledOnce).toBe(true);
+    expect(updateStub.getCalls()[0].args[0]['processed_status']).toBe('ok');
   });
 });
 
