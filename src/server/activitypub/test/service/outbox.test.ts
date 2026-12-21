@@ -138,6 +138,37 @@ describe('resolveInbox', () => {
     expect(result).toBe(REMOTE_INBOX_URL);
   });
 
+  it('requests the actor document as ActivityPub JSON', async () => {
+    // Mimics Mastodon's content negotiation: the actor URL serves JSON only to
+    // an ActivityPub Accept without a `*/*` fallback, and redirects any other
+    // request to the HTML profile, which maxRedirects: 0 rejects.
+    const getStub = sandbox.stub(axios, 'get').callsFake(async (_url: string, cfg?: { headers?: Record<string, string> }) => {
+      const accept = cfg?.headers?.Accept ?? '';
+      if (accept.includes('application/activity+json') && !accept.includes('*/*')) {
+        return {
+          data: {
+            '@context': 'https://www.w3.org/ns/activitystreams',
+            type: 'Person',
+            id: REMOTE_PROFILE_URL,
+            inbox: REMOTE_INBOX_URL,
+          },
+        };
+      }
+      throw Object.assign(new Error('Request failed with status code 301'), {
+        isAxiosError: true,
+        response: { status: 301, headers: { location: 'https://remotedomain.test/@testcalendar' } },
+      });
+    });
+
+    const result = await service.resolveInboxUrl(REMOTE_PROFILE_URL);
+
+    expect(result).toBe(REMOTE_INBOX_URL);
+    expect(getStub.firstCall.args[1].headers).toEqual({
+      'Accept': 'application/activity+json',
+      'User-Agent': 'Pavillion ActivityPub Server',
+    });
+  });
+
   it('should return null when actor profile URL resolves to a private IP (SSRF)', async () => {
     // fetchProfileUrl returns a profile URL that resolves to a private IP
     const profileStub = sandbox.stub(service, 'fetchProfileUrl');
