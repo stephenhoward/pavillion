@@ -25,6 +25,7 @@ vi.mock('@/server/common/helper/logger', async (importOriginal) => {
 
 import ProcessInboxService from '@/server/activitypub/service/inbox';
 import * as remoteFetch from '@/server/activitypub/helper/remote-fetch';
+import * as rejectionLogger from '@/server/activitypub/helper/rejection-logger';
 import * as localEventObject from '@/server/activitypub/helper/local-event-object';
 import { FollowerCalendarEntity, FollowingCalendarEntity, ActivityPubInboxMessageEntity, ActivityPubOutboxMessageEntity, EventActivityEntity, SharedEventEntity, RepostDismissalEntity } from '@/server/activitypub/entity/activitypub';
 import { CalendarActorEntity } from '@/server/activitypub/entity/calendar_actor';
@@ -838,6 +839,158 @@ describe('ProcessInboxService - Follow Activity Processing', () => {
       // Assert
       expect(emittedEvents).toHaveLength(1);
       expect(emittedEvents[0].reposterDisplayName).toBe(displayName);
+    });
+
+    describe('attributedTo host pin', () => {
+      const OBJECT_HOST = 'objhost.example';
+      const ANNOUNCER = `https://${OBJECT_HOST}/calendars/announcer`;
+      const SAME_HOST_PERSON = `https://${OBJECT_HOST}/users/alice`;
+      const FOREIGN_ACTOR = 'https://evil.example/calendars/victim';
+
+      let addRemoteEventStub: sinon.SinonStub;
+      let rejectionSpy: ReturnType<typeof vi.spyOn>;
+
+      beforeEach(() => {
+        addRemoteEventStub = sandbox.stub(calendarInterface, 'addRemoteEvent').resolves({} as CalendarEvent);
+        sandbox.stub(calendarInterface, 'getEventById').resolves(undefined);
+        rejectionSpy = vi.spyOn(rejectionLogger, 'logActivityRejection').mockImplementation(() => {});
+      });
+
+      afterEach(() => {
+        vi.restoreAllMocks();
+      });
+
+      const newObjectId = () => `https://${OBJECT_HOST}/events/${uuidv4()}`;
+
+      /**
+       * Announces a not-yet-held object whose fetched body is `{ id, type, ...body }`
+       * and asserts processShareEvent resolves without throwing.
+       */
+      async function announce(
+        body: Record<string, unknown>,
+        { actor = ANNOUNCER, apObjectId = newObjectId() }: { actor?: string; apObjectId?: string } = {},
+      ): Promise<string> {
+        vi.spyOn(remoteFetch, 'fetchRemoteObject').mockResolvedValue({
+          id: apObjectId,
+          type: 'Event',
+          startTime: '2030-01-01T10:00:00Z',
+          ...body,
+        } as any);
+        await expect(
+          inboxService.processShareEvent(testCalendar, new AnnounceActivity(actor, apObjectId)),
+        ).resolves.toBeUndefined();
+        return apObjectId;
+      }
+
+      async function expectRejected(apObjectId: string): Promise<void> {
+        expect(await EventObjectEntity.findOne({ where: { ap_id: apObjectId } })).toBeNull();
+        expect(addRemoteEventStub.called).toBe(false);
+        expect(rejectionSpy).toHaveBeenCalledWith(expect.objectContaining({
+          rejection_type: 'domain_mismatch',
+          activity_type: 'Announce',
+        }));
+      }
+
+      async function storedAttribution(apObjectId: string): Promise<string | null | undefined> {
+        const row = await EventObjectEntity.findOne({ where: { ap_id: apObjectId } });
+        return row?.attributed_to;
+      }
+
+      it('should reject an Announce whose attributedTo is on another host', async () => {
+        const apObjectId = await announce({ attributedTo: FOREIGN_ACTOR });
+        await expectRejected(apObjectId);
+      });
+
+      it('should reject an Announce with no attributedTo from an announcer on another host', async () => {
+        // The takeover case: storing nothing leaves no object for a later
+        // Update or Delete from this announcer to own.
+        const apObjectId = await announce({}, { actor: FOREIGN_ACTOR });
+        await expectRejected(apObjectId);
+      });
+
+      it('should reject an Announce whose fetched body claims an id on another host', async () => {
+        const apObjectId = await announce({
+          id: 'https://evil.example/events/elsewhere',
+          attributedTo: ANNOUNCER,
+        });
+        await expectRejected(apObjectId);
+      });
+
+      it.each<[string, Record<string, unknown>, string?]>([
+        ['an empty array', { attributedTo: [] }],
+        ['an empty string', { attributedTo: '' }],
+        ['a number', { attributedTo: 42 }],
+        ['an array holding an empty object', { attributedTo: [{}] }],
+        ['an object with a non-string id', { attributedTo: { id: 42 } }],
+        ['an http:// URI on the object host', { attributedTo: `http://${OBJECT_HOST}/calendars/announcer` }],
+        ['a javascript: URI', { attributedTo: 'javascript:alert(1)' }],
+        ['an unparseable string', { attributedTo: 'not a uri' }],
+        ['a userinfo trick', { attributedTo: `https://${OBJECT_HOST}@evil.example/x` }],
+        ['a suffix host', { attributedTo: `https://${OBJECT_HOST}.evil.example/calendars/x` }],
+        ['a lookalike prefix host', { attributedTo: `https://evil-${OBJECT_HOST}/calendars/x` }],
+        ['null with an announcer on another host', { attributedTo: null }, FOREIGN_ACTOR],
+      ])('should reject an Announce whose attributedTo is %s', async (_label, body, actor) => {
+        const apObjectId = await announce(body, { actor: actor ?? ANNOUNCER });
+        await expectRejected(apObjectId);
+      });
+
+      it('should log a rejection reason naming hostnames only', async () => {
+        await announce({ attributedTo: `${FOREIGN_ACTOR}?secret=1` });
+
+        expect(rejectionSpy).toHaveBeenCalledOnce();
+        expect(rejectionSpy.mock.calls[0][0]).toMatchObject({
+          actor_uri: ANNOUNCER,
+          actor_domain: OBJECT_HOST,
+          calendar_id: testCalendar.id,
+          calendar_url_name: testCalendar.urlName,
+          reason: `attributedTo not pinned to object host ${OBJECT_HOST} (announcer host ${OBJECT_HOST})`,
+        });
+      });
+
+      it.each<[string, Record<string, unknown>, string]>([
+        ['a same-host string as-is', { attributedTo: SAME_HOST_PERSON }, SAME_HOST_PERSON],
+        ['a same hostname on another port', { attributedTo: `https://${OBJECT_HOST}:8443/users/alice` }, `https://${OBJECT_HOST}:8443/users/alice`],
+        ['an {id} object as its id', { attributedTo: { id: SAME_HOST_PERSON } }, SAME_HOST_PERSON],
+        ['[foreign, same-host] as the second', { attributedTo: [FOREIGN_ACTOR, SAME_HOST_PERSON] }, SAME_HOST_PERSON],
+        ['[same-host person, announcer] as the announcer', { attributedTo: [SAME_HOST_PERSON, ANNOUNCER] }, ANNOUNCER],
+        ['no attributedTo as the same-host announcer', {}, ANNOUNCER],
+        ['attributedTo: null as the same-host announcer', { attributedTo: null }, ANNOUNCER],
+      ])('should store %s', async (_label, body, expected) => {
+        const apObjectId = await announce(body);
+
+        expect(await storedAttribution(apObjectId)).toBe(expected);
+        expect(addRemoteEventStub.calledOnce).toBe(true);
+        expect(rejectionSpy).not.toHaveBeenCalled();
+      });
+
+      it('should pass the pinned attribution to parseInboundEvent so a hidden schedule survives', async () => {
+        // The raw array fails the origin gate (no parseable host); only the
+        // pinned same-host value lets hideFromPublic through.
+        await announce({
+          attributedTo: [FOREIGN_ACTOR, SAME_HOST_PERSON],
+          'pavillion:schedules': [
+            { id: 's1', start: '2030-04-15T09:00:00Z', isException: true, hideFromPublic: false },
+          ],
+        });
+
+        const eventParams = addRemoteEventStub.firstCall.args[1];
+        expect(eventParams.schedules[0].hideFromPublic).toBe(false);
+      });
+
+      it('should not refetch or re-pin an object already held', async () => {
+        const apObjectId = newObjectId();
+        await EventObjectEntity.create({
+          event_id: uuidv4(),
+          ap_id: apObjectId,
+          attributed_to: SAME_HOST_PERSON,
+        });
+        const fetchSpy = vi.spyOn(remoteFetch, 'fetchRemoteObject');
+
+        await inboxService.processShareEvent(testCalendar, new AnnounceActivity(ANNOUNCER, apObjectId));
+
+        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(await storedAttribution(apObjectId)).toBe(SAME_HOST_PERSON);
+      });
     });
   });
 });
