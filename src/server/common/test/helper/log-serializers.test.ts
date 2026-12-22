@@ -136,6 +136,25 @@ describe('log serializers', () => {
     expect(JSON.stringify(out)).not.toContain('SECRET');
   });
 
+  it('logs the inner errors of an AggregateError through the allowlist', () => {
+    const refused = Object.assign(new Error('connect ECONNREFUSED ::1:443'), {
+      code: 'ECONNREFUSED',
+      config: { body: SENTINEL },
+    });
+    const out = serializeError(new AggregateError([refused, dataError()])) as Record<string, any>;
+    expect(out.aggregateErrors).toHaveLength(2);
+    expect(out.aggregateErrors[0].message).toBe('connect ECONNREFUSED ::1:443');
+    expect(out.aggregateErrors[0].code).toBe('ECONNREFUSED');
+    expect(out.aggregateErrors[0]).not.toHaveProperty('config');
+    expect(out.aggregateErrors[1].code).toBe('22P02');
+    expect(JSON.stringify(out)).not.toContain(SENTINEL);
+  });
+
+  it('drops entries of an errors list that are not errors', () => {
+    const err = Object.assign(new Error('wrap'), { errors: [SENTINEL, { value: SENTINEL }] });
+    expect(JSON.stringify(serializeError(err))).not.toContain(SENTINEL);
+  });
+
   it('returns non-errors unchanged', () => {
     const obj = { a: 1 };
     expect(serializeError('text')).toBe('text');

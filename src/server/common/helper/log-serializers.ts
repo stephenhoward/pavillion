@@ -126,8 +126,10 @@ export function serializeError(err: unknown): unknown {
   if (isErrorLike(err.cause)) {
     out.cause = serializeError(err.cause);
   }
-  if (Array.isArray(err.aggregateErrors)) {
-    out.aggregateErrors = err.aggregateErrors.map(serializeError);
+  // An AggregateError keeps its inner errors in `errors`; they are logged under
+  // pino's `aggregateErrors` key. Entries that are not errors are dropped.
+  if (Array.isArray(err.errors)) {
+    out.aggregateErrors = err.errors.filter(isErrorLike).map(serializeError);
   }
   return out;
 }

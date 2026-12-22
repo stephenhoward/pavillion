@@ -21,6 +21,9 @@ function buildApp() {
   router.post('/invitations/:code', (_req, res) => { res.json({ ok: true }); });
   router.post('/boom', () => { throw new Error('plain failure'); });
   app.use('/api/v1', router);
+  app.get(['/api/public/v1/reports/verify/:token', '/auth/apply/confirm/:token'], () => {
+    throw new Error('plain failure');
+  });
   app.use(globalErrorHandler);
   return app;
 }
@@ -66,6 +69,18 @@ describe('globalErrorHandler logging', () => {
     expect(entry.err.stack).toContain('plain failure');
     expect(entry.context).toContain('/api/v1/boom');
   });
+
+  for (const prefix of ['/api/public/v1/reports/verify/', '/auth/apply/confirm/']) {
+    it(`redacts the token after ${prefix} when the error goes through logError`, async () => {
+      const res = await request(buildApp()).get(`${prefix}SENTINELTOKEN`);
+      expect(res.status).toBe(500);
+      const entry = parsed()[0];
+      expect(entry.level).toBe(50);
+      expect(entry.err.message).toBe('plain failure');
+      expect(entry.context).toBe(`Unhandled error in GET ${prefix}[redacted]`);
+      expect(lines.join('')).not.toContain('SENTINELTOKEN');
+    });
+  }
 
   it('logs an over-limit body as 413 at warn', async () => {
     const res = await request(buildApp())
