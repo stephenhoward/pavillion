@@ -1,5 +1,5 @@
 import config from 'config';
-import { decode } from 'he';
+import { decode, encode } from 'he';
 import { DateTime } from 'luxon';
 import striptags from 'striptags';
 
@@ -232,7 +232,7 @@ class EventObject extends ActivityPubObject {
     if (primaryDescription.trim().length > 0) {
       result.summary = primaryDescription;
       // content: HTML-wrapped description for interop (Mobilizon, Gancio, Friendica)
-      result.content = `<p>${primaryDescription}</p>`;
+      result.content = `<p>${encode(primaryDescription)}</p>`;
     }
 
     // endTime: the base schedule's eventEndTime if it has one, otherwise
@@ -328,7 +328,7 @@ class EventObject extends ActivityPubObject {
         // contentMap: HTML-wrapped descriptions for interop (Mobilizon, Gancio, Friendica)
         const contentMap: Record<string, string> = Object.create(null);
         for (const [lang, desc] of Object.entries(summaryMap)) {
-          contentMap[lang] = `<p>${desc}</p>`;
+          contentMap[lang] = `<p>${encode(desc)}</p>`;
         }
         result.contentMap = contentMap;
       }
