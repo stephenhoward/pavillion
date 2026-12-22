@@ -231,3 +231,15 @@ form.repeats {
     font-weight: var(--pav-font-weight-medium);
   }
 }
+
+// The event editor's no-dates line (edit_event.vue) sits on a scrolling page,
+// so it reserves nothing: while idle it collapses to no gap, still mounted and
+// never hidden so its next fill is announced. Once active the base and active
+// rules apply unchanged. Written out because & cannot sit inside :not().
+.recurrence-warning--fit:not(.recurrence-warning--active) {
+  min-block-size: 0;
+  margin-block: 0;
+  padding: 0;
+  border-width: 0;
+  overflow: hidden;
+}

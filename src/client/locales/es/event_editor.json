@@ -160,6 +160,7 @@
     "occurrences": "ocurrencias",
     "on_date": "el",
     "warning_fewer_than_two": "Esta regla genera menos de dos ocurrencias, así que el evento no se repetirá.",
+    "no_dates": "Este evento no tiene fechas. Revisa su fecha de finalización y su regla de repetición.",
     "remove_schedule": "Eliminar esta programación",
     "start_date_label": "Fecha",
     "start_time_label": "Hora",

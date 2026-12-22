@@ -160,6 +160,7 @@
     "occurrences": "occurrences",
     "on_date": "le",
     "warning_fewer_than_two": "Cette règle produit moins de deux occurrences, donc l'événement ne se répétera pas.",
+    "no_dates": "Cet événement n'a aucune date. Vérifiez sa date de fin et sa règle de répétition.",
     "remove_schedule": "Supprimer cette planification",
     "start_date_label": "Date",
     "start_time_label": "Heure",

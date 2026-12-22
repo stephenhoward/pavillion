@@ -160,6 +160,7 @@
     "occurrences": "occurrences",
     "on_date": "on",
     "warning_fewer_than_two": "This rule makes fewer than two occurrences, so the event will not repeat.",
+    "no_dates": "This event has no dates. Check its end date and repeat rule.",
     "remove_schedule": "Remove this schedule",
     "start_date_label": "Date",
     "start_time_label": "Time",
