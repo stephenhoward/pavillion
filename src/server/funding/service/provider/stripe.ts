@@ -210,7 +210,7 @@ export class StripeAdapter implements PaymentProviderAdapter {
     // ProviderFactory caches one adapter per provider config, so this single
     // client serves every call path.
     this.stripe = new Stripe(apiKey, {
-      apiVersion: '2026-11-18.endive',
+      apiVersion: '2026-12-16.endive',
       timeout: 8000,
       maxNetworkRetries: 0,
     });
