@@ -1030,15 +1030,15 @@ worker_image() {
   printf '%s\n' "$image"
 }
 
-# backup_dir_container <dir> <docker run argument ...>: run a one-off
-# container that sees nothing but <dir>, mounted at /b, with no network, no
-# capabilities and a read-only root. --mount, unlike -v, fails on a missing
-# source instead of creating it.
-backup_dir_container() {
-  local dir="$1"
+# path_container <path> <docker run argument ...>: run a one-off container
+# that sees nothing but <path>, a file or a directory, mounted at /b, with no
+# network, no capabilities and a read-only root. --mount, unlike -v, fails on
+# a missing source instead of creating it.
+path_container() {
+  local path="$1"
   shift
   docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --read-only \
-    --mount "type=bind,src=${dir},dst=/b" "$@"
+    --mount "type=bind,src=${path},dst=/b" "$@"
 }
 
 # chown_backup_dir <dir> <gid> <image>: give <dir> to the container user and
@@ -1052,7 +1052,7 @@ chown_backup_dir() {
   if [[ "$uid" == 0 || "$uid" == "$CONTAINER_UID" ]]; then
     chown "${CONTAINER_UID}:${gid}" "$dir"
   else
-    backup_dir_container "$dir" --user 0 --cap-add CHOWN --entrypoint chown \
+    path_container "$dir" --user 0 --cap-add CHOWN --entrypoint chown \
       "$image" "${CONTAINER_UID}:${gid}" /b
   fi
 }
@@ -1064,6 +1064,28 @@ chown_backup_dir() {
 discard_backup_dir() {
   rmdir -- "$1" && return 0
   log_error "  Could not remove ${1} either. Remove it before re-running bin/deploy.sh: sudo rm -r ${1}"
+}
+
+# other_group_members <gid>: print, on one line joined by ", ", the accounts
+# other than the invoking user that are in group <gid>, whether listed as
+# members or having it as their primary group. Prints nothing when there are
+# none, or on a host with no getent.
+other_group_members() {
+  local gid="$1"
+  command -v getent >/dev/null || return 0
+  local operator members
+  operator="${SUDO_USER:-$(id -un)}"
+  # A group's member list leaves out accounts that have it as their primary
+  # group, so those come from passwd; below uid 1000 they are system accounts.
+  members=$({
+    getent group "$gid" | cut -d: -f4 | tr ',' '\n'
+    getent passwd | awk -F: -v gid="$gid" '$4 == gid && $3 >= 1000 { print $1 }'
+  } | grep -vFx -- "$operator" | grep . | sort -u | tr '\n' ' ') || true
+  if [[ -n "$members" ]]; then
+    members="${members% }"
+    printf '%s\n' "${members// /, }"
+  fi
+  return 0
 }
 
 # warn_backup_dir_readers <gid>: name the accounts other than the invoking
@@ -1079,15 +1101,9 @@ warn_backup_dir_readers() {
   if [[ -n "$owner" && "$owner" != "$operator" ]]; then
     log_warn "Database backups are owned by uid ${CONTAINER_UID}, which on this host is the account '${owner}': it can read them."
   fi
-  # A group's member list leaves out accounts that have it as their primary
-  # group, so those come from passwd; below uid 1000 they are system accounts.
-  members=$({
-    getent group "$gid" | cut -d: -f4 | tr ',' '\n'
-    getent passwd | awk -F: -v gid="$gid" '$4 == gid && $3 >= 1000 { print $1 }'
-  } | grep -vFx -- "$operator" | grep . | sort -u | tr '\n' ' ') || true
+  members=$(other_group_members "$gid")
   if [[ -n "$members" ]]; then
-    members="${members% }"
-    log_warn "Database backups are readable by group ${gid}, which other accounts on this host belong to: ${members// /, }."
+    log_warn "Database backups are readable by group ${gid}, which other accounts on this host belong to: ${members}."
   fi
   return 0
 }
@@ -1131,7 +1147,7 @@ ensure_backup_dir() {
     discard_backup_dir "$dir"
     return 1
   fi
-  if ! backup_dir_container "$dir" --user "$CONTAINER_UID" --entrypoint sh \
+  if ! path_container "$dir" --user "$CONTAINER_UID" --entrypoint sh \
     "$image" -c 'touch /b/.write-test && rm /b/.write-test'; then
     log_error "The container user (uid ${CONTAINER_UID}) could not write to the backups directory ${dir}."
     discard_backup_dir "$dir"
