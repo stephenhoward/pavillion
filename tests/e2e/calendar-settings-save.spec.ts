@@ -45,6 +45,9 @@ const UNSAVED = 'Unsaved changes';
  */
 const TAB = process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
 
+/** Long enough for the page's smooth scrolling to finish, had it started. */
+const SCROLL_SETTLE_MS = 1000;
+
 let env: TestEnvironment;
 
 // One server, tests in order. Not 'serial': a failing geometry check must not
@@ -248,6 +251,34 @@ test.describe('Calendar General settings on a phone', () => {
     await expect(dialog).toBeHidden();
     await expect(description).toHaveValue(typed);
     await expect(page).toHaveURL(env.baseURL + GENERAL.path);
+  });
+
+  test('moving focus to the docked Save button does not scroll the page', async ({ page }) => {
+    const { title, save } = await openGeneral(page);
+    const { dialog, stay } = leaveDialog(page);
+    const scrollY = () => page.evaluate(() => window.scrollY);
+
+    // WebKit drops focus when the link is tapped, so Stay hands it to Save.
+    await title.fill(unique('Unsaved title'));
+    const beforeStay = await scrollY();
+    await backLink(page, ADMIN_CALENDAR_NAME).tap();
+    await stay.tap();
+    await expect(dialog).toBeHidden();
+    await expect(save).toBeFocused();
+    await page.waitForTimeout(SCROLL_SETTLE_MS);
+    expect(await scrollY(), 'Stay leaves the page where it was').toBe(beforeStay);
+
+    // Tab into the bar from the control before it, without scrolling there.
+    await page.evaluate(() => {
+      const controls = [...document.querySelectorAll<HTMLElement>('main :is(button, input, select, textarea, a[href], [tabindex="0"])')]
+        .filter((el) => !el.closest('.save-bar') && el.checkVisibility() && !el.matches(':disabled'));
+      controls.at(-1)?.focus({ preventScroll: true });
+    });
+    const beforeTab = await scrollY();
+    await page.keyboard.press(TAB);
+    await expect(save).toBeFocused();
+    await page.waitForTimeout(SCROLL_SETTLE_MS);
+    expect(await scrollY(), 'Tab to Save leaves the page where it was').toBe(beforeTab);
   });
 
   test('an added language is kept through Stay, saved, and later removed', async ({ page }) => {
