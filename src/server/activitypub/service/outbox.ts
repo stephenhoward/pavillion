@@ -990,7 +990,13 @@ class ProcessOutboxService {
       }
 
       logger.info({ profileUrl }, 'Fetching actor document');
+      // Mastodon content-negotiates the actor URL: without an ActivityPub
+      // Accept it redirects to the HTML profile, which maxRedirects: 0 rejects.
       let response = await axios.get(profileUrl, {
+        headers: {
+          'Accept': 'application/activity+json',
+          'User-Agent': 'Pavillion ActivityPub Server',
+        },
         timeout: FEDERATION_HTTP_TIMEOUT_MS,
         maxRedirects: 0,
         ...federationRequestBounds(ACTOR_PROFILE_MAX_BYTES),
