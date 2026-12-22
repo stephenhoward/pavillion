@@ -1,6 +1,7 @@
 import { describe, test, expect } from 'vitest';
 import { CalendarEvent, URL_PROMPT_VALUES, UrlPrompt } from '@/common/model/events';
 import { InvalidExternalUrlError } from '@/common/exceptions/calendar';
+import { ValidationError } from '@/common/exceptions/base';
 
 describe('CalendarEvent Model - externalUrl and urlPrompt', () => {
   test('externalUrl defaults to null', () => {
@@ -155,5 +156,13 @@ describe('InvalidExternalUrlError', () => {
     const err = new InvalidExternalUrlError();
     expect(err).toBeInstanceOf(Error);
     expect(err).toBeInstanceOf(InvalidExternalUrlError);
+  });
+
+  test('is a ValidationError naming the externalUrl field', () => {
+    const err = new InvalidExternalUrlError('custom message');
+    expect(err).toBeInstanceOf(ValidationError);
+    expect(err.fields).toEqual({ externalUrl: ['invalid'] });
+    expect(err.name).toBe('InvalidExternalUrlError');
+    expect(err.message).toBe('custom message');
   });
 });

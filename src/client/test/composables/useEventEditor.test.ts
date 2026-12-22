@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import sinon from 'sinon';
 import { DateTime } from 'luxon';
+import i18next from 'i18next';
 import { createPinia, setActivePinia } from 'pinia';
 import { useEventEditor } from '@/client/composables/useEventEditor';
 import { CalendarEvent, CalendarEventSchedule, EventFrequency } from '@/common/model/events';
@@ -11,6 +12,9 @@ import CalendarService from '@/client/service/calendar';
 import EventService from '@/client/service/event';
 import CategoryService from '@/client/service/category';
 import ModelService from '@/client/service/models';
+import enEventEditor from '@/client/locales/en/event_editor.json';
+import esEventEditor from '@/client/locales/es/event_editor.json';
+import frEventEditor from '@/client/locales/fr/event_editor.json';
 
 // Create mock instances
 const mockRoute = {
@@ -1326,91 +1330,83 @@ describe('useEventEditor', () => {
   });
 
   describe('Server Field Error Parsing', () => {
-    it('should parse server field-level errors from response', async () => {
+    // The server sends each field's messages as a list of developer wording.
+    const saveRejectedWith = async (error: unknown) => {
       const calendar = new Calendar('cal-1', 'test-calendar');
 
       sandbox.stub(CalendarService.prototype, 'loadCalendars').resolves([calendar]);
+      sandbox.stub(EventService.prototype, 'saveEvent').rejects(error);
+      const translate = sandbox.stub(i18next, 't').callsFake(((key: string) => key) as any);
 
-      const serverError = {
-        response: {
-          data: {
-            error: 'Validation failed',
-            fields: {
-              title: 'Title is too long',
-              schedule: 'Invalid schedule configuration',
-            },
-          },
-        },
-      };
-      sandbox.stub(EventService.prototype, 'saveEvent').rejects(serverError);
+      const editor = useEventEditor();
 
-      const { state, fieldErrors, initializeEvent, saveEvent } = useEventEditor();
+      await editor.initializeEvent();
 
-      await initializeEvent();
+      editor.state.event!.content('en').name = 'Some Title';
+      editor.state.event!.schedules[0].startDate = DateTime.now();
 
-      state.event!.content('en').name = 'Some Title';
-      state.event!.schedules[0].startDate = DateTime.now();
+      await editor.saveEvent(vi.fn((key) => key));
 
-      const mockT = vi.fn((key) => key);
-      await saveEvent(mockT);
+      return { ...editor, translate };
+    };
 
-      expect(fieldErrors.title).toBe('Title is too long');
-      expect(fieldErrors.schedule).toBe('Invalid schedule configuration');
+    const serverError = (error: string, fields: Record<string, string[]>) => ({
+      response: { data: { error, errorName: 'ValidationError', fields } },
+    });
+
+    it('should mark the link field with its own message and hide the server text', async () => {
+      const { state, fieldErrors, translate } = await saveRejectedWith(
+        serverError('only http and https allowed', { externalUrl: ['invalid'] }),
+      );
+
+      expect({ ...fieldErrors }).toEqual({ externalUrl: 'external_link.error_invalid_url' });
+      expect(translate.calledWith('external_link.error_invalid_url', { ns: 'event_editor' })).toBe(true);
       expect(state.err).toBe('error_saving_event');
+      expect(state.errDetail).toBe('');
+    });
+
+    it('should mark both the link and button label fields', async () => {
+      const { state, fieldErrors } = await saveRejectedWith(
+        serverError('externalUrl and urlPrompt must be set together', {
+          externalUrl: ['required when urlPrompt is set'],
+          urlPrompt: ['required when externalUrl is set'],
+        }),
+      );
+
+      expect({ ...fieldErrors }).toEqual({
+        externalUrl: 'external_link.error_invalid_url',
+        urlPrompt: 'external_link.error_prompt_required',
+      });
+      expect(state.errDetail).toBe('');
+    });
+
+    it('should fall back to the save error banner for a field the editor cannot mark', async () => {
+      const { state, fieldErrors } = await saveRejectedWith(
+        serverError('imageAlt is too long', { imageAlt: ['too long'] }),
+      );
+
+      expect(Object.keys(fieldErrors).length).toBe(0);
+      expect(state.err).toBe('error_saving_event');
+      expect(state.errDetail).toBe('');
     });
 
     it('should still show generic error when server returns no field errors', async () => {
-      const calendar = new Calendar('cal-1', 'test-calendar');
-
-      sandbox.stub(CalendarService.prototype, 'loadCalendars').resolves([calendar]);
-      sandbox.stub(EventService.prototype, 'saveEvent').rejects(new Error('Network error'));
-
-      const { state, fieldErrors, initializeEvent, saveEvent } = useEventEditor();
-
-      await initializeEvent();
-
-      state.event!.content('en').name = 'Some Title';
-      state.event!.schedules[0].startDate = DateTime.now();
-
-      const mockT = vi.fn((key) => key);
-      await saveEvent(mockT);
+      const { state, fieldErrors } = await saveRejectedWith(new Error('Network error'));
 
       expect(state.err).toBe('error_saving_event');
+      expect(state.errDetail).toBe('Network error');
       expect(Object.keys(fieldErrors).length).toBe(0);
     });
 
-    it('should ignore non-string values in server field errors', async () => {
-      const calendar = new Calendar('cal-1', 'test-calendar');
-
-      sandbox.stub(CalendarService.prototype, 'loadCalendars').resolves([calendar]);
-
-      const serverError = {
-        response: {
-          data: {
-            error: 'Validation failed',
-            fields: {
-              title: 'Valid error message',
-              badField: 123,
-              anotherBad: null,
-            },
-          },
-        },
-      };
-      sandbox.stub(EventService.prototype, 'saveEvent').rejects(serverError);
-
-      const { state, fieldErrors, initializeEvent, saveEvent } = useEventEditor();
-
-      await initializeEvent();
-
-      state.event!.content('en').name = 'Some Title';
-      state.event!.schedules[0].startDate = DateTime.now();
-
-      const mockT = vi.fn((key) => key);
-      await saveEvent(mockT);
-
-      expect(fieldErrors.title).toBe('Valid error message');
-      expect(fieldErrors.badField).toBeUndefined();
-      expect(fieldErrors.anotherBad).toBeUndefined();
+    it.each([
+      ['en', enEventEditor],
+      ['es', esEventEditor],
+      ['fr', frEventEditor],
+    ])('should have the link field messages in %s', (_language, messages) => {
+      expect(messages.external_link.error_invalid_url).toEqual(expect.any(String));
+      expect(messages.external_link.error_invalid_url).not.toBe('');
+      expect(messages.external_link.error_prompt_required).toEqual(expect.any(String));
+      expect(messages.external_link.error_prompt_required).not.toBe('');
     });
   });
 });

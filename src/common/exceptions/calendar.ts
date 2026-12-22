@@ -1,3 +1,5 @@
+import { ValidationError } from '@/common/exceptions/base';
+
 /**
  * Custom error class for invalid calendar URL name format
  */
@@ -13,9 +15,9 @@ export class InvalidUrlNameError extends Error {
 /**
  * Custom error class for invalid external URL on an event
  */
-export class InvalidExternalUrlError extends Error {
+export class InvalidExternalUrlError extends ValidationError {
   constructor(message: string = 'invalid external url') {
-    super(message);
+    super(message, { externalUrl: ['invalid'] });
     this.name = 'InvalidExternalUrlError';
     // Maintaining proper prototype chain in ES5+
     Object.setPrototypeOf(this, InvalidExternalUrlError.prototype);

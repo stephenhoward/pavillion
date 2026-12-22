@@ -1,4 +1,5 @@
 import { ref, reactive, computed } from 'vue';
+import i18next from 'i18next';
 import { useRoute, useRouter } from 'vue-router';
 import { CalendarEvent } from '@/common/model/events';
 import { EventLocation } from '@/common/model/location';
@@ -38,6 +39,15 @@ export interface EventEditorState {
   mode: EditorMode;
   isDuplicationMode: boolean;
 }
+
+/**
+ * The editor's own message, in the `event_editor` namespace, for each field the
+ * server can reject. The server's messages are untranslated developer wording.
+ */
+const SERVER_FIELD_ERROR_KEYS: Record<string, string> = {
+  externalUrl: 'external_link.error_invalid_url',
+  urlPrompt: 'external_link.error_prompt_required',
+};
 
 /**
  * Checks whether an EventLocation has any meaningful data.
@@ -518,12 +528,14 @@ export function useEventEditor(defaultLanguage: string = 'en') {
         || '';
       state.errDetail = typeof serverMessage === 'string' ? serverMessage : '';
 
-      // Parse server field-level errors if present
+      // Mark the fields the server names. The detail line would repeat the
+      // server's untranslated text, so it is cleared.
       const serverFields = error?.response?.data?.fields;
       if (serverFields && typeof serverFields === 'object') {
-        for (const [field, message] of Object.entries(serverFields)) {
-          if (typeof message === 'string') {
-            fieldErrors[field] = message;
+        state.errDetail = '';
+        for (const field of Object.keys(serverFields)) {
+          if (Object.hasOwn(SERVER_FIELD_ERROR_KEYS, field)) {
+            fieldErrors[field] = i18next.t(SERVER_FIELD_ERROR_KEYS[field], { ns: 'event_editor' });
           }
         }
       }
