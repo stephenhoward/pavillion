@@ -19,6 +19,20 @@ function safeHostname(url: string): string | null {
   }
 }
 
+/**
+ * Host of a delivery recipient for log output and stored statuses: the URL's
+ * hostname for an actor URI, the domain of a user@domain handle, or
+ * 'unknown host' when neither can be read. Never the URI or handle itself.
+ */
+function recipientHost(recipient: string): string {
+  if (recipient.startsWith('http://') || recipient.startsWith('https://')) {
+    return safeHostname(recipient) || 'unknown host';
+  }
+  const at = recipient.lastIndexOf('@');
+  const domain = at >= 0 ? recipient.slice(at + 1) : '';
+  return domain || 'unknown host';
+}
+
 import { Calendar } from "@/common/model/calendar";
 import { ActivityPubOutboxMessageEntity, EventActivityEntity, FollowerCalendarEntity, FollowingCalendarEntity } from "@/server/activitypub/entity/activitypub";
 import { CalendarActorEntity } from "@/server/activitypub/entity/calendar_actor";
@@ -801,7 +815,13 @@ class ProcessOutboxService {
       return;
     }
     if (!inboxUrl) {
-      logger.info({ recipient }, 'Skipping message because no inbox found');
+      // An inbox that cannot be resolved is a failed delivery, not a skip: a
+      // silent ok hides a follower who never receives anything. The text names
+      // the host only, never the follower's URI or handle.
+      const host = recipientHost(recipient);
+      const errorMsg = `no inbox found for ${host}`;
+      logger.info({ recipientHost: host }, errorMsg);
+      deliveryErrors.push(errorMsg);
       return;
     }
     try {
