@@ -20,7 +20,7 @@ Sign-up itself varies by instance: some accept open applications through the sit
 
 ## Step 1: Log in
 
-Go to `https://your-instance.example/` and sign in with the email address and password you set up. Because you don't have a calendar yet, the **Calendar** tab opens on an empty page with one button: <Btn>Create Your Calendar</Btn>. Click it to open the new-calendar form. (Once you have a calendar, signing in lands you on it; with several, on the one you last used in this browser. To add another later, click the calendar name at the top of the page and choose <Btn>Create a new calendar</Btn>.)
+Go to `https://your-instance.example/` and sign in with the email address and password you set up. Because you don't have a calendar yet, the **Calendar** tab opens on an empty page with one button: <Btn>Create Your Calendar</Btn>. Click it to open the new-calendar form. (Once you have a calendar, signing in lands you on it; with several, on the one you last used in this browser. To add another later, click the calendar name at the top of the page and choose <Btn>Create a new calendar</Btn>. [Decide when to make a calendar](./when-to-create-a-calendar) helps you tell whether a second calendar or categories fit better.)
 
 ## Step 2: Create your calendar
 
