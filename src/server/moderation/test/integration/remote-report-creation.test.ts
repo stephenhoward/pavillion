@@ -169,6 +169,16 @@ describe('Federated report cap by registrable domain (integration)', () => {
     expect(await ReportEntity.count({ where: { event_id: eventId } })).toBe(MAX_PER_INSTANCE);
   });
 
+  it('counts reports from hosts with hyphen-edged labels against their registrable domain\'s budget', async () => {
+    // The URL parser accepts hosts that strict DNS validation rejects.
+    for (let i = 0; i < MAX_PER_INSTANCE; i++) {
+      await receiveFrom(`a${i}-.evil.example`);
+    }
+
+    await expect(receiveFrom('-b.evil.example')).rejects.toBeInstanceOf(FederatedReportRateLimitError);
+    expect(await ReportEntity.count({ where: { event_id: eventId } })).toBe(MAX_PER_INSTANCE);
+  });
+
   it('keeps separate budgets for tenants of a listed private suffix', async () => {
     for (let i = 0; i < MAX_PER_INSTANCE; i++) {
       await receiveFrom('alice.github.io');

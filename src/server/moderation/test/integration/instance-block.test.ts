@@ -73,6 +73,25 @@ describe('Instance blocks by registrable domain (integration)', () => {
     expect(await service.isInstanceBlocked('evil.example.org')).toBe(false);
   });
 
+  // The URL parser accepts hosts that strict DNS validation rejects.
+  it.each([
+    ['a label with a trailing hyphen', 'a-.evil.example'],
+    ['a label with a leading hyphen', '-a.evil.example'],
+  ])('blocks a host with %s under a blocked registrable domain', async (_label, host) => {
+    await service.blockInstance('evil.example', 'spam', admin.id);
+
+    expect(await service.isInstanceBlocked(host)).toBe(true);
+  });
+
+  it.each([
+    ['a label with a trailing hyphen', 'a-.evil.example'],
+    ['a label with a leading hyphen', '-a.evil.example'],
+  ])('stores the registrable domain of an entered host with %s', async (_label, host) => {
+    await expect(service.blockInstance(host, 'spam', admin.id))
+      .resolves.toMatchObject({ domain: 'evil.example' });
+    expect(await storedDomains()).toEqual(['evil.example']);
+  });
+
   it('keeps tenants of a private-section suffix apart', async () => {
     const blocked = await service.blockInstance('alice.github.io', 'spam', admin.id);
 

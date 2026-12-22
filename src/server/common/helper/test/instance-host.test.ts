@@ -13,6 +13,21 @@ import {
 // co.uk (ICANN section). `.example` is not on the list, so tldts's default
 // `*` rule makes it a suffix and evil.example a registrable domain.
 
+// The URL parser accepts hosts that strict DNS validation rejects; each of
+// these still has a registrable domain.
+const HOSTS_WITH_A_REGISTRABLE_DOMAIN: [string, string, string][] = [
+  ['a label with a trailing hyphen', 'a-.evil.example', 'evil.example'],
+  ['a label with a leading hyphen', '-a.evil.example', 'evil.example'],
+  ['a label with an exclamation mark', 'a!b.evil.example', 'evil.example'],
+  ['a label over 63 characters', `${'a'.repeat(70)}.evil.example`, 'evil.example'],
+  ['a host over 255 characters', `${'a.'.repeat(200)}evil.example`, 'evil.example'],
+  ['a host with an empty label left of its registrable domain', 'x..evil.example', 'evil.example'],
+  ['a host with an empty label after a label with a trailing hyphen', 'a-..evil.example', 'evil.example'],
+  ['a label with a trailing hyphen under a private-section tenant', 'a-.alice.github.io', 'alice.github.io'],
+  ['a host with a trailing dot', 'evil.example.', 'evil.example'],
+  ['a host with two trailing dots', 'evil.example..', 'evil.example'],
+];
+
 describe('normalizeInstanceHost', () => {
   it('returns the host lowercased with one trailing dot stripped', () => {
     expect(normalizeInstanceHost('EVIL.Example.')).toBe('evil.example');
@@ -81,6 +96,18 @@ describe('instanceRegistrableDomain', () => {
   it('returns null for an empty string', () => {
     expect(instanceRegistrableDomain('')).toBeNull();
   });
+
+  it('returns null for an IPv6 address', () => {
+    expect(instanceRegistrableDomain('[::1]')).toBeNull();
+  });
+
+  it('returns null for a host with an empty label inside its registrable domain', () => {
+    expect(instanceRegistrableDomain('a.evil..example')).toBeNull();
+  });
+
+  it.each(HOSTS_WITH_A_REGISTRABLE_DOMAIN)('returns the registrable domain for %s', (_label, host, domain) => {
+    expect(instanceRegistrableDomain(host)).toBe(domain);
+  });
 });
 
 describe('instanceDomainKey', () => {
@@ -117,6 +144,18 @@ describe('instanceDomainKey', () => {
 
   it('returns an empty string for an empty string', () => {
     expect(instanceDomainKey('')).toBe('');
+  });
+
+  it('returns an IPv6 address as itself', () => {
+    expect(instanceDomainKey('[::1]')).toBe('[::1]');
+  });
+
+  it('returns a host with an empty label inside its registrable domain as itself', () => {
+    expect(instanceDomainKey('a.evil..example')).toBe('a.evil..example');
+  });
+
+  it.each(HOSTS_WITH_A_REGISTRABLE_DOMAIN)('returns the registrable domain for %s', (_label, host, domain) => {
+    expect(instanceDomainKey(host)).toBe(domain);
   });
 });
 
@@ -161,5 +200,55 @@ describe('instanceBlockLookupHosts', () => {
 
   it('returns an empty list for an empty string', () => {
     expect(instanceBlockLookupHosts('')).toEqual([]);
+  });
+
+  it('returns a bare private-section suffix as the only entry', () => {
+    expect(instanceBlockLookupHosts('github.io')).toEqual(['github.io']);
+  });
+
+  it('returns an IPv6 address as the only entry', () => {
+    expect(instanceBlockLookupHosts('[::1]')).toEqual(['[::1]']);
+  });
+
+  it('returns a host with two trailing dots as the only entry', () => {
+    expect(instanceBlockLookupHosts('evil.example..')).toEqual(['evil.example.']);
+  });
+
+  // The URL parser accepts hosts that strict DNS validation rejects.
+  it.each([
+    ['a label with a trailing hyphen', 'a-.evil.example'],
+    ['a label with a leading hyphen', '-a.evil.example'],
+    ['a label with an exclamation mark', 'a!b.evil.example'],
+  ])('returns the host and its registrable domain for %s', (_label, host) => {
+    expect(instanceBlockLookupHosts(host)).toEqual([host, 'evil.example']);
+  });
+
+  it('returns the full walk for a host of exactly 253 characters', () => {
+    const host = `aa.${'a.'.repeat(119)}evil.example`;
+    expect(host).toHaveLength(253);
+
+    const hosts = instanceBlockLookupHosts(host);
+
+    expect(hosts).toHaveLength(121);
+    expect(hosts[0]).toBe(host);
+    expect(hosts[hosts.length - 1]).toBe('evil.example');
+  });
+
+  it('returns only the registrable domain for a host of 254 characters', () => {
+    const host = `${'a.'.repeat(121)}evil.example`;
+    expect(host).toHaveLength(254);
+
+    expect(instanceBlockLookupHosts(host)).toEqual(['evil.example']);
+  });
+
+  it('returns the private-section tenant and then the ICANN registrable domain for a host over 253 characters', () => {
+    const host = `${'a.'.repeat(120)}alice.github.io`;
+    expect(host).toHaveLength(255);
+
+    expect(instanceBlockLookupHosts(host)).toEqual(['alice.github.io', 'github.io']);
+  });
+
+  it('returns one entry for a host of several thousand labels', () => {
+    expect(instanceBlockLookupHosts(`${'a.'.repeat(5000)}evil.example`)).toEqual(['evil.example']);
   });
 });
