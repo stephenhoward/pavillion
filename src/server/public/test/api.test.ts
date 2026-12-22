@@ -208,7 +208,7 @@ describe('Public Calendar API', () => {
 
       const response = await request(testApp(router))
         .get('/handler')
-        .query({ categories: 'category-1' });
+        .query({ categories: CATEGORY_1 });
 
       if (response.status !== 200) {
         console.log('Response body:', response.body);
@@ -217,7 +217,7 @@ describe('Public Calendar API', () => {
       expect(response.body).toHaveLength(1);
       expect(instancesStub.calledWith(
         calendar,
-        sinon.match({ categories: ['category-1'] }),
+        sinon.match({ categories: [CATEGORY_1] }),
       )).toBe(true);
     });
 
@@ -242,17 +242,17 @@ describe('Public Calendar API', () => {
 
       const response = await request(testApp(router))
         .get('/handler')
-        .query({ categories: ['category-1', 'category-3', 'category-5'] });
+        .query({ categories: [CATEGORY_1, CATEGORY_3, CATEGORY_5] });
 
       expect(response.status).toBe(200);
       expect(response.body).toHaveLength(2);
       expect(instancesStub.calledWith(
         calendar,
-        sinon.match({ categories: ['category-1', 'category-3', 'category-5'] }),
+        sinon.match({ categories: [CATEGORY_1, CATEGORY_3, CATEGORY_5] }),
       )).toBe(true);
     });
 
-    it('should return 400 for invalid category names', async () => {
+    it('should return 400 when the service rejects the category ids', async () => {
       // Setup stubs for this specific test
       const calendar = new Calendar('cal-id', 'test-calendar');
       let calendarStub = apiSandbox.stub(publicInterface, 'getCalendarByName');
@@ -268,7 +268,7 @@ describe('Public Calendar API', () => {
 
       const response = await request(testApp(router))
         .get('/handler')
-        .query({ categories: ['invalid-category', 'non-existent'] });
+        .query({ categories: [CATEGORY_1, CATEGORY_3] });
 
       expect(response.status).toBe(400);
       expect(response.body.error).toBe('Invalid category IDs provided');
@@ -303,6 +303,10 @@ describe('Public Calendar API', () => {
 });
 
 import { Media } from '@/common/model/media';
+
+const CATEGORY_1 = '11111111-1111-4111-8111-111111111111';
+const CATEGORY_3 = '33333333-3333-4333-8333-333333333333';
+const CATEGORY_5 = '55555555-5555-4555-8555-555555555555';
 
 describe('Public Calendar API - Default Event Image Field Stripping', () => {
   let routes: CalendarRoutes;

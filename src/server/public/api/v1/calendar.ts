@@ -294,6 +294,12 @@ function singleOccurrenceStartOf(schedules: CalendarEventSchedule[]): string | n
 }
 
 /**
+ * Most category ids one events request may filter on. Matches the cap on a
+ * category mapping list, and leaves room to select every category of a calendar.
+ */
+const MAX_FILTER_CATEGORY_IDS = 100;
+
+/**
  * Shapes an instance object for public consumption via an explicit
  * allow-list. Prevents future additions to CalendarEventInstance.toObject()
  * from silently leaking internal fields (e.g., row UUID, calendarId,
@@ -610,6 +616,24 @@ export default class CalendarRoutes {
           if (categoryId.length > 0) {
             options.categories = [categoryId];
           }
+        }
+      }
+
+      if (options.categories) {
+        if (options.categories.length > MAX_FILTER_CATEGORY_IDS) {
+          res.status(400).json({
+            "error": `categories cannot exceed ${MAX_FILTER_CATEGORY_IDS} entries`,
+            errorName: 'ValidationError',
+          });
+          return;
+        }
+        // A non-UUID would fail PostgreSQL's uuid cast and answer 500
+        if (ExpressHelper.findInvalidUUIDs(options.categories).length > 0) {
+          res.status(400).json({
+            "error": "Invalid category IDs provided",
+            errorName: 'ValidationError',
+          });
+          return;
         }
       }
 
