@@ -14,6 +14,8 @@ export default defineConfig({
     isolate: true,
     maxWorkers: 4,
     teardownTimeout: 15000,
+    // No test reaches the network's resolver; see the file's header.
+    setupFiles: ['./src/server/common/test/lib/dns-stub.ts'],
     // Polling helpers in src/server/common/test/lib/test_polling.ts wait up to
     // DEFAULT_MAX_WAIT_MS (15000) before throwing a labelled error. Both
     // timeouts sit comfortably above that so the helper reports first, with its
