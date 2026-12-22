@@ -258,10 +258,13 @@ test.describe('Calendar General settings on a phone', () => {
     const { dialog, stay } = leaveDialog(page);
     const scrollY = () => page.evaluate(() => window.scrollY);
 
-    // WebKit drops focus when the link is tapped, so Stay hands it to Save.
+    // Stay hands focus to Save when nothing had it as the dialog opened. A tap
+    // on the link leaves it that way in WebKit on macOS but focuses the link on
+    // Linux, so follow the link with a click event, which focuses nothing.
     await title.fill(unique('Unsaved title'));
+    await title.blur();
     const beforeStay = await scrollY();
-    await backLink(page, ADMIN_CALENDAR_NAME).tap();
+    await backLink(page, ADMIN_CALENDAR_NAME).dispatchEvent('click');
     await stay.tap();
     await expect(dialog).toBeHidden();
     await expect(save).toBeFocused();
