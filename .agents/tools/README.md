@@ -93,6 +93,31 @@ Things that look wrong but are not:
   That keeps a pushed migration intact, but the branch then stops following
   `main`.
 
+### `clear-backlog.ts`
+
+The mechanical half of `/clear-backlog`'s duplicate check. It belongs to a
+command rather than a skill, so it lives here.
+
+```bash
+npx tsx .agents/tools/clear-backlog.ts spec-overlap <candidate-id>...
+```
+
+`spec-overlap` (read-only) reads `bd list` once and, for each candidate, takes
+the backticked symbols and file paths from its title, description and design.
+It prints the beads in a spec tree that mention them, as leads to read.
+
+- Scope: beads not yet closed, with a `spec:*` label on themselves or any
+  ancestor, outside the candidate's own root. Title, description, design,
+  notes and acceptance criteria are searched, case-sensitively.
+- A term found in more than three trees is not counted and is listed in
+  `commonTerms`.
+- A hit needs two distinct terms. A term contained in another matched term,
+  such as a file name beside its full path, does not count separately.
+- At most five hits, most terms first; `totalHits` is the uncut count.
+
+It exits 0 whether or not there are hits, and 2 on a usage error, a `bd`
+failure or an unknown candidate id.
+
 ## Tooling that lives with its skill
 
 | Skill | CLI | Commands |
