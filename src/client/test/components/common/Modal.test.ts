@@ -81,4 +81,20 @@ describe('Modal', () => {
 
     expect(wrapper.emitted('close')).toHaveLength(1);
   });
+
+  it('ignores a cancel event bubbling up from a child file input', async () => {
+    const wrapper = await mountModal();
+    currentWrapper = wrapper;
+    await flushPromises();
+
+    const dialog = wrapper.find('dialog').element as HTMLDialogElement;
+    const input = document.createElement('input');
+    input.type = 'file';
+    dialog.appendChild(input);
+
+    input.dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true }));
+
+    expect(wrapper.emitted('close')).toBeUndefined();
+    expect(dialog.open).toBe(true);
+  });
 });
