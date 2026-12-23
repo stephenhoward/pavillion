@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import sinon from 'sinon';
+import { randomUUID } from 'crypto';
 import request from 'supertest';
 import express from 'express';
 import { EventEmitter } from 'events';
@@ -19,6 +20,9 @@ import { testApp } from '@/server/common/test/lib/express';
 import CalendarRoutes from '@/server/public/api/v1/calendar';
 import PublicCalendarInterface from '@/server/public/interface';
 import CalendarInterface from '@/server/calendar/interface';
+
+const CATEGORY_1 = randomUUID();
+const CATEGORY_2 = randomUUID();
 
 describe('Public Events API - Search and Filtering', () => {
   let routes: CalendarRoutes;
@@ -113,14 +117,62 @@ describe('Public Events API - Search and Filtering', () => {
 
       const response = await request(testApp(router))
         .get('/handler')
-        .query({ categories: ['cat-id-1', 'cat-id-2'] });
+        .query({ categories: [CATEGORY_1, CATEGORY_2] });
 
       expect(response.status).toBe(200);
       expect(response.body).toHaveLength(2);
       expect(filterStub.calledWith(
         calendar,
-        sinon.match({ categories: ['cat-id-1', 'cat-id-2'] }),
+        sinon.match({ categories: [CATEGORY_1, CATEGORY_2] }),
       )).toBe(true);
+    });
+  });
+
+  describe('GET /calendars/:calendar/events - Category ID Validation', () => {
+    const categoryIds = (count: number) => Array.from({ length: count }, () => randomUUID());
+
+    async function getEvents(categories: string | string[]) {
+      apiSandbox.stub(publicInterface, 'getCalendarByName').resolves(new Calendar('cal-id', 'test-calendar'));
+      const filterStub = apiSandbox.stub(publicInterface, 'listEventInstancesWithFilters').resolves([]);
+
+      router.get('/handler', (req, res) => {
+        req.params.calendar = 'test-calendar';
+        routes.listInstances(req, res);
+      });
+
+      const response = await request(testApp(router))
+        .get('/handler')
+        .query({ categories });
+
+      return { response, filterStub };
+    }
+
+    it.each([
+      ['a single non-UUID value', 'not-a-uuid'],
+      ['one non-UUID value among valid ids', [randomUUID(), 'not-a-uuid']],
+      ['comma-joined ids', `${randomUUID()},${randomUUID()}`],
+    ])('should reject %s with 400', async (_label, categories) => {
+      const { response, filterStub } = await getEvents(categories);
+
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: 'Invalid category IDs provided', errorName: 'ValidationError' });
+      expect(filterStub.called).toBe(false);
+    });
+
+    it('should accept 100 category ids', async () => {
+      const ids = categoryIds(100);
+      const { response, filterStub } = await getEvents(ids);
+
+      expect(response.status).toBe(200);
+      expect(filterStub.firstCall.args[1].categories).toEqual(ids);
+    });
+
+    it('should reject more than 100 category ids with 400', async () => {
+      const { response, filterStub } = await getEvents(categoryIds(101));
+
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ error: 'categories cannot exceed 100 entries', errorName: 'ValidationError' });
+      expect(filterStub.called).toBe(false);
     });
   });
 
@@ -194,7 +246,7 @@ describe('Public Events API - Search and Filtering', () => {
 
       const response = await request(testApp(router))
         .get('/handler')
-        .query({ search: 'yoga', categories: ['cat-id-1', 'cat-id-2'], startDate: '2025-11-15', endDate: '2025-11-21' });
+        .query({ search: 'yoga', categories: [CATEGORY_1, CATEGORY_2], startDate: '2025-11-15', endDate: '2025-11-21' });
 
       expect(response.status).toBe(200);
       expect(response.body).toHaveLength(1);
@@ -202,7 +254,7 @@ describe('Public Events API - Search and Filtering', () => {
         calendar,
         sinon.match({
           search: 'yoga',
-          categories: ['cat-id-1', 'cat-id-2'],
+          categories: [CATEGORY_1, CATEGORY_2],
           startDate: '2025-11-15',
           endDate: '2025-11-21',
         }),
