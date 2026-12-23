@@ -1828,6 +1828,8 @@ export interface DryRunResult {
   preflight: PreflightResult;
   gates: GatesResult['gates'];
   selection: Selection | null;
+  /** The selection in one line: `<root-id>`, `none`, or `none (parked: <id>, <id>)`. A failed gate shows only in `gates`. */
+  selected: string;
   chain_plan: unknown;
   /** The `bd` argv the run would write, or why it writes no label. */
   labels: string[] | string;
@@ -1837,14 +1839,16 @@ export interface DryRunResult {
 
 /**
  * Everything a real run would read before its first write, and nothing
- * written: preflight and gate readings with verdicts, the selection, the
- * chain plan from `stack.ts plan`, and the label write it would make. With
- * a lane it selects exactly what `gates` with that lane would.
+ * written: preflight and gate readings with verdicts, the selection and its
+ * one-line form, the chain plan from `stack.ts plan`, and the label write it
+ * would make. With a lane it selects exactly what `gates` with that lane would.
  */
 export function runDryRun(runner: Runner, now: Date, lane?: Lane): DryRunResult {
   const preflight = runPreflight(runner, null);
   const gates = runGates(runner, now, 'dry', lane);
   const selection = gates.selection;
+  const parked = selection?.parked.length ? ` (parked: ${selection.parked.join(', ')})` : '';
+  const selected = selection?.root ?? `none${parked}`;
   let chainPlan: unknown = null;
   let labels: string[] | string = 'none: nothing selected';
   if (selection?.root) {
@@ -1854,7 +1858,7 @@ export function runDryRun(runner: Runner, now: Date, lane?: Lane): DryRunResult 
       ? 'none: root already carries spec:building'
       : ['bd', ...stateWriteCommand(root, 'spec:building')];
   }
-  const result = { preflight, gates: gates.gates, selection, chain_plan: chainPlan, labels };
+  const result = { preflight, gates: gates.gates, selection, selected, chain_plan: chainPlan, labels };
   return lane === undefined ? result : { lane, ...result };
 }
 

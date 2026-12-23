@@ -94,7 +94,10 @@ commands:
                                 chain <k> level <n> implement|audit|build-gate|submit
   state-write <spec:label>      the bd update flags for spec:building, spec:built or spec:stalled
   dry-run [--lane=<office>]     preflight, gates, selection, chain plan, label write; writes nothing (JSON).
-                                With --lane= it selects exactly what gates with that lane would
+                                With --lane= it selects exactly what gates with that lane would.
+                                "selected" is the selection in one line: the root's id, none, or
+                                none (parked: <id>, <id>). A runner can skip the firing when it
+                                starts with none; a failed gate shows only in "gates"
   pr-text-check <file|->        a candidate PR title, body, branch name or commit log (- reads
                                 stdin) against the publication patterns (JSON); exit 1 = publish nothing
   submit-check <root-id> --leaf <id> --base <branch>
