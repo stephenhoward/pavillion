@@ -394,8 +394,10 @@ assert_eq "0" "$exit_code" "--skip-git-pull bypasses the pull and the dirty-tree
 #     write test) SHIM_RUN_WRITE_EXIT, both 0 by default. One whose entrypoint
 #     is cat (the config/local.yaml read check) exits with the next value of
 #     the comma list SHIM_RUN_CAT_EXITS, counted in <ws>/cat_calls, or 0 once
-#     the list is used up or unset; one whose entrypoint is chgrp exits
-#     SHIM_RUN_CHGRP_EXIT (default 0). Everything else succeeds silently.
+#     the list is used up or unset; it prints "shim file contents" on stdout,
+#     and a Docker error on stderr when that value is 125. One whose
+#     entrypoint is chgrp exits SHIM_RUN_CHGRP_EXIT (default 0). Everything
+#     else succeeds silently.
 #   id: uid SHIM_UID (default 4242), gid 4243, user name operator.
 #   getent: `passwd 1001` prints SHIM_PASSWD_1001, `passwd` SHIM_PASSWD and
 #     `group` SHIM_GROUP; exits 2 (not found) when that is unset.
@@ -436,6 +438,8 @@ case "\${1:-} \${2:-}" in
         calls=\$(cat "${ws}/cat_calls" 2>/dev/null || echo 0)
         echo "\$((calls+1))" > "${ws}/cat_calls"
         IFS=, read -r -a exits <<< "\${SHIM_RUN_CAT_EXITS:-}"
+        echo 'shim file contents'
+        if [[ "\${exits[calls]:-0}" == 125 ]]; then echo 'docker: shim daemon error' >&2; fi
         exit "\${exits[calls]:-0}" ;;
     esac ;;
 esac
@@ -1531,8 +1535,8 @@ main_ws() {
 # whose .env (mode 600, as install leaves it) holds every manifest secret and
 # the BACKUP_HOST_DIR of an existing directory, followed by the given lines,
 # and whose config/local.yaml (mode 600, as install leaves it) sets that
-# domain (no domain: key when it is empty). Both files exist, as on every working install, so main detects
-# upgrade mode.
+# domain (no domain: key when it is empty). Both files exist, as on every
+# working install, so main detects upgrade mode.
 upgrade_ws() {
   local domain="$1"
   shift
@@ -2510,6 +2514,13 @@ local_yaml_ws() {
   echo "$ws"
 }
 
+# link_local_yaml <ws>: move config/local.yaml to <ws>/real.yaml and leave a
+# symlink to it in its place.
+link_local_yaml() {
+  mv "$1/config/local.yaml" "$1/real.yaml"
+  ln -s "$1/real.yaml" "$1/config/local.yaml"
+}
+
 echo "test: a config/local.yaml the container user can read is left alone"
 ws=$(main_ws)
 output=$(deploy_main "$ws" SHIM_UID=1001 -- --domain=events.example.org)
@@ -2525,7 +2536,7 @@ while IFS='|' read -r mode expect; do
   warnings=$(warn_lines "$output")
   if [[ -n "$expect" ]]; then
     assert_eq "1" "$(count_lines "$warnings" 'config/local.yaml')" "[${mode}] one warning names the file"
-    assert_contains "$warnings" "${expect} ${ws}/config/local.yaml" "[${mode}] the warning gives the fix"
+    assert_contains "$warnings" "${expect} ${ws}/config/local.yaml, then re-run bin/deploy.sh" "[${mode}] the warning gives the fix and the re-run it needs"
   else
     assert_eq "" "$warnings" "[${mode}] no warning"
   fi
@@ -2535,12 +2546,27 @@ done <<'TABLE'
 644|chmod o-r
 TABLE
 
+echo "test: a readable config/local.yaml that is a symlink is accepted, its target untouched"
+while IFS='|' read -r mode warning_count; do
+  ws=$(local_yaml_ws "$mode")
+  link_local_yaml "$ws"
+  output=$(deploy_main "$ws" -- --skip-git-pull)
+  assert_eq "0" "${output##*EXIT:}" "[target ${mode}] exits 0"
+  assert_eq "pull volume-inspect run-read up " "$(docker_steps "$ws")" "[target ${mode}] one read check, no chmod or chgrp"
+  assert_eq "$mode" "$(file_mode "${ws}/real.yaml")" "[target ${mode}] the target's mode is unchanged"
+  assert_eq "$warning_count" "$(count_lines "$(warn_lines "$output")" '.')" "[target ${mode}] warnings: ${warning_count}"
+done <<'TABLE'
+600|0
+644|1
+TABLE
+
 echo "test: the read check runs as the image's own user and cannot write the file"
 read_call=$(grep -F -- '--entrypoint cat' "${ws}/docker.log" || true)
 assert_contains "$read_call" "--mount type=bind,src=${ws}/config/local.yaml,dst=/b,readonly " "the file is mounted read-only"
 assert_contains "$read_call" "--cap-drop ALL " "the check has no capabilities"
 assert_contains "$read_call" " ghcr.io/stephenhoward/pavillion:latest /b" "the check runs in the application image"
 assert_eq "" "$(printf '%s\n' "$read_call" | grep -E -- '--user|--cap-add' || true)" "the check sets no user and adds no capability"
+assert_contains "$read_call" "--log-driver none " "the file's contents stay out of the Docker daemon's logs"
 
 echo "test: a config/local.yaml the container user cannot read is repaired before the start"
 while IFS='|' read -r uid mode chgrp_step; do
@@ -2575,7 +2601,7 @@ assert_eq "0" "${output##*EXIT:}" "the install exits 0"
 assert_eq "640" "$(file_mode "${ws}/config/local.yaml")" "the file ends at mode 640"
 
 echo "test: a config/local.yaml that cannot be repaired exits 1 before the start"
-while IFS='|' read -r uid mode sets steps end_mode label; do
+while IFS='|' read -r uid mode sets steps end_mode label reason; do
   ws=$(local_yaml_ws "$mode")
   file="${ws}/config/local.yaml"
   read -r -a envs <<< "$sets"
@@ -2585,6 +2611,7 @@ while IFS='|' read -r uid mode sets steps end_mode label; do
   assert_eq "pull volume-inspect ${steps} " "$(docker_steps "$ws")" "[${label}] stops at the failed step, before up"
   assert_eq "$end_mode" "$(file_mode "$file")" "[${label}] the file is left at mode ${end_mode}"
   assert_contains "$errors" "config/local.yaml" "[${label}] the error names the file"
+  assert_contains "$errors" "$reason" "[${label}] the error says which step failed"
   assert_contains "$errors" "$(ls -ld "$file")" "[${label}] the error shows its owner, group and mode"
   for fix in "sudo chmod g= ${file}" "sudo chgrp 1001 ${file}" "sudo chmod g=r ${file}" "re-run bin/deploy.sh"; do
     assert_contains "$errors" "$fix" "[${label}] the error says: ${fix%% "${file}"}"
@@ -2594,23 +2621,53 @@ while IFS='|' read -r uid mode sets steps end_mode label; do
   assert_eq "0" "${output##*EXIT:}" "[${label}] the next run, with the fault gone, exits 0"
   assert_eq "640" "$(file_mode "$file")" "[${label}] and finishes the repair"
 done <<'TABLE'
-4242|600|SHIM_RUN_CAT_EXITS=1,1|run-read chmod-g-none run-chgrp chmod-g-r run-read|640|still unreadable
-0|600|SHIM_RUN_CAT_EXITS=1 SHIM_CHGRP_EXIT=1|run-read chmod-g-none chgrp|600|host chgrp fails
-4242|600|SHIM_RUN_CAT_EXITS=1 SHIM_RUN_CHGRP_EXIT=1|run-read chmod-g-none run-chgrp|600|container chgrp fails
-4242|660|SHIM_RUN_CAT_EXITS=1 SHIM_CHMOD_MODE=g= SHIM_CHMOD_EXIT=1|run-read chmod-g-none|660|first chmod fails
-4242|600|SHIM_RUN_CAT_EXITS=1 SHIM_CHMOD_MODE=g=r SHIM_CHMOD_EXIT=1|run-read chmod-g-none run-chgrp chmod-g-r|600|last chmod fails
+4242|600|SHIM_RUN_CAT_EXITS=1,1|run-read chmod-g-none run-chgrp chmod-g-r run-read|640|still unreadable|It is still unreadable after setting its group to 1001
+0|600|SHIM_RUN_CAT_EXITS=1 SHIM_CHGRP_EXIT=1|run-read chmod-g-none chgrp|600|host chgrp fails|Could not set its group to 1001.
+4242|600|SHIM_RUN_CAT_EXITS=1 SHIM_RUN_CHGRP_EXIT=1|run-read chmod-g-none run-chgrp|600|container chgrp fails|Could not set its group to 1001.
+4242|660|SHIM_RUN_CAT_EXITS=1 SHIM_CHMOD_MODE=g= SHIM_CHMOD_EXIT=1|run-read chmod-g-none|660|first chmod fails|Could not remove its group's access.
+4242|600|SHIM_RUN_CAT_EXITS=1 SHIM_CHMOD_MODE=g=r SHIM_CHMOD_EXIT=1|run-read chmod-g-none run-chgrp chmod-g-r|600|last chmod fails|Could not give its group read access.
 TABLE
 
 echo "test: an unreadable config/local.yaml that is a symlink is refused, its target untouched"
 ws=$(local_yaml_ws 600)
-mv "${ws}/config/local.yaml" "${ws}/real.yaml"
-ln -s "${ws}/real.yaml" "${ws}/config/local.yaml"
+link_local_yaml "$ws"
 output=$(deploy_main "$ws" SHIM_RUN_CAT_EXITS=1 -- --skip-git-pull)
 assert_eq "1" "${output##*EXIT:}" "exits 1"
 assert_eq "pull volume-inspect run-read " "$(docker_steps "$ws")" "no chmod, chgrp or up follows the read check"
 assert_eq "600" "$(file_mode "${ws}/real.yaml")" "the target's mode is unchanged"
 assert_contains "$(error_lines "$output")" "config/local.yaml is a symlink" "the error says why it was not repaired"
 assert_contains "$(error_lines "$output")" "sudo chgrp 1001 ${ws}/config/local.yaml" "the error gives the fix"
+assert_contains "$(error_lines "$output")" "$(ls -ld "${ws}/config/local.yaml")" "the error shows the link"
+assert_contains "$(error_lines "$output")" "$(ls -ldL "${ws}/config/local.yaml")" "the error shows the target's owner, group and mode"
+
+echo "test: the fix commands quote a path that contains a space"
+ws=$(local_yaml_ws 600)
+spaced="$(mktemp_dir)/with space"
+cp -Rp "$ws" "$spaced"
+add_deploy_shims "$spaced"
+output=$(deploy_main "$spaced" SHIM_RUN_CAT_EXITS=1,1 -- --skip-git-pull)
+assert_eq "1" "${output##*EXIT:}" "exits 1"
+quoted="${spaced% space}\\ space/config/local.yaml"
+for fix in "sudo chmod g= ${quoted}" "sudo chgrp 1001 ${quoted}" "sudo chmod g=r ${quoted}"; do
+  assert_contains "$(error_lines "$output")" "$fix" "the path is quoted in: ${fix%% "${quoted}"}"
+done
+
+echo "test: a read check Docker cannot run stops the run without blaming the file"
+while IFS='|' read -r exits steps end_mode label; do
+  ws=$(local_yaml_ws 600)
+  output=$(deploy_main "$ws" "SHIM_RUN_CAT_EXITS=${exits}" -- --skip-git-pull)
+  assert_eq "1" "${output##*EXIT:}" "[${label}] exits 1"
+  assert_eq "pull volume-inspect ${steps} " "$(docker_steps "$ws")" "[${label}] nothing follows the failed check"
+  assert_eq "$end_mode" "$(file_mode "${ws}/config/local.yaml")" "[${label}] the file is left at mode ${end_mode}"
+  assert_contains "$(error_lines "$output")" "Could not check whether the container user can read config/local.yaml: docker run exited 125." \
+    "[${label}] the error says the check did not run"
+  assert_contains "$output" "docker: shim daemon error" "[${label}] Docker's own error is shown"
+  assert_eq "" "$(printf '%s\n' "$output" | grep -E 'cannot read config|sudo|shim file contents' || true)" \
+    "[${label}] no permission problem is claimed and no file contents are shown"
+done <<'TABLE'
+125|run-read|600|first check
+1,125|run-read chmod-g-none run-chgrp chmod-g-r run-read|640|check after the repair
+TABLE
 
 echo "test: an unknown worker image stops before config/local.yaml is checked"
 ws=$(local_yaml_ws 600)
@@ -2627,6 +2684,11 @@ output=$(deploy_main "$ws" SHIM_RUN_CAT_EXITS=1,0 SHIM_PASSWD=dave:x:1500:1001::
 assert_eq "0" "${output##*EXIT:}" "the warning never fails the run"
 assert_eq "[WARN] config/local.yaml is readable by group 1001, which other accounts on this host belong to: dave, erin." \
   "$(warn_lines "$output")" "one warning names the primary-group account and the listed member"
+ws=$(local_yaml_ws 600)
+output=$(deploy_main "$ws" SHIM_RUN_CAT_EXITS=1,1 SHIM_GROUP=shared:x:1001:operator,erin -- --skip-git-pull)
+assert_eq "1" "${output##*EXIT:}" "[still unreadable] exits 1"
+assert_eq "[WARN] config/local.yaml is readable by group 1001, which other accounts on this host belong to: erin." \
+  "$(warn_lines "$output")" "[still unreadable] the group has access already, so its member is named"
 
 # ---- stale pavillion-backups volume ----
 
