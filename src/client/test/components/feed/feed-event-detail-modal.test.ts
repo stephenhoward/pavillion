@@ -139,6 +139,22 @@ describe('FeedEventDetailModal', () => {
     wrapper.unmount();
   });
 
+  it('ignores a cancel event bubbling up from a child file input', async () => {
+    const wrapper = mountModal(makeEvent());
+    await flushPromises();
+
+    const dialog = wrapper.find('dialog').element as HTMLDialogElement;
+    const input = document.createElement('input');
+    input.type = 'file';
+    dialog.appendChild(input);
+
+    input.dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true }));
+
+    expect(wrapper.emitted('close')).toBeUndefined();
+    expect(dialog.open).toBe(true);
+    wrapper.unmount();
+  });
+
   it('renders the event title, date, location and description', async () => {
     const event = makeEvent();
     Object.assign(event, { location: { name: 'Riverside Park' } });
