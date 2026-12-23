@@ -39,7 +39,7 @@ Then find the `ics.sync.dispatch_incomplete` line with that `calendarId` whose t
 **What to tell the owner:**
 
 - **Everything finished after all.** The matching `late_settled` line reads `incomplete: 0`. Nothing is missing; the sentence appeared because the wait ran out first.
-- **Some events failed.** The `late_settled` line reads more than `0`, or there is none and error lines sit around the import's time. Tell the owner that those events are saved on their calendar but didn't all get ready to send to their followers, and give the reason the error line names. Pavillion won't retry them. Editing an affected event on Pavillion runs the follow-up work again, and sends followers the event's current version as an update.
+- **Some events failed.** The `late_settled` line reads more than `0`, or there is none and error lines sit around the import's time. Tell the owner that those events are saved on their calendar but didn't all get ready to send to their followers, and give the reason the error line names. Pavillion won't retry them.
 
 There is no automatic remedy yet. Pavillion doesn't retry the failed work, and running the same import again won't either: an event that hasn't changed at the source is left as it is, so its follow-up work doesn't run a second time. Fix the cause the error lines name before the owner's next import.
 
