@@ -28,7 +28,6 @@ What an editor *cannot* do — these stay with the owner:
 - Invite or remove other editors
 - Cancel or resend pending invitations
 - Start or change a funding plan, including which calendars it covers
-- Delete the calendar itself
 
 That's the whole list. The split is roughly *content vs. identity*: editors shape what's *on* the calendar, the owner controls what the calendar *is* and who's authorized to shape it.
 
@@ -93,7 +92,7 @@ Almost every team eventually has the same conversation: *should we just make one
 Sharing one account looks easier on day one. One password to circulate, one inbox for invitation emails, no per-person account creation. The hidden costs show up later:
 
 - **No selective offboarding.** When someone rotates out, you have to change the shared password and notify everyone *else* of the new one. If you don't, the person who left still has access. If you do, you've turned a routine departure into a coordination problem affecting the whole team. Individual accounts make offboarding a single click — remove that editor, done.
-- **Permission inflation.** The shared login is usually the *owner* account, since that's where the calendar came from. That means everyone using it has owner powers, including the ability to change settings, manage funding, and delete the calendar itself. Individual editor accounts let people work on content without holding the keys to the calendar.
+- **Permission inflation.** The shared login is usually the *owner* account, since that's where the calendar came from. That means everyone using it has owner powers, including the ability to change settings and manage funding. Individual editor accounts let people work on content without holding the keys to the calendar.
 - **Password hygiene falls apart.** Shared passwords get written down, pasted into chats, sent in emails, never rotated, sometimes reused for other things. Personal passwords — paired with whatever the individual's normal authentication discipline is — are dramatically more secure in practice.
 
 The case where a shared account is *almost* defensible is "we have one volunteer who handles the calendar and we don't want to retrain a new person every six months when the role rotates." Even there, the right move is to add the new volunteer as their own editor before the old one rotates off, let them shadow for a week, then remove the previous editor. A week of overlap costs nothing; a forgotten shared password costs the next year of "wait, who has the login?"
