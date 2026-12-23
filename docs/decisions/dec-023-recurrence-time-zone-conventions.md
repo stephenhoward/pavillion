@@ -7,7 +7,7 @@
 
 ## Decision
 
-A recurring event keeps its local time across daylight-saving changes. Seven rules govern how zones are used and what happens to cancellations when schedules change, and one accepted exposure is recorded.
+A recurring event keeps its local time across daylight-saving changes. Seven rules govern how zones are used and what happens to cancellations when schedules change, and two accepted exposures are recorded.
 
 **1. Recurrence expands in the base schedule's zone.** Each occurrence steps in wall-clock time in the IANA zone of the event's base schedule. Expansion uses a floating wall-clock frame (`WallClockFrame` in `src/server/calendar/service/event_instance.ts`), not rrule's `tzid` option, because `tzid` takes offsets from the process zone and results would differ between machines. A schedule stored with zone `UTC` expands as a plain UTC series.
 
@@ -21,7 +21,7 @@ A recurring event keeps its local time across daylight-saving changes. Seven rul
 
 **6. The wire format carries the zone per schedule.** The schedule's `timezone` is carried on the wire and stored per schedule, but every write path (create, update and the inbound and import paths that replace schedules) passes the schedules through `normalizeScheduleZones` (`src/server/calendar/service/schedule_zones.ts`), which re-expresses each positive schedule in the base schedule's zone at unchanged instants, so an event written since normalization was introduced has one zone. Normalization runs only on write and no backfill migration was run, so an older event may still hold mixed zones until it is next written. It normalizes rather than rejects, so a peer or API client that sends mixed zones is never refused; no occurrence moves and no cancellation stops matching. Exclusion rows stay UTC instants (rule 3).
 
-**7. Cancellations follow an edit to the event's schedules where it is clear which occurrence they now belong to; the rest are removed.** When an event's positive schedules are edited, each single-date cancellation row is settled by `remapCancellations` (`src/server/calendar/service/cancellation_remap.ts`), with each side expanded in its own base schedule's frame (rule 1):
+**7. Cancellations follow an edit to the event's schedules where it is clear which occurrence they now belong to; the rest are removed.** This rule applies only on the instance that owns the event; a remote copy follows its origin instead (below). One path on the owning instance does not follow it: a remote editor's Update to an event owned here goes through `updateRemoteEvent`, which does not run `remapCancellations` and, when the Update carries schedules, deletes the stored cancellation rows it leaves out. When an event's positive schedules are edited, each single-date cancellation row is settled by `remapCancellations` (`src/server/calendar/service/cancellation_remap.ts`), with each side expanded in its own base schedule's frame (rule 1):
 
 - A row whose instant is still an occurrence of the edited schedules is kept.
 - A row that matched no occurrence before the edit is left alone. It is not deleted, so it becomes live again if a later edit puts an occurrence on its instant.
@@ -33,7 +33,11 @@ A schedule still exists when the edited event has a schedule with its id. A lone
 
 Collisions resolve the same way whatever the row order: rows that stay claim their instants first, a row moving onto a claimed instant is removed, and of several rows moving onto one free instant the one with the lowest id survives. The surviving row is hidden if any row in the collision was, so a collision never publishes a date the owner hid. A moved row is written as the occurrence's UTC instant (rule 3). Rows beyond the remap's walk limits are left untouched, as are recurring cancellation rows, which only legacy data holds because inbound recurring exclusions are no longer stored (rule 3).
 
+**A remote copy mirrors its origin's schedules.** The origin settles cancellations before it sends an Update, so a follower does not settle them again. When an inbound Update carries schedules, the remote copy (an event whose `calendar_id` is null) has all its schedule rows, cancellations included, replaced by the ones sent. The payload's schedule ids are never stored or matched: `updateRemoteEvent` (`src/server/calendar/service/events.ts`) removes them with `withoutScheduleIds` (`src/server/calendar/service/inbound_schedules.ts`), and each entry is written as a new row. It is not an exact copy of what was sent: the entries rule 3 drops are left out, and positive schedules are normalized to one zone (rule 6).
+
 **Accepted exposure: hidden cancellations federate.** A cancellation that is hidden from the public stays in `pavillion:schedules` on the ActivityPub object so that peers can honour it. The public API strips schedules (`toPublicEventObject` in `src/server/public/api/v1/calendar.ts` drops them), but the ActivityPub object is fetchable by anyone, so a hidden date is readable by anyone who fetches that object. This exposure is accepted by the owner (2026-11-06). It is an owner-configuration disclosure, not a [DEC-004](dec-004-privacy-first-public-access.md) matter: no attendee or visitor data is involved.
+
+**Accepted exposure: a recurring cancellation does not follow an edit.** Rule 7 never moves an exclusion row that has a frequency. When an owner changes the start time or zone of an event that has one, the occurrences move and the row does not, so the dates it hid become public again on this instance. A follower does not store such a row (rule 3), so those dates already show there. This exposure is accepted by the owner (2026-12-12).
 
 ## Context
 
@@ -56,5 +60,6 @@ Wall-clock stepping in a named zone is the only behaviour that matches what orga
 - The editor shows no notice when cancellations are removed: a removed row matched no occurrence of the edited event, so nothing it cancelled reappears.
 - A row that already matched no occurrence is left alone (rule 7), so it becomes live again if a later edit puts an occurrence on its instant.
 - An import that replaces an event's only schedule keeps its cancellations on a time or zone change, as an edit by id does.
+- Nothing on a follower may reference or annotate a remote copy's schedule rows, because the next Update that carries schedules replaces them all under new ids. A feature that needs to (a follower-local cancellation, hiding a remote occurrence, anything keyed on a schedule id) must first revisit the remote-copy branch of `updateRemoteEvent`.
 - Anyone fetching an event's ActivityPub object can read hidden cancellation dates.
 - Deployments run in UTC and do not set `TZ` (see `docs/deployment.md`).
