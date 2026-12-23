@@ -1291,8 +1291,18 @@ export default class EventInstanceService {
    * 2. Prune this event's rows at or after `now` that were not generated.
    *    For a recurring event, rows before `now` are its history in listings
    *    and are never deleted; a one-off event has no history to keep, so its
-   *    stale past rows are pruned too. If this fails, occurrences the edit removed linger until the
-   *    next rebuild; the event is never left without its future rows.
+   *    stale past rows are pruned too. If this fails, occurrences the edit
+   *    removed linger until the next rebuild; the event is never left without
+   *    its future rows.
+   *
+   * Two cases generate no rows and are handled on their own:
+   *
+   * - No positive (non-exclusion) schedule left: every row is deleted, past
+   *   ones included. A series that loses its last positive schedule loses its
+   *   past rows for good, because a rebuild only expands from `now`.
+   * - A one-off event whose only date carries a hidden cancellation: its row
+   *   is kept. Read paths filter it out, and restoring the date does not
+   *   rebuild, so a deleted row would leave the restored event unlisted.
    */
   async buildEventInstances(event: CalendarEvent, now: Date = new Date()): Promise<void> {
 
@@ -1317,14 +1327,25 @@ export default class EventInstanceService {
       });
     }
 
+    const positiveSchedules = event.schedules.filter(schedule => !schedule.isExclusion);
+    if ( ! positiveSchedules.length ) {
+      await EventInstanceEntity.destroy({ where: { event_id: event.id } });
+      return;
+    }
+
     // A one-off event has no recurrence to keep history for: when it moves,
     // its old past row is stale, so the prune covers past rows too. A
     // recurring event keeps its past occurrences as history.
-    const isRecurring = event.schedules.some(schedule =>
-      !schedule.isExclusion
-      && schedule.frequency !== null
+    const isRecurring = positiveSchedules.some(schedule =>
+      schedule.frequency !== null
       && FREQUENCY_MAP[schedule.frequency] !== undefined,
     );
+
+    // The one-off's date is hidden, not gone: keep its row for a restore.
+    if ( ! isRecurring && ! rows.length ) {
+      return;
+    }
+
     const startTimeFilter: Record<symbol, unknown> = isRecurring ? { [Op.gte]: now } : {};
     if ( rows.length ) {
       startTimeFilter[Op.notIn] = rows.map(row => row.start_time);
