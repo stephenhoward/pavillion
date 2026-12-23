@@ -6,8 +6,8 @@
  * and the dry run.
  *
  * Exports:
- *   Constants: QUEUE_GATE, GH_PR_LIMIT, MAX_FIRINGS, ROOT_ID, RUN_ID, REPORT_DIR, LOCK_PATH,
- *     TRUNK, STALL_REPORT_MAX, LANES, UNLABELLED_LANE
+ *   Constants: QUEUE_GATE, GH_PR_LIMIT, MAX_FIRINGS, MAX_BUILDING_PER_LANE, ROOT_ID, RUN_ID,
+ *     REPORT_DIR, LOCK_PATH, TRUNK, STALL_REPORT_MAX, LANES, UNLABELLED_LANE
  *   Pure: validateFlags, parseLane, laneArgs, assertRootId, lockDecision,
  *     passingCi, queueGate, laneOf, filterLane,
  *     priorEpicGate, selectRoot, parkedOn, evaluateGates, scanNotes,
@@ -61,6 +61,9 @@ export const GH_PR_LIMIT = 200;
 
 /** The third counted firing still building stalls the root. */
 export const MAX_FIRINGS = 3;
+
+/** A lane with this many open spec:building roots, held and parked ones included, starts no new root. */
+export const MAX_BUILDING_PER_LANE = 2;
 
 export const ROOT_ID = /^pv-[a-z0-9]+(\.[0-9]+)*$/;
 
@@ -577,7 +580,7 @@ function openBuilding(b: BuildBead): boolean {
   return isRoot(b) && b.status !== 'closed' && labelsOf(b).includes('spec:building');
 }
 
-/** A root the prior-epic gate reads: spec:built, open or closed. */
+/** A root whose Build state block the prior-epic gate reads: spec:built, open or closed. */
 function gated(b: BuildBead): boolean {
   return labelsOf(b).includes('spec:built');
 }
@@ -627,13 +630,15 @@ export function filterLane(beads: BuildBead[], lane: Lane): LaneFilter {
 const UNLABELLED_NOTE = `taken as unlabelled into the ${UNLABELLED_LANE} lane`;
 
 /**
- * Gate 2: fails if any open PR is recorded in the last Build state block of
- * a spec:built root, open or closed. A missing or malformed block fails
- * closed: a spec:built root without its PR record is a missing field. A
- * malformed last block still gives up the PR numbers on its `chain <k>:`
- * lines (read leniently, this gate only); the malformation stays in the
- * reading. Only a block with no readable PR number fails closed. With a
- * lane, only that lane's spec:built roots count, and the reading names it.
+ * Gate 2: reads the PRs recorded in the last Build state block of every
+ * spec:built root, open or closed. An open PR on a well-formed block passes
+ * and is named: an epic waiting for review does not idle its lane, and the
+ * review-queue gate alone limits open PRs. A missing block fails closed: a
+ * spec:built root without its PR record is a missing field. A malformed last
+ * block still gives up the PR numbers on its `chain <k>:` lines (read
+ * leniently, this gate only); it fails if it has none or one is still open,
+ * else passes with the malformation in the reading. With a lane, only that
+ * lane's spec:built roots count, and the reading names it.
  */
 export function priorEpicGate(beads: BuildBead[], openPrs: Set<number>, lane?: Lane): Reading {
   if (lane === undefined) return priorEpicReading(beads, openPrs);
@@ -647,7 +652,8 @@ export function priorEpicGate(beads: BuildBead[], openPrs: Set<number>, lane?: L
 function priorEpicReading(beads: BuildBead[], openPrs: Set<number>): Reading {
   const check = 'prior-epic-in-review';
   const built = beads.filter(b => isRoot(b) && labelsOf(b).includes('spec:built'));
-  const hits: string[] = [];
+  const inReview: string[] = [];
+  const unsettled: string[] = [];
   const malformed: string[] = [];
   for (const root of built) {
     const parsed = parseBuildState(root.notes);
@@ -657,20 +663,24 @@ function priorEpicReading(beads: BuildBead[], openPrs: Set<number>): Reading {
       if (!recorded.length) return { check, verdict: 'fail', reading: `${root.id}: ${parsed.stall}` };
       malformed.push(`${root.id}: ${parsed.stall}`);
       const open = recorded.filter(n => openPrs.has(n));
-      if (open.length) hits.push(`${root.id} has open PR ${open.map(n => `#${n}`).join(', ')}`);
+      if (open.length) unsettled.push(`${root.id} has open PR ${open.map(n => `#${n}`).join(', ')}`);
       continue;
     }
     if (parsed.state === null) {
       return { check, verdict: 'fail', reading: `spec:built root ${root.id} has no Build state block` };
     }
     const open = parsed.state.prs.filter(n => openPrs.has(n));
-    if (open.length) hits.push(`${root.id} has open PR ${open.map(n => `#${n}`).join(', ')}`);
+    if (open.length) inReview.push(`${root.id} has open PR ${open.map(n => `#${n}`).join(', ')}`);
   }
-  if (hits.length) {
-    const tail = malformed.length ? ` (PRs read leniently from a malformed block: ${malformed.join('; ')})` : '';
-    return { check, verdict: 'fail', reading: hits.join('; ') + tail };
+  if (unsettled.length) {
+    const tail = ` (PRs read leniently from a malformed block: ${malformed.join('; ')})`;
+    return { check, verdict: 'fail', reading: unsettled.join('; ') + tail };
   }
   const note = malformed.length ? `; PRs read leniently from a malformed block (${malformed.join('; ')})` : '';
+  if (inReview.length) {
+    const bound = ' (open PRs on built roots are bounded by the review-queue gate)';
+    return { check, verdict: 'pass', reading: inReview.join('; ') + note + bound };
+  }
   return { check, verdict: 'pass', reading: `${built.length} spec:built root(s), none with an open recorded PR${note}` };
 }
 
@@ -702,7 +712,9 @@ function holdReason(b: BuildBead): string | null {
  * earliest ready among equals, ties by id. Time ready is the label-event
  * time when known, else the root's last `## Spec state` line, else
  * updated_at; an unparsable time skips the root rather than falling
- * through. Every skipped candidate is named with a reason.
+ * through. A ready root whose own lane is full (laneFull) is not eligible.
+ * Every skipped candidate is named with a reason, except that a full lane
+ * is named only when nothing resumes.
  *
  * With a lane, only that lane's roots are candidates (filterLane): a root
  * of another lane neither resumes nor blocks, a root with two office labels
@@ -717,6 +729,8 @@ interface CountedSelection {
   selection: Selection;
   /** `building <each spec:building root and why it does not resume>; ready <eligible spec:ready roots>`, over the roots selected from. */
   census: string;
+  /** Each full lane that kept a ready root out, as laneFull words it; empty on resume. */
+  fullLanes: string[];
 }
 
 function selectWithCensus(beads: BuildBead[], lane?: Lane, openPrs?: Set<number>, plans?: ChainPlans): CountedSelection {
@@ -726,9 +740,18 @@ function selectWithCensus(beads: BuildBead[], lane?: Lane, openPrs?: Set<number>
   };
   if (lane === undefined) return selectFrom(beads, [], beads, waitsOf);
   const filtered = filterLane(beads, lane);
-  const { selection, census } = selectFrom(filtered.beads, skipsReadBy(beads, filtered.skipped, selectable), beads, waitsOf);
+  const counted = selectFrom(filtered.beads, skipsReadBy(beads, filtered.skipped, selectable), beads, waitsOf);
+  const { selection } = counted;
   const unlabelled = selection.root !== null && filtered.unlabelled.has(selection.root);
-  return { selection: { ...selection, lane, unlabelled }, census };
+  return { ...counted, selection: { ...selection, lane, unlabelled } };
+}
+
+/** Why a ready root's own lane takes no new root, or null when it has room. `all` is every loaded bead; a root in no lane has no cap and counts toward none. */
+function laneFull(b: BuildBead, all: BuildBead[]): string | null {
+  const own = laneOf(b);
+  if ('conflict' in own) return null;
+  const count = all.filter(openBuilding).map(laneOf).filter(of => 'lane' in of && of.lane === own.lane).length;
+  return count < MAX_BUILDING_PER_LANE ? null : `lane ${own.lane} holds ${count} spec:building roots (the cap)`;
 }
 
 /** The ids a bead's `blocks` rows name, in either row shape `bd` prints. */
@@ -821,6 +844,7 @@ function selectFrom(
   }
 
   const candidates: { id: string; priority: number; at: string; source: ReadySource }[] = [];
+  const fullLanes = new Set<string>();
   for (const b of roots.filter(r => labelsOf(r).includes('spec:ready'))) {
     const state = parseBuildState(b.notes);
     const noted = parseSpecState(b.notes);
@@ -844,18 +868,29 @@ function selectFrom(
       skipped.push({ id: b.id, reason: `unparsable ${candidate.source} timestamp ${JSON.stringify(candidate.at)}` });
       continue;
     }
+    // Last, so a root ineligible for another reason keeps that reason.
+    const full = laneFull(b, all);
+    if (full) {
+      // On resume no ready root starts anyway, so the cap is not what kept this one out.
+      if (resume === null) {
+        skipped.push({ id: b.id, reason: full });
+        fullLanes.add(full);
+      }
+      continue;
+    }
     candidates.push(candidate);
   }
 
   const census = `building ${building.join(', ') || 'none'}; ready ${candidates.length}`;
+  const counts = { census, fullLanes: [...fullLanes] };
   const none = { priority: null, source: null, at: null, skipped, parked };
-  if (resume !== null) return { selection: { root: resume, kind: 'resume', ...none }, census };
+  if (resume !== null) return { selection: { root: resume, kind: 'resume', ...none }, ...counts };
   candidates.sort((a, b) => a.priority - b.priority || Date.parse(a.at) - Date.parse(b.at) || a.id.localeCompare(b.id));
   const pick = candidates[0];
-  if (!pick) return { selection: { root: null, kind: null, ...none }, census };
+  if (!pick) return { selection: { root: null, kind: null, ...none }, ...counts };
   return {
     selection: { root: pick.id, kind: 'ready', priority: pick.priority, source: pick.source, at: pick.at, skipped, parked },
-    census,
+    ...counts,
   };
 }
 
@@ -890,9 +925,12 @@ function openPrNumbers(prs: PrRow[] | Failure): Set<number> | undefined {
 /**
  * The four gates, in order. A real run evaluates none after the first
  * failure (`not-run`); a dry run evaluates all of them. Resume skips gates 2
- * and 4 and keeps the queue gate. A lane narrows gates 1, 2 and 4 to its
- * roots; the queue gate stays global. The readings of gates 1 and 4 end with
- * the census of the roots selected from.
+ * and 4 and keeps the queue gate. Gate 2 fails on a spec:built root's
+ * missing or malformed PR record, not on its open PRs, which only the queue
+ * gate limits. A lane narrows gates 1, 2 and 4 to its roots; the queue gate
+ * stays global. The readings of gates 1 and 4 end with the census of the
+ * roots selected from; with nothing to build, each full lane that kept a
+ * ready root out follows it.
  */
 export function evaluateGates({ beads, prs, plans, now, mode, lane }: GatesInput): GatesResult {
   const gates: Reading[] = [];
@@ -932,9 +970,10 @@ export function evaluateGates({ beads, prs, plans, now, mode, lane }: GatesInput
 
   if (halted()) add(notRun('nothing-to-build'));
   else if (resuming) add({ check: 'nothing-to-build', verdict: 'skipped', reading: 'resuming' });
-  else if (selection === null) add({ check: 'nothing-to-build', verdict: 'fail', reading: 'no bead reading' });
+  else if (counted === null || selection === null) add({ check: 'nothing-to-build', verdict: 'fail', reading: 'no bead reading' });
   else if (selection.root === null) {
-    add({ check: 'nothing-to-build', verdict: 'fail', reading: `no eligible spec:ready or spec:building root${inLane}${census}` });
+    const reading = [`no eligible spec:ready or spec:building root${inLane}${census}`, ...counted.fullLanes].join('; ');
+    add({ check: 'nothing-to-build', verdict: 'fail', reading });
   }
   else {
     const reading = `selected ${selection.root}${inLane} (P${selection.priority}, ready ${selection.at} by ${selection.source})${unlabelled}${census}`;

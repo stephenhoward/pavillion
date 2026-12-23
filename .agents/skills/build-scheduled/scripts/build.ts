@@ -64,8 +64,12 @@ commands:
                                 each gate's reading and verdict, in order (JSON).
                                 --lane= restricts resume, the prior-epic gate and
                                 selection to one office's roots; the queue gate stays global.
+                                The prior-epic gate names a spec:built root's open PRs and
+                                passes; it fails on a missing Build state block, or a malformed
+                                one with no readable PR or one still open.
                                 A parked spec:building root, one that can only wait for a PR
-                                to merge or a bead to close, is skipped and named with its waits
+                                to merge or a bead to close, is skipped and named with its waits.
+                                A lane with two or more spec:building roots starts no other
   select [--lane=<office>]      selected root, priority, time-ready source, skipped roots (JSON);
                                 the root gates with that lane selects. A parked root is skipped
                                 and named in "parked"
