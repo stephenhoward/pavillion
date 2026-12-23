@@ -2617,6 +2617,81 @@ describe('firing hand-off from build-state to write', () => {
     expect(write(runner, 701, { ...printed(runner), stopped: 'budget: context 75%' })).toMatchObject({ ok: true });
     expect(recorded(runner)).toEqual(['3 none', '1 resume', '1 none', '1 none', '1 none', '2 none']);
   });
+
+  describe('with two roots under one run id', () => {
+    /** One runner over two memoryRoots: a call naming a root goes to that root's, which knows its root as pv-r. */
+    function twoRoots(a: BuildBead, b: BuildBead) {
+      const held = { a: memoryRoot(a), b: memoryRoot(b) };
+      const runner: Runner = (cmd, args) => {
+        const own = Object.values(held).find(m => m.root.id === args[1]);
+        return own ? own(cmd, args.map(arg => (arg === own.root.id ? 'pv-r' : arg))) : failed(`unexpected call: ${[cmd, ...args].join(' ')}`);
+      };
+      return { runner, ...held };
+    }
+
+    /** A spec:building root whose last block, an earlier firing's, records `firings`. */
+    const resumed = (id: string, firings: number) => {
+      const [root] = waiting(id, 101);
+      return { ...root, notes: root.notes!.replace('firings: 1', `firings: ${firings}`) };
+    };
+    const PARKED = {
+      chains: [{ levels: [{ branch: 'feat.alpha-one', pr: 101 }], next: 'done' }, { levels: [], next: 'fix.beta-one' }],
+      stopped: 'no level runnable',
+    };
+    const lastFiring = (m: { root: BuildBead }) => parseBuildState(m.root.notes).state?.firing;
+
+    it('counts the firing once on each root it writes, under the same firing line', () => {
+      const { runner, a, b } = twoRoots(resumed('pv-a', 1), ready('pv-b', '2026-11-01T00:00:00Z'));
+      expect(write(runner, 800, PARKED, { root: 'pv-a' })).toMatchObject({ ok: true });
+
+      const first = { chains: [{ levels: [], next: 'feat.alpha-one' }, { levels: [], next: 'fix.beta-one' }], stopped: 'none' };
+      expect(write(runner, 800, first, { root: 'pv-b', label: 'spec:building', firing: null })).toMatchObject({ ok: true });
+      expect(write(runner, 800, PARKED, { root: 'pv-b' })).toMatchObject({ ok: true });
+
+      expect(recorded(a)).toEqual(['1 none', '2 none']);
+      expect(recorded(b)).toEqual(['0 none', '1 none']);
+      expect([lastFiring(a), lastFiring(b)]).toEqual([runId(800), runId(800)]);
+    });
+
+    it('leaves a parked root it did not write at its count, and a later firing counts from that root\'s own last block', () => {
+      const { runner, a, b } = twoRoots(resumed('pv-a', 1), resumed('pv-b', 1));
+      const parked = structuredClone(a.root);
+      expect(write(runner, 800, PARKED, { root: 'pv-b' })).toMatchObject({ ok: true });
+      expect(recorded(b)).toEqual(['1 none', '2 none']);
+      expect(a.root).toEqual(parked);
+
+      // Counted from pv-b's block this would be a third firing, and refused.
+      expect(write(runner, 801, PARKED, { root: 'pv-a' })).toMatchObject({ ok: true });
+      expect(recorded(a)).toEqual(['1 none', '2 none']);
+    });
+
+    it('stalls the root at its firing limit without touching the other root or its count', () => {
+      const { runner, a, b } = twoRoots(resumed('pv-a', MAX_FIRINGS - 1), resumed('pv-b', 1));
+      const before = structuredClone({ a: a.root, b: b.root });
+      expect(write(runner, 800, PARKED, { root: 'pv-a' })).toMatchObject({ ok: false, reading: expect.stringMatching(/firing-limit/) });
+      expect(a.root).toEqual(before.a);
+
+      const stall = { step: 'firing-limit', report: 'three counted firings' };
+      expect(write(runner, 800, { ...PARKED, stopped: 'stalled' }, { root: 'pv-a', label: 'spec:stalled', stall })).toMatchObject({ ok: true });
+      expect(a.root.labels).toEqual(['spec:stalled']);
+      expect(recorded(a).at(-1)).toBe(`${MAX_FIRINGS} none`);
+      expect(b.root).toEqual(before.b);
+
+      expect(write(runner, 800, PARKED, { root: 'pv-b' })).toMatchObject({ ok: true });
+      expect(recorded(b)).toEqual(['1 none', '2 none']);
+    });
+
+    it('refuses the second root\'s write once another run holds the lock, and changes neither root', () => {
+      const { runner, a, b } = twoRoots(resumed('pv-a', 1), resumed('pv-b', 1));
+      expect(write(runner, 800, PARKED, { root: 'pv-a' })).toMatchObject({ ok: true });
+      const before = structuredClone({ a: a.root, b: b.root });
+
+      // Firing 801 holds the lock; the write still names run 800.
+      expect(write(runner, 801, PARKED, { root: 'pv-b', run: runId(800) }))
+        .toMatchObject({ ok: false, reading: expect.stringMatching(/another run/) });
+      expect({ a: a.root, b: b.root }).toEqual(before);
+    });
+  });
 });
 
 describe('runValidatePrs', () => {
