@@ -1471,6 +1471,7 @@ describe('lanes', () => {
       const r = priorEpicGate([root], new Set([102]), 'product');
       expect(r.verdict).toBe('pass');
       expect(r.reading).toContain(`not counted, pv-x in no lane: carries ${office('product')} and ${office('operations')}`);
+      expect(r.reading).not.toContain('#102');
     });
 
     it('is the gate evaluateGates runs for the lane', () => {
@@ -3411,6 +3412,9 @@ describe('never merges', () => {
     '../build.ts',
     '../../../bead-branch-and-pr/scripts/lib/stack.ts',
     '../../../bead-wave-orchestration/SKILL.md',
+    '../../../git-workflow/stacking.md',
+    '../../../plan-scheduled/labels-and-blocks.md',
+    '../../../bead-branch-and-pr/SKILL.md',
   ];
 
   it('finds a forbidden line and lets a Never: line through', () => {

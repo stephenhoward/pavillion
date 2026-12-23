@@ -24,7 +24,7 @@ This command orchestrates around the skills below, which hold the authoritative 
 2. Confirm ready beads are enriched; enrich any that aren't before spawning implementers.
 3. Plan the epic's dependency chains and run up to 3 at a time, one stack level per bead, dispatching implementers per `implementer-prompt-template`; cascade per-bead auditors via `agent-discovery` as each bead closes.
 4. Gate each stack level with its own build-guardian, then submit it; run the advisory chain-end verification pass once a chain's levels are done.
-5. Cascade to the next wave of chains until no remaining chain has a ready head; run the blocking epic-completion sweep.
+5. Cascade to the next wave of chains until none can start; once every chain has all its levels submitted, run the blocking epic-completion sweep.
 
 ## Prerequisites
 
@@ -75,7 +75,7 @@ Display the enriched, ready beads and let the user proceed, select a subset, or 
 
 Invariants this command preserves:
 
-- Chains come from `stack.ts plan` over the epic's full child set, planned once per epic; a wave schedules the chains whose head bead is ready. Mid-chain beads belong to their chain and are never scheduled on their own.
+- Chains come from `stack.ts plan` over the epic's full child set, planned once per epic; a wave schedules the chains whose head bead is ready, except join stops, which wait for another chain's PR to merge. A chain the plan marks `stackedOn` is built straight after its blocker's submit (the skill's "Chains stacked on a blocker"). Mid-chain beads belong to their chain and are never scheduled on their own.
 - **HARD LIMIT: 3 chains in flight.** The first chain of a wave runs in this checkout; each additional concurrent chain runs in its own git worktree, with its agents dispatched there.
 - Each bead is one stack level, created with `stack.ts create` on its predecessor's branch; a chain's next level starts only after the previous level is submitted (Phase 6).
 - Never spawn an implementer for an unenriched bead (the refusal protocol in the template is a belt-and-braces backstop; the Phase 2 gate is the primary enforcement).
@@ -114,9 +114,9 @@ For each stack level, once it is ready for its build gate (Phase 4):
 2. **Red** — follow the skill's "Build-guardian failure (per-level gate)": the level is not submitted while red, and exhausted retries truncate the chain at that level.
 3. **Green** — submit the level with `stack.ts submit`, then set its title and body with `gh pr edit` per "PR shape". The chain's next level starts on top of it. `stack.ts submit` runs `gh stack submit --auto --open`: per `gh stack submit --help` (gh-stack 0.0.8), `--auto` only skips the interactive editor and takes auto-generated titles, and `--open` marks the PRs ready for review. Neither merges a PR or turns on auto-merge.
 
-When a chain's levels are complete, run the chain-end verification pass from the skill, in order: `cross-bead-integration-verifier` only if the chain has more than one bead, then `architecture-auditor`. The pass is **advisory** — its levels are already submitted, so findings go to a follow-up implementer or the wave summary rather than holding anything back. The blocking check is the Phase 7 sweep.
+When a chain's levels are complete, run the chain-end verification pass from the skill, in order: `cross-bead-integration-verifier` only if the chain has more than one bead (a stacked pair counts as one chain of two), then `architecture-auditor`. The pass is **advisory** — its levels are already submitted, so findings go to a follow-up implementer or the wave summary rather than holding anything back. The blocking check is the Phase 7 sweep.
 
-When every chain in the wave has finished, run `bd ready --parent <epic-id> --exclude-type decision` to find newly-ready chain heads. Each is put back through Phase 2's enrichment gate (a bead added after `/analyze-bead` ran may still need enrichment). Then repeat Phases 3-6 for the next wave until no remaining chain has a ready head.
+When every chain in the wave has finished or halted, run `bd ready --parent <epic-id> --exclude-type decision` to find newly-ready chain heads, leaving out join stops. Each is put back through Phase 2's enrichment gate (a bead added after `/analyze-bead` ran may still need enrichment). Then repeat Phases 3-6 for the next wave until no remaining chain can start. Go to Phase 7 only if every chain has all its levels submitted; otherwise stop with a report of the PRs submitted, any escalated beads and truncated chains, and what the waiting chains wait for.
 
 ### PHASE 7: Epic Completion Sweep
 
@@ -135,7 +135,7 @@ When every wave has closed and every bead is complete:
 5. Spawn matched agents in parallel (read-only; unbounded by the 3-chain cap). Pass `Spec: {spec_path}` when an agent's description accepts one.
 6. Collect verdicts. PASS / PASS WITH WARNINGS surface in the final report; FAIL blocks closing the epic and routes through build-guardian-style failure handling (investigator → implementer → rerun the affected level's build gate → redo the sweep).
 7. Close the epic: `bd close <epic-id>`.
-8. Emit the completion report: beads completed, the PR submitted for each stack level, verification results (including advisory chain-end findings), files changed, and any escalated beads or truncated chains. Merging is the maintainer's bottom-up ritual ([`stacking.md`](../skills/git-workflow/stacking.md) "Merge ritual"); this command never merges.
+8. Emit the completion report: beads completed, the PR submitted for each stack level, verification results (including advisory chain-end findings), and files changed. Merging is the maintainer's bottom-up ritual ([`stacking.md`](../skills/git-workflow/stacking.md) "Merge ritual"); this command never merges.
 
 ## Orchestration Options
 
@@ -172,7 +172,7 @@ Report the chain plan from `stack.ts plan`, enrichment status of each targeted b
 If a prior run was interrupted:
 1. Check which beads are already closed.
 2. Identify any in-progress beads (may need cleanup).
-3. Recover each chain's levels per [`bead-wave-orchestration`](../skills/bead-wave-orchestration/SKILL.md) "Resuming an interrupted run": a submitted level comes back with `gh stack checkout <pr-number>` (catching up with `stack.ts sync` first if a lower level merged); a level with no submitted PR is redone from its bead.
+3. Recover each chain's levels per [`bead-wave-orchestration`](../skills/bead-wave-orchestration/SKILL.md) "Resuming an interrupted run": a submitted level comes back with `gh stack checkout <pr-number>` (catching up with `stack.ts sync` first if a lower level merged); a level with no submitted PR is redone from its bead, except a stacked chain whose blocker is already submitted, which waits for that PR to merge.
 4. Re-run the Phase 2 enrichment gate on the remaining ready beads.
 5. Resume from the current wave state, reusing the standard Phase 3-6 flow.
 
