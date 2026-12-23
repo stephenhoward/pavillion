@@ -217,6 +217,29 @@ flight"** (bead + the label that matched), never under "needs your decision",
 and do not tag them `needs-human`. This check runs in every mode,
 `--triage-only` included.
 
+**Duplicate of a spec leaf.** A candidate can carry no `spec:*` label and
+still repeat work a spec tree already plans. Run the survivors of the label
+check through one search (it reads `bd list` once for all of them):
+
+```bash
+npx tsx .agents/tools/clear-backlog.ts spec-overlap <candidate-ids>
+```
+
+For each candidate it takes the backticked symbols and file paths from the
+title, description and design, and prints up to five beads, not yet closed
+and in a spec tree (a `spec:*` label on the bead or any ancestor), that
+mention two or more of them. Read each hit before deciding; a shared file is
+a lead, not a verdict:
+
+- the hit covers the candidate's change: list the candidate under **"spec in
+  flight"**, naming the hit and its label;
+- the hit covers part of it, or changes the same code another way: **"needs
+  your decision"**, naming the hit;
+- the hit only works nearby: keep the candidate.
+
+Empty `terms` means the bead names no symbol or path, so nothing was
+searched. This check runs in every mode, `--triage-only` included.
+
 ### PHASE 3: Execute Tier A (default)
 
 Dispatch one **lightweight implementer** subagent per surviving Tier A bead,
@@ -306,8 +329,9 @@ those two:
   `needs-human`-class blockers, tag the bead so a future run skips it:
   `bd update <id> --labels needs-human` (and a `--notes` explaining why).
 - **Spec in flight** list: every bead Phase 2 dropped for a `spec:*` label on
-  itself or its parent, with the matching label. No tagging — the spec
-  pipeline owns them.
+  itself or its parent, with the matching label. Also every
+  candidate dropped as a duplicate of a spec-tree bead, with that bead. No
+  tagging — the spec pipeline owns them.
 - **Tally**: open beads before → after; PRs opened this run; beads closed by
   merge in Phase 0b, counted separately from PRs opened.
 - **Suggested next**: what's left and why it's not for this command.
@@ -411,7 +435,7 @@ incrementally so a run cut off mid-sweep still leaves a record of what it did:
    A stand-down run writes the gate reading and stops.
 2. **Append each line when it happens**, not at the end:
    - a **needs-decision** line (with the reason) and a **spec in flight**
-     line (with the matching label) as Phase 2 drops the bead;
+     line (with the matching label or bead) as Phase 2 drops the bead;
    - a **deferred (Tier-A cap)**, **deferred (Tier-B cap)** or **deferred
      (medium cap)** line, with reasons, when the cap leaves the bead undispatched;
    - each **Tier-B** or **medium decision**, with the advisor's rationale, when the advisor
