@@ -16,6 +16,7 @@ assert_contains "$output" "--non-interactive" "help output mentions --non-intera
 assert_contains "$output" "--skip-git-pull" "help output lists --skip-git-pull"
 assert_contains "$output" "--domain" "help output lists --domain"
 assert_contains "$output" "BACKUP_HOST_DIR" "help output documents BACKUP_HOST_DIR"
+assert_contains "$output" "config/local.yaml access:" "help output documents who can read config/local.yaml"
 assert_contains "$output" "--health-timeout" "help output lists --health-timeout, the flag after the settings text"
 assert_contains "$output" "never sourced or evaled" "help output states the .env parsing rule"
 
@@ -380,7 +381,7 @@ assert_eq "0" "$exit_code" "--skip-git-pull bypasses the pull and the dirty-tree
 # ---- docker / health-check tests (using shims) ----
 
 # write_deploy_shims <ws> <docker log> <curl log>: install logging docker and
-# curl shims in <ws>/shim, and id, getent and chown shims so that no case
+# curl shims in <ws>/shim, and id, getent, chown and chgrp shims so that no case
 # depends on the account the tests run as. The heredocs are unquoted so the
 # paths are interpolated into the shims themselves.
 #   docker: logs every call; on `compose up` copies .env to <ws>/env_at_up;
@@ -390,17 +391,22 @@ assert_eq "0" "$exit_code" "--skip-git-pull bypasses the pull and the dirty-tree
 #     set), and `volume inspect` with SHIM_VOLUME_DEVICE, which may be empty,
 #     or a failure (no volume) when that is unset. A `run` whose entrypoint is
 #     chown exits SHIM_RUN_CHOWN_EXIT, and one whose entrypoint is sh (the
-#     write test) SHIM_RUN_WRITE_EXIT, both 0 by default. Everything else
-#     succeeds silently.
+#     write test) SHIM_RUN_WRITE_EXIT, both 0 by default. One whose entrypoint
+#     is cat (the config/local.yaml read check) exits with the next value of
+#     the comma list SHIM_RUN_CAT_EXITS, counted in <ws>/cat_calls, or 0 once
+#     the list is used up or unset; one whose entrypoint is chgrp exits
+#     SHIM_RUN_CHGRP_EXIT (default 0). Everything else succeeds silently.
 #   id: uid SHIM_UID (default 4242), gid 4243, user name operator.
 #   getent: `passwd 1001` prints SHIM_PASSWD_1001, `passwd` SHIM_PASSWD and
 #     `group` SHIM_GROUP; exits 2 (not found) when that is unset.
 #   chown: logs the call to the docker log, so the two can be ordered, and
 #     exits SHIM_CHOWN_EXIT (default 0) without changing ownership.
+#   chgrp: the same, exiting SHIM_CHGRP_EXIT (default 0).
 #   mkdir: the real one, except that SHIM_MKDIR_NO_SETGID=1 makes -m drop the
 #     setuid/setgid/sticky digit, as the uutils mkdir of Ubuntu 26.04 does.
-#   chmod: the real one, except that setting mode 2750 exits SHIM_CHMOD_EXIT
-#     instead, when that is set.
+#   chmod: the real one, except that setting mode SHIM_CHMOD_MODE (default
+#     2750) exits SHIM_CHMOD_EXIT instead, when that is set. Calls setting g=
+#     or g=r are logged to the docker log, failing ones included.
 #   curl: logs every call; an https:// URL (the proxy check) exits
 #     SHIM_PROXY_EXIT, an http:// URL (the health poll) SHIM_HEALTH_EXIT,
 #     both 0 by default.
@@ -425,6 +431,12 @@ case "\${1:-} \${2:-}" in
     case " \$* " in
       *" --entrypoint chown "*) exit "\${SHIM_RUN_CHOWN_EXIT:-0}" ;;
       *" --entrypoint sh "*)    exit "\${SHIM_RUN_WRITE_EXIT:-0}" ;;
+      *" --entrypoint chgrp "*) exit "\${SHIM_RUN_CHGRP_EXIT:-0}" ;;
+      *" --entrypoint cat "*)
+        calls=\$(cat "${ws}/cat_calls" 2>/dev/null || echo 0)
+        echo "\$((calls+1))" > "${ws}/cat_calls"
+        IFS=, read -r -a exits <<< "\${SHIM_RUN_CAT_EXITS:-}"
+        exit "\${exits[calls]:-0}" ;;
     esac ;;
 esac
 exit 0
@@ -454,6 +466,11 @@ EOF
 echo "chown \$*" >> "${docker_log}"
 exit "\${SHIM_CHOWN_EXIT:-0}"
 EOF
+  cat > "${ws}/shim/chgrp" <<EOF
+#!/usr/bin/env bash
+echo "chgrp \$*" >> "${docker_log}"
+exit "\${SHIM_CHGRP_EXIT:-0}"
+EOF
   cat > "${ws}/shim/mkdir" <<EOF
 #!/usr/bin/env bash
 if [[ -n "\${SHIM_MKDIR_NO_SETGID:-}" && "\${1:-}" == -m && "\${2:-}" =~ ^[0-7]{4}\$ ]]; then
@@ -465,7 +482,10 @@ exec "$(command -v mkdir)" "\$@"
 EOF
   cat > "${ws}/shim/chmod" <<EOF
 #!/usr/bin/env bash
-if [[ -n "\${SHIM_CHMOD_EXIT:-}" && "\${1:-}" == 2750 ]]; then exit "\${SHIM_CHMOD_EXIT}"; fi
+case "\${1:-}" in
+  g=|g=r) echo "chmod \$*" >> "${docker_log}" ;;
+esac
+if [[ -n "\${SHIM_CHMOD_EXIT:-}" && "\${1:-}" == "\${SHIM_CHMOD_MODE:-2750}" ]]; then exit "\${SHIM_CHMOD_EXIT}"; fi
 exec "$(command -v chmod)" "\$@"
 EOF
   cat > "${ws}/shim/curl" <<EOF
@@ -1510,8 +1530,8 @@ main_ws() {
 # upgrade_ws <local.yaml domain or ""> [.env line ...] -> stdout: a main_ws
 # whose .env (mode 600, as install leaves it) holds every manifest secret and
 # the BACKUP_HOST_DIR of an existing directory, followed by the given lines,
-# and whose config/local.yaml sets that domain (no domain: key when it is
-# empty). Both files exist, as on every working install, so main detects
+# and whose config/local.yaml (mode 600, as install leaves it) sets that
+# domain (no domain: key when it is empty). Both files exist, as on every working install, so main detects
 # upgrade mode.
 upgrade_ws() {
   local domain="$1"
@@ -1530,6 +1550,7 @@ upgrade_ws() {
   else
     printf '# Pavillion Local Configuration\n' > "${ws}/config/local.yaml"
   fi
+  chmod 600 "${ws}/config/local.yaml"
   echo "$ws"
 }
 
@@ -2199,8 +2220,13 @@ docker_steps() {
       "docker volume inspect "*)            echo volume-inspect ;;
       "docker run "*"--entrypoint chown "*) echo run-chown ;;
       "docker run "*"--entrypoint sh "*)    echo run-write-test ;;
+      "docker run "*"--entrypoint cat "*)   echo run-read ;;
+      "docker run "*"--entrypoint chgrp "*) echo run-chgrp ;;
       "docker run "*)                       echo run-other ;;
       "chown "*)                            echo chown ;;
+      "chgrp "*)                            echo chgrp ;;
+      "chmod g=r "*)                        echo chmod-g-r ;;
+      "chmod g= "*)                         echo chmod-g-none ;;
     esac
   done < "$1/docker.log" | tr '\n' ' '
 }
@@ -2292,8 +2318,8 @@ assert_eq "0" "${output##*EXIT:}" "the run exits 0"
 assert_eq "2750" "$(full_mode "${ws_setgid}/backups")" "the backups directory is mode 2750"
 
 echo "test: neither root nor uid 1001: the worker's own image does the chown, hardened"
-assert_eq "pull volume-inspect run-chown run-write-test up " "$(docker_steps "$ws")" \
-  "the order is pull, volume inspect, chown, write test, up"
+assert_eq "pull volume-inspect run-chown run-write-test run-read up " "$(docker_steps "$ws")" \
+  "the order is pull, volume inspect, chown, write test, read check, up"
 chown_call=$(grep -F -- '--entrypoint chown' "${ws}/docker.log" || true)
 write_call=$(grep -F -- '--entrypoint sh' "${ws}/docker.log" || true)
 assert_contains "$chown_call" " ghcr.io/stephenhoward/pavillion:latest 1001:4243 /b" \
@@ -2317,7 +2343,7 @@ before=$(dir_listing "${ws}/backups")
 : > "${ws}/docker.log"
 output=$(deploy_main "$ws" -- --skip-git-pull)
 assert_eq "0" "${output##*EXIT:}" "the re-run exits 0"
-assert_eq "pull volume-inspect up " "$(docker_steps "$ws")" "no chown or docker run follows"
+assert_eq "pull volume-inspect run-read up " "$(docker_steps "$ws")" "no chown and no container but the read check follows"
 assert_eq "$before" "$(dir_listing "${ws}/backups")" "the directory is unchanged"
 
 echo "test: root and uid 1001 chown the directory directly"
@@ -2325,7 +2351,7 @@ for uid in 0 1001; do
   ws=$(missing_backups_ws)
   output=$(deploy_main "$ws" "SHIM_UID=${uid}" -- --skip-git-pull)
   assert_eq "0" "${output##*EXIT:}" "[uid ${uid}] exits 0"
-  assert_eq "pull volume-inspect chown run-write-test up " "$(docker_steps "$ws")" "[uid ${uid}] plain chown, then the write test, no docker run chown"
+  assert_eq "pull volume-inspect chown run-write-test run-read up " "$(docker_steps "$ws")" "[uid ${uid}] plain chown, then the write test and the read check, no docker run chown"
   assert_eq "chown 1001:4243 ${ws}/backups" "$(grep '^chown ' "${ws}/docker.log" || true)" "[uid ${uid}] chown gets 1001:<gid>"
 done
 
@@ -2394,7 +2420,7 @@ for contents in files empty; do
   output=$(deploy_default_backups "$ws" "$default_dir" SHIM_PASSWD_1001=pavillion:x:1001:1001::/home/pavillion:/bin/bash \
     SHIM_GROUP=staff:x:4243:operator,alice)
   assert_eq "0" "${output##*EXIT:}" "[${contents}] the upgrade exits 0"
-  assert_eq "pull volume-inspect up " "$(docker_steps "$ws")" "[${contents}] no chown or docker run"
+  assert_eq "pull volume-inspect run-read up " "$(docker_steps "$ws")" "[${contents}] no chown and no container but the read check"
   assert_eq "$before" "$(dir_listing "$default_dir")" "[${contents}] mode, file list and contents are unchanged"
   assert_eq "" "$(warn_lines "$output")" "[${contents}] nothing is warned about"
   assert_eq "" "$(printf '%s\n' "$output" | grep -iF 'backup' || true)" "[${contents}] nothing is said about backups"
@@ -2407,7 +2433,7 @@ mkdir "${ws}/larger-disk"
 ln -s "${ws}/larger-disk" "${ws}/linked-backups"
 output=$(deploy_default_backups "$ws" "${ws}/linked-backups")
 assert_eq "0" "${output##*EXIT:}" "the rule on BACKUP_HOST_DIR does not bind the default path"
-assert_eq "pull volume-inspect up " "$(docker_steps "$ws")" "no chown or docker run"
+assert_eq "pull volume-inspect run-read up " "$(docker_steps "$ws")" "no chown and no container but the read check"
 
 echo "test: a missing backups path outside the install tree exits 3 and creates nothing"
 outside=$(mktemp_dir)
@@ -2473,6 +2499,135 @@ assert_eq "0" "${output##*EXIT:}" "the same command completes with a valid BACKU
 assert_eq "BACKUP_HOST_DIR=${elsewhere}" "$(grep '^BACKUP_HOST_DIR=' "${ws}/.env" || true)" "the operator's value is the only one"
 assert_eq "yes" "$(composed_up "$ws")" "the run reaches docker compose up"
 
+# ---- config/local.yaml access ----
+
+# local_yaml_ws <mode> -> stdout: an upgrade_ws whose config/local.yaml has
+# that mode.
+local_yaml_ws() {
+  local ws
+  ws=$(upgrade_ws "")
+  chmod "$1" "${ws}/config/local.yaml"
+  echo "$ws"
+}
+
+echo "test: a config/local.yaml the container user can read is left alone"
+ws=$(main_ws)
+output=$(deploy_main "$ws" SHIM_UID=1001 -- --domain=events.example.org)
+assert_eq "0" "${output##*EXIT:}" "[uid 1001 install] exits 0"
+assert_eq "pull volume-inspect chown run-write-test run-read up " "$(docker_steps "$ws")" "[uid 1001 install] one read check, no repair"
+assert_eq "600" "$(file_mode "${ws}/config/local.yaml")" "[uid 1001 install] the mode is still 600"
+while IFS='|' read -r mode expect; do
+  ws=$(local_yaml_ws "$mode")
+  output=$(deploy_main "$ws" -- --skip-git-pull)
+  assert_eq "0" "${output##*EXIT:}" "[${mode}] exits 0"
+  assert_eq "pull volume-inspect run-read up " "$(docker_steps "$ws")" "[${mode}] one read check, no chmod or chgrp"
+  assert_eq "$mode" "$(file_mode "${ws}/config/local.yaml")" "[${mode}] the mode is unchanged"
+  warnings=$(warn_lines "$output")
+  if [[ -n "$expect" ]]; then
+    assert_eq "1" "$(count_lines "$warnings" 'config/local.yaml')" "[${mode}] one warning names the file"
+    assert_contains "$warnings" "${expect} ${ws}/config/local.yaml" "[${mode}] the warning gives the fix"
+  else
+    assert_eq "" "$warnings" "[${mode}] no warning"
+  fi
+done <<'TABLE'
+600|
+640|
+644|chmod o-r
+TABLE
+
+echo "test: the read check runs as the image's own user and cannot write the file"
+read_call=$(grep -F -- '--entrypoint cat' "${ws}/docker.log" || true)
+assert_contains "$read_call" "--mount type=bind,src=${ws}/config/local.yaml,dst=/b,readonly " "the file is mounted read-only"
+assert_contains "$read_call" "--cap-drop ALL " "the check has no capabilities"
+assert_contains "$read_call" " ghcr.io/stephenhoward/pavillion:latest /b" "the check runs in the application image"
+assert_eq "" "$(printf '%s\n' "$read_call" | grep -E -- '--user|--cap-add' || true)" "the check sets no user and adds no capability"
+
+echo "test: a config/local.yaml the container user cannot read is repaired before the start"
+while IFS='|' read -r uid mode chgrp_step; do
+  ws=$(local_yaml_ws "$mode")
+  output=$(deploy_main "$ws" "SHIM_UID=${uid}" SHIM_RUN_CAT_EXITS=1,0 -- --skip-git-pull)
+  label="uid ${uid}, mode ${mode}"
+  assert_eq "0" "${output##*EXIT:}" "[${label}] the upgrade exits 0"
+  assert_eq "pull volume-inspect run-read chmod-g-none ${chgrp_step} chmod-g-r run-read up " "$(docker_steps "$ws")" \
+    "[${label}] the group loses its access, changes, and gets read access, before up"
+  assert_eq "640" "$(file_mode "${ws}/config/local.yaml")" "[${label}] the file ends at mode 640"
+  assert_eq "1" "$(count_lines "$output" '\[OK\].*config/local.yaml')" "[${label}] one success line"
+  assert_eq "" "$(warn_lines "$output")" "[${label}] nobody else is in the group, so no warning"
+  if [[ "$uid" == 0 ]]; then
+    assert_eq "chgrp 1001 ${ws}/config/local.yaml" "$(grep '^chgrp ' "${ws}/docker.log" || true)" "[${label}] chgrp gets 1001"
+  else
+    chgrp_call=$(grep -F -- '--entrypoint chgrp' "${ws}/docker.log" || true)
+    assert_contains "$chgrp_call" "--cap-drop ALL " "[${label}] the chgrp container drops every capability"
+    assert_contains "$chgrp_call" "--user 0 --cap-add CHOWN " "[${label}] and runs as root with only CHOWN"
+    assert_contains "$chgrp_call" "src=${ws}/config/local.yaml,dst=/b " "[${label}] and sees only the file"
+    assert_contains "$chgrp_call" " ghcr.io/stephenhoward/pavillion:latest 1001 /b" "[${label}] and sets group 1001"
+  fi
+done <<'TABLE'
+4242|600|run-chgrp
+4242|660|run-chgrp
+0|600|chgrp
+TABLE
+
+echo "test: an install repairs the config/local.yaml it created"
+ws=$(main_ws)
+output=$(deploy_main "$ws" SHIM_RUN_CAT_EXITS=1,0 -- --domain=events.example.org)
+assert_eq "0" "${output##*EXIT:}" "the install exits 0"
+assert_eq "640" "$(file_mode "${ws}/config/local.yaml")" "the file ends at mode 640"
+
+echo "test: a config/local.yaml that cannot be repaired exits 1 before the start"
+while IFS='|' read -r uid mode sets steps end_mode label; do
+  ws=$(local_yaml_ws "$mode")
+  file="${ws}/config/local.yaml"
+  read -r -a envs <<< "$sets"
+  output=$(deploy_main "$ws" "SHIM_UID=${uid}" "${envs[@]}" -- --skip-git-pull)
+  errors=$(error_lines "$output")
+  assert_eq "1" "${output##*EXIT:}" "[${label}] exits 1"
+  assert_eq "pull volume-inspect ${steps} " "$(docker_steps "$ws")" "[${label}] stops at the failed step, before up"
+  assert_eq "$end_mode" "$(file_mode "$file")" "[${label}] the file is left at mode ${end_mode}"
+  assert_contains "$errors" "config/local.yaml" "[${label}] the error names the file"
+  assert_contains "$errors" "$(ls -ld "$file")" "[${label}] the error shows its owner, group and mode"
+  for fix in "sudo chmod g= ${file}" "sudo chgrp 1001 ${file}" "sudo chmod g=r ${file}" "re-run bin/deploy.sh"; do
+    assert_contains "$errors" "$fix" "[${label}] the error says: ${fix%% "${file}"}"
+  done
+  rm -f "${ws}/cat_calls"
+  output=$(deploy_main "$ws" "SHIM_UID=${uid}" SHIM_RUN_CAT_EXITS=1,0 -- --skip-git-pull)
+  assert_eq "0" "${output##*EXIT:}" "[${label}] the next run, with the fault gone, exits 0"
+  assert_eq "640" "$(file_mode "$file")" "[${label}] and finishes the repair"
+done <<'TABLE'
+4242|600|SHIM_RUN_CAT_EXITS=1,1|run-read chmod-g-none run-chgrp chmod-g-r run-read|640|still unreadable
+0|600|SHIM_RUN_CAT_EXITS=1 SHIM_CHGRP_EXIT=1|run-read chmod-g-none chgrp|600|host chgrp fails
+4242|600|SHIM_RUN_CAT_EXITS=1 SHIM_RUN_CHGRP_EXIT=1|run-read chmod-g-none run-chgrp|600|container chgrp fails
+4242|660|SHIM_RUN_CAT_EXITS=1 SHIM_CHMOD_MODE=g= SHIM_CHMOD_EXIT=1|run-read chmod-g-none|660|first chmod fails
+4242|600|SHIM_RUN_CAT_EXITS=1 SHIM_CHMOD_MODE=g=r SHIM_CHMOD_EXIT=1|run-read chmod-g-none run-chgrp chmod-g-r|600|last chmod fails
+TABLE
+
+echo "test: an unreadable config/local.yaml that is a symlink is refused, its target untouched"
+ws=$(local_yaml_ws 600)
+mv "${ws}/config/local.yaml" "${ws}/real.yaml"
+ln -s "${ws}/real.yaml" "${ws}/config/local.yaml"
+output=$(deploy_main "$ws" SHIM_RUN_CAT_EXITS=1 -- --skip-git-pull)
+assert_eq "1" "${output##*EXIT:}" "exits 1"
+assert_eq "pull volume-inspect run-read " "$(docker_steps "$ws")" "no chmod, chgrp or up follows the read check"
+assert_eq "600" "$(file_mode "${ws}/real.yaml")" "the target's mode is unchanged"
+assert_contains "$(error_lines "$output")" "config/local.yaml is a symlink" "the error says why it was not repaired"
+assert_contains "$(error_lines "$output")" "sudo chgrp 1001 ${ws}/config/local.yaml" "the error gives the fix"
+
+echo "test: an unknown worker image stops before config/local.yaml is checked"
+ws=$(local_yaml_ws 600)
+output=$(deploy_main "$ws" SHIM_NO_WORKER_IMAGE=1 -- --skip-git-pull)
+assert_eq "1" "${output##*EXIT:}" "exits 1"
+assert_eq "pull volume-inspect " "$(docker_steps "$ws")" "no container runs"
+assert_contains "$(error_lines "$output")" "docker compose config --images worker" "the error names the lookup that failed"
+assert_contains "$(error_lines "$output")" "config/local.yaml" "the error names the file"
+
+echo "test: a repair warns when other accounts are in group 1001"
+ws=$(local_yaml_ws 600)
+output=$(deploy_main "$ws" SHIM_RUN_CAT_EXITS=1,0 SHIM_PASSWD=dave:x:1500:1001::/home/dave:/bin/bash \
+  SHIM_GROUP=shared:x:1001:operator,erin -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "the warning never fails the run"
+assert_eq "[WARN] config/local.yaml is readable by group 1001, which other accounts on this host belong to: dave, erin." \
+  "$(warn_lines "$output")" "one warning names the primary-group account and the listed member"
+
 # ---- stale pavillion-backups volume ----
 
 # assert_stale_volume_refusal <ws> <output> <device> <dir> <label>: the run
@@ -2519,7 +2674,7 @@ for slash in "" "/"; do
   ws=$(missing_backups_ws)
   output=$(deploy_main "$ws" "SHIM_VOLUME_DEVICE=${ws}/backups${slash}" -- --skip-git-pull)
   assert_eq "0" "${output##*EXIT:}" "[device ending '${slash}'] exits 0"
-  assert_eq "pull volume-inspect run-chown run-write-test up " "$(docker_steps "$ws")" \
+  assert_eq "pull volume-inspect run-chown run-write-test run-read up " "$(docker_steps "$ws")" \
     "[device ending '${slash}'] the directory is created and the stack starts"
 done
 ws=$(missing_backups_ws)
@@ -2541,7 +2696,7 @@ for case in nfs other-path default-exists; do
   grep -v '^BACKUP_HOST_DIR=' "${ws}/.env" > "${ws}/expected.env"
   output=$(deploy_default_backups "$ws" "$default_dir" "SHIM_VOLUME_DEVICE=${device}")
   assert_eq "0" "${output##*EXIT:}" "[${case}] the upgrade exits 0"
-  assert_eq "pull volume-inspect up " "$(docker_steps "$ws")" "[${case}] the stack starts and nothing else runs"
+  assert_eq "pull volume-inspect run-read up " "$(docker_steps "$ws")" "[${case}] the stack starts and nothing but the read check runs"
   assert_eq "no" "$(exists "${ws}/backups")" "[${case}] no backups directory is created"
   assert_eq "$([[ "$case" == default-exists ]] && echo yes || echo no)" "$(exists "$default_dir")" \
     "[${case}] the default path is left as it was"
