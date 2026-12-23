@@ -622,6 +622,40 @@ describe('EventObject', () => {
       });
     });
 
+    it('should encode the description text in content and contentMap', () => {
+      const calendar = new Calendar('calendar-uuid', 'mycal');
+      const event = new CalendarEvent('event-uuid', 'calendar-uuid');
+      event.addContent(new CalendarEventContent('en', 'English Name', '<b>bold</b> & more'));
+      event.addContent(new CalendarEventContent('es', 'Spanish Name', '<i>uno</i>'));
+
+      const result = new EventObject(calendar, event).toActivityPubObject();
+
+      const encodedEn = '<p>&#x3C;b&#x3E;bold&#x3C;/b&#x3E; &#x26; more</p>';
+      expect(result.content).toBe(encodedEn);
+      expect(result.contentMap).toEqual({
+        en: encodedEn,
+        es: '<p>&#x3C;i&#x3E;uno&#x3C;/i&#x3E;</p>',
+      });
+      expect(result.summary).toBe('<b>bold</b> & more');
+      expect(result.summaryMap).toEqual({ en: '<b>bold</b> & more', es: '<i>uno</i>' });
+    });
+
+    it('should keep line breaks and show a Pavillion peer the same description', () => {
+      const calendar = new Calendar('calendar-uuid', 'mycal');
+      const event = new CalendarEvent('event-uuid', 'calendar-uuid');
+      const english = 'a < b & c\nsecond line\r\nthird line';
+      const spanish = 'x > y & "z"\nsegunda';
+      event.addContent(new CalendarEventContent('en', 'English Name', english));
+      event.addContent(new CalendarEventContent('es', 'Spanish Name', spanish));
+
+      const apOutput = JSON.parse(JSON.stringify(new EventObject(calendar, event).toActivityPubObject()));
+      const received = CalendarEvent.fromObject(EventObject.parseInboundEvent(apOutput));
+
+      expect(apOutput.content).toBe('<p>a &#x3C; b &#x26; c\nsecond line\r\nthird line</p>');
+      expect(received._content.en.description).toBe(english);
+      expect(received._content.es.description).toBe(spanish);
+    });
+
     it('should not emit content or contentMap when description is empty', () => {
       const calendar = new Calendar('calendar-uuid', 'mycal');
       const event = new CalendarEvent('event-uuid', 'calendar-uuid');
