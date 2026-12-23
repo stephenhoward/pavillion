@@ -24,7 +24,7 @@ rows, and each script accepts only its own labels as a write target.
 | `spec:approved` | The maintainer approved the spec. The next run decomposes it. | maintainer only |
 | `spec:decomposing` | Decomposition or analysis is in progress, or was interrupted. The next run completes it rather than starting over. | this mode |
 | `spec:ready` | Every leaf except `decision`-type `Decide:` leaves has an Implementation Context block; for a single-bead root, the root's own notes hold it. An open `Decide:` leaf awaits the maintainer and blocks its dependents. This mode is finished with the root. | this mode |
-| `spec:building` | A scheduled build is under way or was cut between firings; the next scheduled build resumes it. | build-scheduled |
+| `spec:building` | A scheduled build is under way, was cut between firings, or is parked: it can only wait for a PR to merge or a bead to close. A later scheduled build resumes it once it is neither held nor parked. | build-scheduled |
 | `spec:built` | Every chain's levels are submitted and the sweep passed. Waiting for the maintainer to merge, then close the root. | build-scheduled |
 | `spec:stalled` | The build hit a failure its retries could not clear. Waiting for the maintainer, who resumes it by setting `spec:building`. | build-scheduled |
 
