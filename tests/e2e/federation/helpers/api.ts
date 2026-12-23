@@ -475,7 +475,15 @@ export async function getFeed(
   instance: InstanceConfig,
   token: string,
   calendarId: string,
-): Promise<{ events: Array<{ id: string; eventSourceUrl?: string; content: Record<string, { title: string }> }>; hasMore: boolean }> {
+): Promise<{
+  events: Array<{
+    id: string;
+    eventSourceUrl?: string;
+    content: Record<string, { title: string }>;
+    schedules: Array<{ start: string | null; isException: boolean }>;
+  }>;
+  hasMore: boolean;
+}> {
   const response = await fetch(
     `${instance.baseUrl}/api/v1/social/feed?calendarId=${calendarId}`,
     {
@@ -502,7 +510,8 @@ export async function getFeed(
  * @param instance - The instance where the event exists
  * @param token - Authentication token from getToken()
  * @param eventId - ID of the event to update
- * @param eventData - Updated event data
+ * @param eventData - Updated event data, sent as is. The API ignores
+ *   startTime/endTime, so send `schedules` to change the event's times.
  * @returns The updated event data
  * @throws Error if update fails
  */
@@ -510,7 +519,7 @@ export async function updateEvent(
   instance: InstanceConfig,
   token: string,
   eventId: string,
-  eventData: Partial<EventData>,
+  eventData: Partial<EventData> & { schedules?: Array<{ start: string; eventEndTime: string }> },
 ): Promise<EventResponse> {
   const response = await fetch(`${instance.baseUrl}/api/v1/events/${encodeURIComponent(eventId)}`, {
     method: 'PUT',

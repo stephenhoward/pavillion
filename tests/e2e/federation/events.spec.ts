@@ -288,14 +288,15 @@ test.describe('Event Propagation', () => {
     await new Promise(resolve => setTimeout(resolve, 5000));
 
     // Verify event appeared in Beta's feed
-    let feed = await getFeed(INSTANCE_BETA, bobToken, bobCalendar.id);
-    let originalEvent = feed.events.find(
+    const feed = await getFeed(INSTANCE_BETA, bobToken, bobCalendar.id);
+    const originalEvent = feed.events.find(
       (e) => e.content?.en?.title === originalTitle
     );
     expect(originalEvent).toBeDefined();
 
-    // Alpha updates the event
+    // Alpha changes the title and moves the start in one update
     const updatedTitle = `Updated Event Title ${Date.now()}`;
+    const updatedStart = '2025-05-01T10:30:00Z';
     await updateEvent(INSTANCE_ALPHA, aliceToken, event.id, {
       calendarId: aliceCalendar.id,
       content: {
@@ -304,21 +305,27 @@ test.describe('Event Propagation', () => {
           description: 'This event has been updated',
         },
       },
-      startTime: '2025-05-01T09:00:00Z',
-      endTime: '2025-05-01T11:00:00Z',
+      schedules: [{ start: updatedStart, eventEndTime: '2025-05-01T12:30:00Z' }],
     });
 
-    // Wait for update to propagate
-    await new Promise(resolve => setTimeout(resolve, 5000));
-
-    // Check Beta's feed for the updated event
-    feed = await getFeed(INSTANCE_BETA, bobToken, bobCalendar.id);
-
-    const updatedEvent = feed.events.find(
-      (e) => e.content?.en?.title === updatedTitle
-    );
-
-    expect(updatedEvent).toBeDefined();
+    // One predicate for both: a title that arrives without the new start is a
+    // partly applied update. Starts are compared as instants because the feed
+    // may serialize them with any offset.
+    await expect.poll(
+      async () => {
+        const { events } = await getFeed(INSTANCE_BETA, bobToken, bobCalendar.id);
+        const updatedEvent = events.find((e) => e.content?.en?.title === updatedTitle);
+        const starts = (updatedEvent?.schedules ?? [])
+          .filter((s) => !s.isException)
+          .map((s) => Date.parse(s.start ?? ''));
+        return starts.length === 1 && starts[0] === Date.parse(updatedStart);
+      },
+      {
+        message: 'Beta feed shows the updated title with the updated start',
+        timeout: 15000,
+        intervals: [500, 1000, 2000],
+      },
+    ).toBe(true);
   });
 
   test('Update(Event) activity propagates correctly', async () => {
