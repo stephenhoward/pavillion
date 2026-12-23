@@ -30,6 +30,7 @@ import {
   queueGate,
   priorEpicGate,
   selectRoot,
+  parkedOn,
   evaluateGates,
   parseBuildState,
   parseSpecState,
@@ -713,6 +714,223 @@ describe('selectRoot', () => {
     const s = selectRoot([root, ready('pv-ok', '2026-11-09T00:00:00Z')]);
     expect(s.root).toBe('pv-ok');
     expect(s.skipped).toEqual([{ id: root.id, reason: expect.stringMatching(reason) }]);
+  });
+});
+
+describe('parking', () => {
+  /** A spec:building root whose last block holds these chain lines. */
+  const building = (chains: string[], stopped = 'no level runnable') => bead({
+    id: 'pv-r',
+    labels: ['spec:building'],
+    notes: `${ANALYSED}\n\n${stateBlock(['firings: 1', 'restart: none', ...chains.map((c, i) => `chain ${i + 1}: ${c}`), `stopped: ${stopped}`])}`,
+  });
+  /** A child as `bd list` gives it: a parent-child row naming the open root beside its blocks rows. */
+  const leaf = (id: string, blockers: string[] = [], extra: Partial<BuildBead> = {}) => bead({
+    id,
+    parent: 'pv-r',
+    issue_type: 'task',
+    dependencies: [
+      { depends_on_id: 'pv-r', type: 'parent-child' },
+      ...blockers.map(b => ({ depends_on_id: b, type: 'blocks' })),
+    ],
+    ...extra,
+  });
+  const parked = (root: BuildBead, others: BuildBead[], plan: string[][], open: number[]) =>
+    parkedOn(root, [root, ...others], plan, new Set(open));
+
+  it('waits on the open PR of a blocker in another chain', () => {
+    const root = building(['feat.alpha-one → #101; next: done', '-; next: fix.beta-one']);
+    const leaves = [leaf('pv-r.1', [], { status: 'closed' }), leaf('pv-r.2', ['pv-r.1'])];
+    expect(parked(root, leaves, [['pv-r.1'], ['pv-r.2']], [101])).toEqual(['#101']);
+  });
+
+  it('reads the PR of the blocker\'s own level, not of its chain\'s top', () => {
+    const root = building(['feat.alpha-one → #101, feat.alpha-two → #102; next: done', '-; next: fix.beta-one']);
+    const leaves = [leaf('pv-r.1', [], { status: 'closed' }), leaf('pv-r.2', ['pv-r.1'], { status: 'closed' }), leaf('pv-r.3', ['pv-r.1'])];
+    const plan = [['pv-r.1', 'pv-r.2'], ['pv-r.3']];
+    expect(parked(root, leaves, plan, [101, 102])).toEqual(['#101']);
+    expect(parked(root, leaves, plan, [102])).toBeNull();
+  });
+
+  it('lists every wait once, PRs ascending and then ids', () => {
+    const root = building([
+      'feat.alpha-one → #101; next: done',
+      'feat.beta-one → #99; next: done',
+      '-; next: fix.gamma-one',
+      '-; next: fix.delta-one',
+    ]);
+    const others = [
+      leaf('pv-r.1', [], { status: 'closed' }),
+      leaf('pv-r.2', [], { status: 'closed' }),
+      leaf('pv-r.3', ['pv-r.10', 'pv-r.1', 'pv-other.1']),
+      leaf('pv-r.4', ['pv-r.9', 'pv-r.2', 'pv-r.1']),
+      leaf('pv-r.9', [], { issue_type: 'decision' }),
+      leaf('pv-r.10', [], { issue_type: 'decision' }),
+      bead({ id: 'pv-other.1', parent: 'pv-other', issue_type: 'task' }),
+    ];
+    expect(parked(root, others, [['pv-r.1'], ['pv-r.2'], ['pv-r.3'], ['pv-r.4']], [99, 101]))
+      .toEqual(['#99', '#101', 'pv-other.1', 'pv-r.9', 'pv-r.10']);
+  });
+
+  it('reads a blocks row in the bd children shape', () => {
+    const root = building(['-; next: feat.alpha-one']);
+    const child = leaf('pv-r.1', [], { dependencies: [{ id: 'pv-x', dependency_type: 'blocks' }] });
+    expect(parked(root, [child, bead({ id: 'pv-x' })], [['pv-r.1']], [])).toEqual(['pv-x']);
+  });
+
+  it('is not parked when the last block is malformed, whatever an earlier block says', () => {
+    const root = building(['-; next: feat.alpha-one']);
+    const others = [leaf('pv-r.1', ['pv-x']), bead({ id: 'pv-x' })];
+    expect(parked(root, others, [['pv-r.1']], [])).toEqual(['pv-x']);
+    const malformed = { ...root, notes: `${root.notes}\n\n${stateBlock(['firings: x'])}` };
+    expect(parked(malformed, others, [['pv-r.1']], [])).toBeNull();
+  });
+
+  it('is not parked with no block', () => {
+    const root = bead({ id: 'pv-r', labels: ['spec:building'] });
+    expect(parked(root, [leaf('pv-r.1', ['pv-x']), bead({ id: 'pv-x' })], [['pv-r.1']], [])).toBeNull();
+  });
+
+  it('is not parked when the last block reads stopped: stalled', () => {
+    const root = building(['-; next: feat.alpha-one'], 'stalled');
+    expect(parked(root, [leaf('pv-r.1', ['pv-x']), bead({ id: 'pv-x' })], [['pv-r.1']], [])).toBeNull();
+  });
+
+  it('is not parked when every chain is done, even with a waiting leaf past the last level', () => {
+    const root = building(['feat.alpha-one → #101; next: done']);
+    const others = [leaf('pv-r.1', [], { status: 'closed' }), leaf('pv-r.2', ['pv-x']), bead({ id: 'pv-x' })];
+    expect(parked(root, others, [['pv-r.1', 'pv-r.2']], [101])).toBeNull();
+  });
+
+  it('is not parked when the plan holds a different number of chains', () => {
+    const root = building(['-; next: feat.alpha-one']);
+    const others = [leaf('pv-r.1', ['pv-x']), leaf('pv-r.2', ['pv-x']), bead({ id: 'pv-x' })];
+    expect(parked(root, others, [['pv-r.1'], ['pv-r.2']], [])).toBeNull();
+  });
+
+  it('is not parked when a done chain records more levels than its plan holds', () => {
+    const root = building(['feat.alpha-one → #101, feat.alpha-two → #102; next: done', '-; next: fix.beta-one']);
+    const others = [leaf('pv-r.1', [], { status: 'closed' }), leaf('pv-r.3', ['pv-x']), bead({ id: 'pv-x' })];
+    expect(parked(root, others, [['pv-r.1'], ['pv-r.3']], [101, 102])).toBeNull();
+  });
+
+  it.each([
+    ['past the end of its plan chain', [['pv-r.1'], []]],
+    ['not a loaded bead', [['pv-r.1'], ['pv-r.2']]],
+  ])('is not parked when a next leaf is %s', (_name, plan) => {
+    const root = building(['-; next: feat.alpha-one', '-; next: fix.beta-one']);
+    expect(parked(root, [leaf('pv-r.1', ['pv-x']), bead({ id: 'pv-x' })], plan, [])).toBeNull();
+  });
+
+  it('is not parked when a next leaf\'s only blocker is its in-chain predecessor', () => {
+    const root = building(['feat.alpha-one → #101; next: feat.alpha-two', '-; next: fix.beta-one']);
+    const others = [
+      leaf('pv-r.1', [], { status: 'closed' }),
+      leaf('pv-r.2', ['pv-r.1']),
+      leaf('pv-r.3', ['pv-x']),
+      bead({ id: 'pv-x' }),
+    ];
+    expect(parked(root, others, [['pv-r.1', 'pv-r.2'], ['pv-r.3']], [101])).toBeNull();
+  });
+
+  it.each(['closed', 'in_progress'])('is not parked when a next leaf is %s with no recorded level', status => {
+    const root = building(['-; next: feat.alpha-one']);
+    const others = [leaf('pv-r.1', ['pv-x'], { status }), bead({ id: 'pv-x' })];
+    expect(parked(root, others, [['pv-r.1']], [])).toBeNull();
+  });
+
+  it('is not parked while one chain is buildable and another waits', () => {
+    const root = building(['-; next: feat.alpha-one', '-; next: fix.beta-one']);
+    const others = [leaf('pv-r.1', ['pv-x']), leaf('pv-r.2'), bead({ id: 'pv-x' })];
+    expect(parked(root, others, [['pv-r.1'], ['pv-r.2']], [])).toBeNull();
+  });
+
+  it('names no wait for a blocker in another chain with no recorded level', () => {
+    const root = building(['-; next: feat.alpha-one', '-; next: fix.beta-one']);
+    const others = [leaf('pv-r.1', ['pv-x']), leaf('pv-r.2', ['pv-r.1']), bead({ id: 'pv-x' })];
+    expect(parked(root, others, [['pv-r.1'], ['pv-r.2']], [])).toEqual(['pv-x']);
+  });
+
+  it('is not parked when internal blockers are all that is left', () => {
+    const root = building(['-; next: feat.alpha-one', '-; next: fix.beta-one']);
+    const leaves = [leaf('pv-r.1', ['pv-r.2']), leaf('pv-r.2', ['pv-r.1'])];
+    expect(parked(root, leaves, [['pv-r.1'], ['pv-r.2']], [])).toBeNull();
+  });
+
+  it.each(['open', 'in_progress'])('reads an %s needs-human next leaf as neither a wait nor buildable', status => {
+    const root = building(['-; next: feat.alpha-one', '-; next: fix.beta-one']);
+    const others = [
+      leaf('pv-r.1', ['pv-y'], { status, labels: ['needs-human'] }),
+      leaf('pv-r.2', ['pv-x']),
+      bead({ id: 'pv-x' }),
+      bead({ id: 'pv-y' }),
+    ];
+    expect(parked(root, others, [['pv-r.1'], ['pv-r.2']], [])).toEqual(['pv-x']);
+  });
+
+  it('is not parked when a needs-human leaf is the only one left', () => {
+    const root = building(['-; next: feat.alpha-one']);
+    const others = [leaf('pv-r.1', ['pv-x'], { labels: ['needs-human'] }), bead({ id: 'pv-x' })];
+    expect(parked(root, others, [['pv-r.1']], [])).toBeNull();
+  });
+
+  it.each([
+    ['closed', [bead({ id: 'pv-x', status: 'closed' })]],
+    ['not loaded', []],
+  ])('counts a blocker outside the plan that is %s as satisfied', (_name, outside) => {
+    const root = building(['-; next: feat.alpha-one']);
+    expect(parked(root, [leaf('pv-r.1', ['pv-x']), ...outside], [['pv-r.1']], [])).toBeNull();
+  });
+
+  it('lists an in-progress bead outside the plan once when two leaves wait on it', () => {
+    const root = building(['-; next: feat.alpha-one', '-; next: fix.beta-one']);
+    const others = [leaf('pv-r.1', ['pv-x']), leaf('pv-r.2', ['pv-x']), bead({ id: 'pv-x', status: 'in_progress' })];
+    expect(parked(root, others, [['pv-r.1'], ['pv-r.2']], [])).toEqual(['pv-x']);
+  });
+
+  it('counts a blocker PR absent from the open list, merged or closed unmerged, as satisfied', () => {
+    const root = building(['feat.alpha-one → #101; next: done', '-; next: fix.beta-one']);
+    const leaves = [leaf('pv-r.1', [], { status: 'closed' }), leaf('pv-r.2', ['pv-r.1'])];
+    expect(parked(root, leaves, [['pv-r.1'], ['pv-r.2']], [500])).toBeNull();
+  });
+
+  it('still waits on an open blocker PR when the planner marks the chain stackedOn that blocker', () => {
+    const root = building(['feat.alpha-one → #101; next: done', '-; next: fix.beta-one', '-; next: fix.gamma-one']);
+    const leaves = [leaf('pv-r.1', [], { status: 'closed' }), leaf('pv-r.2', ['pv-r.1']), leaf('pv-r.3', ['pv-r.1'])];
+    const planned = {
+      chains: [['pv-r.1'], ['pv-r.2'], ['pv-r.3']],
+      flat: true,
+      warnings: ['fork at pv-r.1: blocks pv-r.2, pv-r.3'],
+      stackedOn: [null, 'pv-r.1', null],
+    };
+    expect(parked(root, leaves, planned.chains, [101])).toEqual(['#101']);
+  });
+
+  it('reads a block written before parking existed: a flat plan with every first level based on main', () => {
+    const root = bead({
+      id: 'pv-r',
+      labels: ['spec:building'],
+      notes: [
+        ANALYSED,
+        '',
+        '## Build state (2026-11-12 14:05 UTC)',
+        'firings: 1',
+        'restart: none',
+        'chain 1: feat.alpha-one → #101; next: done',
+        'chain 2: feat.beta-one → #102; next: done',
+        'chain 3: -; next: fix.gamma-one',
+        'stopped: no runnable level',
+      ].join('\n'),
+    });
+    const leaves = [
+      leaf('pv-r.1', [], { status: 'closed' }),
+      leaf('pv-r.2', [], { status: 'closed' }),
+      leaf('pv-r.3', ['pv-r.1', 'pv-r.2']),
+    ];
+    const plan = [['pv-r.1'], ['pv-r.2'], ['pv-r.3']];
+    expect(parked(root, leaves, plan, [101, 102])).toEqual(['#101', '#102']);
+    expect(parked(root, leaves, plan, [102])).toEqual(['#102']);
+    expect(parked(root, leaves, plan, [])).toBeNull();
   });
 });
 
