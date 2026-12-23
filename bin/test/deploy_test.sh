@@ -409,6 +409,12 @@ assert_eq "0" "$exit_code" "--skip-git-pull bypasses the pull and the dirty-tree
 #   chmod: the real one, except that setting mode SHIM_CHMOD_MODE (default
 #     2750) exits SHIM_CHMOD_EXIT instead, when that is set. Calls setting g=
 #     or g=r are logged to the docker log, failing ones included.
+#   sed: the real one, except that when SHIM_SED_EXIT is set and the last
+#     argument is config/local.yaml.example, it prints one partial line and
+#     exits SHIM_SED_EXIT.
+#   mv: the real one, except that when the last argument is
+#     config/local.yaml, it writes the source to <ws>/mv_source and, when
+#     SHIM_MV_EXIT is set, moves nothing and exits SHIM_MV_EXIT.
 #   curl: logs every call; an https:// URL (the proxy check) exits
 #     SHIM_PROXY_EXIT, an http:// URL (the health poll) SHIM_HEALTH_EXIT,
 #     both 0 by default.
@@ -491,6 +497,22 @@ case "\${1:-}" in
 esac
 if [[ -n "\${SHIM_CHMOD_EXIT:-}" && "\${1:-}" == "\${SHIM_CHMOD_MODE:-2750}" ]]; then exit "\${SHIM_CHMOD_EXIT}"; fi
 exec "$(command -v chmod)" "\$@"
+EOF
+  cat > "${ws}/shim/sed" <<EOF
+#!/usr/bin/env bash
+if [[ -n "\${SHIM_SED_EXIT:-}" && "\${!#}" == */config/local.yaml.example ]]; then
+  echo '# partial'
+  exit "\${SHIM_SED_EXIT}"
+fi
+exec "$(command -v sed)" "\$@"
+EOF
+  cat > "${ws}/shim/mv" <<EOF
+#!/usr/bin/env bash
+if [[ "\${!#}" == */config/local.yaml ]]; then
+  echo "\${@: -2:1}" > "${ws}/mv_source"
+  if [[ -n "\${SHIM_MV_EXIT:-}" ]]; then exit "\${SHIM_MV_EXIT}"; fi
+fi
+exec "$(command -v mv)" "\$@"
 EOF
   cat > "${ws}/shim/curl" <<EOF
 #!/usr/bin/env bash
@@ -1925,6 +1947,71 @@ output=$(with_deploy "$ws" write_local_yaml events.example.org 2>&1; echo "EXIT:
 assert_eq "1" "${output##*EXIT:}" "write_local_yaml returns 1"
 assert_contains "$output" "config/local.yaml is a directory" "write_local_yaml says why"
 assert_eq "" "$(printf '%s\n' "$output" | grep -F "Created config/local.yaml" || true)" "write_local_yaml does not claim success"
+
+# local_yaml_temps <ws> -> stdout: everything named config/.local.yaml.*.
+local_yaml_temps() { find "$1/config" -name '.local.yaml.*'; }
+
+echo "test: a failed write_local_yaml leaves no file behind, and the next run is an install"
+while IFS='|' read -r label settings; do
+  ws=$(main_ws)
+  # With .env present, a config/local.yaml left behind would mean an upgrade.
+  printf 'DOMAIN=events.example.org\n' > "${ws}/.env"
+  chmod 600 "${ws}/.env"
+  # shellcheck disable=SC2086 # settings is a list of NAME=value words
+  output=$(with_deploy "$ws" PATH="${ws}/shim:${PATH}" $settings \
+    write_local_yaml events.example.org 2>&1; echo "EXIT:$?")
+  assert_eq "1" "${output##*EXIT:}" "failed ${label}: write_local_yaml returns 1"
+  assert_contains "$output" "Could not write config/local.yaml" "failed ${label}: the error names config/local.yaml"
+  assert_eq "" "$(printf '%s\n' "$output" | grep -F "Created config/local.yaml" || true)" \
+    "failed ${label}: write_local_yaml does not claim success"
+  assert_eq "no" "$([[ -e "${ws}/config/local.yaml" ]] && echo yes || echo no)" "failed ${label}: no config/local.yaml"
+  assert_eq "" "$(local_yaml_temps "$ws")" "failed ${label}: no temporary file"
+  output=$(deploy_main "$ws" -- --domain=events.example.org)
+  assert_eq "0" "${output##*EXIT:}" "failed ${label}: the next run exits 0"
+  assert_contains "$output" "Detected mode: install" "failed ${label}: the next run is an install"
+  assert_contains "$output" "Created config/local.yaml" "failed ${label}: the next run writes config/local.yaml"
+done <<'TABLE'
+sed|SHIM_SED_EXIT=1
+chmod|SHIM_CHMOD_MODE=600 SHIM_CHMOD_EXIT=1
+mv|SHIM_MV_EXIT=1
+TABLE
+
+echo "test: write_local_yaml removes leftover temporary files, and nothing else"
+ws=$(main_ws)
+echo '# partial' > "${ws}/config/.local.yaml.AbC123"
+echo '# partial' > "${ws}/config/.local.yaml.dEf456"
+echo 'swap' > "${ws}/config/.local.yaml.swp"
+mkdir "${ws}/config/.local.yaml.direct"
+echo 'kept' > "${ws}/link-target"
+ln -s "${ws}/link-target" "${ws}/config/.local.yaml.linked"
+output=$(with_deploy "$ws" write_local_yaml events.example.org 2>&1; echo "EXIT:$?")
+assert_eq "0" "${output##*EXIT:}" "write_local_yaml succeeds past the leftovers"
+assert_eq "${ws}/config/.local.yaml.direct
+${ws}/config/.local.yaml.linked
+${ws}/config/.local.yaml.swp" "$(local_yaml_temps "$ws" | sort)" "the directory, the symlink and the Vim swap file remain"
+assert_eq "kept" "$(cat "${ws}/link-target")" "the symlink's target is untouched"
+assert_eq 'domain: "events.example.org"' "$(grep '^domain:' "${ws}/config/local.yaml" || true)" \
+  "config/local.yaml carries the domain"
+
+echo "test: write_local_yaml renames a temporary file beside config/local.yaml, whose name git ignores"
+ws=$(main_ws)
+output=$(with_deploy "$ws" PATH="${ws}/shim:${PATH}" write_local_yaml events.example.org 2>&1; echo "EXIT:$?")
+assert_eq "0" "${output##*EXIT:}" "write_local_yaml succeeds"
+# In the same directory, so that mv is a rename and never a copy; and named as
+# the leftover clean-up expects.
+mv_source=$(cat "${ws}/mv_source" 2>/dev/null || true)
+temp_name="${mv_source#"${ws}/"}"
+assert_eq "yes" "$([[ "$temp_name" == config/.local.yaml.?????? ]] && echo yes || echo no)" \
+  "the temporary file is config/.local.yaml. plus six characters (got '${mv_source}')"
+# The repository's own .gitignore in a scratch repository: a source archive has
+# no .git, and git refuses a checkout another user owns.
+ignore_repo=$(mktemp_dir)
+git init -q "$ignore_repo"
+cp "${SCRIPT_DIR}/../../.gitignore" "${ignore_repo}/.gitignore"
+assert_eq "yes" "$(outcome git -C "$ignore_repo" check-ignore -q "$temp_name")" \
+  "the temporary name '${temp_name}' is ignored"
+assert_eq "no" "$(outcome git -C "$ignore_repo" check-ignore -q config/local.yaml.example)" \
+  "config/local.yaml.example is not ignored"
 
 echo "test: an install whose stored .env DOMAIN cannot be copied writes nothing and exits non-zero"
 ws=$(main_ws)

@@ -644,9 +644,13 @@ require_local_yaml_not_directory() {
 # write_local_yaml <domain>: copy config/local.yaml.example to
 # config/local.yaml with the placeholder domain substituted. Leaves any
 # existing config/local.yaml file untouched (warns), and errors if the path
-# is a directory, the example file is missing or the copy fails.
+# is a directory, the example file is missing or the copy fails. The copy is
+# written to a temporary file beside it and renamed into place, so a failed or
+# interrupted run never leaves a partial config/local.yaml, which detect_mode
+# would take for a finished install.
 write_local_yaml() {
   local domain="$1"
+  local tmp leftover
   local example="${REPO_ROOT}/config/local.yaml.example"
   local target="${REPO_ROOT}/config/local.yaml"
 
@@ -662,17 +666,30 @@ write_local_yaml() {
     return 1
   fi
 
-  # Substitute the placeholder domain. Use | as the sed delimiter to avoid
-  # conflict with domains containing slashes.
-  if ! sed "s|pavillion.example.org|${domain}|g" "$example" > "$target"; then
+  # Temporary files an interrupted run left behind: only the six characters
+  # mktemp writes below, so an editor's swap file or a .bak copy is kept.
+  for leftover in "${REPO_ROOT}"/config/.local.yaml.??????; do
+    if [[ -f "$leftover" && ! -L "$leftover" ]]; then rm -f -- "$leftover"; fi
+  done
+
+  if ! tmp=$(mktemp "${REPO_ROOT}/config/.local.yaml.XXXXXX"); then
     log_error "Could not write config/local.yaml at ${target}"
     return 1
   fi
+  # Substitute the placeholder domain. Use | as the sed delimiter to avoid
+  # conflict with domains containing slashes.
+  #
   # Mode 600, like .env and secrets/: operators put SMTP and database
   # credentials in this file. Owner-only is the starting point: when the
   # container user is not the owner, ensure_local_yaml_readable gives its
   # group read access before the start.
-  chmod 600 "$target"
+  if ! sed "s|pavillion.example.org|${domain}|g" "$example" > "$tmp" \
+    || ! chmod 600 "$tmp" \
+    || ! mv -- "$tmp" "$target"; then
+    rm -f -- "$tmp"
+    log_error "Could not write config/local.yaml at ${target}"
+    return 1
+  fi
   log_success "Created config/local.yaml with domain '${domain}'"
 }
 

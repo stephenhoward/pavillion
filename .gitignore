@@ -41,6 +41,9 @@ docker/federation/ssl/*.key
 # Local configuration (use local.yaml.example as template)
 .env
 config/local.yaml
+# Its temporary name while bin/deploy.sh writes it; an interrupted run can
+# leave one, which must not block the next upgrade.
+config/.local.yaml.*
 
 # Backups directory in the clone (a BACKUP_HOST_DIR placed here); ignored so
 # it never leaves the working tree dirty and blocks the next upgrade.
