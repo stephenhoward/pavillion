@@ -10,6 +10,7 @@ import { mountComponent } from '@/client/test/lib/vue';
 import EditEvent from '@/client/components/logged_in/calendar/edit_event.vue';
 import CalendarService from '@/client/service/calendar';
 import EventService from '@/client/service/event';
+import enEventEditor from '@/client/locales/en/event_editor.json';
 
 vi.mock('@/client/stores/calendarStore', () => ({
   useCalendarStore: () => ({
@@ -115,15 +116,18 @@ describe('Save error focus', () => {
 
   it('focuses the first invalid field when the rejection carries field errors', async () => {
     await submitRejectedSave({
-      response: { data: { error: 'Validation failed', fields: { title: 'Title is too long' } } },
+      response: { data: { error: 'only http and https allowed', fields: { externalUrl: ['invalid'] } } },
     });
 
-    const title = wrapper.find('#event-name-en');
+    const link = wrapper.find('#event-external-url');
     const alert = document.querySelector('[role="alert"]') as HTMLElement;
-    expect(document.activeElement).toBe(title.element);
-    expect(title.attributes('aria-invalid')).toBe('true');
-    expect(document.getElementById('event-title-error')?.textContent).toContain('Title is too long');
-    expect(alert.textContent).toContain('Validation failed');
+    expect(document.activeElement).toBe(link.element);
+    expect(link.attributes('aria-invalid')).toBe('true');
+    expect(link.attributes('aria-describedby')).toBe('event-externalUrl-error');
+    expect(document.getElementById('event-externalUrl-error')?.textContent)
+      .toContain(enEventEditor.external_link.error_invalid_url);
+    expect(alert.textContent).toContain(enEventEditor.editor.error_saving_event);
+    expect(alert.textContent).not.toContain('only http and https allowed');
     expect(document.activeElement).not.toBe(alert);
   });
 
@@ -137,7 +141,7 @@ describe('Save error focus', () => {
 
   it('focuses the error box when no rendered control matches the field key', async () => {
     await submitRejectedSave({
-      response: { data: { error: 'Validation failed', fields: { unknownField: 'x' } } },
+      response: { data: { error: 'Validation failed', fields: { imageAlt: ['too long'] } } },
     });
 
     const alert = document.querySelector('[role="alert"]') as HTMLElement;
