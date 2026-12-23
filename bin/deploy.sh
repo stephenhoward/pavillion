@@ -11,18 +11,20 @@
 #               to .env, writes COMPOSE_PROFILES=standalone to .env when the
 #               shell enables that profile and .env does not set
 #               COMPOSE_PROFILES, writes BACKUP_HOST_DIR to .env (see
-#               "Backups directory"), creates config/local.yaml, and runs
-#               docker compose up. Re-running the same command finishes a
-#               stopped install; a value already written is never
-#               regenerated.
+#               "Backups directory"), creates config/local.yaml, makes sure
+#               the container user can read it (see "config/local.yaml
+#               access"), and runs docker compose up. Re-running the same
+#               command finishes a stopped install; a value already written
+#               is never regenerated.
 #   upgrade   — .env and config/local.yaml both present (a config/local.yaml
 #               directory is refused, exit 1). Optionally git pulls,
 #               generates any missing 'regenerable' secrets, prompts (or
 #               bails) for missing 'stable' secrets, runs docker compose
-#               pull + up. With the standalone profile active and no DOMAIN
-#               in .env, appends DOMAIN from config/local.yaml. Appends
-#               BACKUP_HOST_DIR in the one case "Backups directory" names;
-#               nothing else is written to .env.
+#               pull + up, making sure in between that the container user
+#               can read config/local.yaml. With the standalone profile
+#               active and no DOMAIN in .env, appends DOMAIN from
+#               config/local.yaml. Appends BACKUP_HOST_DIR in the one case
+#               "Backups directory" names; nothing else is written to .env.
 #
 # Flags:
 #   --non-interactive
@@ -86,11 +88,29 @@
 #   BACKUP_HOST_DIR must be an absolute path of letters, digits and _ . / -
 #   and may not be a symlink; any other value exits 1.
 #
+# config/local.yaml access:
+#   The app and the worker read config/local.yaml as uid 1001, group 1001
+#   (the container user). Between the pull and the start, every run checks
+#   that this user can read it:
+#   - It can: the file is left exactly as it is. If every account on the host
+#     can read it too, one warning says so.
+#   - It cannot: the file keeps its owner, its group becomes 1001 and that
+#     group may read it (mode 600 becomes 640). Access for others is never
+#     added. A warning names any other accounts in group 1001.
+#   - It cannot, and the file is a symlink or the repair fails: the run exits
+#     1 before the start, with the commands to run.
+#   - Docker cannot run the check: the run exits 1 before the start, showing
+#     Docker's error.
+#   An editor that replaces the file when saving may undo this; re-running
+#   this script repairs it, docker compose restart does not.
+#
 # Exit codes:
 #   0  success (including "nothing to do")
 #   1  generic failure, including an invalid --domain or prompted domain,
 #      an APP_PORT that is not a port or address:port, an unusable
-#      BACKUP_HOST_DIR, or a backups directory that could not be created
+#      BACKUP_HOST_DIR, a backups directory that could not be created, or a
+#      config/local.yaml the container user cannot read or that could not be
+#      checked
 #   2  missing 'stable' secret in non-interactive mode
 #   3  safety check failed (dirty tree, wrong directory,
 #      PAVILLION_IMAGE_TAG=previous, the standalone profile active with no
@@ -649,9 +669,9 @@ write_local_yaml() {
     return 1
   fi
   # Mode 600, like .env and secrets/: operators put SMTP and database
-  # credentials in this file. The container reads it through the :ro bind
-  # mount as uid 1001, which provision.sh pins the host deploy user to, so
-  # the owner-only mode still lets the app read it.
+  # credentials in this file. Owner-only is the starting point: when the
+  # container user is not the owner, ensure_local_yaml_readable gives its
+  # group read access before the start.
   chmod 600 "$target"
   log_success "Created config/local.yaml with domain '${domain}'"
 }
@@ -978,6 +998,9 @@ BACKUP_VOLUME="pavillion-backups"
 # The uid of the image's pavillion user, which the worker runs as.
 CONTAINER_UID=1001
 
+# The gid of the image's pavillion group, that user's only group.
+CONTAINER_GID=1001
+
 # require_backup_host_dir [default]: return 1, naming the variable and the
 # accepted form, when BACKUP_HOST_DIR as Compose resolves it, or [default] if
 # it is unset, fails validate_backup_host_dir. With neither, return 0: the
@@ -1030,15 +1053,20 @@ worker_image() {
   printf '%s\n' "$image"
 }
 
-# path_container <path> <docker run argument ...>: run a one-off container
-# that sees nothing but <path>, a file or a directory, mounted at /b, with no
-# network, no capabilities and a read-only root. --mount, unlike -v, fails on
-# a missing source instead of creating it.
+# path_container <rw|ro> <path> <docker run argument ...>: run a one-off
+# container that sees nothing but <path>, a file or a directory, mounted at /b
+# writable or read-only, with no network, no capabilities and a read-only
+# root. --mount, unlike -v, fails on a missing source instead of creating it.
+# --log-driver none keeps the output out of the Docker daemon's logs, which
+# would otherwise get a copy of any file the container prints, whatever the
+# caller does with the output here.
 path_container() {
-  local path="$1"
-  shift
+  local access="$1" path="$2"
+  shift 2
+  local mount="type=bind,src=${path},dst=/b"
+  if [[ "$access" == ro ]]; then mount="${mount},readonly"; fi
   docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --read-only \
-    --mount "type=bind,src=${path},dst=/b" "$@"
+    --log-driver none --mount "$mount" "$@"
 }
 
 # chown_backup_dir <dir> <gid> <image>: give <dir> to the container user and
@@ -1052,7 +1080,7 @@ chown_backup_dir() {
   if [[ "$uid" == 0 || "$uid" == "$CONTAINER_UID" ]]; then
     chown "${CONTAINER_UID}:${gid}" "$dir"
   else
-    path_container "$dir" --user 0 --cap-add CHOWN --entrypoint chown \
+    path_container rw "$dir" --user 0 --cap-add CHOWN --entrypoint chown \
       "$image" "${CONTAINER_UID}:${gid}" /b
   fi
 }
@@ -1147,7 +1175,7 @@ ensure_backup_dir() {
     discard_backup_dir "$dir"
     return 1
   fi
-  if ! path_container "$dir" --user "$CONTAINER_UID" --entrypoint sh \
+  if ! path_container rw "$dir" --user "$CONTAINER_UID" --entrypoint sh \
     "$image" -c 'touch /b/.write-test && rm /b/.write-test'; then
     log_error "The container user (uid ${CONTAINER_UID}) could not write to the backups directory ${dir}."
     discard_backup_dir "$dir"
@@ -1222,6 +1250,118 @@ prepare_backups() {
     require_backup_volume_device "$device" "$dir" || return $?
   fi
   ensure_backup_dir
+}
+
+# ---- config/local.yaml access ----
+
+# check_container_can_read <file> <image>: return 0 when the image's own user,
+# which app and worker run as, can read <file>, and 1 when it cannot. Return 2,
+# with Docker's own error, when the check did not run: only cat's exit 1 says
+# anything about the file. The file's contents are discarded, never shown.
+check_container_can_read() {
+  local errors status=0
+  errors=$(path_container ro "$1" --entrypoint cat "$2" /b 2>&1 >/dev/null) || status=$?
+  if (( status <= 1 )); then return "$status"; fi
+  log_error "Could not check whether the container user can read config/local.yaml: docker run exited ${status}."
+  if [[ -n "$errors" ]]; then printf '%s\n' "$errors" >&2; fi
+  log_error "  This is a problem running the check, not with the file. Fix it and re-run bin/deploy.sh."
+  return 2
+}
+
+# chgrp_local_yaml <file> <image>: set <file>'s group to the container's —
+# directly as root, otherwise through a root container, since an ordinary
+# account cannot give a file to a group it is not in.
+chgrp_local_yaml() {
+  local file="$1" image="$2"
+  if [[ "$(id -u)" == 0 ]]; then
+    chgrp "$CONTAINER_GID" "$file"
+  else
+    path_container rw "$file" --user 0 --cap-add CHOWN --entrypoint chgrp \
+      "$image" "$CONTAINER_GID" /b
+  fi
+}
+
+# log_local_yaml_unreadable <file> <reason>: the error for a config/local.yaml
+# the container user cannot read, with the file's state and the commands that
+# do by hand what ensure_local_yaml_readable does. Those commands act on a
+# symlink's target, so for a symlink the target's state is shown too.
+log_local_yaml_unreadable() {
+  local file="$1" reason="$2" quoted
+  quoted=$(printf '%q' "$file")
+  log_error "The container user (uid ${CONTAINER_UID}) cannot read config/local.yaml, so the app would not start."
+  log_error "  ${reason}"
+  log_error "    $(ls -ld "$file")"
+  if [[ -L "$file" ]]; then
+    log_error "  Its target's owner, group and mode:"
+    log_error "    $(ls -ldL "$file")"
+  fi
+  log_error "  Give group ${CONTAINER_GID} read access to it:"
+  log_error "    sudo chmod g= ${quoted}"
+  log_error "    sudo chgrp ${CONTAINER_GID} ${quoted}"
+  log_error "    sudo chmod g=r ${quoted}"
+  log_error "  Then re-run bin/deploy.sh."
+}
+
+# ensure_local_yaml_readable: make sure the container user can read
+# config/local.yaml before the stack starts. A readable file is never
+# changed. Otherwise it keeps its owner and gets group CONTAINER_GID with
+# read access only, or the run stops (exit 1). A symlink is never repaired:
+# this script changes the access of this file only, not of whatever a link
+# points at. Runs after the pull, so the worker image is local.
+ensure_local_yaml_readable() {
+  local file="${REPO_ROOT}/config/local.yaml"
+  [[ -e "$file" ]] || return 0
+  local image
+  if ! image=$(worker_image); then
+    log_error "Could not tell which image the worker runs (docker compose config --images worker)."
+    log_error "  Whether the container user can read config/local.yaml was not checked."
+    return 1
+  fi
+
+  local readable=0
+  check_container_can_read "$file" "$image" || readable=$?
+  if (( readable == 2 )); then return 1; fi
+  if (( readable == 0 )); then
+    local listing
+    listing=$(ls -ldL "$file")
+    if [[ "${listing:7:1}" == r ]]; then
+      log_warn "Every account on this host can read config/local.yaml, which may hold credentials. To stop that: chmod o-r $(printf '%q' "$file"), then re-run bin/deploy.sh, which checks that the app can still read it."
+    fi
+    return 0
+  fi
+
+  if [[ -L "$file" ]]; then
+    log_local_yaml_unreadable "$file" \
+      "config/local.yaml is a symlink, and bin/deploy.sh does not follow it. The commands below act on its target."
+    return 1
+  fi
+  # Group access is removed before the group changes, so the old access never
+  # carries over to group 1001.
+  if ! chmod g= "$file"; then
+    log_local_yaml_unreadable "$file" "Could not remove its group's access."
+    return 1
+  fi
+  if ! chgrp_local_yaml "$file" "$image"; then
+    log_local_yaml_unreadable "$file" "Could not set its group to ${CONTAINER_GID}."
+    return 1
+  fi
+  if ! chmod g=r "$file"; then
+    log_local_yaml_unreadable "$file" "Could not give its group read access."
+    return 1
+  fi
+  readable=0
+  check_container_can_read "$file" "$image" || readable=$?
+  case "$readable" in
+    0) log_success "Gave the container user (group ${CONTAINER_GID}) read access to config/local.yaml" ;;
+    1) log_local_yaml_unreadable "$file" "It is still unreadable after setting its group to ${CONTAINER_GID} with read access." ;;
+  esac
+  # The group has read access by now, whatever the second check said.
+  local members
+  members=$(other_group_members "$CONTAINER_GID")
+  if [[ -n "$members" ]]; then
+    log_warn "config/local.yaml is readable by group ${CONTAINER_GID}, which other accounts on this host belong to: ${members}."
+  fi
+  (( readable == 0 ))
 }
 
 # poll_health <timeout_seconds>: poll the app's /health on the address
@@ -1736,9 +1876,10 @@ prune_app_images() {
 # run_docker: refuse a malformed APP_PORT, an unusable BACKUP_HOST_DIR and a
 # standalone deploy whose DOMAIN is unusable or names a different host from
 # config/local.yaml, then pull, tag the replaced image for rollback, refuse a
-# stale backups volume, make sure the backups directory exists, up, poll
-# /health, check the bundled proxy (standalone only), and only after all of
-# that succeeds remove old application images.
+# stale backups volume, make sure the backups directory exists and the
+# container user can read config/local.yaml, up, poll /health, check the
+# bundled proxy (standalone only), and only after all of that succeeds remove
+# old application images.
 run_docker() {
   DEPLOY_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   require_app_port || return $?
@@ -1754,6 +1895,7 @@ run_docker() {
     cleanup=0
   fi
   prepare_backups || return $?
+  ensure_local_yaml_readable || return $?
   run_docker_up || return 1
   poll_health "$HEALTH_TIMEOUT" || return $?
   check_proxy "$HEALTH_TIMEOUT" || return $?
