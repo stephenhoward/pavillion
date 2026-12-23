@@ -412,8 +412,9 @@ assert_eq "0" "$exit_code" "--skip-git-pull bypasses the pull and the dirty-tree
 #   sed: the real one, except that when SHIM_SED_EXIT is set and the last
 #     argument is config/local.yaml.example, it prints one partial line and
 #     exits SHIM_SED_EXIT.
-#   mv: the real one, except that when SHIM_MV_EXIT is set and the last
-#     argument is config/local.yaml, it moves nothing and exits SHIM_MV_EXIT.
+#   mv: the real one, except that when the last argument is
+#     config/local.yaml, it writes the source to <ws>/mv_source and, when
+#     SHIM_MV_EXIT is set, moves nothing and exits SHIM_MV_EXIT.
 #   curl: logs every call; an https:// URL (the proxy check) exits
 #     SHIM_PROXY_EXIT, an http:// URL (the health poll) SHIM_HEALTH_EXIT,
 #     both 0 by default.
@@ -507,7 +508,10 @@ exec "$(command -v sed)" "\$@"
 EOF
   cat > "${ws}/shim/mv" <<EOF
 #!/usr/bin/env bash
-if [[ -n "\${SHIM_MV_EXIT:-}" && "\${!#}" == */config/local.yaml ]]; then exit "\${SHIM_MV_EXIT}"; fi
+if [[ "\${!#}" == */config/local.yaml ]]; then
+  echo "\${@: -2:1}" > "${ws}/mv_source"
+  if [[ -n "\${SHIM_MV_EXIT:-}" ]]; then exit "\${SHIM_MV_EXIT}"; fi
+fi
 exec "$(command -v mv)" "\$@"
 EOF
   cat > "${ws}/shim/curl" <<EOF
@@ -1972,29 +1976,40 @@ chmod|SHIM_CHMOD_MODE=600 SHIM_CHMOD_EXIT=1
 mv|SHIM_MV_EXIT=1
 TABLE
 
-echo "test: write_local_yaml removes leftover temporary files, and only regular files"
+echo "test: write_local_yaml removes leftover temporary files, and nothing else"
 ws=$(main_ws)
 echo '# partial' > "${ws}/config/.local.yaml.AbC123"
 echo '# partial' > "${ws}/config/.local.yaml.dEf456"
+echo 'swap' > "${ws}/config/.local.yaml.swp"
 mkdir "${ws}/config/.local.yaml.direct"
 echo 'kept' > "${ws}/link-target"
 ln -s "${ws}/link-target" "${ws}/config/.local.yaml.linked"
 output=$(with_deploy "$ws" write_local_yaml events.example.org 2>&1; echo "EXIT:$?")
 assert_eq "0" "${output##*EXIT:}" "write_local_yaml succeeds past the leftovers"
 assert_eq "${ws}/config/.local.yaml.direct
-${ws}/config/.local.yaml.linked" "$(local_yaml_temps "$ws" | sort)" "only the directory and the symlink remain"
+${ws}/config/.local.yaml.linked
+${ws}/config/.local.yaml.swp" "$(local_yaml_temps "$ws" | sort)" "the directory, the symlink and the Vim swap file remain"
 assert_eq "kept" "$(cat "${ws}/link-target")" "the symlink's target is untouched"
 assert_eq 'domain: "events.example.org"' "$(grep '^domain:' "${ws}/config/local.yaml" || true)" \
   "config/local.yaml carries the domain"
 
-echo "test: git ignores the temporary name of config/local.yaml"
+echo "test: write_local_yaml renames a temporary file beside config/local.yaml, whose name git ignores"
+ws=$(main_ws)
+output=$(with_deploy "$ws" PATH="${ws}/shim:${PATH}" write_local_yaml events.example.org 2>&1; echo "EXIT:$?")
+assert_eq "0" "${output##*EXIT:}" "write_local_yaml succeeds"
+# In the same directory, so that mv is a rename and never a copy; and named as
+# the leftover clean-up expects.
+mv_source=$(cat "${ws}/mv_source" 2>/dev/null || true)
+temp_name="${mv_source#"${ws}/"}"
+assert_eq "yes" "$([[ "$temp_name" == config/.local.yaml.?????? ]] && echo yes || echo no)" \
+  "the temporary file is config/.local.yaml. plus six characters (got '${mv_source}')"
 # The repository's own .gitignore in a scratch repository: a source archive has
 # no .git, and git refuses a checkout another user owns.
 ignore_repo=$(mktemp_dir)
 git init -q "$ignore_repo"
 cp "${SCRIPT_DIR}/../../.gitignore" "${ignore_repo}/.gitignore"
-assert_eq "yes" "$(outcome git -C "$ignore_repo" check-ignore -q config/.local.yaml.AbC123)" \
-  "config/.local.yaml.AbC123 is ignored"
+assert_eq "yes" "$(outcome git -C "$ignore_repo" check-ignore -q "$temp_name")" \
+  "the temporary name '${temp_name}' is ignored"
 assert_eq "no" "$(outcome git -C "$ignore_repo" check-ignore -q config/local.yaml.example)" \
   "config/local.yaml.example is not ignored"
 

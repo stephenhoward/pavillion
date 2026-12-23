@@ -666,8 +666,9 @@ write_local_yaml() {
     return 1
   fi
 
-  # Temporary files an interrupted run left behind.
-  for leftover in "${REPO_ROOT}"/config/.local.yaml.*; do
+  # Temporary files an interrupted run left behind: only the six characters
+  # mktemp writes below, so an editor's swap file or a .bak copy is kept.
+  for leftover in "${REPO_ROOT}"/config/.local.yaml.??????; do
     if [[ -f "$leftover" && ! -L "$leftover" ]]; then rm -f -- "$leftover"; fi
   done
 
