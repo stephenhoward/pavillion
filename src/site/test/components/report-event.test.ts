@@ -835,5 +835,60 @@ describe('ReportEvent Component', () => {
       expect(dialog.attributes('aria-labelledby')).toBe(heading.attributes('id'));
       wrapper.unmount();
     });
+
+    describe('native close request', () => {
+      /** Mounts the dialog with a filled-in description. */
+      const mountFilled = async () => {
+        const wrapper = mountReportEvent();
+        await flushPromises();
+        await wrapper.find('textarea').setValue('Some description');
+        return wrapper;
+      };
+
+      const dispatchCancel = async (wrapper: VueWrapper, selector: string) => {
+        const event = new Event('cancel', { bubbles: true, cancelable: true });
+        wrapper.find(selector).element.dispatchEvent(event);
+        await flushPromises();
+        return event;
+      };
+
+      it('should close once, prevent the default and reset the form on cancel', async () => {
+        const wrapper = await mountFilled();
+
+        const event = await dispatchCancel(wrapper, 'dialog');
+
+        expect(event.defaultPrevented).toBe(true);
+        expect(wrapper.emitted('close')).toHaveLength(1);
+        expect((wrapper.find('dialog').element as HTMLDialogElement).open).toBe(false);
+        expect((wrapper.find('textarea').element as HTMLTextAreaElement).value).toBe('');
+        wrapper.unmount();
+      });
+
+      it('should not close again when a cancel follows the Escape keydown', async () => {
+        const wrapper = await mountFilled();
+
+        await wrapper.find('dialog').trigger('keydown', { key: 'Escape' });
+        await flushPromises();
+        // Typed after the first close: a second reset would wipe it
+        await wrapper.find('textarea').setValue('Typed after close');
+        await dispatchCancel(wrapper, 'dialog');
+
+        expect(wrapper.emitted('close')).toHaveLength(1);
+        expect((wrapper.find('textarea').element as HTMLTextAreaElement).value).toBe('Typed after close');
+        wrapper.unmount();
+      });
+
+      it('should stay open when a cancel bubbles up from a child', async () => {
+        const wrapper = await mountFilled();
+
+        const event = await dispatchCancel(wrapper, 'textarea');
+
+        expect(event.defaultPrevented).toBe(false);
+        expect(wrapper.emitted('close')).toBeUndefined();
+        expect((wrapper.find('dialog').element as HTMLDialogElement).open).toBe(true);
+        expect((wrapper.find('textarea').element as HTMLTextAreaElement).value).toBe('Some description');
+        wrapper.unmount();
+      });
+    });
   });
 });

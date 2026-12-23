@@ -84,11 +84,14 @@ function open() {
 
 /**
  * Closes the modal dialog and restores focus to the trigger.
+ * Does nothing if the dialog is already closed, so one close request that
+ * arrives as both a keydown and a cancel event is handled once.
  */
 function close() {
-  if (dialogRef.value && dialogRef.value.open) {
-    dialogRef.value.close();
+  if (!dialogRef.value?.open) {
+    return;
   }
+  dialogRef.value.close();
   document.body.classList.remove('modal-open');
   resetForm();
   emit('close');
@@ -227,6 +230,7 @@ defineExpose({ open, close });
     :aria-labelledby="titleId"
     :aria-modal="true"
     @keydown.esc="close"
+    @cancel.self.prevent="close"
     @click="handleBackdropClick"
   >
     <div class="report-dialog__content">
