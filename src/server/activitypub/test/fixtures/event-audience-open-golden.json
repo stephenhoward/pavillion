@@ -1,0 +1,442 @@
+{
+  "source": {
+    "Create(Event)": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/fep/8a8e",
+        {
+          "pavillion": "https://pavillion.social/ns/activitypub#"
+        }
+      ],
+      "id": "https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111/create",
+      "type": "Create",
+      "actor": "https://pavillion.dev/calendars/opengoldensource",
+      "object": {
+        "type": "Event",
+        "id": "https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111",
+        "attributedTo": "https://pavillion.dev/calendars/opengoldensource",
+        "name": "Spring Concert",
+        "startTime": "2026-05-01T18:00:00.000-07:00",
+        "to": [
+          "https://www.w3.org/ns/activitystreams#Public"
+        ],
+        "cc": [
+          "https://pavillion.dev/calendars/opengoldensource/followers"
+        ],
+        "summary": "An evening of songs & stories",
+        "content": "<p>An evening of songs &#x26; stories</p>",
+        "endTime": "2026-05-01T20:00:00.000-07:00",
+        "timezone": "America/Los_Angeles",
+        "eventStatus": "EventScheduled",
+        "organizers": {
+          "type": "Collection",
+          "totalItems": 1,
+          "items": [
+            "https://pavillion.dev/calendars/opengoldensource"
+          ]
+        },
+        "joinMode": "none",
+        "location": {
+          "type": "Place",
+          "name": "Riverside Hall",
+          "address": {
+            "type": "PostalAddress",
+            "streetAddress": "12 Mill Lane",
+            "addressLocality": "Portland",
+            "addressRegion": "OR",
+            "postalCode": "97201",
+            "addressCountry": "US"
+          }
+        },
+        "pavillion:place": {
+          "id": "https://pavillion.dev/calendars/opengoldensource/places/22222222-2222-4222-8222-222222222222",
+          "address": "12 Mill Lane",
+          "city": "Portland",
+          "state": "OR",
+          "postalCode": "97201",
+          "country": "US",
+          "content": {
+            "en": {
+              "name": "Riverside Hall",
+              "accessibilityInfo": "Step-free entrance on Mill Lane"
+            }
+          }
+        },
+        "nameMap": {
+          "en": "Spring Concert",
+          "es": "Concierto de primavera"
+        },
+        "summaryMap": {
+          "en": "An evening of songs & stories",
+          "es": "Una noche de canciones"
+        },
+        "contentMap": {
+          "en": "<p>An evening of songs &#x26; stories</p>",
+          "es": "<p>Una noche de canciones</p>"
+        },
+        "attachment": [
+          {
+            "type": "Link",
+            "href": "https://tickets.example/spring-concert",
+            "name": "Tickets",
+            "rel": "external"
+          }
+        ],
+        "pavillion:urlPrompt": "tickets",
+        "pavillion:content": {
+          "en": {
+            "language": "en",
+            "title": "Spring Concert",
+            "name": "Spring Concert",
+            "description": "An evening of songs & stories",
+            "accessibilityInfo": "",
+            "imageAlt": ""
+          },
+          "es": {
+            "language": "es",
+            "title": "Concierto de primavera",
+            "name": "Concierto de primavera",
+            "description": "Una noche de canciones",
+            "accessibilityInfo": "",
+            "imageAlt": ""
+          }
+        },
+        "pavillion:categories": [],
+        "pavillion:series": null,
+        "pavillion:schedules": [
+          {
+            "id": "{schedule-id}",
+            "start": "2026-05-01T18:00:00.000-07:00",
+            "end": "2026-05-01T20:00:00.000-07:00",
+            "eventEndTime": "2026-05-01T20:00:00.000-07:00",
+            "timezone": "America/Los_Angeles",
+            "frequency": null,
+            "hideFromPublic": true
+          }
+        ]
+      },
+      "published": "2026-04-01T09:00:00.000Z",
+      "to": [
+        "https://www.w3.org/ns/activitystreams#Public"
+      ],
+      "cc": [
+        "https://pavillion.dev/calendars/opengoldensource/followers"
+      ]
+    },
+    "Create(Note)": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/fep/8a8e",
+        {
+          "pavillion": "https://pavillion.social/ns/activitypub#"
+        }
+      ],
+      "id": "https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111/note/create",
+      "type": "Create",
+      "actor": "https://pavillion.dev/calendars/opengoldensource",
+      "object": {
+        "type": "Note",
+        "id": "https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111/note",
+        "attributedTo": "https://pavillion.dev/calendars/opengoldensource",
+        "name": "Spring Concert",
+        "content": "<p><a href=\"https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111\">Spring Concert</a> · 2026-05-01T18:00:00.000-07:00 · Riverside Hall</p>",
+        "to": [
+          "https://www.w3.org/ns/activitystreams#Public"
+        ],
+        "cc": [
+          "https://pavillion.dev/calendars/opengoldensource/followers"
+        ],
+        "url": "https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111",
+        "nameMap": {
+          "en": "Spring Concert",
+          "es": "Concierto de primavera"
+        },
+        "contentMap": {
+          "en": "<p><a href=\"https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111\">Spring Concert</a> · 2026-05-01T18:00:00.000-07:00 · Riverside Hall</p>",
+          "es": "<p><a href=\"https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111\">Concierto de primavera</a> · 2026-05-01T18:00:00.000-07:00 · Riverside Hall</p>"
+        }
+      },
+      "published": "2026-04-01T09:00:00.000Z",
+      "to": [
+        "https://www.w3.org/ns/activitystreams#Public"
+      ],
+      "cc": [
+        "https://pavillion.dev/calendars/opengoldensource/followers"
+      ]
+    },
+    "Delete(Event)": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/fep/8a8e",
+        {
+          "pavillion": "https://pavillion.social/ns/activitypub#"
+        }
+      ],
+      "id": "https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111/delete",
+      "type": "Delete",
+      "actor": "https://pavillion.dev/calendars/opengoldensource",
+      "object": "https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111",
+      "published": "2026-04-03T11:00:00.000Z",
+      "to": [
+        "https://www.w3.org/ns/activitystreams#Public"
+      ],
+      "cc": [
+        "https://pavillion.dev/calendars/opengoldensource/followers"
+      ]
+    },
+    "Delete(Note)": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/fep/8a8e",
+        {
+          "pavillion": "https://pavillion.social/ns/activitypub#"
+        }
+      ],
+      "id": "https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111/note/delete",
+      "type": "Delete",
+      "actor": "https://pavillion.dev/calendars/opengoldensource",
+      "object": "https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111/note",
+      "published": "2026-04-03T11:00:00.000Z",
+      "to": [
+        "https://www.w3.org/ns/activitystreams#Public"
+      ],
+      "cc": [
+        "https://pavillion.dev/calendars/opengoldensource/followers"
+      ]
+    },
+    "Update(Event)": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/fep/8a8e",
+        {
+          "pavillion": "https://pavillion.social/ns/activitypub#"
+        }
+      ],
+      "id": "https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111/updates/{uuid}",
+      "type": "Update",
+      "actor": "https://pavillion.dev/calendars/opengoldensource",
+      "object": {
+        "type": "Event",
+        "id": "https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111",
+        "attributedTo": "https://pavillion.dev/calendars/opengoldensource",
+        "name": "Spring Concert (new time)",
+        "startTime": "2026-05-01T19:00:00.000-07:00",
+        "to": [
+          "https://www.w3.org/ns/activitystreams#Public"
+        ],
+        "cc": [
+          "https://pavillion.dev/calendars/opengoldensource/followers"
+        ],
+        "published": "2026-04-01T09:00:00.000Z",
+        "summary": "An evening of songs & stories",
+        "content": "<p>An evening of songs &#x26; stories</p>",
+        "endTime": "2026-05-01T21:00:00.000-07:00",
+        "timezone": "America/Los_Angeles",
+        "eventStatus": "EventScheduled",
+        "organizers": {
+          "type": "Collection",
+          "totalItems": 1,
+          "items": [
+            "https://pavillion.dev/calendars/opengoldensource"
+          ]
+        },
+        "joinMode": "none",
+        "location": {
+          "type": "Place",
+          "name": "Riverside Hall",
+          "address": {
+            "type": "PostalAddress",
+            "streetAddress": "12 Mill Lane",
+            "addressLocality": "Portland",
+            "addressRegion": "OR",
+            "postalCode": "97201",
+            "addressCountry": "US"
+          }
+        },
+        "pavillion:place": {
+          "id": "https://pavillion.dev/calendars/opengoldensource/places/22222222-2222-4222-8222-222222222222",
+          "address": "12 Mill Lane",
+          "city": "Portland",
+          "state": "OR",
+          "postalCode": "97201",
+          "country": "US",
+          "content": {
+            "en": {
+              "name": "Riverside Hall",
+              "accessibilityInfo": "Step-free entrance on Mill Lane"
+            }
+          }
+        },
+        "nameMap": {
+          "en": "Spring Concert (new time)",
+          "es": "Concierto de primavera (nueva hora)"
+        },
+        "summaryMap": {
+          "en": "An evening of songs & stories",
+          "es": "Una noche de canciones"
+        },
+        "contentMap": {
+          "en": "<p>An evening of songs &#x26; stories</p>",
+          "es": "<p>Una noche de canciones</p>"
+        },
+        "attachment": [
+          {
+            "type": "Link",
+            "href": "https://tickets.example/spring-concert",
+            "name": "Tickets",
+            "rel": "external"
+          }
+        ],
+        "pavillion:urlPrompt": "tickets",
+        "pavillion:content": {
+          "en": {
+            "language": "en",
+            "title": "Spring Concert (new time)",
+            "name": "Spring Concert (new time)",
+            "description": "An evening of songs & stories",
+            "accessibilityInfo": "",
+            "imageAlt": ""
+          },
+          "es": {
+            "language": "es",
+            "title": "Concierto de primavera (nueva hora)",
+            "name": "Concierto de primavera (nueva hora)",
+            "description": "Una noche de canciones",
+            "accessibilityInfo": "",
+            "imageAlt": ""
+          }
+        },
+        "pavillion:categories": [],
+        "pavillion:series": null,
+        "pavillion:schedules": [
+          {
+            "id": "{schedule-id}",
+            "start": "2026-05-01T19:00:00.000-07:00",
+            "end": "2026-05-01T20:00:00.000-07:00",
+            "eventEndTime": "2026-05-01T21:00:00.000-07:00",
+            "timezone": "America/Los_Angeles",
+            "frequency": null,
+            "interval": null,
+            "count": null,
+            "byDay": [],
+            "isException": null,
+            "hideFromPublic": true
+          }
+        ]
+      },
+      "published": "2026-04-02T10:00:00.000Z",
+      "to": [
+        "https://www.w3.org/ns/activitystreams#Public"
+      ],
+      "cc": [
+        "https://pavillion.dev/calendars/opengoldensource/followers"
+      ]
+    },
+    "Update(Note)": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/fep/8a8e",
+        {
+          "pavillion": "https://pavillion.social/ns/activitypub#"
+        }
+      ],
+      "id": "https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111/note/updates/{uuid}",
+      "type": "Update",
+      "actor": "https://pavillion.dev/calendars/opengoldensource",
+      "object": {
+        "type": "Note",
+        "id": "https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111/note",
+        "attributedTo": "https://pavillion.dev/calendars/opengoldensource",
+        "name": "Spring Concert (new time)",
+        "content": "<p><a href=\"https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111\">Spring Concert (new time)</a> · 2026-05-01T19:00:00.000-07:00 · Riverside Hall</p>",
+        "to": [
+          "https://www.w3.org/ns/activitystreams#Public"
+        ],
+        "cc": [
+          "https://pavillion.dev/calendars/opengoldensource/followers"
+        ],
+        "published": "2026-04-01T09:00:00.000Z",
+        "url": "https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111",
+        "nameMap": {
+          "en": "Spring Concert (new time)",
+          "es": "Concierto de primavera (nueva hora)"
+        },
+        "contentMap": {
+          "en": "<p><a href=\"https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111\">Spring Concert (new time)</a> · 2026-05-01T19:00:00.000-07:00 · Riverside Hall</p>",
+          "es": "<p><a href=\"https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111\">Concierto de primavera (nueva hora)</a> · 2026-05-01T19:00:00.000-07:00 · Riverside Hall</p>"
+        }
+      },
+      "published": "2026-04-02T10:00:00.000Z",
+      "to": [
+        "https://www.w3.org/ns/activitystreams#Public"
+      ],
+      "cc": [
+        "https://pavillion.dev/calendars/opengoldensource/followers"
+      ]
+    }
+  },
+  "follower": {
+    "Announce(Event)": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/fep/8a8e",
+        {
+          "pavillion": "https://pavillion.social/ns/activitypub#"
+        }
+      ],
+      "id": "https://pavillion.dev/calendars/opengoldenfollower/shares/{uuid}",
+      "type": "Announce",
+      "actor": "https://pavillion.dev/calendars/opengoldenfollower",
+      "object": "https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111",
+      "published": "2026-04-01T09:00:00.000Z",
+      "to": [
+        "https://www.w3.org/ns/activitystreams#Public"
+      ],
+      "cc": [
+        "https://pavillion.dev/calendars/opengoldenfollower/followers"
+      ]
+    },
+    "Create(Note)": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/fep/8a8e",
+        {
+          "pavillion": "https://pavillion.social/ns/activitypub#"
+        }
+      ],
+      "id": "https://pavillion.dev/calendars/opengoldenfollower/events/11111111-1111-4111-8111-111111111111/note/create",
+      "type": "Create",
+      "actor": "https://pavillion.dev/calendars/opengoldenfollower",
+      "object": {
+        "type": "Note",
+        "id": "https://pavillion.dev/calendars/opengoldenfollower/events/11111111-1111-4111-8111-111111111111/note",
+        "attributedTo": "https://pavillion.dev/calendars/opengoldenfollower",
+        "name": "Spring Concert",
+        "content": "<p><a href=\"https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111\">Spring Concert</a> · 2026-05-01T18:00:00.000-07:00 · Riverside Hall</p>",
+        "to": [
+          "https://www.w3.org/ns/activitystreams#Public"
+        ],
+        "cc": [
+          "https://pavillion.dev/calendars/opengoldenfollower/followers"
+        ],
+        "published": "2026-04-01T09:00:00.000Z",
+        "url": "https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111",
+        "nameMap": {
+          "en": "Spring Concert",
+          "es": "Concierto de primavera"
+        },
+        "contentMap": {
+          "en": "<p><a href=\"https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111\">Spring Concert</a> · 2026-05-01T18:00:00.000-07:00 · Riverside Hall</p>",
+          "es": "<p><a href=\"https://pavillion.dev/calendars/opengoldensource/events/11111111-1111-4111-8111-111111111111\">Concierto de primavera</a> · 2026-05-01T18:00:00.000-07:00 · Riverside Hall</p>"
+        }
+      },
+      "published": "2026-04-01T09:00:00.000Z",
+      "to": [
+        "https://www.w3.org/ns/activitystreams#Public"
+      ],
+      "cc": [
+        "https://pavillion.dev/calendars/opengoldenfollower/followers"
+      ]
+    }
+  }
+}
