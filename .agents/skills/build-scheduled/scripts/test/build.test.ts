@@ -158,6 +158,36 @@ function fakeRunner(routes: [string, RunResult][]): Runner & { calls: string[][]
   return runner;
 }
 
+const PLAN = 'npx --no-install tsx .agents/skills/bead-branch-and-pr/scripts/stack.ts plan';
+
+/** A spec:building root whose last block holds these chain lines. */
+const building = (chains: string[], stopped = 'no level runnable') => bead({
+  id: 'pv-r',
+  labels: ['spec:building'],
+  notes: `${ANALYSED}\n\n${stateBlock(['firings: 1', 'restart: none', ...chains.map((c, i) => `chain ${i + 1}: ${c}`), `stopped: ${stopped}`])}`,
+});
+/** A child as `bd list` gives it: a parent-child row naming the open root beside its blocks rows. */
+const leaf = (id: string, blockers: string[] = [], extra: Partial<BuildBead> = {}) => bead({
+  id,
+  parent: 'pv-r',
+  issue_type: 'task',
+  dependencies: [
+    { depends_on_id: 'pv-r', type: 'parent-child' },
+    ...blockers.map(b => ({ depends_on_id: b, type: 'blocks' })),
+  ],
+  ...extra,
+});
+
+/** A spec:building root and its leaves: `<id>.1` is submitted as `#<n>`, and the only leaf left waits on it. */
+const waiting = (id: string, n: number, extra: Partial<BuildBead> = {}): BuildBead[] => [
+  { ...building([`feat.alpha-one → #${n}; next: done`, '-; next: fix.beta-one']), id, ...extra },
+  leaf(`${id}.1`, [], { parent: id, status: 'closed' }),
+  leaf(`${id}.2`, [`${id}.1`], { parent: id }),
+];
+/** The planner's answer for one `waiting` root, told apart from the others by its first leaf. */
+const planOf = (id: string, result = ok(JSON.stringify({ chains: [[`${id}.1`], [`${id}.2`]] }))): [string, RunResult] =>
+  [`${PLAN} {"beads":["${id}.1"`, result];
+
 /**
  * An in-memory LockStore. `race` simulates another run writing between our
  * read and our write: `create` then finds the lock taken, and `overwrite`
@@ -803,23 +833,6 @@ describe('the cap on building roots per lane', () => {
 });
 
 describe('parking', () => {
-  /** A spec:building root whose last block holds these chain lines. */
-  const building = (chains: string[], stopped = 'no level runnable') => bead({
-    id: 'pv-r',
-    labels: ['spec:building'],
-    notes: `${ANALYSED}\n\n${stateBlock(['firings: 1', 'restart: none', ...chains.map((c, i) => `chain ${i + 1}: ${c}`), `stopped: ${stopped}`])}`,
-  });
-  /** A child as `bd list` gives it: a parent-child row naming the open root beside its blocks rows. */
-  const leaf = (id: string, blockers: string[] = [], extra: Partial<BuildBead> = {}) => bead({
-    id,
-    parent: 'pv-r',
-    issue_type: 'task',
-    dependencies: [
-      { depends_on_id: 'pv-r', type: 'parent-child' },
-      ...blockers.map(b => ({ depends_on_id: b, type: 'blocks' })),
-    ],
-    ...extra,
-  });
   const parked = (root: BuildBead, others: BuildBead[], plan: string[][], open: number[]) =>
     parkedOn(root, [root, ...others], plan, new Set(open));
 
@@ -1019,16 +1032,6 @@ describe('parking', () => {
   });
 
   describe('in selection', () => {
-    const PLAN = 'npx --no-install tsx .agents/skills/bead-branch-and-pr/scripts/stack.ts plan';
-    /** A spec:building root and its leaves: `<id>.1` is submitted as `#<n>`, and the only leaf left waits on it. */
-    const waiting = (id: string, n: number, extra: Partial<BuildBead> = {}): BuildBead[] => [
-      { ...building([`feat.alpha-one → #${n}; next: done`, '-; next: fix.beta-one']), id, ...extra },
-      leaf(`${id}.1`, [], { parent: id, status: 'closed' }),
-      leaf(`${id}.2`, [`${id}.1`], { parent: id }),
-    ];
-    /** The planner's answer for one `waiting` root, told apart from the others by its first leaf. */
-    const planOf = (id: string, result = ok(JSON.stringify({ chains: [[`${id}.1`], [`${id}.2`]] }))): [string, RunResult] =>
-      [`${PLAN} {"beads":["${id}.1"`, result];
     const reads = (beads: BuildBead[], open: PrRow[], plans: [string, RunResult][]) => fakeRunner([
       ['bd list', ok(JSON.stringify(beads))],
       ['gh pr list', ok(JSON.stringify(open))],
@@ -1744,8 +1747,9 @@ describe('runDryRun', () => {
   it('prints preflight, gates, selection, chain plan and labels, writing nothing', () => {
     const runner = runnerFor([ready('pv-r', '2026-11-01T00:00:00Z')]);
     const r = runDryRun(runner, NOW);
-    expect(Object.keys(r)).toEqual(['preflight', 'gates', 'selection', 'chain_plan', 'labels']);
+    expect(Object.keys(r)).toEqual(['preflight', 'gates', 'selection', 'selected', 'chain_plan', 'labels']);
     expect(r.selection?.root).toBe('pv-r');
+    expect(r.selected).toBe('pv-r');
     expect(r.chain_plan).toEqual(plan);
     const planCall = runner.calls.find(c => c.includes('plan'))!;
     expect(JSON.parse(planCall[planCall.length - 1])).toEqual({
@@ -1760,6 +1764,7 @@ describe('runDryRun', () => {
     const runner = runnerFor([bead({ id: 'pv-r', labels: ['spec:building'] })]);
     const r = runDryRun(runner, NOW);
     expect(r.selection).toMatchObject({ root: 'pv-r', kind: 'resume' });
+    expect(r.selected).toBe('pv-r');
     expect(r.chain_plan).toEqual(plan);
     expect(r.labels).toBe('none: root already carries spec:building');
     expectReadOnly(runner.calls);
@@ -1768,8 +1773,17 @@ describe('runDryRun', () => {
   it('reports nothing selected without planning', () => {
     const runner = runnerFor([]);
     const r = runDryRun(runner, NOW);
-    expect(r).toMatchObject({ selection: { root: null }, chain_plan: null, labels: 'none: nothing selected' });
+    expect(r).toMatchObject({ selection: { root: null }, selected: 'none', chain_plan: null, labels: 'none: nothing selected' });
     expect(runner.calls.some(c => c.includes('plan') || c[1] === 'children')).toBe(false);
+    expectReadOnly(runner.calls);
+  });
+
+  it('selects none when the beads cannot be read, with the failure in the gates', () => {
+    const runner = runnerFor([], [['bd list', failed('db locked', 2)]]);
+    const r = runDryRun(runner, NOW);
+    // An empty list would still give a selection, so null is what tells the failed read apart.
+    expect(r).toMatchObject({ selection: null, selected: 'none', chain_plan: null, labels: 'none: nothing selected' });
+    expect(r.gates).toContainEqual(expect.objectContaining({ verdict: 'fail', reading: expect.stringContaining('db locked') }));
     expectReadOnly(runner.calls);
   });
 
@@ -1819,6 +1833,33 @@ describe('runDryRun', () => {
 
     it('keeps today\'s keys with no lane', () => {
       expect(runDryRun(runnerFor(beads), NOW)).not.toHaveProperty('lane');
+    });
+  });
+
+  describe('with a parked root', () => {
+    const IN_LANE = { labels: ['spec:building', 'office:engineering'] };
+    const openPrs: [string, RunResult] = ['gh pr list', ok(JSON.stringify([pr(101, 1), pr(102, 1)]))];
+
+    it.each([
+      ['the lane\'s one building root', waiting('pv-a', 101, IN_LANE), 'none (parked: pv-a)'],
+      ['both building roots of the lane', [...waiting('pv-a', 101, IN_LANE), ...waiting('pv-b', 102, IN_LANE)], 'none (parked: pv-a, pv-b)'],
+    ])('selects none and names %s, reading no children', (_name, beads, selected) => {
+      const runner = runnerFor(beads, [openPrs, planOf('pv-a'), planOf('pv-b')]);
+      const r = runDryRun(runner, NOW, 'engineering');
+      expect(Object.keys(r)).toEqual(['lane', 'preflight', 'gates', 'selection', 'selected', 'chain_plan', 'labels']);
+      expect(r.selection?.root).toBeNull();
+      expect(r.selected).toBe(selected);
+      expect(r.chain_plan).toBeNull();
+      expect(r.labels).toBe('none: nothing selected');
+      expect(runner.calls.some(c => c[1] === 'children')).toBe(false);
+      expectReadOnly(runner.calls);
+    });
+
+    it('gives the selected root\'s id alone when another root is parked', () => {
+      const beads = [...waiting('pv-a', 101, IN_LANE), ready('pv-r', '2026-11-01T00:00:00Z')];
+      const r = runDryRun(runnerFor(beads, [openPrs, planOf('pv-a')]), NOW, 'engineering');
+      expect(r.selection?.parked).toEqual(['pv-a']);
+      expect(r.selected).toBe('pv-r');
     });
   });
 });
