@@ -32,6 +32,17 @@ export type UrlPrompt = 'tickets' | 'rsvp' | 'more_info' | 'register';
 export const URL_PROMPT_VALUES: readonly UrlPrompt[] = ['tickets', 'rsvp', 'more_info', 'register'] as const;
 
 /**
+ * Status of the event as a whole. Cancelling one date of a series is separate:
+ * that is an exclusion schedule, and leaves this at 'scheduled'.
+ */
+export type EventStatus = 'scheduled' | 'cancelled';
+
+/**
+ * Runtime-valid set of {@link EventStatus} values for enum checks on untrusted input.
+ */
+export const EVENT_STATUS_VALUES: readonly EventStatus[] = ['scheduled', 'cancelled'] as const;
+
+/**
  * Orders schedules by start, earliest first, ties broken by id; a schedule
  * with no start sorts last. Schedules load in no fixed order, so anything
  * that picks a representative schedule sorts with this rather than taking
@@ -140,6 +151,8 @@ class CalendarEvent extends TranslatedModel<CalendarEventContent> {
    * Non-translatable; the UI localizes via the enum value.
    */
   urlPrompt: UrlPrompt | null = null;
+  /** Whether the whole event is scheduled or cancelled. */
+  status: EventStatus = 'scheduled';
 
   /**
    * Canonical publication timestamp: when the event was first created/published.
@@ -283,6 +296,7 @@ class CalendarEvent extends TranslatedModel<CalendarEventContent> {
     event.sourceCalendar = obj.sourceCalendar ?? null;
     event.externalUrl = obj.externalUrl ?? null;
     event.urlPrompt = URL_PROMPT_VALUES.includes(obj.urlPrompt) ? obj.urlPrompt : null;
+    event.status = EVENT_STATUS_VALUES.includes(obj.status) ? obj.status : 'scheduled';
     event.createdAt = obj.createdAt ? new Date(obj.createdAt) : null;
     event.isRecurring = obj.isRecurring === true;
     event.recurrenceSummary = obj.recurrenceSummary ?? null;
@@ -339,6 +353,7 @@ class CalendarEvent extends TranslatedModel<CalendarEventContent> {
       eventSourceUrl: this.eventSourceUrl,
       externalUrl: this.externalUrl,
       urlPrompt: this.urlPrompt,
+      status: this.status,
       isRecurring: this.isRecurring,
       recurrenceSummary: this.recurrenceSummary,
       content: {

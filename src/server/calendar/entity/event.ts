@@ -1,7 +1,7 @@
 import { Model, Table, Column, PrimaryKey, BelongsTo, DataType, ForeignKey, HasMany, Index, CreatedAt } from 'sequelize-typescript';
 import { DateTime } from 'luxon';
 
-import { CalendarEvent, CalendarEventContent, CalendarEventSchedule, UrlPrompt, language } from '@/common/model/events';
+import { CalendarEvent, CalendarEventContent, CalendarEventSchedule, EVENT_STATUS_VALUES, UrlPrompt, language } from '@/common/model/events';
 import db from '@/server/common/entity/db';
 import { LocationEntity } from '@/server/calendar/entity/location';
 import { LocationSpaceEntity } from '@/server/calendar/entity/location_space';
@@ -73,6 +73,10 @@ class EventEntity extends Model {
   @Column({ type: DataType.STRING(32), allowNull: true })
   declare url_prompt: string | null;
 
+  /** Whole-event status, one of EVENT_STATUS_VALUES. */
+  @Column({ type: DataType.STRING(16), allowNull: false, defaultValue: 'scheduled' })
+  declare status: string;
+
   @CreatedAt
   declare createdAt: Date;
 
@@ -123,6 +127,7 @@ class EventEntity extends Model {
     model.mediaZoom = this.media_zoom;
     model.externalUrl = this.external_url;
     model.urlPrompt = this.url_prompt as UrlPrompt | null;
+    model.status = EVENT_STATUS_VALUES.find(status => status === this.status) ?? 'scheduled';
     if (this.location) {
       model.location = this.location.toModel();
     }
@@ -159,6 +164,7 @@ class EventEntity extends Model {
       series_id: event.series?.id ?? null,
       external_url: event.externalUrl,
       url_prompt: event.urlPrompt,
+      status: event.status,
     });
   }
 };

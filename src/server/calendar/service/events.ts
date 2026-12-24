@@ -910,6 +910,9 @@ class EventService {
     eventParams.urlPrompt = validatedUrlPrompt;
 
     const event = CalendarEvent.fromObject(eventParams);
+    // A new event is always scheduled, whatever the request or a duplicated
+    // cancelled event carries.
+    event.status = 'scheduled';
     if ( calendar.urlName.length > 0 ) {
       event.eventSourceUrl = '/' + calendar.urlName + '/' + event.id;
     }
