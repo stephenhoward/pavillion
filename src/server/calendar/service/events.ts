@@ -1902,6 +1902,9 @@ class EventService {
       // are this instance's own, so an id from the peer names none of them, and
       // an entry is never completed from a stored row. Only an event this
       // instance owns, edited by a remote editor, is matched by id.
+      //
+      // Nothing on this instance may reference a remote copy's schedule rows by
+      // id: every Update that carries schedules deletes them and writes new ones.
       const schedules = eventEntity.calendar_id === null
         ? withoutScheduleIds(storable)
         : storable;

@@ -2273,6 +2273,48 @@ describe('EventInstanceService.buildEventInstances', () => {
     expect(after.map(r => r.start_time.toISOString())).toEqual([movedStart.toISO()]);
   });
 
+  it('removes every row of an event with no schedules left, and no other event\'s', async () => {
+    const eventId = await createEventRow();
+    const otherId = await createEventRow();
+    await service.buildEventInstances(oneOffEvent(eventId, SERIES_START), FIRST_BUILD_AT);
+    await service.buildEventInstances(oneOffEvent(otherId, SERIES_START), FIRST_BUILD_AT);
+    expect(await rowsFor(eventId)).toHaveLength(1);
+
+    await service.buildEventInstances(new CalendarEvent(eventId, calendarId), FIRST_BUILD_AT);
+
+    expect(await rowsFor(eventId)).toEqual([]);
+    expect(await rowsFor(otherId)).toHaveLength(1);
+  });
+
+  it('keeps the row of a one-off event whose only date carries a hidden cancellation', async () => {
+    const eventId = await createEventRow();
+    await service.buildEventInstances(oneOffEvent(eventId, SERIES_START), FIRST_BUILD_AT);
+    const before = await rowsFor(eventId);
+    expect(before).toHaveLength(1);
+
+    const cancelled = oneOffEvent(eventId, SERIES_START);
+    const cancellation = new CalendarEventSchedule(uuidv4(), SERIES_START);
+    cancellation.isExclusion = true;
+    cancellation.hideFromPublic = true;
+    cancelled.schedules.push(cancellation);
+    await service.buildEventInstances(cancelled, FIRST_BUILD_AT);
+
+    expect((await rowsFor(eventId)).map(r => r.id)).toEqual(before.map(r => r.id));
+  });
+
+  it('keeps the past rows of a series that has ended and generates nothing', async () => {
+    const eventId = await createEventRow();
+    const event = weeklyEvent(eventId, SERIES_START);
+    event.schedules[0].count = 2;
+    await service.buildEventInstances(event, FIRST_BUILD_AT);
+    const before = await rowsFor(eventId);
+    expect(before).toHaveLength(2);
+
+    await service.buildEventInstances(event, REBUILD_AT);
+
+    expect((await rowsFor(eventId)).map(r => r.id)).toEqual(before.map(r => r.id));
+  });
+
   it('updates a surviving row in place when an edit keeps its start time but changes its end time', async () => {
     const eventId = await createEventRow();
     const event = weeklyEvent(eventId, SERIES_START);

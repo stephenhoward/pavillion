@@ -1,0 +1,230 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { EventEmitter } from 'events';
+import { DateTime } from 'luxon';
+import { v4 as uuidv4 } from 'uuid';
+
+import { Account } from '@/common/model/account';
+import { Calendar } from '@/common/model/calendar';
+import { CalendarEventSchedule, EventFrequency } from '@/common/model/events';
+import CalendarInterface from '@/server/calendar/interface';
+import AccountService from '@/server/accounts/service/account';
+import ConfigurationInterface from '@/server/configuration/interface';
+import SetupInterface from '@/server/setup/interface';
+import { TestEnvironment } from '@/server/common/test/lib/test_environment';
+import { EventScheduleEntity } from '@/server/calendar/entity/event';
+import { EventInstanceEntity } from '@/server/calendar/entity/event_instance';
+
+/**
+ * How updateRemoteEvent writes the schedules of an inbound Update: a remote
+ * copy (no calendar_id) has its rows replaced by the ones sent, while an event
+ * this instance owns has them matched by id.
+ *
+ * Entries are built with CalendarEventSchedule.toObject(), the shape a peer
+ * sends. Wire parsing and filtering are covered by
+ * activitypub/test/integration/inbound_schedule_filter.test.ts.
+ */
+describe('EventService.updateRemoteEvent — schedules (integration)', () => {
+  let env: TestEnvironment;
+  let calendarInterface: CalendarInterface;
+  let account: Account;
+  let calendar: Calendar;
+
+  const day = DateTime.utc().plus({ days: 10 }).startOf('day');
+  const at = (hour: number, minute = 0, plusDays = 0) => day.plus({ days: plusDays }).set({ hour, minute });
+
+  beforeAll(async () => {
+    env = new TestEnvironment();
+    await env.init();
+
+    const eventBus = new EventEmitter();
+    calendarInterface = new CalendarInterface(eventBus);
+    calendarInterface.setActivityPubInterface({
+      getSharedEventStatusMap: async () => new Map(),
+      findCalendarActorByCalendarId: async () => null,
+    } as never);
+
+    const accountService = new AccountService(eventBus, new ConfigurationInterface(), new SetupInterface());
+    const info = await accountService._setupAccount('remoteschedules@pavillion.dev', 'testpassword');
+    account = info.account;
+    calendar = await calendarInterface.createCalendar(account, 'remoteschedules');
+  });
+
+  afterAll(async () => {
+    await env.cleanup();
+  });
+
+  /** A one-off as a peer sends it: its end is in eventEndTime, with no `end` key. */
+  function oneOff(start: DateTime, eventEndTime: DateTime, id: string = uuidv4()): Record<string, any> {
+    const schedule = new CalendarEventSchedule(id, start);
+    schedule.eventEndTime = eventEndTime;
+    const wire = schedule.toObject();
+    delete wire.end;
+    return wire;
+  }
+
+  function daily(start: DateTime, count: number): Record<string, any> {
+    const schedule = new CalendarEventSchedule(uuidv4(), start);
+    schedule.eventEndTime = start.plus({ hours: 1 });
+    schedule.frequency = EventFrequency.DAILY;
+    schedule.interval = 1;
+    schedule.count = count;
+    return schedule.toObject();
+  }
+
+  function cancellation(start: DateTime, hideFromPublic: boolean): Record<string, any> {
+    const schedule = new CalendarEventSchedule(uuidv4(), start);
+    schedule.isExclusion = true;
+    schedule.hideFromPublic = hideFromPublic;
+    return schedule.toObject();
+  }
+
+  async function seedRemoteCopy(schedules: Record<string, any>[]): Promise<string> {
+    const id = uuidv4();
+    await calendarInterface.addRemoteEvent(calendar, {
+      id,
+      content: { en: { name: 'Garden Party', description: '' } },
+      schedules,
+    });
+    return id;
+  }
+
+  async function seedOwned(): Promise<string> {
+    const event = await calendarInterface.createEvent(account, {
+      calendarId: calendar.id,
+      content: { en: { name: 'Owned Party', description: '' } },
+      schedules: [{ start: at(9).toISO(), eventEndTime: at(11).toISO(), timezone: 'UTC' }],
+    });
+    return event.id;
+  }
+
+  async function update(id: string, params: Record<string, any>): Promise<void> {
+    await calendarInterface.updateRemoteEvent(calendar, { id, ...params });
+  }
+
+  /** The event's stored rows as plain values, in start order. */
+  async function rowsOf(eventId: string): Promise<Record<string, any>[]> {
+    const rows = await EventScheduleEntity.findAll({ where: { event_id: eventId }, order: [['start_date', 'ASC']] });
+    return rows.map(row => row.get({ plain: true }));
+  }
+
+  /** Start times of the event's instances after a rebuild; no bus handlers are installed here. */
+  async function rebuiltInstanceStarts(eventId: string): Promise<string[]> {
+    await calendarInterface.buildEventInstances(await calendarInterface.getEventById(eventId));
+    const instances = await EventInstanceEntity.findAll({ where: { event_id: eventId }, order: [['start_time', 'ASC']] });
+    return instances.map(i => i.start_time.toISOString());
+  }
+
+  describe('on a remote copy', () => {
+    it('replaces the stored schedule with the sender\'s, whose id it has never stored', async () => {
+      const id = await seedRemoteCopy([oneOff(at(9), at(11))]);
+      const [seeded] = await rowsOf(id);
+      const sent = oneOff(at(10, 30), at(12, 30));
+
+      await update(id, { schedules: [sent] });
+
+      const rows = await rowsOf(id);
+      expect(rows).toHaveLength(1);
+      expect([seeded.id, sent.id]).not.toContain(rows[0].id);
+      expect(rows[0].start_date).toEqual(at(10, 30).toJSDate());
+      expect(rows[0].event_end_time).toEqual(at(12, 30).toJSDate());
+      // A one-off sent without an end takes its new end time, not the old end.
+      expect(rows[0].end_date).toEqual(at(12, 30).toJSDate());
+    });
+
+    it('stores cancellations as sent, and restores a date the next Update no longer cancels', async () => {
+      const id = await seedRemoteCopy([daily(at(9), 3)]);
+
+      await update(id, {
+        schedules: [daily(at(9), 3), cancellation(at(9, 0, 1), true), cancellation(at(9, 0, 2), false)],
+      });
+
+      const exclusions = (await rowsOf(id)).filter(row => row.is_exclusion);
+      expect(exclusions.map(row => [row.start_date, row.timezone, row.hide_from_public])).toEqual([
+        [at(9, 0, 1).toJSDate(), 'UTC', true],
+        [at(9, 0, 2).toJSDate(), 'UTC', false],
+      ]);
+      expect(await rebuiltInstanceStarts(id)).not.toContain(at(9, 0, 1).toJSDate().toISOString());
+
+      await update(id, { schedules: [daily(at(9), 3), cancellation(at(9, 0, 2), false)] });
+
+      const remaining = (await rowsOf(id)).filter(row => row.is_exclusion);
+      expect(remaining.map(row => row.start_date)).toEqual([at(9, 0, 2).toJSDate()]);
+      expect(await rebuiltInstanceStarts(id)).toContain(at(9, 0, 1).toJSDate().toISOString());
+    });
+
+    it('leaves another event\'s rows alone when a payload id names them', async () => {
+      const id = await seedRemoteCopy([oneOff(at(9), at(11))]);
+      const otherId = await seedRemoteCopy([oneOff(at(14), at(15))]);
+      const otherBefore = await rowsOf(otherId);
+
+      await update(id, { schedules: [oneOff(at(10, 30), at(12, 30), otherBefore[0].id)] });
+
+      expect(await rowsOf(otherId)).toEqual(otherBefore);
+      const rows = await rowsOf(id);
+      expect(rows.map(row => row.start_date)).toEqual([at(10, 30).toJSDate()]);
+      expect(rows[0].id).not.toBe(otherBefore[0].id);
+    });
+
+    it('leaves schedules alone when the Update carries none', async () => {
+      const id = await seedRemoteCopy([daily(at(9), 3), cancellation(at(9, 0, 1), true)]);
+      const before = await rowsOf(id);
+      expect(before).toHaveLength(2);
+
+      await update(id, { content: { en: { name: 'Harvest Supper', description: '' } } });
+
+      expect(await rowsOf(id)).toEqual(before);
+      expect((await calendarInterface.getEventById(id)).content('en').name).toBe('Harvest Supper');
+    });
+
+    it.each([
+      ['an empty list', () => []],
+      ['only a cancellation', () => [cancellation(at(9), true)]],
+    ])('has no positive schedule and no instances when the origin sends %s', async (_label, schedules) => {
+      const id = await seedRemoteCopy([oneOff(at(9), at(11))]);
+      expect(await rebuiltInstanceStarts(id)).toHaveLength(1);
+      const sent = schedules();
+
+      await update(id, { schedules: sent });
+
+      const rows = await rowsOf(id);
+      expect(rows).toHaveLength(sent.length);
+      expect(rows.filter(row => !row.is_exclusion)).toHaveLength(0);
+      expect(await rebuiltInstanceStarts(id)).toEqual([]);
+    });
+  });
+
+  describe('on an event this instance owns', () => {
+    it('updates the row a held schedule id names in place', async () => {
+      const id = await seedOwned();
+      const [held] = await rowsOf(id);
+
+      await update(id, { schedules: [oneOff(at(10, 30), at(12, 30), held.id)] });
+
+      const rows = await rowsOf(id);
+      expect(rows.map(row => [row.id, row.start_date])).toEqual([[held.id, at(10, 30).toJSDate()]]);
+    });
+
+    it('refuses a schedule id no event holds', async () => {
+      const id = await seedOwned();
+      const before = await rowsOf(id);
+
+      await expect(update(id, { schedules: [oneOff(at(10, 30), at(12, 30))] }))
+        .rejects.toThrow('Schedule not found for event');
+
+      expect(await rowsOf(id)).toEqual(before);
+    });
+
+    it('refuses a schedule id another event holds and leaves that event\'s row alone', async () => {
+      const id = await seedOwned();
+      const otherId = await seedOwned();
+      const before = await rowsOf(id);
+      const otherBefore = await rowsOf(otherId);
+
+      await expect(update(id, { schedules: [oneOff(at(10, 30), at(12, 30), otherBefore[0].id)] }))
+        .rejects.toThrow('Schedule not found for event');
+
+      expect(await rowsOf(id)).toEqual(before);
+      expect(await rowsOf(otherId)).toEqual(otherBefore);
+    });
+  });
+});
