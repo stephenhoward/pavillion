@@ -49,7 +49,7 @@ describe('Place+Spaces atomic save: federation regression', () => {
     service = new ActivityPubInterface(eventBus);
     const calendarInterface = new CalendarInterface(eventBus);
     // The events these cases emit are not stored; report them as existing.
-    sandbox.stub(calendarInterface, 'eventExists').resolves(true);
+    sandbox.stub(calendarInterface, 'getEventStatus').resolves('scheduled');
     handlers = new ActivityPubEventHandlers(service, calendarInterface, { publishJob: async () => {} } as any);
     handlers.install(eventBus);
   });

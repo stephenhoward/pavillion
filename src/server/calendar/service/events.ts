@@ -533,17 +533,20 @@ class EventService {
   }
 
   /**
-   * Whether an event row exists, by primary key, without loading its content,
-   * schedules, media or series.
+   * An event's stored whole-event status, by primary key, without loading its
+   * content, schedules, media or series.
    *
-   * @param eventId - the event to check
-   * @returns true when the event exists
+   * @param eventId - the event to read
+   * @returns the status, or null when the event does not exist
    */
-  async eventExists(eventId: string): Promise<boolean> {
+  async getEventStatus(eventId: string): Promise<EventStatus | null> {
     const event = await EventEntity.findByPk(eventId, {
-      attributes: ['id'],
+      attributes: ['id', 'status'],
     });
-    return event !== null;
+    if (!event) {
+      return null;
+    }
+    return event.status === 'cancelled' ? 'cancelled' : 'scheduled';
   }
 
   /**

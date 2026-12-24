@@ -398,7 +398,7 @@ describe('handleEventUpdated guard', () => {
     service = new ActivityPubInterface(eventBus);
     const calendarInterface = new CalendarInterface(eventBus);
     // The events these cases emit are not stored; report them as existing.
-    sandbox.stub(calendarInterface, 'eventExists').resolves(true);
+    sandbox.stub(calendarInterface, 'getEventStatus').resolves('scheduled');
     eventHandler = new ActivityPubEventHandlers(service, calendarInterface, { publishJob: async () => {} } as any);
     eventHandler.install(eventBus);
   });
@@ -489,7 +489,7 @@ describe('handleEventCreated', () => {
     service = new ActivityPubInterface(eventBus);
     const calendarInterface = new CalendarInterface(eventBus);
     // The events these cases emit are not stored; report them as existing.
-    sandbox.stub(calendarInterface, 'eventExists').resolves(true);
+    sandbox.stub(calendarInterface, 'getEventStatus').resolves('scheduled');
     handlers = new ActivityPubEventHandlers(service, calendarInterface, { publishJob: async () => {} } as any);
     handlers.install(eventBus);
   });
