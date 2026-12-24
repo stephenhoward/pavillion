@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
+import sinon from 'sinon';
 import { EventEmitter } from 'events';
 import { DateTime } from 'luxon';
 import { v4 as uuidv4 } from 'uuid';
@@ -7,11 +8,12 @@ import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
 import { CalendarEventSchedule, EventFrequency } from '@/common/model/events';
 import CalendarInterface from '@/server/calendar/interface';
+import EventService from '@/server/calendar/service/events';
 import AccountService from '@/server/accounts/service/account';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
-import { EventScheduleEntity } from '@/server/calendar/entity/event';
+import { EventContentEntity, EventEntity, EventScheduleEntity } from '@/server/calendar/entity/event';
 import { EventInstanceEntity } from '@/server/calendar/entity/event_instance';
 
 /**
@@ -28,6 +30,7 @@ describe('EventService.updateRemoteEvent — schedules (integration)', () => {
   let calendarInterface: CalendarInterface;
   let account: Account;
   let calendar: Calendar;
+  const sandbox = sinon.createSandbox();
 
   const day = DateTime.utc().plus({ days: 10 }).startOf('day');
   const at = (hour: number, minute = 0, plusDays = 0) => day.plus({ days: plusDays }).set({ hour, minute });
@@ -47,6 +50,10 @@ describe('EventService.updateRemoteEvent — schedules (integration)', () => {
     const info = await accountService._setupAccount('remoteschedules@pavillion.dev', 'testpassword');
     account = info.account;
     calendar = await calendarInterface.createCalendar(account, 'remoteschedules');
+  });
+
+  afterEach(() => {
+    sandbox.restore();
   });
 
   afterAll(async () => {
@@ -105,6 +112,17 @@ describe('EventService.updateRemoteEvent — schedules (integration)', () => {
   async function rowsOf(eventId: string): Promise<Record<string, any>[]> {
     const rows = await EventScheduleEntity.findAll({ where: { event_id: eventId }, order: [['start_date', 'ASC']] });
     return rows.map(row => row.get({ plain: true }));
+  }
+
+  /** Everything updateRemoteEvent writes for the event, as plain values. */
+  async function storedState(eventId: string) {
+    const event = await EventEntity.findByPk(eventId);
+    const content = await EventContentEntity.findAll({ where: { event_id: eventId }, order: [['language', 'ASC']] });
+    return {
+      event: event?.get({ plain: true }),
+      content: content.map(row => row.get({ plain: true })),
+      schedules: await rowsOf(eventId),
+    };
   }
 
   /** Start times of the event's instances after a rebuild; no bus handlers are installed here. */
@@ -190,6 +208,40 @@ describe('EventService.updateRemoteEvent — schedules (integration)', () => {
       expect(rows).toHaveLength(sent.length);
       expect(rows.filter(row => !row.is_exclusion)).toHaveLength(0);
       expect(await rebuiltInstanceStarts(id)).toEqual([]);
+    });
+
+    it('rolls back every write when a later schedule write fails', async () => {
+      const id = uuidv4();
+      await calendarInterface.addRemoteEvent(calendar, {
+        id,
+        content: { en: { name: 'Garden Party', description: '' }, fr: { name: 'Fête au jardin', description: '' } },
+        location: { name: 'Old Hall' },
+        schedules: [oneOff(at(9), at(11))],
+      });
+      const before = await storedState(id);
+      expect(before.event?.location_id).toBeTruthy();
+      expect(before.content).toHaveLength(2);
+      expect(before.schedules).toHaveLength(1);
+
+      const { eventService } = calendarInterface as unknown as { eventService: EventService };
+      const createSchedule = sandbox.stub(eventService, 'createEventSchedule');
+      createSchedule.callThrough();
+      // The second call, so the content writes and one new schedule have run.
+      createSchedule.onSecondCall().rejects(new Error('simulated schedule write failure'));
+
+      // Each kind of content write: an update, a delete and a create.
+      await expect(update(id, {
+        content: {
+          en: { name: 'Harvest Supper', description: '' },
+          fr: null,
+          es: { name: 'Cena de la cosecha', description: '' },
+        },
+        location: { name: 'New Hall' },
+        schedules: [oneOff(at(10, 30), at(12, 30)), oneOff(at(14), at(15))],
+      })).rejects.toThrow('simulated schedule write failure');
+
+      expect(createSchedule.callCount).toBe(2);
+      expect(await storedState(id)).toEqual(before);
     });
   });
 
