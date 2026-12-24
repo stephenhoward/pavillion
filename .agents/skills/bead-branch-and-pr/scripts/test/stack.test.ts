@@ -554,6 +554,76 @@ describe('stackPlan', () => {
     // Heads in input order are b1 then b9 (b2 and b5 are blocked).
     expect(first.chains).toEqual([['b1', 'b2'], ['b9', 'b5']]);
   });
+
+  describe('stackedOn', () => {
+    it('names the blocker for the first fork dependent only, in an epic that forks and joins', () => {
+      // Entries are read by position, so this relies on the plan order: a flat
+      // plan lists its chains in input order, which the chains assertion pins.
+      const result = stackPlan(
+        ['A', 'X', 'B', 'C', 'J', 'D'],
+        [blocks('A', 'B'), blocks('A', 'C'), blocks('A', 'J'), blocks('X', 'J'), blocks('B', 'D')],
+      );
+      expect(result.chains).toEqual([['A'], ['X'], ['B'], ['C'], ['J'], ['D']]);
+      expect(result.flat).toBe(true);
+      expect(result.warnings).toEqual([
+        'fork at A: blocks B, C, J — non-linear dependency graph, falling back to flat no-stack plan',
+        'join at J: blocked by A, X — non-linear dependency graph, falling back to flat no-stack plan',
+      ]);
+      expect(result.stackedOn).toEqual([
+        null, // A: no blocker
+        null, // X: no blocker
+        'A', // B: its only blocker is A
+        null, // C: a later dependent of A
+        null, // J: two blockers
+        null, // D: its only blocker, B, is itself stacked
+      ]);
+    });
+
+    it('is null for a join, even when neither blocker has another dependent', () => {
+      const result = stackPlan(['b1', 'b2', 'b3'], [blocks('b1', 'b3'), blocks('b2', 'b3')]);
+      expect(result.chains).toEqual([['b1'], ['b2'], ['b3']]);
+      expect(result.stackedOn).toEqual([null, null, null]);
+    });
+
+    it('counts only distinct in-set blocks edges as blockers', () => {
+      const result = stackPlan(['b1', 'b2', 'b3'], [
+        blocks('b1', 'b2'),
+        blocks('b1', 'b2'),
+        blocks('b1', 'b3'),
+        blocks('b2', 'b2'),
+        blocks('outside', 'b2'),
+        { blocker: 'b3', blocked: 'b2', dependencyType: 'related' },
+      ]);
+      expect(result.stackedOn).toEqual([null, 'b1', null]);
+    });
+
+    it('picks the first fork dependent by plan order, not edge order', () => {
+      const result = stackPlan(['b1', 'b3', 'b2'], [blocks('b1', 'b2'), blocks('b1', 'b3')]);
+      expect(result.chains).toEqual([['b1'], ['b3'], ['b2']]);
+      expect(result.stackedOn).toEqual([null, 'b1', null]);
+    });
+
+    it('is null for every chain of a plan that is not flat', () => {
+      const result = stackPlan(['b1', 'b2', 'b3'], [blocks('b1', 'b2')]);
+      expect(result.chains).toEqual([['b1', 'b2'], ['b3']]);
+      expect(result.stackedOn).toEqual([null, null]);
+    });
+
+    it('is null for every chain when the plan fell back on a cycle alone', () => {
+      const result = stackPlan(['b1', 'b2', 'b3'], [blocks('b1', 'b2'), blocks('b2', 'b1')]);
+      expect(result.flat).toBe(true);
+      expect(result.stackedOn).toEqual([null, null, null]);
+    });
+
+    it('still names the blocker of a pair that a cycle elsewhere made flat', () => {
+      const result = stackPlan(
+        ['b1', 'b2', 'b3', 'b4'],
+        [blocks('b1', 'b2'), blocks('b2', 'b1'), blocks('b3', 'b4')],
+      );
+      expect(result.chains).toEqual([['b1'], ['b2'], ['b3'], ['b4']]);
+      expect(result.stackedOn).toEqual([null, null, null, 'b3']);
+    });
+  });
 });
 
 // =============================================================================

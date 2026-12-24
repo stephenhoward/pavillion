@@ -8,7 +8,9 @@
  *
  * Tool surface (decision memo D2): a stack exists only for dependency chains
  * of 2+ beads; independent single beads never touch gh-stack — they use
- * plain git + gh. `chained` (sourced from a stackPlan() chain's length) is
+ * plain git + gh. The one exception is a pair stackPlan() names in
+ * `stackedOn`: that bead may share a stack with its blocker. `chained` (true
+ * for a stackPlan() chain of 2+ beads and for both beads of such a pair) is
  * what lets stackCreate/stackSubmit route correctly, since both a chain head
  * and a single bead have `parent = trunk` and cannot be told apart from
  * `parent` alone.
@@ -341,6 +343,17 @@ export interface StackPlanResult {
   flat: boolean;
   /** Human-readable reasons for a flat fallback (empty otherwise). */
   warnings: string[];
+  /**
+   * Parallel to `chains`: the blocker bead whose branch chain k may be
+   * stacked on, or null. An entry names a blocker only when all of these hold:
+   *   - it is the only in-set blocker of chain k's head;
+   *   - it is the last bead of its own chain;
+   *   - its own chain's head has no in-set blocker, so stacking is one deep;
+   *   - chain k is the first in plan order that qualifies for it, because a
+   *     gh stack is linear and takes one dependent per branch.
+   * All null unless `flat`: otherwise no chain head has an in-set blocker.
+   */
+  stackedOn: (string | null)[];
 }
 
 /**
@@ -357,6 +370,8 @@ export interface StackPlanResult {
  * a flat no-stack plan (every bead a singleton) with a warning for
  * agent/human resolution. Output order is deterministic: chains appear in
  * the input order of their head bead; within a chain, blocker-first.
+ * `stackedOn` then says which of those singletons may still be stacked on
+ * their blocker.
  *
  * The dependency parameter is named `dependencyEdges`, never `deps` —
  * `deps` is reserved codebase-wide for SpawnDeps injection.
@@ -366,12 +381,6 @@ export function stackPlan(
   dependencyEdges: DependencyEdge[],
 ): StackPlanResult {
   const beadSet = new Set(beads);
-  const flatPlan = (warnings: string[]): StackPlanResult => ({
-    chains: beads.map(b => [b]),
-    flat: true,
-    warnings,
-  });
-
   // Filter to in-set 'blocks' edges, dropping self-edges and duplicates.
   const seen = new Set<string>();
   const edges: Array<{ blocker: string; blocked: string }> = [];
@@ -392,6 +401,21 @@ export function stackPlan(
     successor.set(blocker, [...(successor.get(blocker) ?? []), blocked]);
     predecessor.set(blocked, [...(predecessor.get(blocked) ?? []), blocker]);
   }
+
+  const flatPlan = (warnings: string[]): StackPlanResult => {
+    const stackedBlockers = new Set<string>();
+    // Every chain is one bead here, so a blocker is both head and last bead of
+    // its chain. One on a cycle has a blocker of its own, so it never qualifies.
+    const stackedOn = beads.map((bead) => {
+      const blockers = predecessor.get(bead) ?? [];
+      if (blockers.length !== 1) return null;
+      const [blocker] = blockers;
+      if (predecessor.has(blocker) || stackedBlockers.has(blocker)) return null;
+      stackedBlockers.add(blocker);
+      return blocker;
+    });
+    return { chains: beads.map(b => [b]), flat: true, warnings, stackedOn };
+  };
 
   const warnings: string[] = [];
   for (const [blocker, blockedList] of successor) {
@@ -433,5 +457,5 @@ export function stackPlan(
     ]);
   }
 
-  return { chains, flat: false, warnings: [] };
+  return { chains, flat: false, warnings: [], stackedOn: chains.map(() => null) };
 }

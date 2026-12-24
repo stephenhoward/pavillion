@@ -64,9 +64,20 @@ mirrors `ok`.
 Pure chain planner. Input:
 `{"beads": ["id", ...], "edges": [{"blocker", "blocked", "dependencyType"?}, ...]}`
 — the sibling bead set and the bd "blocks" edges among them. Returns
-`{chains, flat, warnings}`: an ordered forest of blocker-first chains.
-Non-linear graphs (cycle, fork, join) fall back to a flat all-singletons
-plan with warnings. Independent beads are singleton chains.
+`{chains, flat, warnings, stackedOn}`: an ordered forest of blocker-first
+chains. Non-linear graphs (cycle, fork, join) fall back to a flat
+all-singletons plan with warnings. Independent beads are singleton chains.
+
+`stackedOn` is parallel to `chains`. `stackedOn[k]` is the id of the blocker
+bead whose branch chain k may be stacked on, or null. It is set only when that
+bead is the sole in-set blocker of chain k's head, and:
+
+- **Depth 1:** the blocker has no in-set blocker itself.
+- **First fork dependent:** when several chains qualify for one blocker, only
+  the first in plan order (input order) gets it; later ones get null.
+
+A join (two or more blockers) is always null, and so is every entry of a plan
+that is not flat. Stacking rules live in `git-workflow/stacking.md`.
 
 ### `stack.ts create <branch> <parent> --chained|--single`
 
