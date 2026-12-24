@@ -23,8 +23,11 @@
 #               pull + up, making sure in between that the container user
 #               can read config/local.yaml. With the standalone profile
 #               active and no DOMAIN in .env, appends DOMAIN from
-#               config/local.yaml. Appends BACKUP_HOST_DIR in the one case
-#               "Backups directory" names; nothing else is written to .env.
+#               config/local.yaml. With that profile enabled in the shell
+#               and no COMPOSE_PROFILES in .env, appends
+#               COMPOSE_PROFILES=standalone. Appends BACKUP_HOST_DIR in the
+#               one case "Backups directory" names. Apart from these and the
+#               missing secrets, nothing is written to .env.
 #
 # Flags:
 #   --non-interactive
@@ -806,14 +809,19 @@ write_install_domain() {
   log_success "Wrote DOMAIN=${INSTANCE_DOMAIN} to .env"
 }
 
-# write_install_profiles: when the shell environment enables the standalone
+# write_standalone_profile: when the shell environment enables the standalone
 # profile and .env sets no COMPOSE_PROFILES, append COMPOSE_PROFILES=standalone
-# so later runs keep managing the bundled proxy.
-write_install_profiles() {
-  local profiles
+# so later runs keep managing the bundled proxy. An .env that sets
+# COMPOSE_PROFILES is never changed; a list there without standalone warns.
+write_standalone_profile() {
+  local profiles stored
   profiles=$(printenv COMPOSE_PROFILES) || return 0
   profiles_include_standalone "$profiles" || return 0
   if env_value_set "$ENV_FILE" COMPOSE_PROFILES; then
+    stored=$(env_get "$ENV_FILE" COMPOSE_PROFILES)
+    if ! profiles_include_standalone "$stored"; then
+      log_warn "The shell enables the standalone profile, but ${ENV_FILE} sets COMPOSE_PROFILES=${stored}: the next run without the shell's COMPOSE_PROFILES will not manage the bundled proxy. To keep it, change that line to COMPOSE_PROFILES=${stored},standalone."
+    fi
     return 0
   fi
   env_append "$ENV_FILE" COMPOSE_PROFILES standalone
@@ -914,7 +922,7 @@ run_install() {
 
   resolve_missing || return $?
   write_install_domain
-  write_install_profiles
+  write_standalone_profile
   write_install_backup_host_dir
   write_local_yaml "$INSTANCE_DOMAIN" || return $?
 
@@ -1963,6 +1971,7 @@ main() {
     resolve_missing || exit $?
     resolve_instance_domain || exit $?
     backfill_domain || exit $?
+    write_standalone_profile
   fi
 
   run_docker || exit $?
