@@ -1675,8 +1675,9 @@ export default class EventInstanceService {
    *
    * `event.status` is the owner's fact about the whole event;
    * `instance.isCancelled` is derived from it and from the single-date
-   * cancellations, and says that this occurrence does not go ahead. Hidden cancellations are not considered here: a hidden date of
-   * a cancelled event is still dropped by {@link isHiddenCancellation}.
+   * cancellations, and says that this occurrence does not go ahead. Hidden
+   * cancellations are not considered here: a hidden date of a cancelled event
+   * is still dropped by {@link isHiddenCancellation}.
    *
    * Reads only from the event's already-loaded schedules — no additional DB
    * query. Matching is by UTC millisecond timestamp so timezone/zone handling
