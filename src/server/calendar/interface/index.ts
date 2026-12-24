@@ -386,6 +386,16 @@ export default class CalendarInterface {
     return this.eventService.updateEvent(account, eventId, eventParams);
   }
 
+  /** Proxy — see EventService.cancelEvent for semantics. */
+  async cancelEvent(account: Account, eventId: string): Promise<CalendarEvent> {
+    return this.eventService.cancelEvent(account, eventId);
+  }
+
+  /** Proxy — see EventService.restoreEvent for semantics. */
+  async restoreEvent(account: Account, eventId: string): Promise<CalendarEvent> {
+    return this.eventService.restoreEvent(account, eventId);
+  }
+
   async deleteEvent(account: Account, eventId: string, calendarId?: string): Promise<void> {
     return this.eventService.deleteEvent(account, eventId, calendarId);
   }
