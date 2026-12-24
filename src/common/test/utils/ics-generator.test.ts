@@ -245,6 +245,22 @@ describe('ICS Generator', () => {
       expect(summaryLine).toContain('Real Event\\n');
     });
 
+    it('marks a cancelled occurrence with STATUS:CANCELLED inside its VEVENT', () => {
+      const instance = new CalendarEventInstance('inst-1', makeEvent(), DateTime.fromISO('2026-04-01T18:00:00Z'), null);
+      instance.isCancelled = true;
+
+      const lines = generateInstanceIcs(instance, 'Test', '', 'example.com').split('\r\n');
+
+      expect(lines.slice(-3)).toEqual(['STATUS:CANCELLED', 'END:VEVENT', 'END:VCALENDAR']);
+      expect(lines.filter(line => line.startsWith('STATUS'))).toHaveLength(1);
+    });
+
+    it('writes no STATUS for an occurrence that is not cancelled', () => {
+      const instance = new CalendarEventInstance('inst-1', makeEvent(), DateTime.fromISO('2026-04-01T18:00:00Z'), null);
+
+      expect(generateInstanceIcs(instance, 'Test', '', 'example.com')).not.toContain('STATUS');
+    });
+
     it('exports only the instance, with no recurrence, even when the event carries schedules', () => {
       const schedule = makeWeeklySchedule();
       const cancellation = new CalendarEventSchedule(

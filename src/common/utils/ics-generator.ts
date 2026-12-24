@@ -12,6 +12,7 @@ import { escapeIcsText, foldLine, formatIcsUtc, formatLocation } from '@/common/
  * @param eventName - Localized event name
  * @param eventDescription - Localized event description
  * @param hostname - The instance hostname for UID generation
+ * @param cancelled - Whether the VEVENT says STATUS:CANCELLED
  *
  * The UID is scoped to the occurrence (event id plus its UTC start), so two
  * downloaded occurrences of one recurring event stay separate entries in the
@@ -26,6 +27,7 @@ function generateIcs(
   eventName: string,
   eventDescription: string,
   hostname: string,
+  cancelled: boolean = false,
 ): string {
   const lines: string[] = [
     'BEGIN:VCALENDAR',
@@ -53,6 +55,10 @@ function generateIcs(
     lines.push(foldLine(`LOCATION:${escapeIcsText(formatLocation(event.location))}`));
   }
 
+  if (cancelled) {
+    lines.push('STATUS:CANCELLED');
+  }
+
   lines.push('END:VEVENT', 'END:VCALENDAR');
 
   return lines.join('\r\n');
@@ -70,7 +76,15 @@ export function generateInstanceIcs(
   eventDescription: string,
   hostname: string,
 ): string {
-  return generateIcs(instance.event, instance.start, instance.end, eventName, eventDescription, hostname);
+  return generateIcs(
+    instance.event,
+    instance.start,
+    instance.end,
+    eventName,
+    eventDescription,
+    hostname,
+    instance.isCancelled,
+  );
 }
 
 /**
