@@ -1348,7 +1348,10 @@ export const TRUNK = 'main';
 export interface PrExpectation {
   pr: number;
   branch: string;
-  /** The level below in the same chain, or null for a chain's first level. */
+  /**
+   * The level below in the same chain. For a chain's first level, the branch
+   * of the blocker the chain is stacked on, or null when it is stacked on none.
+   */
   predecessor: string | null;
   /**
    * The maintainer may have merged it: a merged PR passes when nothing will
@@ -1358,14 +1361,37 @@ export interface PrExpectation {
   mergeAllowed: boolean;
 }
 
-/** What every PR the block records must look like on GitHub. */
-export function recordedPrExpectations(state: BuildState): PrExpectation[] {
+/**
+ * What every PR the block records must look like on GitHub. `stackBases` maps
+ * a chain's index to the blocker branch its first level may be based on; a
+ * chain it does not name starts on the trunk only.
+ */
+export function recordedPrExpectations(state: BuildState, stackBases: Map<number, string> = new Map()): PrExpectation[] {
   return state.chains.flatMap(c => c.levels.map((level, i) => ({
     pr: level.pr,
     branch: level.branch,
-    predecessor: i === 0 ? null : c.levels[i - 1].branch,
+    predecessor: i === 0 ? stackBases.get(c.index) ?? null : c.levels[i - 1].branch,
     mergeAllowed: c.next === 'done' || i < c.levels.length - 1,
   })));
+}
+
+/**
+ * The `stackBases` of recordedPrExpectations: for each chain the plan has
+ * stackedOn a blocker, the branch of that blocker's recorded level. Block
+ * chain j is plan chain j and its level n that chain's nth leaf, so a plan
+ * with another chain count, or a chain shorter than its recorded levels,
+ * gives no base, and neither does a blocker with no recorded level.
+ */
+function recordedStackBases(state: BuildState, plan: StackedPlan): Map<number, string> {
+  const bases = new Map<number, string>();
+  if (plan.chains.length !== state.chains.length || state.chains.some((c, j) => c.levels.length > plan.chains[j].length)) return bases;
+  const branches = new Map(state.chains.flatMap((c, j) => c.levels.map((level, n) => [plan.chains[j][n], level.branch] as const)));
+  state.chains.forEach((c, k) => {
+    const blocker = plan.stackedOn[k];
+    const branch = blocker === null ? undefined : branches.get(blocker);
+    if (branch !== undefined) bases.set(c.index, branch);
+  });
+  return bases;
 }
 
 /** The `gh pr view --json` fields every PR check reads. */
@@ -1400,7 +1426,7 @@ function prIdentity(view: unknown, pr: number, ghLogin: string): { ok: true; p: 
  * A recorded PR before any checkout, push or edit of it, over `gh pr view
  * --json` PR_VIEW_FIELDS: every field present, prIdentity, then open, or
  * merged where mergeAllowed (then `stack.ts sync` runs first); head on the
- * recorded branch; base on the trunk or the recorded predecessor.
+ * recorded branch; base on the trunk or the expected predecessor.
  */
 export function validateRecordedPr(
   pr: unknown,
@@ -1658,13 +1684,35 @@ function readPlan(runner: Runner, children: BuildBead[]): unknown {
   return readJson(runner, 'npx', ['--no-install', 'tsx', STACK_TS, 'plan', JSON.stringify(chainPlanInput(children))]);
 }
 
-/** The chains of `stack.ts plan` over a root's children; anything but non-empty id arrays throws. */
-function readPlanChains(runner: Runner, children: BuildBead[]): string[][] {
-  const chains = (readPlan(runner, children) as { chains?: unknown } | null)?.chains;
+/** The chains of a `stack.ts plan` answer; anything but non-empty id arrays throws. */
+function parsePlanChains(plan: unknown): string[][] {
+  const chains = (plan as { chains?: unknown } | null)?.chains;
   if (!Array.isArray(chains) || !chains.every(c => Array.isArray(c) && c.length > 0 && c.every(id => typeof id === 'string'))) {
     throw new Error('stack.ts plan: no chains array');
   }
   return chains as string[][];
+}
+
+/** The chains of `stack.ts plan` over a root's children. */
+function readPlanChains(runner: Runner, children: BuildBead[]): string[][] {
+  return parsePlanChains(readPlan(runner, children));
+}
+
+interface StackedPlan {
+  chains: string[][];
+  /** Per chain, the blocker leaf in another chain it may be stacked on, or null. */
+  stackedOn: (string | null)[];
+}
+
+/** `stack.ts plan` over a root's children with its stackedOn; anything but an id or null per chain throws. */
+function readStackedPlan(runner: Runner, children: BuildBead[]): StackedPlan {
+  const plan = readPlan(runner, children);
+  const chains = parsePlanChains(plan);
+  const { stackedOn } = plan as { stackedOn?: unknown };
+  if (!Array.isArray(stackedOn) || stackedOn.length !== chains.length || !stackedOn.every(b => b === null || typeof b === 'string')) {
+    throw new Error('stack.ts plan: no stackedOn array with an id or null per chain');
+  }
+  return { chains, stackedOn };
 }
 
 export interface SelectionInputs {
@@ -1969,9 +2017,11 @@ function publishedTextCheck(view: unknown, pr: number): { ok: true } | { ok: fal
 
 /**
  * Every PR the root's last block records, validated read-only against
- * GitHub, and every `next` branch checked absent from origin. With `text`
- * (the post-submit check before spec:built) each PR's published title,
- * body and head branch also go through prTextCheck.
+ * GitHub, and every `next` branch checked absent from origin. The chain plan
+ * is read again to know which chains may be stacked on a blocker's recorded
+ * branch; without it no PR is checked. With `text` (the post-submit check
+ * before spec:built) each PR's published title, body and head branch also go
+ * through prTextCheck.
  */
 export function runValidatePrs(runner: Runner, root: string, opts: { text?: boolean } = {}): PrsValidation {
   const none = (reading: string): PrsValidation => ({ ok: false, reading, sync_first: false, prs: [], next: [] });
@@ -1984,8 +2034,12 @@ export function runValidatePrs(runner: Runner, root: string, opts: { text?: bool
   const login = runner('gh', ['api', 'user', '--jq', '.login']);
   if (login.exitCode !== 0 || login.stdout === '') return none(`cannot read the authenticated gh login: ${login.stderr}`);
 
+  const plan = attempt(() => readStackedPlan(runner, readChildren(runner, root)));
+  if (isFailure(plan)) return none(plan.error);
+  const stackBases = recordedStackBases(parsed.state, plan);
+
   const fields = opts.text ? `${PR_VIEW_FIELDS},title,body` : PR_VIEW_FIELDS;
-  const prs = recordedPrExpectations(parsed.state).map(expected => {
+  const prs = recordedPrExpectations(parsed.state, stackBases).map(expected => {
     const view = attempt(() => readJson(runner, 'gh', ['pr', 'view', String(expected.pr), '--json', fields]));
     if (isFailure(view)) return { pr: expected.pr, ok: false as const, reason: `#${expected.pr}: ${view.error}` };
     const result = validateRecordedPr(view, expected, login.stdout);

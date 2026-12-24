@@ -1999,6 +1999,21 @@ describe('resumePoint', () => {
     expect(r.ok && r.redo).toEqual([]);
   });
 
+  it('resumes a flat plan of one-leaf chains from the chain each level is recorded under', () => {
+    const flat = parseBuildState(stateBlock(['firings: 1', 'restart: none', 'chain 1: feat.alpha-one → #101; next: done', 'chain 2: fix.beta-one → #103; next: done', 'chain 3: -; next: docs.gamma-one', 'stopped: budget']));
+    if (!flat.ok || !flat.state) throw new Error('fixture');
+    const r = resumePoint(flat.state, [['pv-r.1'], ['pv-r.2'], ['pv-r.3']], [leaf('pv-r.1', 'closed'), leaf('pv-r.2', 'closed'), leaf('pv-r.3', 'in_progress')]);
+    expect(r).toEqual({
+      ok: true,
+      chains: [
+        { index: 1, submitted: 1, top: { branch: 'feat.alpha-one', pr: 101 }, next: 'done', nextBead: null },
+        { index: 2, submitted: 1, top: { branch: 'fix.beta-one', pr: 103 }, next: 'done', nextBead: null },
+        { index: 3, submitted: 0, top: null, next: 'docs.gamma-one', nextBead: 'pv-r.3' },
+      ],
+      redo: ['pv-r.3'],
+    });
+  });
+
   it.each([
     ['a different chain count', [['pv-r.1']], /2 chains.*1/],
     ['more submitted levels than the chain holds', [[], ['pv-r.4']], /chain 1/],
@@ -2186,6 +2201,24 @@ describe('recordedPrExpectations', () => {
       { pr: 102, branch: 'feat.alpha-two', predecessor: 'feat.alpha-one', mergeAllowed: true },
       { pr: 103, branch: 'fix.beta-one', predecessor: null, mergeAllowed: true },
       { pr: 104, branch: 'fix.beta-two', predecessor: 'fix.beta-one', mergeAllowed: false },
+    ]);
+  });
+
+  it('expects a chain\'s first level, and no other, on the stack base given for that chain', () => {
+    const parsed = parseBuildState(stateBlock([
+      'firings: 1',
+      'restart: none',
+      'chain 1: feat.alpha-one → #101; next: done',
+      'chain 2: fix.beta-one → #103, fix.beta-two → #104; next: done',
+      'chain 3: docs.gamma-one → #105; next: docs.gamma-two',
+      'stopped: none',
+    ]));
+    if (!parsed.ok || !parsed.state) throw new Error('fixture');
+    expect(recordedPrExpectations(parsed.state, new Map([[2, 'feat.alpha-one'], [3, 'fix.beta-one']]))).toEqual([
+      { pr: 101, branch: 'feat.alpha-one', predecessor: null, mergeAllowed: true },
+      { pr: 103, branch: 'fix.beta-one', predecessor: 'feat.alpha-one', mergeAllowed: true },
+      { pr: 104, branch: 'fix.beta-two', predecessor: 'fix.beta-one', mergeAllowed: true },
+      { pr: 105, branch: 'docs.gamma-one', predecessor: 'fix.beta-one', mergeAllowed: false },
     ]);
   });
 });
@@ -2706,9 +2739,16 @@ describe('runValidatePrs', () => {
     autoMergeRequest: null,
     ...overrides,
   }));
+  /** The root's children and the planner's answer over them; nothing is stacked unless `stackedOn` says so. */
+  const planRoutes = (chains: string[][], stackedOn: (string | null)[] = chains.map(() => null)): [string, RunResult][] => [
+    ['bd children pv-r', ok(JSON.stringify(chains.flat().map(id => leaf(id))))],
+    [PLAN, ok(JSON.stringify({ chains, flat: chains.every(c => c.length === 1), warnings: [], stackedOn }))],
+  ];
+  const GOOD_PLAN = [['pv-r.1', 'pv-r.2'], ['pv-r.3']];
   const routes = (pr102: RunResult): [string, RunResult][] => [
     ['bd show pv-r', ok(JSON.stringify([bead({ id: 'pv-r', labels: ['spec:building'], notes })]))],
     ['gh api user', ok('maint')],
+    ...planRoutes(GOOD_PLAN),
     ['gh pr view 101', view(101, { state: 'MERGED' })],
     ['gh pr view 102', pr102],
     ['git ls-remote', { stdout: '', stderr: '', exitCode: 2 }],
@@ -2721,12 +2761,19 @@ describe('runValidatePrs', () => {
     expect(r.prs.map(p => p.pr)).toEqual([101, 102]);
     expect(runner.calls).toContainEqual(['gh', 'pr', 'view', '102', '--json', 'number,state,author,isCrossRepository,headRefName,baseRefName,autoMergeRequest']);
     expect(runner.calls).toContainEqual(['git', 'ls-remote', '--exit-code', '--heads', 'origin', 'refs/heads/fix.beta-one']);
-    for (const call of runner.calls) expect(call.join(' ')).toMatch(/^(bd show|gh api user --jq \.login$|gh pr view |git ls-remote )/);
+    expect(runner.calls).toContainEqual([...PLAN.split(' '), JSON.stringify({ beads: ['pv-r.1', 'pv-r.2', 'pv-r.3'], edges: [] })]);
+    for (const call of runner.calls) {
+      expect(call.join(' ')).toMatch(/^(bd show|gh api user --jq \.login$|gh pr view |git ls-remote |bd children pv-r --json$|npx --no-install tsx \.agents\/skills\/bead-branch-and-pr\/scripts\/stack\.ts plan \{)/);
+    }
   });
 
   it('fails on any mismatch or unreadable PR', () => {
-    expect(runValidatePrs(fakeRunner(routes(view(102, { author: { login: 'mallory' } }))), 'pv-r').ok).toBe(false);
-    expect(runValidatePrs(fakeRunner(routes(failed('not found'))), 'pv-r').ok).toBe(false);
+    const mismatch = runValidatePrs(fakeRunner(routes(view(102, { author: { login: 'mallory' } }))), 'pv-r');
+    expect(mismatch.ok).toBe(false);
+    expect(mismatch.prs[1]).toMatchObject({ pr: 102, ok: false, reason: expect.stringMatching(/author/) });
+    const unreadable = runValidatePrs(fakeRunner(routes(failed('not found'))), 'pv-r');
+    expect(unreadable.ok).toBe(false);
+    expect(unreadable.prs[1]).toMatchObject({ pr: 102, ok: false, reason: expect.stringMatching(/not found/) });
   });
 
   it('accepts merged tops of done chains while other chains have not started', () => {
@@ -2743,6 +2790,7 @@ describe('runValidatePrs', () => {
     const runner = fakeRunner([
       ['bd show pv-r', ok(JSON.stringify([bead({ id: 'pv-r', labels: ['spec:building'], notes: `${ANALYSED}\n\n${block}` })]))],
       ['gh api user', ok('maint')],
+      ...planRoutes([['pv-r.1', 'pv-r.2'], ['pv-r.3'], ['pv-r.4'], ['pv-r.5']]),
       ['gh pr view 101', merged(101, 'feat.alpha-one', 'main')],
       ['gh pr view 102', merged(102, 'feat.alpha-two', 'main')],
       ['gh pr view 103', merged(103, 'fix.beta-one', 'main')],
@@ -2789,6 +2837,119 @@ describe('runValidatePrs', () => {
     expect(runValidatePrs(runner, 'pv-r')).toMatchObject({ ok: false, reading: expect.stringMatching(/malformed/) });
   });
 
+  describe('with a chain stacked on a blocker in another chain', () => {
+    const ALPHA = 'feat.alpha-one → #101; next: done';
+    const BETA = 'fix.beta-one → #103; next: done';
+    const PR_101 = { headRefName: 'feat.alpha-one', baseRefName: 'main' };
+    const PR_103 = { headRefName: 'fix.beta-one', baseRefName: 'feat.alpha-one' };
+    /** The block's chain lines, the plan routes, and the readings of the PRs the block records. */
+    const validate = (chains: string[], plan: [string, RunResult][], views: Record<number, Record<string, unknown>>) => {
+      const runner = fakeRunner([
+        ['bd show pv-r', ok(JSON.stringify([building(chains)]))],
+        ['gh api user', ok('maint')],
+        ...plan,
+        ...Object.entries(views).map(([n, v]): [string, RunResult] => [`gh pr view ${n}`, view(Number(n), v)]),
+        ['git ls-remote', failed('', 2)],
+      ]);
+      return { result: runValidatePrs(runner, 'pv-r'), calls: runner.calls };
+    };
+    const TWO = [['pv-r.1'], ['pv-r.2']];
+    const STACKED = planRoutes(TWO, [null, 'pv-r.1']);
+
+    it('accepts its first PR on the blocker\'s recorded branch', () => {
+      const { result } = validate([ALPHA, BETA], STACKED, { 101: PR_101, 103: PR_103 });
+      expect(result).toMatchObject({ ok: true, sync_first: false });
+      expect(result.prs).toEqual([{ pr: 101, ok: true, merged: false }, { pr: 103, ok: true, merged: false }]);
+    });
+
+    it('accepts its first PR on main once the blocker merged, and says to sync first', () => {
+      const { result } = validate([ALPHA, BETA], STACKED, { 101: { ...PR_101, state: 'MERGED' }, 103: { ...PR_103, baseRefName: 'main' } });
+      expect(result).toMatchObject({ ok: true, sync_first: true });
+      expect(result.prs).toEqual([{ pr: 101, ok: true, merged: true }, { pr: 103, ok: true, merged: false }]);
+    });
+
+    it('takes the blocker\'s own level, not the top of its chain', () => {
+      const chains = ['feat.alpha-one → #101, feat.alpha-two → #102; next: done', BETA];
+      const plan = planRoutes([['pv-r.1', 'pv-r.2'], ['pv-r.3']], [null, 'pv-r.1']);
+      const onBase = (baseRefName: string) => validate(chains, plan, { 101: PR_101, 102: {}, 103: { ...PR_103, baseRefName } }).result;
+      expect(onBase('feat.alpha-one').ok).toBe(true);
+      expect(onBase('feat.alpha-two').prs[2]).toEqual({ pr: 103, ok: false, reason: '#103: base feat.alpha-two is not main or feat.alpha-one' });
+    });
+
+    it('rejects another chain\'s branch as the base of a chain the plan does not stack', () => {
+      const { result } = validate(
+        [ALPHA, BETA, 'docs.gamma-one → #105; next: done'],
+        planRoutes([['pv-r.1'], ['pv-r.2'], ['pv-r.3']], [null, null, 'pv-r.1']),
+        { 101: PR_101, 103: PR_103, 105: { headRefName: 'docs.gamma-one', baseRefName: 'feat.alpha-one' } },
+      );
+      expect(result.ok).toBe(false);
+      expect(result.prs).toEqual([
+        { pr: 101, ok: true, merged: false },
+        { pr: 103, ok: false, reason: '#103: base feat.alpha-one is not main' },
+        { pr: 105, ok: true, merged: false },
+      ]);
+    });
+
+    it('rejects any other base', () => {
+      const { result } = validate([ALPHA, BETA], STACKED, { 101: PR_101, 103: { ...PR_103, baseRefName: 'feat.other' } });
+      expect(result.ok).toBe(false);
+      expect(result.prs[1]).toEqual({ pr: 103, ok: false, reason: '#103: base feat.other is not main or feat.alpha-one' });
+    });
+
+    it('accepts only main while the blocker has no recorded level', () => {
+      const { result } = validate(['-; next: feat.alpha-one', BETA], STACKED, { 103: PR_103 });
+      expect(result.prs).toEqual([{ pr: 103, ok: false, reason: '#103: base feat.alpha-one is not main' }]);
+    });
+
+    it.each<[string, string[], [string, RunResult][]]>([
+      ['the plan has more chains than the block', [ALPHA, BETA], planRoutes([...TWO, ['pv-r.3']], [null, 'pv-r.1', null])],
+      ['the plan has fewer chains than the block', [ALPHA, BETA, '-; next: docs.gamma-one'], STACKED],
+      ['a chain records more levels than its plan holds', ['feat.alpha-one → #101, feat.alpha-two → #102; next: done', BETA], STACKED],
+    ])('accepts only main when %s', (_name, chains, plan) => {
+      const PR_102 = { headRefName: 'feat.alpha-two', baseRefName: 'feat.alpha-one' };
+      const { result } = validate(chains, plan, { 101: PR_101, 102: PR_102, 103: PR_103 });
+      expect(result.prs.at(-1)).toEqual({ pr: 103, ok: false, reason: '#103: base feat.alpha-one is not main' });
+    });
+
+    it('accepts its first PR on main while the blocker is still open, as a level started before stacking was', () => {
+      const { result } = validate([ALPHA, BETA], STACKED, { 101: PR_101, 103: { ...PR_103, baseRefName: 'main' } });
+      expect(result).toMatchObject({ ok: true, sync_first: false });
+    });
+
+    it('fails when the blocker\'s own PR fails its check, though the stacked PR passes', () => {
+      const { result } = validate([ALPHA, BETA], STACKED, { 101: { ...PR_101, author: { login: 'someone-else' } }, 103: PR_103 });
+      expect(result.ok).toBe(false);
+      expect(result.prs).toEqual([
+        { pr: 101, ok: false, reason: expect.stringContaining('someone-else') },
+        { pr: 103, ok: true, merged: false },
+      ]);
+    });
+
+    it('still stalls on a merged top of an unfinished chain', () => {
+      const { result } = validate(
+        [ALPHA, 'fix.beta-one → #103; next: fix.beta-two'],
+        planRoutes([['pv-r.1'], ['pv-r.2', 'pv-r.3']], [null, 'pv-r.1']),
+        { 101: { ...PR_101, state: 'MERGED' }, 103: { ...PR_103, state: 'MERGED' } },
+      );
+      expect(result.ok).toBe(false);
+      expect(result.prs[1]).toEqual({ pr: 103, ok: false, reason: '#103: state MERGED on the chain\'s top submitted level' });
+    });
+
+    // Every PR here is on main, so a failed read taken as "nothing is stacked" would pass.
+    it.each<[string, [string, RunResult][], RegExp]>([
+      ['the children cannot be read', [['bd children pv-r', failed('bd down')], ...STACKED], /bd down/],
+      ['the plan cannot be read', [[PLAN, failed('tsx down')], ...STACKED], /tsx down/],
+      ['the plan has no chains', [[PLAN, ok(JSON.stringify({ stackedOn: [null, null] }))], ...STACKED], /chains/],
+      ['the plan has no stackedOn', [[PLAN, ok(JSON.stringify({ chains: TWO }))], ...STACKED], /stackedOn/],
+      ['stackedOn is shorter than chains', [[PLAN, ok(JSON.stringify({ chains: TWO, stackedOn: [null] }))], ...STACKED], /stackedOn/],
+      ['a stackedOn entry is neither an id nor null', [[PLAN, ok(JSON.stringify({ chains: TWO, stackedOn: [null, 1] }))], ...STACKED], /stackedOn/],
+    ])('fails with no PR checked when %s', (_name, plan, reading) => {
+      const { result, calls } = validate([ALPHA, BETA], plan, { 101: PR_101, 103: { ...PR_103, baseRefName: 'main' } });
+      expect(result).toEqual({ ok: false, reading: expect.stringMatching(reading), sync_first: false, prs: [], next: [] });
+      expect(calls.filter(c => c[1] === 'pr')).toEqual([]);
+    });
+  });
+
   describe('with text (the post-submit check)', () => {
     const CLEAN = { title: 'feat(agents): add the thing', body: '## Motivation\n\nWhy.\n\n## Approach\n\nHow.\n\n## Validation\n\nVerified.' };
     const textRoutes = (pr102: Record<string, unknown>): [string, RunResult][] => [
@@ -2831,6 +2992,7 @@ describe('runValidatePrs', () => {
       const runner = fakeRunner([
         ['bd show pv-r', ok(JSON.stringify([bead({ id: 'pv-r', labels: ['spec:building'], notes: `${ANALYSED}\n\n${block}` })]))],
         ['gh api user', ok('maint')],
+        ...planRoutes([['pv-r.1']]),
         ['gh pr view 102', view(102, { ...CLEAN, headRefName: 'feat.pv-abcd-two', baseRefName: 'main' })],
       ]);
       const r = runValidatePrs(runner, 'pv-r', { text: true });
