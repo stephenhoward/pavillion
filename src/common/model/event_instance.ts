@@ -8,9 +8,10 @@ export default class CalendarEventInstance {
   event: CalendarEvent;
   calendarId: string = '';
   /**
-   * Flag indicating the occurrence has been cancelled by the calendar owner.
-   * Set by the service layer at listing time based on the presence of a
-   * RECURRENCE-ID exclusion schedule for this instance. This is an explicit
+   * Flag indicating the occurrence does not go ahead: the calendar owner
+   * cancelled the whole event or this one date. Set by the service layer at
+   * listing time from the event's status, or from a RECURRENCE-ID exclusion
+   * schedule for this instance. This is an explicit
    * serialized flag — {@link fromObject} reads it as-is rather than recomputing
    * so it survives client/server round trips.
    */

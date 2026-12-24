@@ -839,7 +839,7 @@ export default class EventInstanceService {
         return instance;
       });
 
-    // Mark shown cancellations in-memory from the already-loaded schedules.
+    // Mark cancelled occurrences in-memory from the already-loaded event and schedules.
     this.markShownCancellations(mappedInstances);
 
     // Resolve source calendar information for reposted events.
@@ -923,7 +923,8 @@ export default class EventInstanceService {
     const scheduleEntities = (event.getDataValue('schedules') ?? []) as EventScheduleEntity[];
     instance.event.schedules = scheduleEntities.map((s: EventScheduleEntity) => s.toModel());
 
-    // Mark as cancelled in-memory if a shown-cancellation schedule targets this instance.
+    // Mark as cancelled in-memory if the event is cancelled, or a shown-cancellation
+    // schedule targets this instance.
     this.markShownCancellations([instance]);
 
     // Populate location with content (accessibility info)
