@@ -1,5 +1,6 @@
 import { MailData } from '@/server/common/email/types';
 import { EmailMessage, compileTemplate } from '@/server/common/email/message';
+import { alertInstanceDomain } from '@/server/housekeeping/model/alert-instance-domain';
 
 const textTemplate = compileTemplate('src/server/housekeeping', 'backup-failed.text.hbs');
 const htmlTemplate = compileTemplate('src/server/housekeeping', 'backup-failed.html.hbs');
@@ -35,6 +36,7 @@ export default class BackupFailedEmail extends EmailMessage {
 
   buildMessage(language: string): MailData {
     const templateData = {
+      domain: alertInstanceDomain(),
       backupType: this.backupType,
       filename: this.filename,
       errorMessage: this.errorMessage,

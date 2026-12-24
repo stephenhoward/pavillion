@@ -72,10 +72,10 @@ describe('email subjects with placeholders', () => {
     expect(email.buildMessage('en').subject).toBe('You can now edit Rock & Roll');
   });
 
-  it('backup failed subject names the backup type and file', () => {
+  it('backup failed subject carries the instance domain, backup type and file', () => {
     const email = new BackupFailedEmail('daily', 'backup-2026.sql', 'boom', '2026-09-29', 'admin@example.com');
 
-    expect(email.buildMessage('en').subject).toBe('❌ Backup Failed: daily backup of backup-2026.sql');
+    expect(email.buildMessage('en').subject).toBe('❌ [pavillion.dev] Backup Failed: daily backup of backup-2026.sql');
   });
 
   it('disk warning subject carries the instance domain and usage percentage', () => {

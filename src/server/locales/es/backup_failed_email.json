@@ -1,6 +1,7 @@
 {
-  "subject": "❌ Copia de seguridad fallida: copia {{backupType}} de {{filename}}",
+  "subject": "❌ [{{domain}}] Copia de seguridad fallida: copia {{backupType}} de {{filename}}",
   "title": "Trabajo de copia de seguridad fallido",
+  "instance_line": "Esta alerta procede de la instancia de Pavillion en {{domain}}.",
   "greeting": "Hola, administrador:",
   "alert_message": "Un trabajo de copia de seguridad de Pavillion ha fallado y no se pudo completar.",
   "backup_type": "Tipo de copia de seguridad: {{backupType}}",

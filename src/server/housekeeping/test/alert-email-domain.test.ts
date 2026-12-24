@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { EmailMessage } from '@/server/common/email/message';
 import { initI18Next } from '@/server/common/test/lib/i18next';
+import BackupFailedEmail from '@/server/housekeeping/model/backup-failed-email';
 import DiskCriticalEmail from '@/server/housekeeping/model/disk-critical-email';
 import DiskWarningEmail from '@/server/housekeeping/model/disk-warning-email';
 
@@ -15,12 +16,10 @@ const LOCALES = ['en', 'es', 'fr'];
 
 /** Every administrator alert email that names its instance, keyed by model file. */
 const RENDERED_ALERT_EMAILS: Record<string, () => EmailMessage> = {
+  'backup-failed-email.ts': () => new BackupFailedEmail('daily', 'backup-2026.sql', 'boom', '2026-09-29', 'admin@example.test'),
   'disk-critical-email.ts': () => new DiskCriticalEmail(96, 95, '96 GB', '100 GB', 'admin@example.test'),
   'disk-warning-email.ts': () => new DiskWarningEmail(85, 80, 95, '85 GB', '100 GB', 'admin@example.test'),
 };
-
-/** Alert emails that do not name their instance yet. */
-const NOT_YET_RENDERED = ['backup-failed-email.ts'];
 
 /**
  * An administrator may look after several instances, so every alert email has
@@ -70,6 +69,6 @@ describe('alert emails name their instance', () => {
   it('covers every alert email in the housekeeping model folder', () => {
     const alertEmails = fs.readdirSync(MODEL_DIR).filter(file => file.endsWith('-email.ts'));
 
-    expect(alertEmails.sort()).toEqual([...Object.keys(RENDERED_ALERT_EMAILS), ...NOT_YET_RENDERED].sort());
+    expect(alertEmails.sort()).toEqual(Object.keys(RENDERED_ALERT_EMAILS).sort());
   });
 });

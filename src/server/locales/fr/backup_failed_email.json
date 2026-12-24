@@ -1,6 +1,7 @@
 {
-  "subject": "❌ Échec de la sauvegarde : sauvegarde {{backupType}} de {{filename}}",
+  "subject": "❌ [{{domain}}] Échec de la sauvegarde : sauvegarde {{backupType}} de {{filename}}",
   "title": "Échec de la tâche de sauvegarde",
+  "instance_line": "Cette alerte provient de l'instance Pavillion à l'adresse {{domain}}.",
   "greeting": "Bonjour Administrateur,",
   "alert_message": "Une tâche de sauvegarde Pavillion a échoué et n'a pas pu être complétée.",
   "backup_type": "Type de sauvegarde : {{backupType}}",
