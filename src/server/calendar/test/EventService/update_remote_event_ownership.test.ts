@@ -19,7 +19,7 @@ import { EventEmitter } from 'events';
 
 import { Calendar } from '@/common/model/calendar';
 import { EventEntity } from '@/server/calendar/entity/event';
-import { InsufficientCalendarPermissionsError } from '@/common/exceptions/calendar';
+import { EventNotFoundError, InsufficientCalendarPermissionsError } from '@/common/exceptions/calendar';
 import EventService from '@/server/calendar/service/events';
 
 describe('EventService.updateRemoteEvent — calendar ownership', () => {
@@ -54,6 +54,17 @@ describe('EventService.updateRemoteEvent — calendar ownership', () => {
     await service.updateRemoteEvent(receivingCalendar, { id: EVENT_ID });
 
     expect(saveStub.calledOnce).toBe(true);
+  });
+
+  it('refuses to write an event deleted before its row could be locked', async () => {
+    const findByPk = sandbox.stub(EventEntity, 'findByPk');
+    findByPk.onFirstCall().resolves(EventEntity.build({ id: EVENT_ID, calendar_id: null }));
+    findByPk.onSecondCall().resolves(null);
+
+    await expect(service.updateRemoteEvent(receivingCalendar, { id: EVENT_ID }))
+      .rejects.toBeInstanceOf(EventNotFoundError);
+    expect(findByPk.callCount).toBe(2);
+    expect(saveStub.called).toBe(false);
   });
 
   it('writes a remote copy with no owning calendar', async () => {

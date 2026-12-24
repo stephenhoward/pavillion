@@ -7,7 +7,7 @@ import { Calendar } from '@/common/model/calendar';
 import { CalendarEvent } from '@/common/model/events';
 import CalendarInterface from '@/server/calendar/interface';
 import { EventInstanceEntity } from '@/server/calendar/entity/event_instance';
-import { EventEntity, EventScheduleEntity } from '@/server/calendar/entity/event';
+import { EventContentEntity, EventEntity, EventScheduleEntity } from '@/server/calendar/entity/event';
 import AccountService from '@/server/accounts/service/account';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
@@ -277,9 +277,10 @@ describe('Inbound schedules are filtered before they are stored (integration)', 
       expect(rows[0].is_exclusion || null).toBe(expected.is_exclusion);
     });
 
-    it('locks the event row before reading the schedules it replaces', async () => {
+    it('locks the event row before reading the content and schedules it replaces', async () => {
       const id = await createRemote('ids-lock', [weekly()]);
       const findByPk = vi.spyOn(EventEntity, 'findByPk');
+      const findContent = vi.spyOn(EventContentEntity, 'findOne');
       const findAll = vi.spyOn(EventScheduleEntity, 'findAll');
 
       try {
@@ -288,10 +289,12 @@ describe('Inbound schedules are filtered before they are stored (integration)', 
         // SQLite ignores row locks, so the order of the calls is what is checked.
         const locking = findByPk.mock.calls.findIndex(([, options]) => options?.lock === Transaction.LOCK.NO_KEY_UPDATE);
         expect(locking).toBeGreaterThanOrEqual(0);
+        expect(findByPk.mock.invocationCallOrder[locking]).toBeLessThan(findContent.mock.invocationCallOrder[0]);
         expect(findByPk.mock.invocationCallOrder[locking]).toBeLessThan(findAll.mock.invocationCallOrder[0]);
       }
       finally {
         findByPk.mockRestore();
+        findContent.mockRestore();
         findAll.mockRestore();
       }
     });

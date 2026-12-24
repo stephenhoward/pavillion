@@ -365,8 +365,8 @@ class EventService {
    *
    * @param calendar - The local calendar receiving the event
    * @param eventParams - Parsed inbound event params (mutated: location and
-   *                      space fields are removed once resolved so callers
-   *                      don't double-process them)
+   *                      space are replaced with copies whose content
+   *                      language keys are folded; both stay set)
    * @returns Object with optional resolved location and space
    * @private
    */
@@ -1810,9 +1810,9 @@ class EventService {
 
     // Resolve the place and space through the dedup helper: origin_uri-bearing
     // Places route to findOrCreatePlaceByOriginUri, the rest fall back to the
-    // flat-create path. Same branching applies to space. This runs before the
-    // transaction because the helper cannot join it, and on SQLite its writes
-    // would wait on the transaction's lock.
+    // flat-create path. Same branching applies to space. The helper takes no
+    // transaction parameter, so it runs before the transaction rather than
+    // joining it implicitly.
     const resolved = eventParams.location
       ? await this.resolveRemoteLocationAndSpace(calendar, eventParams)
       : null;

@@ -210,7 +210,8 @@ describe('EventService.updateRemoteEvent — schedules (integration)', () => {
       expect(await rebuiltInstanceStarts(id)).toEqual([]);
     });
 
-    it('rolls back every write when a later schedule write fails', async () => {
+    /** A remote copy with a place and two languages, so every kind of write has a row to change. */
+    async function seedFullRemoteCopy(): Promise<string> {
       const id = uuidv4();
       await calendarInterface.addRemoteEvent(calendar, {
         id,
@@ -218,6 +219,24 @@ describe('EventService.updateRemoteEvent — schedules (integration)', () => {
         location: { name: 'Old Hall' },
         schedules: [oneOff(at(9), at(11))],
       });
+      return id;
+    }
+
+    /** Changes all of it: content by an update, a delete and a create. */
+    function fullUpdate(): Record<string, any> {
+      return {
+        content: {
+          en: { name: 'Harvest Supper', description: '' },
+          fr: null,
+          es: { name: 'Cena de la cosecha', description: '' },
+        },
+        location: { name: 'New Hall' },
+        schedules: [oneOff(at(10, 30), at(12, 30)), oneOff(at(14), at(15))],
+      };
+    }
+
+    it('rolls back content, schedule and event-row writes when a later schedule write fails', async () => {
+      const id = await seedFullRemoteCopy();
       const before = await storedState(id);
       expect(before.event?.location_id).toBeTruthy();
       expect(before.content).toHaveLength(2);
@@ -229,18 +248,20 @@ describe('EventService.updateRemoteEvent — schedules (integration)', () => {
       // The second call, so the content writes and one new schedule have run.
       createSchedule.onSecondCall().rejects(new Error('simulated schedule write failure'));
 
-      // Each kind of content write: an update, a delete and a create.
-      await expect(update(id, {
-        content: {
-          en: { name: 'Harvest Supper', description: '' },
-          fr: null,
-          es: { name: 'Cena de la cosecha', description: '' },
-        },
-        location: { name: 'New Hall' },
-        schedules: [oneOff(at(10, 30), at(12, 30)), oneOff(at(14), at(15))],
-      })).rejects.toThrow('simulated schedule write failure');
+      await expect(update(id, fullUpdate())).rejects.toThrow('simulated schedule write failure');
 
       expect(createSchedule.callCount).toBe(2);
+      expect(await storedState(id)).toEqual(before);
+    });
+
+    it('rolls back content and schedule writes when the event-row save fails', async () => {
+      const id = await seedFullRemoteCopy();
+      const before = await storedState(id);
+      const save = sandbox.stub(EventEntity.prototype, 'save').rejects(new Error('simulated event save failure'));
+
+      await expect(update(id, fullUpdate())).rejects.toThrow('simulated event save failure');
+
+      expect(save.callCount).toBe(1);
       expect(await storedState(id)).toEqual(before);
     });
   });
