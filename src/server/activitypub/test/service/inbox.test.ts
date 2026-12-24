@@ -26,7 +26,7 @@ import { ActivityPubInboxMessageEntity, ActivityPubOutboxMessageEntity, Follower
 import CalendarInterface from '@/server/calendar/interface';
 import ModerationInterface from '@/server/moderation/interface';
 import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
-import { ActivityPubActor } from '@/server/activitypub/model/base';
+import { ActivityPubActor, AS_PUBLIC } from '@/server/activitypub/model/base';
 
 // Import activity builders for creating well-formed ActivityPub activities
 import {
@@ -1136,6 +1136,7 @@ describe('processCreateEvent existing-object auto-repost', () => {
     const activityMessage = createMockCreateActivity(SOURCE_ACTOR_URL, {
       type: 'Event',
       id: LOCAL_EVENT_URL,
+      to: [AS_PUBLIC],
       name: 'Already-known Event',
     });
     const calendar = Calendar.fromObject({ id: TEST_CALENDAR_ID });
@@ -1145,7 +1146,7 @@ describe('processCreateEvent existing-object auto-repost', () => {
 
     expect(result, 'a known event is not ingested again').toBeNull();
     expect(autoRepostSpy.calledOnce, 'this calendar\'s auto-repost runs for a known event').toBe(true);
-    expect(autoRepostSpy.firstCall.args.slice(1)).toEqual([SOURCE_ACTOR_URL, LOCAL_EVENT_URL, true]);
+    expect(autoRepostSpy.firstCall.args.slice(1)).toEqual([SOURCE_ACTOR_URL, LOCAL_EVENT_URL, true, true]);
   });
 
   it('calls checkAndPerformAutoRepost once with isOriginal=true for an existing event with trustLocalOrigin (local dispatch)', async () => {
@@ -1161,6 +1162,7 @@ describe('processCreateEvent existing-object auto-repost', () => {
     const activityMessage = createMockCreateActivity(SOURCE_ACTOR_URL, {
       type: 'Event',
       id: LOCAL_EVENT_URL,
+      to: [AS_PUBLIC],
       name: 'Local Original',
     });
     const calendar = Calendar.fromObject({ id: TEST_CALENDAR_ID });
@@ -1175,6 +1177,7 @@ describe('processCreateEvent existing-object auto-repost', () => {
     expect(autoRepostSpy.firstCall.args[1]).toBe(SOURCE_ACTOR_URL);
     expect(autoRepostSpy.firstCall.args[2]).toBe(LOCAL_EVENT_URL);
     expect(autoRepostSpy.firstCall.args[3]).toBe(true);
+    expect(autoRepostSpy.firstCall.args[4], 'isPubliclyAddressed').toBe(true);
   });
 });
 

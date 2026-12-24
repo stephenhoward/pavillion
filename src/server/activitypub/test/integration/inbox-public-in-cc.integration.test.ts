@@ -12,6 +12,7 @@ vi.mock('dns', async (importOriginal) => {
 
 import request from 'supertest';
 import sinon from 'sinon';
+import { DateTime } from 'luxon';
 import axios from 'axios';
 import httpSignature from 'http-signature';
 import express from 'express';
@@ -28,6 +29,7 @@ import AccountService from '@/server/accounts/service/account';
 import AccountsInterface from '@/server/accounts/interface';
 import ActivityPubInterface from '@/server/activitypub/interface';
 import { EventEntity } from '@/server/calendar/entity/event';
+import { EventInstanceEntity } from '@/server/calendar/entity/event_instance';
 import {
   ActivityPubInboxMessageEntity,
   ActivityPubOutboxMessageEntity,
@@ -65,14 +67,16 @@ interface AddressingCase {
     inFeed: boolean;
     listedOnFollower: boolean;
     autoReposted: boolean;
-    announceAddressesPublic: boolean;
+    /** Omitted when nothing is reposted. */
+    announceAddressesPublic?: boolean;
+    /** In the anonymous events list of the follower calendar; checked only when set. */
+    listedPublicly?: boolean;
   };
 }
 
 /**
- * Expected values were recorded from a run against the current code. They
- * pin current inbound handling by addressing, which may change deliberately;
- * when it does, update the affected row.
+ * Auto-repost, and so the follower calendar's listing, requires as:Public in
+ * `to` or `cc`. Every case is stored and reaches the follower's feed.
  */
 const CASES: AddressingCase[] = [
   {
@@ -85,6 +89,7 @@ const CASES: AddressingCase[] = [
       listedOnFollower: true,
       autoReposted: true,
       announceAddressesPublic: true,
+      listedPublicly: true,
     },
   },
   {
@@ -106,9 +111,9 @@ const CASES: AddressingCase[] = [
     expected: {
       stored: true,
       inFeed: true,
-      listedOnFollower: true,
-      autoReposted: true,
-      announceAddressesPublic: true,
+      listedOnFollower: false,
+      autoReposted: false,
+      listedPublicly: false,
     },
   },
 ];
@@ -149,9 +154,9 @@ describe('ActivityPub inbox: remote Create(Event) by addressing', () => {
     }
   });
 
-  // Pins current inbound handling by addressing: the activity, its embedded
-  // Event and the origin document served for the ownership re-fetch carry
-  // the same addressing, and only that addressing differs between cases.
+  // Handling differs only by addressing: the activity, its embedded Event and the
+  // origin document served for the ownership re-fetch carry the same
+  // addressing, and nothing else differs between cases.
   it.each(CASES)('pins current inbound handling by addressing: $name', async ({ key, addressing, expected }) => {
     const remoteCalendar = `source${key}`;
     const remoteActorUri = `https://${REMOTE_DOMAIN}/calendars/${remoteCalendar}`;
@@ -201,6 +206,7 @@ describe('ActivityPub inbox: remote Create(Event) by addressing', () => {
           type: 'Event',
           attributedTo: remoteActorUri,
           ...addressed,
+          startTime: DateTime.utc().plus({ days: 7 }).startOf('hour').toISO(),
           content: { en: { name: `Addressing ${key}`, description: 'x' } },
         },
       });
@@ -225,11 +231,27 @@ describe('ActivityPub inbox: remote Create(Event) by addressing', () => {
     const listed = await calendarInterface.listEvents(follower);
     expect(listed.some(e => e.id === entity.id), 'event listed on the follower calendar').toBe(expected.listedOnFollower);
 
+    if (expected.listedPublicly !== undefined) {
+      // The list serves instances, so wait for them: absence from the list
+      // then follows from the addressing, not from timing.
+      await waitFor(() => EventInstanceEntity.findOne({ where: { event_id: entity.id } }));
+      const publicList = await request(env.app).get(`/api/public/v1/calendar/${follower.urlName}/events`);
+      expect(publicList.status, 'public events list served').toBe(200);
+      expect(
+        publicList.body.some((instance: any) => instance.event?.id === entity.id),
+        'event in the public events list of the follower calendar',
+      ).toBe(expected.listedPublicly);
+    }
+
     const share = expected.autoReposted
       ? await waitFor(() => SharedEventEntity.findOne({ where: { event_id: entity.id, calendar_id: follower.id } }))
       : await SharedEventEntity.findOne({ where: { event_id: entity.id, calendar_id: follower.id } });
     expect(share !== null && share.auto_posted === true, 'auto-repost recorded').toBe(expected.autoReposted);
     if (!share) {
+      const reposts = await ActivityPubOutboxMessageEntity.count({
+        where: { calendar_id: follower.id, type: ['Announce', 'Create'] },
+      });
+      expect(reposts, 'no Announce or Create queued by the follower calendar').toBe(0);
       return;
     }
 

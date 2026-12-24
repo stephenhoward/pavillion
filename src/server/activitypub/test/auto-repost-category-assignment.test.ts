@@ -17,7 +17,8 @@ import sinon from 'sinon';
 import { v4 as uuidv4 } from 'uuid';
 
 // Mock the outbox helper to avoid DB writes from addToOutbox
-vi.mock('@/server/activitypub/helper/outbox', () => ({
+vi.mock('@/server/activitypub/helper/outbox', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/server/activitypub/helper/outbox')>(),
   addToOutbox: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -29,6 +30,7 @@ import { Calendar, CalendarContent } from '@/common/model/calendar';
 import { EventEmitter } from 'events';
 import CalendarInterface from '@/server/calendar/interface';
 import CreateActivity from '@/server/activitypub/model/action/create';
+import { AS_PUBLIC } from '@/server/activitypub/model/base';
 import CategoryMappingService from '@/server/calendar/service/category_mapping';
 
 describe('ProcessInboxService - auto-repost category assignment', () => {
@@ -164,6 +166,7 @@ describe('ProcessInboxService - auto-repost category assignment', () => {
         id: eventApId,
         type: 'Event',
         attributedTo: calendarBActorUri,
+        to: [AS_PUBLIC],
         name: 'Test Event With Categories',
         categories: [
           `https://remote.example.com/api/public/v1/calendars/calendarb/categories/${sourceCategoryId}`,
@@ -198,6 +201,7 @@ describe('ProcessInboxService - auto-repost category assignment', () => {
         id: eventApId,
         type: 'Event',
         attributedTo: calendarBActorUri,
+        to: [AS_PUBLIC],
         name: 'Test Event',
         categories: [
           `https://remote.example.com/api/public/v1/calendars/calendarb/categories/${sourceCategoryId}`,
@@ -230,6 +234,7 @@ describe('ProcessInboxService - auto-repost category assignment', () => {
         id: eventApId,
         type: 'Event',
         attributedTo: calendarBActorUri,
+        to: [AS_PUBLIC],
         name: 'Test Event Without Categories',
       };
 
@@ -258,6 +263,7 @@ describe('ProcessInboxService - auto-repost category assignment', () => {
         id: eventApId,
         type: 'Event',
         attributedTo: calendarBActorUri,
+        to: [AS_PUBLIC],
         name: 'Test Event No Mappings',
         categories: [
           `https://remote.example.com/api/public/v1/calendars/calendarb/categories/${sourceCategoryId}`,
@@ -287,6 +293,7 @@ describe('ProcessInboxService - auto-repost category assignment', () => {
         id: eventApId,
         type: 'Event',
         attributedTo: calendarBActorUri,
+        to: [AS_PUBLIC],
         name: 'Test Event Failure Safe',
         categories: [
           `https://remote.example.com/api/public/v1/calendars/calendarb/categories/${sourceCategoryId}`,
@@ -317,6 +324,7 @@ describe('ProcessInboxService - auto-repost category assignment', () => {
         id: eventApId,
         type: 'Event',
         attributedTo: calendarBActorUri,
+        to: [AS_PUBLIC],
         name: 'Test Event BulkCreate Failure',
         categories: [
           `https://remote.example.com/api/public/v1/calendars/calendarb/categories/${sourceCategoryId}`,
@@ -370,6 +378,7 @@ describe('ProcessInboxService - auto-repost category assignment', () => {
         id: eventApId,
         type: 'Event',
         attributedTo: calendarBActorUri,
+        to: [AS_PUBLIC],
         name: 'Test Event',
         categories: [
           `https://remote.example.com/api/public/v1/calendars/calendarb/categories/${sourceCategoryId}`,
