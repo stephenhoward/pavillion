@@ -1,5 +1,6 @@
 import { MailData } from '@/server/common/email/types';
 import { EmailMessage, compileTemplate } from '@/server/common/email/message';
+import { alertInstanceDomain } from '@/server/housekeeping/model/alert-instance-domain';
 import { DISK_ALERT_GUIDE_URL } from '@/server/housekeeping/model/disk-alert-guide-url';
 
 const textTemplate = compileTemplate('src/server/housekeeping', 'disk-warning.text.hbs');
@@ -38,6 +39,7 @@ export default class DiskWarningEmail extends EmailMessage {
 
   buildMessage(language: string): MailData {
     const templateData = {
+      domain: alertInstanceDomain(),
       usagePercent: this.usagePercent,
       threshold: this.threshold,
       criticalThreshold: this.criticalThreshold,

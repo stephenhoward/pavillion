@@ -1,6 +1,7 @@
 {
-  "subject": "Avertissement espace disque : {{usagePercent}}% utilisé",
+  "subject": "[{{domain}}] Avertissement espace disque : {{usagePercent}}% utilisé",
   "title": "Avertissement d'espace disque",
+  "instance_line": "Cette alerte provient de l'instance Pavillion à l'adresse {{domain}}.",
   "greeting": "Bonjour Administrateur,",
   "current_usage": "Utilisation actuelle du disque : {{usagePercent}}% ({{usedSpace}} sur {{totalSpace}})",
   "threshold": "Seuil d'avertissement : {{threshold}}%",

@@ -78,16 +78,16 @@ describe('email subjects with placeholders', () => {
     expect(email.buildMessage('en').subject).toBe('❌ Backup Failed: daily backup of backup-2026.sql');
   });
 
-  it('disk warning subject carries the usage percentage', () => {
+  it('disk warning subject carries the instance domain and usage percentage', () => {
     const email = new DiskWarningEmail(85.25, 80, 90, '85G', '100G', 'admin@example.com');
 
-    expect(email.buildMessage('en').subject).toBe('⚠️ Disk Space Warning: 85.3% used');
+    expect(email.buildMessage('en').subject).toBe('⚠️ [pavillion.dev] Disk Space Warning: 85.3% used');
   });
 
-  it('disk critical subject carries the usage percentage', () => {
+  it('disk critical subject carries the instance domain and usage percentage', () => {
     const email = new DiskCriticalEmail(96, 95, '96G', '100G', 'admin@example.com');
 
-    expect(email.buildMessage('en').subject).toBe('🚨 CRITICAL: Disk Space at 96.0%');
+    expect(email.buildMessage('en').subject).toBe('🚨 [pavillion.dev] CRITICAL: Disk Space at 96.0%');
   });
 
   it('admin report subject carries the priority exactly once', () => {

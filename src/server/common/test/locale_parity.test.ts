@@ -28,6 +28,8 @@ describe.each([
   'funding_plan_payment_failed_email',
   'funding_plan_suspended_email',
   'funding_plan_cancelled_email',
+  'disk_warning_email',
+  'disk_critical_email',
 ])('%s locale parity', (ns) => {
   const en = load('en', ns);
 

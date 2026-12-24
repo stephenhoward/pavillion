@@ -1,6 +1,7 @@
 {
-  "subject": "CRITIQUE : Espace disque à {{usagePercent}}%",
+  "subject": "[{{domain}}] CRITIQUE : Espace disque à {{usagePercent}}%",
   "title": "Alerte CRITIQUE d'espace disque",
+  "instance_line": "Cette alerte provient de l'instance Pavillion à l'adresse {{domain}}.",
   "greeting": "Bonjour Administrateur,",
   "current_usage": "Utilisation actuelle du disque : {{usagePercent}}% ({{usedSpace}} sur {{totalSpace}})",
   "threshold": "Seuil critique : {{threshold}}%",
