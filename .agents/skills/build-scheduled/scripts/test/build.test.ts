@@ -663,14 +663,13 @@ describe('selectRoot', () => {
     expect(s).toMatchObject({ root: 'pv-mid', kind: 'resume', source: null, parked: [] });
   });
 
-  it('does not resume a spec:building root carrying build:hold or needs-human', () => {
+  // One held root per case: two would fill the lane, and the cap would keep pv-r out.
+  it.each(['build:hold', 'needs-human'])('does not resume a spec:building root carrying %s', label => {
     const s = selectRoot([
-      bead({ id: 'pv-h', labels: ['spec:building', 'build:hold'] }),
-      bead({ id: 'pv-n', labels: ['spec:building', 'needs-human'] }),
+      bead({ id: 'pv-h', labels: ['spec:building', label] }),
       ready('pv-r', '2026-11-01T00:00:00Z'),
     ]);
-    expect(s).toMatchObject({ root: 'pv-r', kind: 'ready' });
-    expect(s.skipped.map(k => k.id)).toEqual(['pv-h', 'pv-n']);
+    expect(s).toMatchObject({ root: 'pv-r', kind: 'ready', skipped: [{ id: 'pv-h', reason: label }] });
   });
 
   it.each(['spec:building', 'spec:ready'])('skips a %s root whose notes end inside an open fence', label => {
@@ -716,6 +715,90 @@ describe('selectRoot', () => {
     const s = selectRoot([root, ready('pv-ok', '2026-11-09T00:00:00Z')]);
     expect(s.root).toBe('pv-ok');
     expect(s.skipped).toEqual([{ id: root.id, reason: expect.stringMatching(reason) }]);
+  });
+});
+
+describe('the cap on building roots per lane', () => {
+  /** A held spec:building root: it never resumes, so only the cap can keep a ready root out. */
+  const held = (id: string, offices: string[] = [], extra: Partial<BuildBead> = {}) =>
+    bead({ id, labels: ['spec:building', 'build:hold', ...offices], ...extra });
+  const full = (count: number, lane = 'engineering') => `lane ${lane} holds ${count} spec:building roots (the cap)`;
+
+  it('counts held roots, and starts no ready root in a full lane', () => {
+    const s = selectRoot([held('pv-a'), held('pv-b'), ready('pv-r', '2026-11-01T00:00:00Z')]);
+    expect(s).toMatchObject({ root: null, kind: null });
+    expect(s.skipped).toEqual([
+      { id: 'pv-a', reason: 'build:hold' },
+      { id: 'pv-b', reason: 'build:hold' },
+      { id: 'pv-r', reason: full(2) },
+    ]);
+  });
+
+  it('counts neither a closed root nor one with two office labels', () => {
+    const s = selectRoot([
+      held('pv-a'),
+      held('pv-b', [], { status: 'closed' }),
+      held('pv-c', ['office:product', 'office:engineering']),
+      ready('pv-r', '2026-11-01T00:00:00Z'),
+    ]);
+    expect(s).toMatchObject({ root: 'pv-r', kind: 'ready' });
+  });
+
+  it('checks each ready root against its own lane, with or without a lane given', () => {
+    const beads = [
+      held('pv-a'),
+      held('pv-b', ['office:engineering']),
+      ready('pv-e', '2026-10-01T00:00:00Z', { labels: ['spec:ready', 'office:engineering'] }),
+      ready('pv-p', '2026-11-01T00:00:00Z', { labels: ['spec:ready', 'office:product'] }),
+    ];
+    const s = selectRoot(beads);
+    expect(s).toMatchObject({ root: 'pv-p', kind: 'ready' });
+    expect(s.skipped).toContainEqual({ id: 'pv-e', reason: full(2) });
+    expect(selectRoot(beads, 'product')).toMatchObject({ root: 'pv-p', skipped: [] });
+    expect(selectRoot(beads, 'engineering').root).toBeNull();
+  });
+
+  it('caps no ready root with two office labels, which is in no lane', () => {
+    const both = ready('pv-r', '2026-11-01T00:00:00Z', { labels: ['spec:ready', 'office:engineering', 'office:product'] });
+    expect(selectRoot([held('pv-a'), held('pv-b'), both])).toMatchObject({ root: 'pv-r', kind: 'ready' });
+  });
+
+  it('names each full lane once in the gate reading', () => {
+    const beads = [
+      held('pv-a'),
+      held('pv-b'),
+      held('pv-c', ['office:product']),
+      held('pv-d', ['office:product']),
+      ready('pv-r', '2026-11-01T00:00:00Z'),
+      ready('pv-s', '2026-11-02T00:00:00Z'),
+      ready('pv-t', '2026-11-03T00:00:00Z', { labels: ['spec:ready', 'office:product'] }),
+    ];
+    const r = evaluateGates({ beads, prs: [], now: NOW, mode: 'run' });
+    expect(r.gates[3].reading.split('; ready 0; ')[1]).toBe([full(2), full(2, 'product')].join('; '));
+  });
+
+  it('starts nothing past the cap when a maintainer has moved a third root back, and says how many the lane holds', () => {
+    const third = [held('pv-a'), held('pv-b'), ready('pv-r', '2026-11-01T00:00:00Z')];
+    const s = selectRoot([...third, held('pv-c')]);
+    expect(s.root).toBeNull();
+    expect(s.skipped).toContainEqual({ id: 'pv-r', reason: full(3) });
+    expect(selectRoot([...third, bead({ id: 'pv-c', labels: ['spec:building'] })])).toMatchObject({ root: 'pv-c', kind: 'resume' });
+  });
+
+  it('leaves a root ineligible for another reason with that reason, and the gate reading without the cap', () => {
+    const beads = [
+      held('pv-a'),
+      held('pv-b'),
+      ready('pv-r', '2026-11-01T00:00:00Z', { labels: ['spec:ready', 'needs-human'] }),
+      ready('pv-s', 'yesterday'),
+    ];
+    const r = evaluateGates({ beads, prs: [], now: NOW, mode: 'run' });
+    expect(r.selection?.skipped.slice(2)).toEqual([
+      { id: 'pv-r', reason: 'needs-human' },
+      { id: 'pv-s', reason: 'unparsable updated_at timestamp "yesterday"' },
+    ]);
+    expect(r.gates[3].reading)
+      .toBe('no eligible spec:ready or spec:building root; building pv-a held build:hold, pv-b held build:hold; ready 0');
   });
 });
 
@@ -1001,9 +1084,10 @@ describe('parking', () => {
         ...waiting('pv-c', 101, { labels: ['spec:building', 'build:hold'] }),
         ...waiting('pv-d', 103),
         ...waiting('pv-e', 104),
-        ready('pv-f', '2026-11-01T00:00:00Z'),
-        ready('pv-g', '2026-11-01T00:00:00Z', { labels: ['spec:ready', 'build:hold'] }),
-        ready('pv-h', '2026-11-01T00:00:00Z'),
+        // In a lane with room: the census leaves out the ready roots of a full one.
+        ready('pv-f', '2026-11-01T00:00:00Z', { labels: ['spec:ready', 'office:product'] }),
+        ready('pv-g', '2026-11-01T00:00:00Z', { labels: ['spec:ready', 'office:product', 'build:hold'] }),
+        ready('pv-h', '2026-11-01T00:00:00Z', { labels: ['spec:ready', 'office:product'] }),
       ];
       const plans = ['pv-a', 'pv-c', 'pv-d', 'pv-e'].map(id => planOf(id));
       const r = runGates(reads(beads, [pr(101, 1)], plans), NOW, 'run');
@@ -1016,6 +1100,40 @@ describe('parking', () => {
       ]);
       expect(readingOf(r, 'resume-first'))
         .toBe('resume pv-d; building pv-a parked #101, pv-c held build:hold, pv-d, pv-e; ready 2');
+    });
+
+    it('starts no third root while both building roots of the lane are parked', () => {
+      const beads = [...waiting('pv-a', 101), ...waiting('pv-c', 102), ready('pv-b', '2026-11-01T00:00:00Z')];
+      const r = runGates(reads(beads, [pr(101, 1), pr(102, 1)], [planOf('pv-a'), planOf('pv-c')]), NOW, 'run', 'engineering');
+      const cap = 'lane engineering holds 2 spec:building roots (the cap)';
+      expect(r.ok).toBe(false);
+      expect(r.selection).toMatchObject({ root: null, kind: null, parked: ['pv-a', 'pv-c'] });
+      expect(r.selection?.skipped).toEqual([
+        { id: 'pv-a', reason: 'parked: waiting on #101' },
+        { id: 'pv-c', reason: 'parked: waiting on #102' },
+        { id: 'pv-b', reason: cap },
+      ]);
+      expect(readingOf(r, 'nothing-to-build')).toBe(
+        'no eligible spec:ready or spec:building root in the engineering lane; '
+        + `building pv-a parked #101, pv-c parked #102; ready 0; ${cap}`,
+      );
+    });
+
+    it('resumes the one of two building roots that is not parked, giving no skip the cap as its reason', () => {
+      const beads = [...waiting('pv-a', 101), ...waiting('pv-c', 102), ready('pv-b', '2026-11-01T00:00:00Z')];
+      const r = runGates(reads(beads, [pr(101, 1)], [planOf('pv-a'), planOf('pv-c')]), NOW, 'run', 'engineering');
+      expect(r.ok).toBe(true);
+      expect(r.selection).toMatchObject({ root: 'pv-c', kind: 'resume', parked: ['pv-a'] });
+      expect(r.selection?.skipped).toEqual([{ id: 'pv-a', reason: 'parked: waiting on #101' }]);
+      expect(readingOf(r, 'resume-first'))
+        .toBe('resume pv-c in the engineering lane, taken as unlabelled into the engineering lane; building pv-a parked #101, pv-c; ready 0');
+    });
+
+    it('resumes the lower id of two building roots when neither is parked', () => {
+      const beads = [...waiting('pv-c', 102), ...waiting('pv-a', 101)];
+      const s = runSelect(reads(beads, [], [planOf('pv-a'), planOf('pv-c')]), 'engineering');
+      expect(s).toMatchObject({ root: 'pv-a', kind: 'resume', parked: [] });
+      expect(s.skipped).toEqual([{ id: 'pv-c', reason: 'another spec:building root (pv-a) resumes first' }]);
     });
 
     it('waits on a bead of another lane, and lists every wait in the skip and in both readings', () => {
@@ -1066,18 +1184,17 @@ describe('parking', () => {
 // Gates
 // =============================================================================
 
+/** How the prior-epic gate's reading ends when it passes over an open PR. */
+const BOUNDED = '(open PRs on built roots are bounded by the review-queue gate)';
+
 describe('priorEpicGate', () => {
   const built = (id: string, notes: string, status = 'open') =>
     bead({ id, status, labels: ['spec:built'], notes: `${ANALYSED}\n\n${notes}` });
 
-  it('fails when a spec:built root records a PR that is still open', () => {
-    const r = priorEpicGate([built('pv-x', GOOD_BLOCK)], new Set([102, 500]));
-    expect(r.verdict).toBe('fail');
-    expect(r.reading).toContain('#102');
-  });
-
-  it('counts a closed spec:built root too', () => {
-    expect(priorEpicGate([built('pv-x', GOOD_BLOCK, 'closed')], new Set([101])).verdict).toBe('fail');
+  // An epic waiting for review does not idle its lane: only the review-queue gate limits open PRs.
+  it.each(['open', 'closed'])('passes a spec:built root that is %s and has an open recorded PR, naming both', status => {
+    expect(priorEpicGate([built('pv-x', GOOD_BLOCK, status)], new Set([102, 500])))
+      .toEqual({ check: 'prior-epic-in-review', verdict: 'pass', reading: `pv-x has open PR #102 ${BOUNDED}` });
   });
 
   it('passes when every recorded PR is closed or merged', () => {
@@ -1098,8 +1215,8 @@ describe('priorEpicGate', () => {
   it('names every spec:built root with an open recorded PR', () => {
     const other = GOOD_BLOCK.replace('#101', '#201').replace('#102', '#202');
     const r = priorEpicGate([built('pv-x', GOOD_BLOCK), built('pv-y', other), built('pv-z', other)], new Set([102, 201]));
-    expect(r.verdict).toBe('fail');
-    expect(r.reading).toBe('pv-x has open PR #102; pv-y has open PR #201; pv-z has open PR #201');
+    expect(r.verdict).toBe('pass');
+    expect(r.reading).toBe(`pv-x has open PR #102; pv-y has open PR #201; pv-z has open PR #201 ${BOUNDED}`);
   });
 
   it('passes several spec:built roots when none has an open PR', () => {
@@ -1110,6 +1227,29 @@ describe('priorEpicGate', () => {
   it('fails closed on a malformed block', () => {
     const bad = stateBlock(['firings: 9', 'restart: none', 'chain 1: -; next: done', 'stopped: none']);
     expect(priorEpicGate([built('pv-x', bad)], new Set()).verdict).toBe('fail');
+  });
+
+  describe('beside a well-formed block with an open PR', () => {
+    const inReview = built('pv-x', GOOD_BLOCK);
+    const malformed = built('pv-y', GOOD_BLOCK.replace('#101', '#201').replace('#102', '#202').replace('stopped: none', 'prose'));
+
+    it('still fails on a root with no block', () => {
+      expect(priorEpicGate([inReview, built('pv-y', '')], new Set([102])))
+        .toMatchObject({ verdict: 'fail', reading: 'spec:built root pv-y has no Build state block' });
+    });
+
+    it('still fails on a malformed block with an open PR, naming only that root', () => {
+      const r = priorEpicGate([inReview, malformed], new Set([102, 201]));
+      expect(r.verdict).toBe('fail');
+      expect(r.reading).toMatch(/^pv-y has open PR #201 \(PRs read leniently from a malformed block: pv-y: /);
+    });
+
+    it('passes a malformed block whose PRs are merged, naming the malformation and the open PR', () => {
+      const r = priorEpicGate([inReview, malformed], new Set([102]));
+      expect(r.verdict).toBe('pass');
+      expect(r.reading).toMatch(/^pv-x has open PR #102; PRs read leniently from a malformed block \(pv-y: /);
+      expect(r.reading.endsWith(` ${BOUNDED}`)).toBe(true);
+    });
   });
 });
 
@@ -1165,7 +1305,17 @@ describe('evaluateGates', () => {
     expect(r.ok).toBe(false);
   });
 
-  const built = bead({ id: 'pv-x', labels: ['spec:built'], notes: GOOD_BLOCK });
+  it('goes past a spec:built root in review, leaving open PRs to the queue gate', () => {
+    const inReview = [...beads, bead({ id: 'pv-x', labels: ['spec:built'], notes: GOOD_BLOCK })];
+    const under = evaluateGates({ beads: inReview, prs: [pr(101, 1)], now: NOW, mode: 'run' });
+    expect(under).toMatchObject({ ok: true, selection: { root: 'pv-r' } });
+    expect(under.gates[1]).toMatchObject({ check: 'prior-epic-in-review', verdict: 'pass', reading: `pv-x has open PR #101 ${BOUNDED}` });
+    const over = evaluateGates({ beads: inReview, prs: [pr(101, 1), ...prs(QUEUE_GATE.open)], now: NOW, mode: 'run' });
+    expect(over.gates.map(g => g.verdict)).toEqual(['pass', 'pass', 'fail', 'not-run']);
+  });
+
+  // No Build state block: an open PR on a well-formed one no longer fails gate 2.
+  const built = bead({ id: 'pv-x', labels: ['spec:built'] });
   const held = [ready('pv-h', '2026-11-01T00:00:00Z', { labels: ['spec:ready', 'build:hold'] })];
   const bdDown = { error: 'bd list failed (1)' };
   const ghDown = { error: 'gh pr list failed (4)' };
@@ -1296,15 +1446,21 @@ describe('lanes', () => {
       expect(r).toMatchObject({ verdict: 'pass', reading: expect.stringMatching(/^product lane: 0 spec:built/) });
     });
 
-    it('fails on an open recorded PR on this lane\'s spec:built root', () => {
+    it('names an open recorded PR on this lane\'s spec:built root only', () => {
       const r = priorEpicGate([builtIn('pv-x', 'operations'), builtIn('pv-y', 'product')], new Set([102]), 'product');
-      expect(r).toMatchObject({ verdict: 'fail', reading: 'product lane: pv-y has open PR #102' });
+      expect(r).toMatchObject({ verdict: 'pass', reading: `product lane: pv-y has open PR #102 ${BOUNDED}` });
+    });
+
+    it('fails on a missing block in this lane, not in another', () => {
+      const root = builtIn('pv-x', 'operations', '');
+      expect(priorEpicGate([root], new Set(), 'operations').verdict).toBe('fail');
+      expect(priorEpicGate([root], new Set(), 'product').verdict).toBe('pass');
     });
 
     it('counts an unlabelled spec:built root in the engineering lane only', () => {
       const root = bead({ id: 'pv-x', labels: ['spec:built'], notes: `${ANALYSED}\n\n${GOOD_BLOCK}` });
-      expect(priorEpicGate([root], new Set([102]), 'engineering').verdict).toBe('fail');
-      expect(priorEpicGate([root], new Set([102]), 'product').verdict).toBe('pass');
+      expect(priorEpicGate([root], new Set([102]), 'engineering').reading).toBe(`engineering lane: pv-x has open PR #102 ${BOUNDED}`);
+      expect(priorEpicGate([root], new Set([102]), 'product').reading).toMatch(/^product lane: 0 spec:built/);
     });
 
     it('names a spec:built root with two office labels as not counted', () => {
@@ -1318,7 +1474,8 @@ describe('lanes', () => {
       const beads = [builtIn('pv-x', 'operations'), readyIn('pv-r', 'product')];
       const theirs = evaluateGates({ beads, prs: [pr(102, 1)], now: NOW, mode: 'run', lane: 'operations' });
       const ours = evaluateGates({ beads, prs: [pr(102, 1)], now: NOW, mode: 'run', lane: 'product' });
-      expect(theirs.gates[1].verdict).toBe('fail');
+      expect(theirs.gates[1].reading).toBe(`operations lane: pv-x has open PR #102 ${BOUNDED}`);
+      expect(ours.gates[1].reading).toMatch(/^product lane: 0 spec:built/);
       expect(ours).toMatchObject({ ok: true, lane: 'product', selection: { root: 'pv-r' } });
     });
   });
