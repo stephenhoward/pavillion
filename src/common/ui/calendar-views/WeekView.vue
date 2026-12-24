@@ -24,8 +24,13 @@
 
         <ul v-if="eventsFor(day.dateKey).length > 0" class="day-events">
           <li v-for="instance in visibleEvents(day.dateKey)" :key="instance.id">
-            <RouterLink class="event-item" :to="props.eventRoute(instance)">
+            <RouterLink
+              class="event-item"
+              :class="{ 'is-cancelled': instance.isCancelled }"
+              :to="props.eventRoute(instance)"
+            >
               <span class="event-time">{{ eventTime(instance) }}</span>
+              <span v-if="instance.isCancelled" class="event-cancelled">{{ t('event_cancelled') }}</span>
               <span class="event-name">{{ localizedContent(instance.event).name }}</span>
             </RouterLink>
           </li>
@@ -195,6 +200,13 @@ const eventTime = (instance: CalendarEventInstance) =>
     color: var(--pav-text-secondary);
   }
 
+  .event-cancelled {
+    flex-shrink: 0;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--pav-text-primary);
+  }
+
   .event-name {
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -205,6 +217,10 @@ const eventTime = (instance: CalendarEventInstance) =>
     line-height: 1.25;
     color: var(--pav-text-primary);
     overflow-wrap: anywhere;
+  }
+
+  .event-item.is-cancelled .event-name {
+    text-decoration: line-through;
   }
 
   .event-overflow {

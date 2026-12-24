@@ -5,9 +5,12 @@
  * come from the caller's route builders, and labels follow the active locale.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { readFileSync } from 'fs';
+import path from 'path';
 import { DateTime } from 'luxon';
 
 import MonthView from '@/common/ui/calendar-views/MonthView.vue';
+import { UI_ROOT, styleBlocks } from '../boundary-scanner';
 import { initI18n, makeInstance, mountGrid, routeBuilders } from './grid-harness';
 
 // March 2025 begins on a Saturday, so its grid runs Sunday 2025-02-23 through
@@ -138,6 +141,51 @@ describe('MonthView', () => {
     });
 
     expect(wrapper.find('.event-name').text()).toBe('Concert du soir');
+  });
+
+  it('marks a cancelled occurrence with the word between its time and its name', async () => {
+    const cancelled = makeInstance('a', at(12));
+    cancelled.isCancelled = true;
+    const wrapper = await mountGrid(MonthView, {
+      anchorDate: ANCHOR,
+      eventsByDay: { '2025-03-12': [cancelled, makeInstance('b', at(12, 10))] },
+      isLoading: false,
+      ...routeBuilders(),
+    });
+
+    const [marked, unmarked] = wrapper.findAll('a.event-item');
+    expect(marked.classes()).toContain('is-cancelled');
+    expect(Array.from(marked.element.children, node => node.className))
+      .toEqual(['event-time', 'event-cancelled', 'event-name']);
+    expect(marked.find('.event-cancelled').text()).toBe('Cancelled');
+    expect(marked.find('.event-name').text()).toBe('Event a');
+    // The link is named by its content, so nothing may override or hide the word.
+    expect(marked.text()).toMatch(/Cancelled\s*Event a$/);
+    expect(marked.attributes('aria-label')).toBeUndefined();
+    expect(marked.find('[aria-hidden]').exists()).toBe(false);
+
+    expect(unmarked.classes()).not.toContain('is-cancelled');
+    expect(unmarked.find('.event-cancelled').exists()).toBe(false);
+    expect(unmarked.text()).not.toContain('Cancelled');
+  });
+
+  it.each([['es', 'Cancelado'], ['fr', 'Annulé']])('words the cancelled marker in %s', async (language, word) => {
+    await initI18n(language);
+    const cancelled = makeInstance('a', at(12));
+    cancelled.isCancelled = true;
+    const wrapper = await mountGrid(MonthView, {
+      anchorDate: ANCHOR, eventsByDay: { '2025-03-12': [cancelled] }, isLoading: false, ...routeBuilders(),
+    });
+
+    expect(wrapper.find('.event-cancelled').text()).toBe(word);
+  });
+
+  // Component tests do not apply scoped styles, so the rule is read from the source.
+  it('strikes through the name of a cancelled occurrence and nothing else', () => {
+    const styles = styleBlocks(readFileSync(path.join(UI_ROOT, 'calendar-views/MonthView.vue'), 'utf8'));
+
+    expect(styles.match(/line-through/g)).toHaveLength(1);
+    expect(styles).toMatch(/\.event-item\.is-cancelled \.event-name \{\s*text-decoration: line-through;\s*\}/);
   });
 
   it('shows the empty state when the month has no events and nothing is loading', async () => {
