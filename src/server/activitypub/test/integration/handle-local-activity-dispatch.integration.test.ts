@@ -185,7 +185,8 @@ describe('ProcessInboxService.handleLocalActivityDispatch (integration)', () => 
     // Stub category mapping service
     sandbox.stub(calendarInterface.categoryMappingService, 'assignAutoRepostCategories').resolves();
 
-    const announceActivity = new AnnounceActivity(sourceCalendarActorUri, eventApId);
+    const announceActivity = new AnnounceActivity(sourceCalendarActorUri, eventApId)
+      .addressPublic(`${sourceCalendarActorUri}/followers`);
 
     // Act
     await inboxService.handleLocalActivityDispatch(testCalendar, announceActivity);
@@ -244,7 +245,7 @@ describe('ProcessInboxService.handleLocalActivityDispatch (integration)', () => 
     const announceActivity = new AnnounceActivity(
       sourceCalendarActorUri,
       orphanEventApId,
-    );
+    ).addressPublic(`${sourceCalendarActorUri}/followers`);
 
     // Stub fetchRemoteObject to resolve null. The orphan path means the
     // referenced AP event does not exist anywhere — under the unified

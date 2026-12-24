@@ -37,6 +37,7 @@ import { EventNotFoundError } from "@/common/exceptions/calendar";
 import expressHelper from "@/server/common/helper/express";
 import { Calendar } from "@/common/model/calendar";
 import { addToOutbox } from "@/server/activitypub/helper/outbox";
+import { isPubliclyAddressed as isActivityPubliclyAddressed } from "@/server/activitypub/helper/addressing";
 import { fetchRemoteObject } from "@/server/activitypub/helper/remote-fetch";
 import { findOrCreateLocalEventObject } from "@/server/activitypub/helper/local-event-object";
 import { parseInboundFepCategories, resolveFepCategoriesToLocalIds } from "@/server/activitypub/helper/fep_category_map";
@@ -1174,11 +1175,13 @@ class ProcessInboxService {
       //     with its own ap_inbox row (DEC-013); the first ingests the event
       //     and every later follower arrives here.
       // checkAndPerformAutoRepost holds every guard — follow and policy,
+      // an inbound event addressed to as:Public in neither to nor cc,
       // attribution to this actor, dismissal, an existing share, an ended
       // event — so a genuine re-delivery to the same calendar is a no-op.
       // isOriginal is true because a Create is always authored by its actor
       // (matches the trailing call below).
-      await this.checkAndPerformAutoRepost(calendar, actorUri, apObjectId, true);
+      // The embedded Event's and the Create envelope's own addressing decide.
+      await this.checkAndPerformAutoRepost(calendar, actorUri, apObjectId, true, isActivityPubliclyAddressed(message, message.object));
       return null;
     }
 
@@ -1194,7 +1197,8 @@ class ProcessInboxService {
           logger.warn({ calendarId: calendar.id, activityId: message.id }, '[INBOX] Local Create names an event of another calendar: skipping');
           return null;
         }
-        await this.checkAndPerformAutoRepost(calendar, actorUri, localObject.ap_id, true);
+        // The embedded Event's and the Create envelope's own addressing decide.
+        await this.checkAndPerformAutoRepost(calendar, actorUri, localObject.ap_id, true, isActivityPubliclyAddressed(message, message.object));
         return null;
       }
     }
@@ -1318,7 +1322,8 @@ class ProcessInboxService {
 
     // Check for auto-repost (skip if Person actor or no event created)
     if (!isPersonActor && createdEvent) {
-      await this.checkAndPerformAutoRepost(calendar, actorUri, apObjectId, true);
+      // The embedded Event's and the Create envelope's own addressing decide.
+      await this.checkAndPerformAutoRepost(calendar, actorUri, apObjectId, true, isActivityPubliclyAddressed(message, message.object));
     }
 
     // pavillion:categories always takes precedence — the FEP-8a8e fallback
@@ -1340,6 +1345,7 @@ class ProcessInboxService {
    * @param sourceActorUri - The actor URI of the event source
    * @param eventApId - The ActivityPub ID of the event
    * @param isOriginal - True for Create activities, false for Announce activities
+   * @param isPubliclyAddressed - Whether the delivery names as:Public in to or cc
    * @returns Promise<void>
    */
   private async checkAndPerformAutoRepost(
@@ -1347,6 +1353,7 @@ class ProcessInboxService {
     sourceActorUri: string,
     eventApId: string,
     isOriginal: boolean,
+    isPubliclyAddressed: boolean,
   ): Promise<void> {
     logger.info({ calendarId: calendar.id, sourceActorUri, eventApId, isOriginal }, '[AUTO-REPOST] Called');
 
@@ -1379,6 +1386,13 @@ class ProcessInboxService {
     logger.info({ shouldRepost, isOriginal, policy: isOriginal ? 'originals' : 'reposts' }, '[AUTO-REPOST] Policy check');
     if (!shouldRepost) {
       logger.info('[AUTO-REPOST] Skip: Policy disabled');
+      return;
+    }
+
+    // Auto-repost requires as:Public in to or cc. Nothing is recorded, so a
+    // later publicly addressed delivery of the same event can still repost it.
+    if (!isPubliclyAddressed) {
+      logger.info('[AUTO-REPOST] Skip: not publicly addressed');
       return;
     }
 
@@ -3139,7 +3153,8 @@ class ProcessInboxService {
     // Check for auto-repost
     // Determine if this is an original (announcer is author) or a repost (announcer is sharing)
     const isOriginal = apObject?.attributed_to === message.actor;
-    await this.checkAndPerformAutoRepost(calendar, message.actor, apObjectId, isOriginal);
+    // The Announce's own addressing decides; it carries the event by IRI only.
+    await this.checkAndPerformAutoRepost(calendar, message.actor, apObjectId, isOriginal, isActivityPubliclyAddressed(message));
   }
 
   /**

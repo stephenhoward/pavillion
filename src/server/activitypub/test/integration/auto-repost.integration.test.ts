@@ -34,7 +34,7 @@ import { UserActorEntity } from '@/server/activitypub/entity/user_actor';
 import ProcessInboxService from '@/server/activitypub/service/inbox';
 import CreateActivity from '@/server/activitypub/model/action/create';
 import AnnounceActivity from '@/server/activitypub/model/action/announce';
-import { ActivityPubActor } from '@/server/activitypub/model/base';
+import { ActivityPubActor, AS_PUBLIC } from '@/server/activitypub/model/base';
 import { createFollowingRelationship, createSharedEvent, getOrCreateRemoteCalendarActor } from '@/server/common/test/helpers/database';
 
 describe('Auto-Repost Integration Tests', () => {
@@ -114,6 +114,7 @@ describe('Auto-Repost Integration Tests', () => {
         id: eventApId,
         type: 'Event',
         attributedTo: calendarBActorUri,
+        to: [AS_PUBLIC],
         name: 'Test Event',
         summary: 'Test event description',
       };
@@ -196,6 +197,7 @@ describe('Auto-Repost Integration Tests', () => {
         eventApId,
       );
       announceActivity.id = `${calendarBActorUri}/activities/announce-${uuidv4()}`;
+      announceActivity.to = [AS_PUBLIC];
 
       // Process the Announce activity
       await inboxService['processShareEvent'](calendarA, announceActivity);
@@ -251,6 +253,7 @@ describe('Auto-Repost Integration Tests', () => {
         id: eventApId,
         type: 'Event',
         attributedTo: calendarBActorUri,
+        to: [AS_PUBLIC],
         name: 'Test Event',
       };
 
@@ -322,6 +325,7 @@ describe('Auto-Repost Integration Tests', () => {
         id: eventApId,
         type: 'Event',
         attributedTo: calendarBActorUri,
+        to: [AS_PUBLIC],
         name: 'Test Event',
       };
 
@@ -388,6 +392,7 @@ describe('Auto-Repost Integration Tests', () => {
         eventApId,
       );
       announceActivity.id = `${calendarBActorUri}/activities/announce-${uuidv4()}`;
+      announceActivity.to = [AS_PUBLIC];
 
       // Process the Announce activity
       await inboxService['processShareEvent'](calendarA, announceActivity);
@@ -439,6 +444,7 @@ describe('Auto-Repost Integration Tests', () => {
         id: eventApId,
         type: 'Event',
         attributedTo: calendarBActorUri,
+        to: [AS_PUBLIC],
         name: 'Initial Event',
       });
 
@@ -466,6 +472,7 @@ describe('Auto-Repost Integration Tests', () => {
         id: eventApId,
         type: 'Event',
         attributedTo: calendarBActorUri,
+        to: [AS_PUBLIC],
         name: 'Test Event',
       };
 
@@ -550,6 +557,7 @@ describe('Auto-Repost Integration Tests', () => {
         eventApId,
       );
       announceActivity.id = `${calendarBActorUri}/activities/announce-${uuidv4()}`;
+      announceActivity.to = [AS_PUBLIC];
 
       // Process the Announce activity
       await inboxService['processShareEvent'](calendarA, announceActivity);
@@ -584,6 +592,7 @@ describe('Auto-Repost Integration Tests', () => {
         id: eventApId,
         type: 'Event',
         attributedTo: senderActorUri,
+        to: [AS_PUBLIC],
         name: 'Claimed Event',
       });
 

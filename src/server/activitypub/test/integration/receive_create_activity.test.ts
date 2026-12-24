@@ -24,6 +24,7 @@ import { Calendar } from '@/common/model/calendar';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 import { waitFor } from '@/server/common/test/helpers/emit-and-settle';
 import { createFollowingRelationship } from '@/server/common/test/helpers/database';
+import { AS_PUBLIC } from '@/server/activitypub/model/base';
 import AccountService from '@/server/accounts/service/account';
 import AccountsInterface from '@/server/accounts/interface';
 import ActivityPubInterface from '@/server/activitypub/interface';
@@ -176,6 +177,7 @@ describe('ActivityPub Create Activity', async () => {
           id: remoteEventUrl,
           type: 'Event',
           attributedTo: remoteActorUri,
+          to: [AS_PUBLIC],
           content: {
             en: {
               name: 'Test Event',

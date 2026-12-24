@@ -849,6 +849,7 @@ describe('FollowBackfillService.runBackfill (integration)', () => {
       type: 'Announce',
       actor: SOURCE_ACTOR_URI,
       published: '2026-05-15T10:00:00Z',
+      to: ['https://www.w3.org/ns/activitystreams#Public'],
       object: eventApId,
     };
     const undoF = {
@@ -863,6 +864,7 @@ describe('FollowBackfillService.runBackfill (integration)', () => {
       type: 'Announce',
       actor: SOURCE_ACTOR_URI,
       published: '2026-05-15T10:00:00Z',
+      to: ['https://www.w3.org/ns/activitystreams#Public'],
       object: eventApId,
     };
     const undoG = {

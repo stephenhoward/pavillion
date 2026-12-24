@@ -36,7 +36,7 @@ import CreateActivity from '@/server/activitypub/model/action/create';
 import UpdateActivity from '@/server/activitypub/model/action/update';
 import DeleteActivity from '@/server/activitypub/model/action/delete';
 import { NoteObject } from '@/server/activitypub/model/object/note';
-import { ActivityPubActor } from '@/server/activitypub/model/base';
+import { ActivityPubActor, AS_PUBLIC } from '@/server/activitypub/model/base';
 import { Calendar, CalendarContent } from '@/common/model/calendar';
 import { CalendarEvent, CalendarEventContent } from '@/common/model/events';
 import { CalendarEntity } from '@/server/calendar/entity/calendar';
@@ -1073,7 +1073,7 @@ describe('ProcessInboxService - checkAndPerformAutoRepost repost emission', () =
     eventBus.on('activitypub:event:reposted', (payload) => repostedPayloads.push(payload));
 
     await (inboxService as any).checkAndPerformAutoRepost(
-      testCalendar, sourceActorUri, eventApId, true,
+      testCalendar, sourceActorUri, eventApId, true, true,
     );
 
     expect(repostedPayloads).toHaveLength(1);
@@ -1129,7 +1129,7 @@ describe('ProcessInboxService - checkAndPerformAutoRepost repost emission', () =
     eventBus.on('activitypub:event:reposted', (payload) => repostedPayloads.push(payload));
 
     await (inboxService as any).checkAndPerformAutoRepost(
-      testCalendar, sourceActorUri, eventApId, true,
+      testCalendar, sourceActorUri, eventApId, true, true,
     );
 
     // Emission suppressed for remote-origin events; the auto-repost itself
@@ -1179,7 +1179,7 @@ describe('ProcessInboxService - checkAndPerformAutoRepost repost emission', () =
 
     // Act
     await (inboxService as any).checkAndPerformAutoRepost(
-      testCalendar, sourceActorUri, eventApId, true,
+      testCalendar, sourceActorUri, eventApId, true, true,
     );
 
     // Assert - no emission when event not found
@@ -1216,7 +1216,7 @@ describe('ProcessInboxService - checkAndPerformAutoRepost repost emission', () =
 
     // Act
     await (inboxService as any).checkAndPerformAutoRepost(
-      testCalendar, sourceActorUri, eventApId, true,
+      testCalendar, sourceActorUri, eventApId, true, true,
     );
 
     // Assert - no emission when policy disabled
@@ -1326,7 +1326,7 @@ describe('ProcessInboxService - checkAndPerformAutoRepost dismissal gating', () 
 
     // Act
     await (inboxService as any).checkAndPerformAutoRepost(
-      testCalendar, sourceActorUri, eventApId, true,
+      testCalendar, sourceActorUri, eventApId, true, true,
     );
 
     // Assert
@@ -1369,7 +1369,7 @@ describe('ProcessInboxService - checkAndPerformAutoRepost dismissal gating', () 
 
     // Act
     await (inboxService as any).checkAndPerformAutoRepost(
-      testCalendar, sourceActorUri, eventApId, true,
+      testCalendar, sourceActorUri, eventApId, true, true,
     );
 
     // Assert - the existing behavior is preserved.
@@ -1451,7 +1451,7 @@ describe('ProcessInboxService - checkAndPerformAutoRepost dismissal gating', () 
 
     // Act — calendar A first (should be skipped by dismissal guard)
     await (inboxService as any).checkAndPerformAutoRepost(
-      calendarA, sourceActorUri, eventApId, true,
+      calendarA, sourceActorUri, eventApId, true, true,
     );
 
     let sharesA = await SharedEventEntity.count({
@@ -1461,7 +1461,7 @@ describe('ProcessInboxService - checkAndPerformAutoRepost dismissal gating', () 
 
     // Act — calendar B next (no dismissal, should create the share)
     await (inboxService as any).checkAndPerformAutoRepost(
-      calendarB, sourceActorUri, eventApId, true,
+      calendarB, sourceActorUri, eventApId, true, true,
     );
 
     const sharesB = await SharedEventEntity.count({
@@ -1587,7 +1587,7 @@ describe('ProcessInboxService - checkAndPerformAutoRepost paired Note emission',
 
     // Act
     await (inboxService as any).checkAndPerformAutoRepost(
-      testCalendar, sourceActorUri, eventApId, true,
+      testCalendar, sourceActorUri, eventApId, true, true,
     );
 
     // Assert — paired Announce(Event) and Create(Note) in order.
@@ -1639,7 +1639,7 @@ describe('ProcessInboxService - checkAndPerformAutoRepost paired Note emission',
 
     // Act
     await (inboxService as any).checkAndPerformAutoRepost(
-      testCalendar, sourceActorUri, eventApId, true,
+      testCalendar, sourceActorUri, eventApId, true, true,
     );
 
     // Assert — neither Event nor Note activity should reach the outbox.
@@ -1688,7 +1688,7 @@ describe('ProcessInboxService - checkAndPerformAutoRepost paired Note emission',
 
     // Act
     await (inboxService as any).checkAndPerformAutoRepost(
-      testCalendar, sourceActorUri, eventApId, true,
+      testCalendar, sourceActorUri, eventApId, true, true,
     );
 
     // Assert — paired Create(Note) still emitted, but the AP-serialized
@@ -1703,6 +1703,75 @@ describe('ProcessInboxService - checkAndPerformAutoRepost paired Note emission',
     expect(apForm.url).toBeUndefined();
   });
 
+  describe('public addressing', () => {
+    const followersUrl = `${sourceActorUri}/followers`;
+    let eventId: string;
+    let eventApId: string;
+
+    beforeEach(async () => {
+      eventId = uuidv4();
+      eventApId = `https://remote.instance/events/${eventId}`;
+      await seedAutoRepostPrerequisites(eventId, eventApId);
+      sandbox.stub(calendarInterface.categoryMappingService, 'assignAutoRepostCategories').resolves();
+      sandbox.stub(calendarInterface, 'getEventById').resolves(buildReconstitutedEvent(eventId));
+    });
+
+    const countShares = () => SharedEventEntity.count({ where: { event_id: eventId, calendar_id: testCalendar.id } });
+    const outboxTypes = async () => (await ActivityPubOutboxMessageEntity.findAll({ where: { calendar_id: testCalendar.id } }))
+      .map(row => row.type)
+      .sort();
+
+    const createAddressedTo = (addressing: { to: string[]; cc?: string[] }) => CreateActivity.fromObject({
+      type: 'Create',
+      id: `${eventApId}/create`,
+      actor: sourceActorUri,
+      ...addressing,
+      object: { type: 'Event', id: eventApId, attributedTo: sourceActorUri, name: 'Concert', ...addressing },
+    })!;
+
+    const announceAddressedTo = (addressing: { to: string[]; cc?: string[] }) => AnnounceActivity.fromObject({
+      type: 'Announce',
+      id: `${sourceActorUri}/shares/${uuidv4()}`,
+      actor: sourceActorUri,
+      object: eventApId,
+      ...addressing,
+    })!;
+
+    it('writes no share, outbox row or dismissal when isPubliclyAddressed is false', async () => {
+      await (inboxService as any).checkAndPerformAutoRepost(
+        testCalendar, sourceActorUri, eventApId, true, false,
+      );
+
+      expect(await countShares()).toBe(0);
+      expect(await outboxTypes()).toEqual([]);
+      expect(await RepostDismissalEntity.count({ where: { event_id: eventId } })).toBe(0);
+    });
+
+    it('skips a followers-only Create for a known event, then reposts a later public delivery of it', async () => {
+      await inboxService.processCreateEvent(testCalendar, createAddressedTo({ to: [followersUrl] }));
+
+      expect(await countShares()).toBe(0);
+      expect(await outboxTypes()).toEqual([]);
+
+      await inboxService.processCreateEvent(testCalendar, createAddressedTo({ to: [AS_PUBLIC], cc: [followersUrl] }));
+
+      expect(await countShares()).toBe(1);
+      expect(await outboxTypes()).toEqual(['Announce', 'Create']);
+      const create = await ActivityPubOutboxMessageEntity.findOne({ where: { calendar_id: testCalendar.id, type: 'Create' } });
+      expect((create!.message as any).object.type).toBe('Note');
+    });
+
+    it('skips a followers-only Announce from a followed calendar, then reposts on a public one', async () => {
+      await inboxService.processShareEvent(testCalendar, announceAddressedTo({ to: [followersUrl] }));
+
+      expect(await countShares()).toBe(0);
+      expect(await outboxTypes()).toEqual([]);
+
+      await inboxService.processShareEvent(testCalendar, announceAddressedTo({ to: [AS_PUBLIC], cc: [followersUrl] }));
+
+      expect(await countShares()).toBe(1);
+    });
+  });
 });
 
 describe('ProcessInboxService - inbox-originated lifecycle Note cascade (pv-taf2)', () => {
@@ -1978,7 +2047,7 @@ describe('ProcessInboxService - inbox-originated lifecycle Note cascade (pv-taf2
 
     // Run the real Create(Note) cascade.
     await (inboxService as any).checkAndPerformAutoRepost(
-      testCalendar, sourceActorUri, eventApId, true,
+      testCalendar, sourceActorUri, eventApId, true, true,
     );
     const createNote = cascadeEnqueued.find(a => a.type === 'Create' && a.object?.type === 'Note');
     expect(createNote).toBeDefined();
@@ -2896,7 +2965,7 @@ describe('ProcessInboxService - processCreateEvent for a local event with no eve
     type: 'Create',
     id: `${organizerActorUri}/events/${eventId}/create`,
     actor: organizerActorUri,
-    object: { type: 'Event', id: createdApObjectId, attributedTo: organizerActorUri, name: 'Concert' },
+    object: { type: 'Event', id: createdApObjectId, attributedTo: organizerActorUri, name: 'Concert', to: [AS_PUBLIC] },
   })!;
 
   const resolvedRow = (attributedTo: string) => ({
@@ -2941,7 +3010,7 @@ describe('ProcessInboxService - processCreateEvent for a local event with no eve
     expect(helper).toHaveBeenCalledTimes(1);
     expect(helper).toHaveBeenCalledWith(createdApObjectId, calendarInterface);
     expect(autoRepost.calledOnce).toBe(true);
-    expect(autoRepost.firstCall.args).toEqual([testCalendar, organizerActorUri, canonicalApId, true]);
+    expect(autoRepost.firstCall.args).toEqual([testCalendar, organizerActorUri, canonicalApId, true, true]);
     expect(addRemoteEvent.called).toBe(false);
   });
 

@@ -109,7 +109,7 @@ export function servedOutboxWhere(calendarId: string): WhereOptions {
 }
 
 /** A stored `to` or `cc`, which may be one IRI or a list, as a list of IRIs. */
-function addressList(value: unknown): string[] {
+export function addressList(value: unknown): string[] {
   if (typeof value === 'string') {
     return value === '' ? [] : [value];
   }

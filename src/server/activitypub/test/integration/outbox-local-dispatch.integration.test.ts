@@ -772,7 +772,10 @@ describe('Outbox Local Dispatch (cross-hop remote follower regression)', () => {
     const actorUrl = await apInterface.actorUrl(calendarA);
     const eventUrl = EventObject.eventUrl(calendarA, event);
     const { default: AnnounceActivity } = await import('@/server/activitypub/model/action/announce');
-    await apInterface.addToOutbox(calendarA, new AnnounceActivity(actorUrl, eventUrl));
+    await apInterface.addToOutbox(
+      calendarA,
+      new AnnounceActivity(actorUrl, eventUrl).addressPublic(`${actorUrl}/followers`),
+    );
     await waitForStableCount(
       async () => SharedEventEntity.count({ where: { event_id: event.id, calendar_id: calendarB.id } }),
       { stableForMs: 200, label: 'dedup share count on B' },
