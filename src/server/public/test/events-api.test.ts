@@ -578,6 +578,7 @@ describe('Public API - toPublicEventObject shape contract', () => {
       'singleOccurrenceStart',
       'sourceCalendar',
       'space',
+      'status',
       'urlPrompt',
       ...extraKeys,
     ].sort());

@@ -6,7 +6,7 @@ import sinon from 'sinon';
 import { Op, Utils } from 'sequelize';
 import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
-import { CalendarEvent, CalendarEventSchedule, EventFrequency } from '@/common/model/events';
+import { CalendarEvent, CalendarEventSchedule, EventFrequency, type EventStatus } from '@/common/model/events';
 import CalendarEventInstance from '@/common/model/event_instance';
 import EventInstanceService, {
   expandScheduleOccurrences,
@@ -777,6 +777,36 @@ describe('EventInstanceService.generateInstances', () => {
       for (const inst of instances) {
         expect(inst.isCancelled).toBe(false);
       }
+    });
+
+    describe('whole-event cancellation', () => {
+      const starts = ['2026-03-01', '2026-03-08', '2026-03-15']
+        .map(day => DateTime.fromISO(`${day}T09:00:00`, { zone: 'utc' }));
+
+      function markedStarts(status: EventStatus, schedules: CalendarEventSchedule[]): (string | null)[] {
+        const event = createEvent(schedules);
+        event.status = status;
+        const instances = starts.map(start => new CalendarEventInstance(uuidv4(), event, start, null));
+        (service as any).markShownCancellations(instances);
+        return instances.filter(i => i.isCancelled).map(i => i.start.toISODate());
+      }
+
+      const weeklyWithOneDateCancelled = () => [
+        createSchedule({ startDate: starts[0], frequency: EventFrequency.WEEKLY, interval: 1, count: 3 }),
+        createSchedule({ startDate: starts[1], isExclusion: true, hideFromPublic: false }),
+      ];
+
+      it('marks every instance of a cancelled event', () => {
+        expect(markedStarts('cancelled', weeklyWithOneDateCancelled())).toEqual(['2026-03-01', '2026-03-08', '2026-03-15']);
+      });
+
+      it('marks only the cancelled dates of a scheduled event', () => {
+        expect(markedStarts('scheduled', weeklyWithOneDateCancelled())).toEqual(['2026-03-08']);
+      });
+
+      it('marks the instances of a cancelled event that has no schedules loaded', () => {
+        expect(markedStarts('cancelled', [])).toHaveLength(3);
+      });
     });
 
     // Public read paths drop instances matching a hidden cancellation: the

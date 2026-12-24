@@ -1668,9 +1668,15 @@ export default class EventInstanceService {
   }
 
   /**
-   * Mutates the given instances in-place to set `isCancelled = true` for any
-   * instance whose start matches a shown-cancellation schedule
-   * (is_exclusion = true, hide_from_public = false) on the parent event.
+   * Mutates the given instances in-place to set `isCancelled = true` for every
+   * instance of a cancelled event, and for any instance whose start matches a
+   * shown-cancellation schedule (is_exclusion = true, hide_from_public = false)
+   * on the parent event.
+   *
+   * `event.status` is the owner's fact about the whole event;
+   * `instance.isCancelled` is derived from it and from the single-date
+   * cancellations, and says that this occurrence does not go ahead. Hidden cancellations are not considered here: a hidden date of
+   * a cancelled event is still dropped by {@link isHiddenCancellation}.
    *
    * Reads only from the event's already-loaded schedules — no additional DB
    * query. Matching is by UTC millisecond timestamp so timezone/zone handling
@@ -1678,6 +1684,9 @@ export default class EventInstanceService {
    */
   private markShownCancellations(instances: CalendarEventInstance[]): void {
     for (const instance of instances) {
+      if (instance.event?.status === 'cancelled') {
+        instance.isCancelled = true;
+      }
       const schedules = instance.event?.schedules;
       if (!schedules || schedules.length === 0) {
         continue;
