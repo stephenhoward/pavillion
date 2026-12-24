@@ -8,6 +8,7 @@
   "today": "Hoy",
   "more_events_one": "{{count}} evento más",
   "more_events_other": "{{count}} eventos más",
+  "event_cancelled": "Cancelado",
   "no_events_this_week": "No hay eventos esta semana",
   "no_events_this_month": "No hay eventos este mes",
   "loading": "Cargando...",
