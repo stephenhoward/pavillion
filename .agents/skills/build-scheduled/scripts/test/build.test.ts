@@ -41,6 +41,7 @@ import {
   readOpenPrs,
   runPreflight,
   runGates,
+  runSelect,
   runDryRun,
   nextFiringCount,
   rootStillOurs,
@@ -577,7 +578,7 @@ describe('selectRoot', () => {
 
   it('takes the earliest spec:ready root by updated_at and names the source', () => {
     const s = selectRoot([ready('pv-bbb', '2026-11-06T14:00:00Z'), ready('pv-aaa', '2026-11-07T00:00:00Z')]);
-    expect(s).toMatchObject({ root: 'pv-bbb', kind: 'ready', source: 'updated_at' });
+    expect(s).toMatchObject({ root: 'pv-bbb', kind: 'ready', source: 'updated_at', parked: [] });
   });
 
   it('prefers the label-event time when a root carries one', () => {
@@ -619,8 +620,9 @@ describe('selectRoot', () => {
     const s = selectRoot([ready('pv-a', '2026-11-14T00:00:00Z')]);
     expect(s).toMatchObject({ root: 'pv-a', priority: 1, source: 'updated_at', at: '2026-11-14T00:00:00Z' });
     const g = evaluateGates({ beads: [ready('pv-a', '2026-11-14T00:00:00Z')], prs: [], now: NOW, mode: 'dry' });
+    // The reading ends with the lane census.
     expect(g.gates.find(r => r.check === 'nothing-to-build')?.reading)
-      .toBe('selected pv-a (P1, ready 2026-11-14T00:00:00Z by updated_at)');
+      .toBe('selected pv-a (P1, ready 2026-11-14T00:00:00Z by updated_at); building none; ready 1');
   });
 
   it('breaks a tie by id', () => {
@@ -658,7 +660,7 @@ describe('selectRoot', () => {
       ready('pv-old', '2026-10-01T00:00:00Z'),
       bead({ id: 'pv-mid', updated_at: '2026-11-10T00:00:00Z', labels: ['spec:building'] }),
     ]);
-    expect(s).toMatchObject({ root: 'pv-mid', kind: 'resume', source: null });
+    expect(s).toMatchObject({ root: 'pv-mid', kind: 'resume', source: null, parked: [] });
   });
 
   it('does not resume a spec:building root carrying build:hold or needs-human', () => {
@@ -691,7 +693,7 @@ describe('selectRoot', () => {
 
   it('never resumes a closed spec:building root', () => {
     const s = selectRoot([bead({ id: 'pv-c', status: 'closed', labels: ['spec:building'] })]);
-    expect(s).toMatchObject({ root: null, kind: null, skipped: [] });
+    expect(s).toMatchObject({ root: null, kind: null, skipped: [], parked: [] });
   });
 
   it.each([
@@ -932,6 +934,132 @@ describe('parking', () => {
     expect(parked(root, leaves, plan, [102])).toEqual(['#102']);
     expect(parked(root, leaves, plan, [])).toBeNull();
   });
+
+  describe('in selection', () => {
+    const PLAN = 'npx --no-install tsx .agents/skills/bead-branch-and-pr/scripts/stack.ts plan';
+    /** A spec:building root and its leaves: `<id>.1` is submitted as `#<n>`, and the only leaf left waits on it. */
+    const waiting = (id: string, n: number, extra: Partial<BuildBead> = {}): BuildBead[] => [
+      { ...building([`feat.alpha-one → #${n}; next: done`, '-; next: fix.beta-one']), id, ...extra },
+      leaf(`${id}.1`, [], { parent: id, status: 'closed' }),
+      leaf(`${id}.2`, [`${id}.1`], { parent: id }),
+    ];
+    /** The planner's answer for one `waiting` root, told apart from the others by its first leaf. */
+    const planOf = (id: string, result = ok(JSON.stringify({ chains: [[`${id}.1`], [`${id}.2`]] }))): [string, RunResult] =>
+      [`${PLAN} {"beads":["${id}.1"`, result];
+    const reads = (beads: BuildBead[], open: PrRow[], plans: [string, RunResult][]) => fakeRunner([
+      ['bd list', ok(JSON.stringify(beads))],
+      ['gh pr list', ok(JSON.stringify(open))],
+      ...plans,
+    ]);
+    const readingOf = (r: ReturnType<typeof runGates>, check: string) => r.gates.find(g => g.check === check)?.reading;
+
+    it('skips a parked root, names what it waits on and selects the lane\'s ready root', () => {
+      const beads = [...waiting('pv-a', 101), ready('pv-b', '2026-11-01T00:00:00Z')];
+      const r = runGates(reads(beads, [pr(101, 1)], [planOf('pv-a')]), NOW, 'run', 'engineering');
+      expect(r.ok).toBe(true);
+      expect(r.selection).toMatchObject({
+        root: 'pv-b',
+        kind: 'ready',
+        parked: ['pv-a'],
+        skipped: [{ id: 'pv-a', reason: 'parked: waiting on #101' }],
+      });
+    });
+
+    it('resumes the root once its PR merges, ahead of an older, higher-priority ready root', () => {
+      const beads = [...waiting('pv-z', 101), ready('pv-b', '2026-10-01T00:00:00Z', { priority: 0 })];
+      const r = runGates(reads(beads, [], [planOf('pv-z')]), NOW, 'run', 'engineering');
+      expect(r.selection).toMatchObject({ root: 'pv-z', kind: 'resume', parked: [], skipped: [] });
+    });
+
+    it.each([
+      ['the open PRs cannot be read', [['gh pr list', failed('auth', 4)], planOf('pv-a')]],
+      ['the root\'s plan read fails', [planOf('pv-a', failed('tsx missing'))]],
+      ['the plan holds no chains', [planOf('pv-a', ok('{"flat":true}'))]],
+    ] as [string, [string, RunResult][]][])('parks nothing when %s', (_name, routes) => {
+      const [root, first, second] = waiting('pv-a', 101);
+      // The open bead keeps the leaf waiting whatever the PR list says, so an unread list taken for an empty one would park.
+      const beads = [
+        root,
+        first,
+        { ...second, dependencies: [...second.dependencies ?? [], { depends_on_id: 'pv-x', type: 'blocks' }] },
+        bead({ id: 'pv-x' }),
+        ready('pv-b', '2026-11-01T00:00:00Z'),
+      ];
+      const runner = fakeRunner([...routes, ['bd list', ok(JSON.stringify(beads))], ['gh pr list', ok(JSON.stringify([pr(101, 1)]))]]);
+      expect(runSelect(runner)).toMatchObject({ root: 'pv-a', kind: 'resume', parked: [], skipped: [] });
+    });
+
+    it('still parks a root when another root\'s plan read fails', () => {
+      const beads = [...waiting('pv-a', 101), ...waiting('pv-c', 102)];
+      const runner = reads(beads, [pr(101, 1), pr(102, 1)], [planOf('pv-a', failed('tsx missing')), planOf('pv-c')]);
+      expect(runSelect(runner)).toMatchObject({ root: 'pv-a', kind: 'resume', parked: ['pv-c'] });
+    });
+
+    it('resumes the lowest id neither held nor parked, and says why each other root does not', () => {
+      const beads = [
+        ...waiting('pv-a', 101),
+        ...waiting('pv-c', 101, { labels: ['spec:building', 'build:hold'] }),
+        ...waiting('pv-d', 103),
+        ...waiting('pv-e', 104),
+        ready('pv-f', '2026-11-01T00:00:00Z'),
+        ready('pv-g', '2026-11-01T00:00:00Z', { labels: ['spec:ready', 'build:hold'] }),
+        ready('pv-h', '2026-11-01T00:00:00Z'),
+      ];
+      const plans = ['pv-a', 'pv-c', 'pv-d', 'pv-e'].map(id => planOf(id));
+      const r = runGates(reads(beads, [pr(101, 1)], plans), NOW, 'run');
+      expect(r.selection).toMatchObject({ root: 'pv-d', kind: 'resume', parked: ['pv-a'] });
+      expect(r.selection?.skipped).toEqual([
+        { id: 'pv-a', reason: 'parked: waiting on #101' },
+        { id: 'pv-c', reason: 'build:hold' },
+        { id: 'pv-e', reason: 'another spec:building root (pv-d) resumes first' },
+        { id: 'pv-g', reason: 'build:hold' },
+      ]);
+      expect(readingOf(r, 'resume-first'))
+        .toBe('resume pv-d; building pv-a parked #101, pv-c held build:hold, pv-d, pv-e; ready 2');
+    });
+
+    it('waits on a bead of another lane, and lists every wait in the skip and in both readings', () => {
+      const [root, first, second] = waiting('pv-a', 101);
+      const beads = [
+        root,
+        first,
+        { ...second, dependencies: [...second.dependencies ?? [], { depends_on_id: 'pv-x', type: 'blocks' }] },
+        bead({ id: 'pv-x', labels: ['office:product'] }),
+      ];
+      const r = runGates(reads(beads, [pr(101, 1)], [planOf('pv-a')]), NOW, 'run', 'engineering');
+      expect(r.selection).toMatchObject({
+        root: null,
+        parked: ['pv-a'],
+        skipped: [{ id: 'pv-a', reason: 'parked: waiting on #101, pv-x' }],
+      });
+      const census = 'building pv-a parked #101 pv-x; ready 0';
+      expect(readingOf(r, 'resume-first')).toBe(`no resumable spec:building root in the engineering lane; ${census}`);
+      expect(readingOf(r, 'nothing-to-build'))
+        .toBe(`no eligible spec:ready or spec:building root in the engineering lane; ${census}`);
+    });
+
+    it('selects what gates selects, reading only beads, open PRs and the plans of the lane\'s building roots', () => {
+      const beads = [
+        ...waiting('pv-a', 101),
+        ...waiting('pv-o', 102, { labels: ['spec:building', 'office:operations'] }),
+        ...waiting('pv-s', 103, { status: 'closed' }),
+        ready('pv-b', '2026-11-01T00:00:00Z'),
+      ];
+      const runner = reads(beads, [pr(101, 1), pr(102, 1)], [planOf('pv-a'), planOf('pv-o')]);
+      const selected = runSelect(runner, 'engineering');
+      expect(runner.calls.map(c => c.join(' '))).toEqual([
+        'bd list --all --limit 0 --json',
+        expect.stringMatching(/^gh pr list --state open /),
+        `${PLAN} {"beads":["pv-a.1","pv-a.2"],"edges":[{"blocker":"pv-a.1","blocked":"pv-a.2","dependencyType":"blocks"}]}`,
+      ]);
+      expect(selected).toMatchObject({ root: 'pv-b', parked: ['pv-a'] });
+      expect(selected).toEqual(runGates(runner, NOW, 'run', 'engineering').selection);
+    });
+
+    it('select throws on a failed bead read', () => {
+      expect(() => runSelect(fakeRunner([['bd list', failed('down')], ['gh pr list', ok('[]')]]))).toThrow(/bd list.*down/);
+    });
+  });
 });
 
 // =============================================================================
@@ -1136,24 +1264,28 @@ describe('lanes', () => {
 
       const g = evaluateGates({ beads: [bare], prs: [], now: NOW, mode: 'dry', lane: 'engineering' });
       expect(g.lane).toBe('engineering');
+      // The reading ends with the lane census.
       expect(g.gates.find(r => r.check === 'nothing-to-build')?.reading).toBe(
         'selected pv-bare in the engineering lane (P1, ready 2026-11-01T00:00:00Z by updated_at), '
-        + 'taken as unlabelled into the engineering lane',
+        + 'taken as unlabelled into the engineering lane; building none; ready 1',
       );
     });
 
     it('says so on a resumed unlabelled root too', () => {
       const g = evaluateGates({ beads: [bead({ id: 'pv-b', labels: ['spec:building'] })], prs: [], now: NOW, mode: 'dry', lane: 'engineering' });
-      expect(g.gates[0].reading).toBe('resume pv-b in the engineering lane, taken as unlabelled into the engineering lane');
+      // The reading ends with the lane census.
+      expect(g.gates[0].reading)
+        .toBe('resume pv-b in the engineering lane, taken as unlabelled into the engineering lane; building pv-b; ready 0');
     });
 
     it('names the lane when nothing in it is buildable', () => {
       const g = evaluateGates({ beads: [readyIn('pv-a', 'product')], prs: [], now: NOW, mode: 'dry', lane: 'operations' });
+      // The first and last readings end with the lane census.
       expect(g.gates.map(r => r.reading)).toEqual([
-        'no resumable spec:building root in the operations lane',
+        'no resumable spec:building root in the operations lane; building none; ready 0',
         expect.stringMatching(/^operations lane: 0 spec:built/),
         expect.any(String),
-        'no eligible spec:ready or spec:building root in the operations lane',
+        'no eligible spec:ready or spec:building root in the operations lane; building none; ready 0',
       ]);
     });
   });

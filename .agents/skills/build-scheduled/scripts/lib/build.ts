@@ -19,9 +19,10 @@
  *     recordedPrExpectations, validateRecordedPr, prTextCheck, securityHold,
  *     validatePublishTarget
  *   CLI helpers (injectable Runner): execRunner, readBeads, readOpenPrs,
- *     readBead, readChildren, runPreflight, releaseLock, runGates,
- *     runQueueGate, runDryRun, runStillOurs, runWrite, runValidatePrs,
- *     runBuildState, runPublishPr, runSubmitCheck
+ *     readBead, readChildren, readSelectionInputs, runPreflight,
+ *     releaseLock, runGates, runSelect, runQueueGate, runDryRun,
+ *     runStillOurs, runWrite, runValidatePrs, runBuildState, runPublishPr,
+ *     runSubmitCheck
  *
  * Every external command goes through a Runner: execFileSync with an argv
  * array, never a shell. Any non-zero exit, unparsable JSON or missing field
@@ -128,6 +129,8 @@ export interface Selection {
   /** The pick's time ready; null on resume or no pick. */
   at: string | null;
   skipped: Skip[];
+  /** Ids of the spec:building roots skipped as parked (parkedOn); empty when none. */
+  parked: string[];
   /** The lane selected from; present only when a lane was given. */
   lane?: Lane;
   /** Whether the pick carries no office label; present only when a lane was given. */
@@ -137,6 +140,9 @@ export interface Selection {
 export interface Failure {
   error: string;
 }
+
+/** Each spec:building root's chain plan by root id, or why it could not be read. */
+export type ChainPlans = Map<string, string[][] | Failure>;
 
 export type Mode = 'run' | 'dry';
 
@@ -566,6 +572,11 @@ function selectable(b: BuildBead): boolean {
   return b.status !== 'closed' && (labelsOf(b).includes('spec:ready') || labelsOf(b).includes('spec:building'));
 }
 
+/** An open spec:building root: resumed, held or parked, and the only kind whose chain plan selection reads. */
+function openBuilding(b: BuildBead): boolean {
+  return isRoot(b) && b.status !== 'closed' && labelsOf(b).includes('spec:building');
+}
+
 /** A root the prior-epic gate reads: spec:built, open or closed. */
 function gated(b: BuildBead): boolean {
   return labelsOf(b).includes('spec:built');
@@ -684,22 +695,40 @@ function holdReason(b: BuildBead): string | null {
 
 /**
  * Resume first: an open spec:building root without build:hold or
- * needs-human (lowest id if several). Otherwise the highest-priority open
- * spec:ready root, earliest ready among equals, ties by id. Time ready is
- * the label-event time when known, else the root's last `## Spec state`
- * line, else updated_at; an unparsable time skips the root rather than
- * falling through. Every skipped candidate is named with a reason.
+ * needs-human that is not parked (lowest id if several). A parked root
+ * (parkedOn) is skipped with what it waits on and listed in `parked`; with
+ * the open PRs unread none is parked, nor is a root whose chain plan is
+ * missing or failed. Otherwise the highest-priority open spec:ready root,
+ * earliest ready among equals, ties by id. Time ready is the label-event
+ * time when known, else the root's last `## Spec state` line, else
+ * updated_at; an unparsable time skips the root rather than falling
+ * through. Every skipped candidate is named with a reason.
  *
  * With a lane, only that lane's roots are candidates (filterLane): a root
  * of another lane neither resumes nor blocks, a root with two office labels
  * is skipped, and the selection names the lane and whether the pick was
  * taken as unlabelled.
  */
-export function selectRoot(beads: BuildBead[], lane?: Lane): Selection {
-  if (lane === undefined) return selectFrom(beads, [], beads);
+export function selectRoot(beads: BuildBead[], lane?: Lane, openPrs?: Set<number>, plans?: ChainPlans): Selection {
+  return selectWithCensus(beads, lane, openPrs, plans).selection;
+}
+
+interface CountedSelection {
+  selection: Selection;
+  /** `building <each spec:building root and why it does not resume>; ready <eligible spec:ready roots>`, over the roots selected from. */
+  census: string;
+}
+
+function selectWithCensus(beads: BuildBead[], lane?: Lane, openPrs?: Set<number>, plans?: ChainPlans): CountedSelection {
+  const waitsOf = (root: BuildBead): string[] | null => {
+    const plan = plans?.get(root.id);
+    return openPrs === undefined || plan === undefined || isFailure(plan) ? null : parkedOn(root, beads, plan, openPrs);
+  };
+  if (lane === undefined) return selectFrom(beads, [], beads, waitsOf);
   const filtered = filterLane(beads, lane);
-  const s = selectFrom(filtered.beads, skipsReadBy(beads, filtered.skipped, selectable), beads);
-  return { ...s, lane, unlabelled: s.root !== null && filtered.unlabelled.has(s.root) };
+  const { selection, census } = selectFrom(filtered.beads, skipsReadBy(beads, filtered.skipped, selectable), beads, waitsOf);
+  const unlabelled = selection.root !== null && filtered.unlabelled.has(selection.root);
+  return { selection: { ...selection, lane, unlabelled }, census };
 }
 
 /** The ids a bead's `blocks` rows name, in either row shape `bd` prints. */
@@ -763,16 +792,32 @@ export function parkedOn(root: BuildBead, all: BuildBead[], plan: string[][], op
   return waits.length ? waits : null;
 }
 
-function selectFrom(beads: BuildBead[], skipped: Skip[], all: BuildBead[]): Selection {
+function selectFrom(
+  beads: BuildBead[], skipped: Skip[], all: BuildBead[], waitsOf: (root: BuildBead) => string[] | null,
+): CountedSelection {
   const roots = beads.filter(b => isRoot(b) && b.status !== 'closed').sort((a, b) => a.id.localeCompare(b.id));
 
-  const building = roots.filter(b => labelsOf(b).includes('spec:building'));
+  const parked: string[] = [];
+  const building: string[] = [];
   let resume: string | null = null;
-  for (const b of building) {
+  for (const b of roots.filter(openBuilding)) {
     const reason = holdReason(b);
-    if (reason) skipped.push({ id: b.id, reason });
-    else if (resume === null) resume = b.id;
-    else skipped.push({ id: b.id, reason: `another spec:building root (${resume}) resumes first` });
+    const waits = reason ? null : waitsOf(b);
+    if (reason) {
+      skipped.push({ id: b.id, reason });
+      building.push(`${b.id} held ${reason}`);
+    }
+    else if (waits) {
+      skipped.push({ id: b.id, reason: `parked: waiting on ${waits.join(', ')}` });
+      parked.push(b.id);
+      // Spaces, not commas: a comma separates roots here, and a wait can be a bead id.
+      building.push(`${b.id} parked ${waits.join(' ')}`);
+    }
+    else {
+      if (resume === null) resume = b.id;
+      else skipped.push({ id: b.id, reason: `another spec:building root (${resume}) resumes first` });
+      building.push(b.id);
+    }
   }
 
   const candidates: { id: string; priority: number; at: string; source: ReadySource }[] = [];
@@ -802,17 +847,23 @@ function selectFrom(beads: BuildBead[], skipped: Skip[], all: BuildBead[]): Sele
     candidates.push(candidate);
   }
 
-  const none = { priority: null, source: null, at: null, skipped };
-  if (resume !== null) return { root: resume, kind: 'resume', ...none };
+  const census = `building ${building.join(', ') || 'none'}; ready ${candidates.length}`;
+  const none = { priority: null, source: null, at: null, skipped, parked };
+  if (resume !== null) return { selection: { root: resume, kind: 'resume', ...none }, census };
   candidates.sort((a, b) => a.priority - b.priority || Date.parse(a.at) - Date.parse(b.at) || a.id.localeCompare(b.id));
   const pick = candidates[0];
-  if (!pick) return { root: null, kind: null, ...none };
-  return { root: pick.id, kind: 'ready', priority: pick.priority, source: pick.source, at: pick.at, skipped };
+  if (!pick) return { selection: { root: null, kind: null, ...none }, census };
+  return {
+    selection: { root: pick.id, kind: 'ready', priority: pick.priority, source: pick.source, at: pick.at, skipped, parked },
+    census,
+  };
 }
 
 export interface GatesInput {
   beads: BuildBead[] | Failure;
   prs: PrRow[] | Failure;
+  /** Decides which spec:building roots are parked; without it none is. */
+  plans?: ChainPlans;
   now: Date;
   mode: Mode;
   /** Restricts resume, the prior-epic gate and selection to one lane's roots. */
@@ -831,13 +882,19 @@ function isFailure<T>(value: T | Failure): value is Failure {
   return typeof value === 'object' && value !== null && !Array.isArray(value) && 'error' in value;
 }
 
+/** The open PR numbers, or undefined when they could not be read. */
+function openPrNumbers(prs: PrRow[] | Failure): Set<number> | undefined {
+  return isFailure(prs) ? undefined : new Set(prs.map(p => p.number));
+}
+
 /**
  * The four gates, in order. A real run evaluates none after the first
  * failure (`not-run`); a dry run evaluates all of them. Resume skips gates 2
  * and 4 and keeps the queue gate. A lane narrows gates 1, 2 and 4 to its
- * roots; the queue gate stays global.
+ * roots; the queue gate stays global. The readings of gates 1 and 4 end with
+ * the census of the roots selected from.
  */
-export function evaluateGates({ beads, prs, now, mode, lane }: GatesInput): GatesResult {
+export function evaluateGates({ beads, prs, plans, now, mode, lane }: GatesInput): GatesResult {
   const gates: Reading[] = [];
   let failed = false;
   const add = (reading: Reading): void => {
@@ -847,7 +904,10 @@ export function evaluateGates({ beads, prs, now, mode, lane }: GatesInput): Gate
   const halted = (): boolean => mode === 'run' && failed;
   const notRun = (check: string): Reading => ({ check, verdict: 'not-run', reading: 'an earlier check failed' });
 
-  const selection = isFailure(beads) ? null : selectRoot(beads, lane);
+  const openPrs = openPrNumbers(prs);
+  const counted = isFailure(beads) ? null : selectWithCensus(beads, lane, openPrs, plans);
+  const selection = counted?.selection ?? null;
+  const census = counted ? `; ${counted.census}` : '';
   const resuming = selection?.kind === 'resume';
   const inLane = lane === undefined ? '' : ` in the ${lane} lane`;
   const unlabelled = selection?.unlabelled ? `, ${UNLABELLED_NOTE}` : '';
@@ -857,15 +917,15 @@ export function evaluateGates({ beads, prs, now, mode, lane }: GatesInput): Gate
     : {
       check: 'resume-first',
       verdict: 'pass',
-      reading: resuming ? `resume ${selection.root}${inLane}${unlabelled}` : `no resumable spec:building root${inLane}`,
+      reading: (resuming ? `resume ${selection.root}${inLane}${unlabelled}` : `no resumable spec:building root${inLane}`) + census,
     });
 
   if (halted()) add(notRun('prior-epic-in-review'));
   else if (resuming) add({ check: 'prior-epic-in-review', verdict: 'skipped', reading: 'resuming' });
-  else if (isFailure(beads) || isFailure(prs)) {
+  else if (isFailure(beads) || openPrs === undefined) {
     add({ check: 'prior-epic-in-review', verdict: 'fail', reading: (isFailure(beads) ? beads : prs as Failure).error });
   }
-  else add(priorEpicGate(beads, new Set(prs.map(p => p.number)), lane));
+  else add(priorEpicGate(beads, openPrs, lane));
 
   if (halted()) add(notRun('queue'));
   else add(isFailure(prs) ? { check: 'queue', verdict: 'fail', reading: prs.error } : queueGate(prs, now));
@@ -874,10 +934,10 @@ export function evaluateGates({ beads, prs, now, mode, lane }: GatesInput): Gate
   else if (resuming) add({ check: 'nothing-to-build', verdict: 'skipped', reading: 'resuming' });
   else if (selection === null) add({ check: 'nothing-to-build', verdict: 'fail', reading: 'no bead reading' });
   else if (selection.root === null) {
-    add({ check: 'nothing-to-build', verdict: 'fail', reading: `no eligible spec:ready or spec:building root${inLane}` });
+    add({ check: 'nothing-to-build', verdict: 'fail', reading: `no eligible spec:ready or spec:building root${inLane}${census}` });
   }
   else {
-    const reading = `selected ${selection.root}${inLane} (P${selection.priority}, ready ${selection.at} by ${selection.source})${unlabelled}`;
+    const reading = `selected ${selection.root}${inLane} (P${selection.priority}, ready ${selection.at} by ${selection.source})${unlabelled}${census}`;
     add({ check: 'nothing-to-build', verdict: 'pass', reading });
   }
 
@@ -1554,6 +1614,45 @@ function attempt<T>(read: () => T): T | Failure {
   }
 }
 
+/** `stack.ts plan` over a root's children, as printed. */
+function readPlan(runner: Runner, children: BuildBead[]): unknown {
+  return readJson(runner, 'npx', ['--no-install', 'tsx', STACK_TS, 'plan', JSON.stringify(chainPlanInput(children))]);
+}
+
+/** The chains of `stack.ts plan` over a root's children; anything but non-empty id arrays throws. */
+function readPlanChains(runner: Runner, children: BuildBead[]): string[][] {
+  const chains = (readPlan(runner, children) as { chains?: unknown } | null)?.chains;
+  if (!Array.isArray(chains) || !chains.every(c => Array.isArray(c) && c.length > 0 && c.every(id => typeof id === 'string'))) {
+    throw new Error('stack.ts plan: no chains array');
+  }
+  return chains as string[][];
+}
+
+export interface SelectionInputs {
+  beads: BuildBead[] | Failure;
+  prs: PrRow[] | Failure;
+  /** One entry per open spec:building root read; empty when the beads could not be. */
+  plans: ChainPlans;
+}
+
+/**
+ * What selection reads, for `gates`, `select` and `dry-run` alike: every
+ * bead, the open PRs, and the chain plan of each open spec:building root
+ * (the lane's, when a lane is given) over its children among those beads.
+ */
+export function readSelectionInputs(runner: Runner, lane?: Lane): SelectionInputs {
+  const beads = attempt(() => readBeads(runner));
+  const prs = attempt(() => readOpenPrs(runner));
+  const plans: ChainPlans = new Map();
+  if (!isFailure(beads)) {
+    const inScope = lane === undefined ? beads : filterLane(beads, lane).beads;
+    for (const root of inScope.filter(openBuilding)) {
+      plans.set(root.id, attempt(() => readPlanChains(runner, beads.filter(b => b.parent === root.id))));
+    }
+  }
+  return { beads, prs, plans };
+}
+
 export interface LockStore {
   read(): string | null;
   /** Create the lock only if it is absent (O_EXCL); false when it exists. */
@@ -1670,7 +1769,14 @@ export function releaseLock(lock: LockStore, run: string): Reading {
 }
 
 export function runGates(runner: Runner, now: Date, mode: Mode, lane?: Lane): GatesResult {
-  return evaluateGates({ beads: attempt(() => readBeads(runner)), prs: attempt(() => readOpenPrs(runner)), now, mode, lane });
+  return evaluateGates({ ...readSelectionInputs(runner, lane), now, mode, lane });
+}
+
+/** The selection `gates` with the same lane would make. Throws on a failed bead read. */
+export function runSelect(runner: Runner, lane?: Lane): Selection {
+  const { beads, prs, plans } = readSelectionInputs(runner, lane);
+  if (isFailure(beads)) throw new Error(beads.error);
+  return selectRoot(beads, lane, openPrNumbers(prs), plans);
 }
 
 /** Gate 3 alone, re-read before every new level. */
@@ -1704,10 +1810,7 @@ export function runDryRun(runner: Runner, now: Date, lane?: Lane): DryRunResult 
   let labels: string[] | string = 'none: nothing selected';
   if (selection?.root) {
     const root = selection.root;
-    chainPlan = attempt(() => {
-      const input = chainPlanInput(readChildren(runner, root));
-      return readJson(runner, 'npx', ['--no-install', 'tsx', STACK_TS, 'plan', JSON.stringify(input)]);
-    });
+    chainPlan = attempt(() => readPlan(runner, readChildren(runner, root)));
     labels = selection.kind === 'resume'
       ? 'none: root already carries spec:building'
       : ['bd', ...stateWriteCommand(root, 'spec:building')];
@@ -2065,12 +2168,7 @@ export function runBuildState(runner: Runner, root: string): BuildStateResult {
   if (start.action === 'stall') return { ok: false, parse, start, resume: null, next_state: null };
   const plan = attempt(() => {
     const children = readChildren(runner, root);
-    const out = readJson(runner, 'npx', ['--no-install', 'tsx', STACK_TS, 'plan', JSON.stringify(chainPlanInput(children))]);
-    const chains = (out as { chains?: unknown } | null)?.chains;
-    if (!Array.isArray(chains) || !chains.every(c => Array.isArray(c) && c.length > 0 && c.every(id => typeof id === 'string'))) {
-      throw new Error('stack.ts plan: no chains array');
-    }
-    return { children, chains: chains as string[][] };
+    return { children, chains: readPlanChains(runner, children) };
   });
   if (isFailure(plan)) return { ok: false, parse, start, resume: plan, next_state: null };
   if (start.action === 'start') {

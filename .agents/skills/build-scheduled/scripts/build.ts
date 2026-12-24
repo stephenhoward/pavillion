@@ -36,17 +36,16 @@ import {
   buildStateWriteArgs,
   execRunner,
   laneArgs,
-  readBeads,
   releaseLock,
   runBuildState,
   runDryRun,
   runGates,
   runPreflight,
   runQueueGate,
+  runSelect,
   runStillOurs,
   runValidatePrs,
   runWrite,
-  selectRoot,
   validateFlags,
   prTextCheck,
   runPublishPr,
@@ -64,8 +63,12 @@ commands:
   gates [--lane=<office> | --queue-only]
                                 each gate's reading and verdict, in order (JSON).
                                 --lane= restricts resume, the prior-epic gate and
-                                selection to one office's roots; the queue gate stays global
-  select [--lane=<office>]      selected root, priority, time-ready source, skipped roots (JSON)
+                                selection to one office's roots; the queue gate stays global.
+                                A parked spec:building root, one that can only wait for a PR
+                                to merge or a bead to close, is skipped and named with its waits
+  select [--lane=<office>]      selected root, priority, time-ready source, skipped roots (JSON);
+                                the root gates with that lane selects. A parked root is skipped
+                                and named in "parked"
   build-state <root-id>         last Build state block, start decision, resume point and
                                 next_state, the next write's state file (JSON); exit 1
                                 means stall the root
@@ -241,7 +244,7 @@ try {
       break;
     }
     case 'select': {
-      json(selectRoot(readBeads(execRunner), laneOrFail(args)));
+      json(runSelect(execRunner, laneOrFail(args)));
       break;
     }
     case 'build-state': {
