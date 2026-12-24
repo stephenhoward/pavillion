@@ -27,7 +27,7 @@ function generateIcs(
   eventName: string,
   eventDescription: string,
   hostname: string,
-  cancelled: boolean = false,
+  cancelled: boolean,
 ): string {
   const lines: string[] = [
     'BEGIN:VCALENDAR',
