@@ -365,8 +365,8 @@ class EventService {
    *
    * @param calendar - The local calendar receiving the event
    * @param eventParams - Parsed inbound event params (mutated: location and
-   *                      space fields are removed once resolved so callers
-   *                      don't double-process them)
+   *                      space are replaced with copies whose content
+   *                      language keys are folded; both stay set)
    * @returns Object with optional resolved location and space
    * @private
    */
@@ -1906,6 +1906,9 @@ class EventService {
    * When schedules are sent, they replace a remote copy's outright; on an event
    * this instance owns, entries that name a stored row by id update it.
    *
+   * Content, schedule and event-row writes commit together or not at all. A
+   * place or space the update resolves is written before them, and stays.
+   *
    * @param calendar - the local calendar receiving this update (for location context)
    * @param eventParams - the updated event parameters
    * @returns a promise that resolves to the updated Event
@@ -1926,116 +1929,124 @@ class EventService {
       throw new InsufficientCalendarPermissionsError(`Event ${eventParams.id} does not belong to calendar ${calendar.id}`);
     }
 
-    // Use the local calendar that is receiving this update (same pattern as addRemoteEvent)
+    // Resolve the place and space through the dedup helper: origin_uri-bearing
+    // Places route to findOrCreatePlaceByOriginUri, the rest fall back to the
+    // flat-create path. Same branching applies to space. The helper takes no
+    // transaction parameter, so it runs before the transaction rather than
+    // joining it implicitly.
+    const resolved = eventParams.location
+      ? await this.resolveRemoteLocationAndSpace(calendar, eventParams)
+      : null;
 
-    let event = eventEntity.toModel();
+    return db.transaction(async (tx) => {
+      // One update at a time per event, so each replaces the rows the last
+      // one left: a peer delivers to every following calendar's inbox.
+      // NO KEY UPDATE, not UPDATE: an instance rebuild inserting rows for this
+      // event must not wait on it. SQLite has no row locks and ignores this.
+      const lockedEntity = await EventEntity.findByPk(eventEntity.id, { transaction: tx, lock: Transaction.LOCK.NO_KEY_UPDATE });
+      if (!lockedEntity) {
+        throw new EventNotFoundError(`Remote event ${eventParams.id} not found for update`);
+      }
 
-    // Update content translations. Peer language keys are folded to bare
-    // ISO 639-1 codes (null, meaning "delete", is preserved).
-    if (eventParams.content) {
-      for (let [language, content] of Object.entries(foldContentLanguages(eventParams.content))) {
-        let contentEntity = await EventContentEntity.findOne({
-          where: { event_id: eventParams.id, language: language },
-        });
+      const event = lockedEntity.toModel();
 
-        if (contentEntity) {
-          if (!content) {
-            await contentEntity.destroy();
-            continue;
-          }
-
-          let c = content as Record<string,any>;
-          delete c.language;
-
-          if (Object.keys(c).length === 0) {
-            await contentEntity.destroy();
-            continue;
-          }
-
-          await contentEntity.update({
-            name: c.name,
-            // Written from the wire, so cut to the stored limit like imageAlt
-            // is sanitized below.
-            description: truncateDescription(c.description),
-            accessibility_info: c.accessibilityInfo ?? '',
-            // Without this the peer's correction to its own alt text would
-            // never land. sanitizeImageAlt, not validateImageAlt: this row is
-            // written from the wire, so a bad value is dropped, not thrown on.
-            image_alt: sanitizeImageAlt(c.imageAlt),
+      // Update content translations. Peer language keys are folded to bare
+      // ISO 639-1 codes (null, meaning "delete", is preserved).
+      if (eventParams.content) {
+        for (let [language, content] of Object.entries(foldContentLanguages(eventParams.content))) {
+          let contentEntity = await EventContentEntity.findOne({
+            where: { event_id: eventParams.id, language: language },
+            transaction: tx,
           });
-          event.addContent(contentEntity.toModel());
+
+          if (contentEntity) {
+            if (!content) {
+              await contentEntity.destroy({ transaction: tx });
+              continue;
+            }
+
+            let c = content as Record<string,any>;
+            delete c.language;
+
+            if (Object.keys(c).length === 0) {
+              await contentEntity.destroy({ transaction: tx });
+              continue;
+            }
+
+            await contentEntity.update({
+              name: c.name,
+              // Written from the wire, so cut to the stored limit like imageAlt
+              // is sanitized below.
+              description: truncateDescription(c.description),
+              accessibility_info: c.accessibilityInfo ?? '',
+              // Without this the peer's correction to its own alt text would
+              // never land. sanitizeImageAlt, not validateImageAlt: this row is
+              // written from the wire, so a bad value is dropped, not thrown on.
+              image_alt: sanitizeImageAlt(c.imageAlt),
+            }, { transaction: tx });
+            event.addContent(contentEntity.toModel());
+          }
+          else {
+            if (!content) {
+              continue;
+            }
+
+            let c = content as Record<string,any>;
+            delete c.language;
+
+            if (Object.keys(c).length > 0) {
+              event.addContent(await this.createEventContent(eventParams.id, language, c, tx, { untrusted: true }));
+            }
+          }
+        }
+      }
+
+      // Update location and space.
+      // When the inbound payload omits the location entirely, clear both the
+      // location and space references on the event. When location is present,
+      // point the event at the place and space resolved above.
+      if (lockedEntity.location_id && !eventParams.location) {
+        lockedEntity.location_id = null;
+        event.location = null;
+        lockedEntity.space_id = null;
+      }
+      else if (resolved) {
+        if (resolved.location) {
+          lockedEntity.location_id = resolved.location.id;
+          event.location = resolved.location;
+        }
+        // Update space: explicit resolution wins; if the inbound payload
+        // dropped the space (no eventParams.space), clear space_id.
+        //
+        // Federation is source-of-truth on re-pin: an inbound Update that
+        // re-references a Space whose local row was destroyed (FK SET NULL
+        // cleared space_id) re-creates the row and re-pins the event. That null
+        // is not sticky — unlike DEC-008 dismissals it carries no user intent.
+        // Pinned by activitypub/test/place-spaces-atomic-save-federation.test.ts
+        if (resolved.space) {
+          lockedEntity.space_id = resolved.space.id;
         }
         else {
-          if (!content) {
-            continue;
-          }
-
-          let c = content as Record<string,any>;
-          delete c.language;
-
-          if (Object.keys(c).length > 0) {
-            event.addContent(await this.createEventContent(eventParams.id, language, c, undefined, { untrusted: true }));
-          }
+          lockedEntity.space_id = null;
         }
       }
-    }
 
-    // Update location and space.
-    // When the inbound payload omits the location entirely, clear both the
-    // location and space references on the event. When location is present,
-    // resolve through the dedup helper: origin_uri-bearing
-    // Places route to findOrCreatePlaceByOriginUri, the rest fall back to
-    // the existing flat-create path. Same branching applies to space.
-    if (eventEntity.location_id && !eventParams.location) {
-      eventEntity.location_id = null;
-      event.location = null;
-      eventEntity.space_id = null;
-    }
-    else if (eventParams.location) {
-      const resolved = await this.resolveRemoteLocationAndSpace(calendar, eventParams);
-      if (resolved.location) {
-        eventEntity.location_id = resolved.location.id;
-        event.location = resolved.location;
-      }
-      // Update space: explicit resolution wins; if the inbound payload
-      // dropped the space (no eventParams.space), clear space_id.
-      //
-      // Federation is source-of-truth on re-pin: an inbound Update that
-      // re-references a Space whose local row was destroyed (FK SET NULL
-      // cleared space_id) re-creates the row and re-pins the event. That null
-      // is not sticky — unlike DEC-008 dismissals it carries no user intent.
-      // Pinned by activitypub/test/place-spaces-atomic-save-federation.test.ts
-      if (resolved.space) {
-        eventEntity.space_id = resolved.space.id;
-      }
-      else {
-        eventEntity.space_id = null;
-      }
-    }
+      // Update schedules
+      if (eventParams.schedules) {
+        // First, so an entry that is not stored neither picks the base schedule
+        // nor keeps the stored row it names.
+        const storable = storableInboundSchedules(lockedEntity.id, eventParams.schedules);
 
-    // Update schedules
-    if (eventParams.schedules) {
-      // First, so an entry that is not stored neither picks the base schedule
-      // nor keeps the stored row it names.
-      const storable = storableInboundSchedules(eventEntity.id, eventParams.schedules);
-
-      // A remote copy's schedules are replaced by the ones sent: its row ids
-      // are this instance's own, so an id from the peer names none of them, and
-      // an entry is never completed from a stored row. Only an event this
-      // instance owns, edited by a remote editor, is matched by id.
-      //
-      // Nothing on this instance may reference a remote copy's schedule rows by
-      // id: every Update that carries schedules deletes them and writes new ones.
-      const schedules = eventEntity.calendar_id === null
-        ? withoutScheduleIds(storable)
-        : storable;
-
-      await db.transaction(async (tx) => {
-        // One update at a time per event, so each replaces the rows the last
-        // one left: a peer delivers to every following calendar's inbox.
-        // NO KEY UPDATE, not UPDATE: an instance rebuild inserting rows for this
-        // event must not wait on it. SQLite has no row locks and ignores this.
-        await EventEntity.findByPk(eventEntity.id, { transaction: tx, lock: Transaction.LOCK.NO_KEY_UPDATE });
+        // A remote copy's schedules are replaced by the ones sent: its row ids
+        // are this instance's own, so an id from the peer names none of them, and
+        // an entry is never completed from a stored row. Only an event this
+        // instance owns, edited by a remote editor, is matched by id.
+        //
+        // Nothing on this instance may reference a remote copy's schedule rows by
+        // id: every Update that carries schedules deletes them and writes new ones.
+        const schedules = lockedEntity.calendar_id === null
+          ? withoutScheduleIds(storable)
+          : storable;
 
         let existingSchedules = await EventScheduleEntity.findAll({ where: { event_id: eventParams.id }, transaction: tx });
         let existingScheduleIds = existingSchedules.map(s => s.id);
@@ -2096,12 +2107,12 @@ class EventService {
         if (existingScheduleIds.length > 0) {
           await EventScheduleEntity.destroy({ where: { id: existingScheduleIds }, transaction: tx });
         }
-      });
-    }
+      }
 
-    await eventEntity.save();
+      await lockedEntity.save({ transaction: tx });
 
-    return event;
+      return event;
+    });
   }
 
   /**
