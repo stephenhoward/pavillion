@@ -9,6 +9,7 @@ import { Account } from '@/common/model/account';
 import AccountService from '@/server/accounts/service/account';
 import { ActivityPubOutboxMessageEntity } from '@/server/activitypub/entity/activitypub';
 import { CalendarActorEntity } from '@/server/activitypub/entity/calendar_actor';
+import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
 import { CalendarMemberEntity } from '@/server/calendar/entity/calendar_member';
 import { EventEntity } from '@/server/calendar/entity/event';
 import { EventRepostEntity } from '@/server/calendar/entity/event_repost';
@@ -32,7 +33,8 @@ describe('Cancel / Restore Event API (whole event)', () => {
   let editorToken: string;
   let strangerToken: string;
   let editor: Account;
-  let stranger: Account;
+  let remoteMember: Account;
+  let remoteMemberToken: string;
   let ownerCalendarId: string;
   let strangerCalendarId: string;
   let eventId: string;
@@ -50,6 +52,15 @@ describe('Cancel / Restore Event API (whole event)', () => {
 
   async function storedStatus(id: string): Promise<string> {
     return (await EventEntity.findByPk(id))!.status;
+  }
+
+  /** A copy of an event that belongs to the remote calendar `actorUri`. */
+  async function createRemoteEvent(actorUri: string): Promise<string> {
+    const id = uuidv4();
+    const url = `${actorUri}/events/${id}`;
+    await EventEntity.create({ id, calendar_id: null, event_source_url: url });
+    await EventObjectEntity.create({ event_id: id, ap_id: url, attributed_to: actorUri });
+    return id;
   }
 
   /** Both routes answer the same 404, from the status each would change. */
@@ -70,10 +81,12 @@ describe('Cancel / Restore Event API (whole event)', () => {
     const accountService = new AccountService(new EventEmitter(), new ConfigurationInterface(), new SetupInterface());
     await accountService._setupAccount('owner-cancel@pavillion.dev', 'testpassword');
     editor = (await accountService._setupAccount('editor-cancel@pavillion.dev', 'testpassword')).account;
-    stranger = (await accountService._setupAccount('stranger-cancel@pavillion.dev', 'testpassword')).account;
+    await accountService._setupAccount('stranger-cancel@pavillion.dev', 'testpassword');
+    remoteMember = (await accountService._setupAccount('remote-member-cancel@pavillion.dev', 'testpassword')).account;
     ownerToken = await env.login('owner-cancel@pavillion.dev', 'testpassword');
     editorToken = await env.login('editor-cancel@pavillion.dev', 'testpassword');
     strangerToken = await env.login('stranger-cancel@pavillion.dev', 'testpassword');
+    remoteMemberToken = await env.login('remote-member-cancel@pavillion.dev', 'testpassword');
 
     ownerCalendarId = await createCalendar(ownerToken, 'ownercancel');
     strangerCalendarId = await createCalendar(strangerToken, 'strangercancel');
@@ -155,29 +168,35 @@ describe('Cancel / Restore Event API (whole event)', () => {
     await expectNotFound(strangerToken, eventId);
   });
 
-  it('answers 404 for a remote event, even to a member of its remote calendar', async () => {
+  it('answers 404 to an account whose only membership is of the remote calendar the event belongs to', async () => {
+    const actorUri = 'https://remote.example/calendars/fair';
     const remoteCalendar = await CalendarActorEntity.create({
       id: uuidv4(),
       actor_type: 'remote',
       calendar_id: null,
-      actor_uri: 'https://remote.example/calendars/fair',
+      actor_uri: actorUri,
     });
     await CalendarMemberEntity.create({
       calendar_actor_id: remoteCalendar.id,
-      account_id: stranger.id,
+      account_id: remoteMember.id,
       role: 'editor',
     });
-    const remoteEventId = uuidv4();
-    await EventEntity.create({
-      id: remoteEventId,
-      calendar_id: null,
-      event_source_url: `https://remote.example/events/${remoteEventId}`,
-    });
+    const remoteEventId = await createRemoteEvent(actorUri);
+
+    // The refusals below mean something only while this is the one membership.
+    const memberships = await CalendarMemberEntity.findAll({ where: { account_id: remoteMember.id } });
+    expect(memberships.map(m => [m.calendar_id ?? null, m.calendar_actor_id])).toEqual([[null, remoteCalendar.id]]);
+
+    await expectNotFound(remoteMemberToken, remoteEventId);
+    // It opens no local event either.
+    await expectNotFound(remoteMemberToken, eventId);
+  });
+
+  it('answers 404 for a remote event to an editor of a calendar that reposts it', async () => {
+    const remoteEventId = await createRemoteEvent('https://remote.example/calendars/market');
     await EventRepostEntity.create({ event_id: remoteEventId, calendar_id: strangerCalendarId });
 
     await expectNotFound(strangerToken, remoteEventId);
-    // The remote membership opens no local event either.
-    await expectNotFound(strangerToken, eventId);
   });
 
   describe.each<Method>(['post', 'delete'])('%s request errors', (method) => {

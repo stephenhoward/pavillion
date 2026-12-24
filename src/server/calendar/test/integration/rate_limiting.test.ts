@@ -102,3 +102,53 @@ describeOrSkip('Editor grant rate limiting (real routes)', () => {
     expect(other.status).toBe(404);
   });
 });
+
+describeOrSkip('Event status change rate limiting (real routes)', () => {
+  let env: TestEnvironment;
+  let accountService: AccountService;
+  const statusMax = config.get<number>('rateLimit.eventStatusChange.byAccount.max');
+  const cancelPath = '/api/v1/events/not-a-uuid/cancel';
+
+  beforeAll(async () => {
+    env = new TestEnvironment();
+    await env.init();
+    accountService = new AccountService(new EventEmitter(), new ConfigurationInterface(), new SetupInterface());
+  });
+
+  afterAll(async () => {
+    await env.cleanup();
+  });
+
+  // The event id is malformed, so the handler answers 400 and no event changes;
+  // the limiter sits ahead of it and still counts.
+  it('shares one per-account bucket across cancel and restore, keyed per account', async () => {
+    const stamp = Date.now();
+    const { account: accountA } = await accountService._setupAccount(`status-a-${stamp}@pavillion.dev`, 'testpassword123');
+    const { account: accountB } = await accountService._setupAccount(`status-b-${stamp}@pavillion.dev`, 'testpassword123');
+    const tokenA = ExpressHelper.generateJWT(accountA);
+    const tokenB = ExpressHelper.generateJWT(accountB);
+
+    const cancel = (token: string) => env.authPost(token, cancelPath, {});
+    const restore = (token: string) => env.authDelete(token, cancelPath);
+
+    // Alternating, so neither method alone reaches the maximum.
+    for (let i = 0; i < statusMax; i++) {
+      const response = await (i % 2 === 0 ? cancel : restore)(tokenA);
+      expect(response.status).toBe(400);
+    }
+
+    for (const send of [cancel, restore]) {
+      const limited = await send(tokenA);
+      expect(limited.status).toBe(429);
+      expect(limited.body.errorName).toBe('RateLimitError');
+      expect(limited.headers['ratelimit-limit']).toBe(String(statusMax));
+      expect(limited.headers['ratelimit-remaining']).toBe('0');
+    }
+
+    // Account B is a distinct key.
+    for (const send of [cancel, restore]) {
+      const other = await send(tokenB);
+      expect(other.status).toBe(400);
+    }
+  });
+});
