@@ -71,8 +71,10 @@ are never filtered by lane: resume, chain planning and the completion sweep
 read all of them. The queue gate stays global, the same in every lane, and
 the lock stays one run per clone, so lanes run one after another, not side
 by side. No lane is the whole queue, as before. The dry run is how an
-outside runner names the worktree for the root it will build:
-`dry-run --lane=<office>` selects exactly what `gates --lane=<office>` would.
+outside runner names the firing's worktree: `dry-run --lane=<office>`
+selects exactly what `gates --lane=<office>` would. The worktree belongs to
+the firing, not to the root: the dry run's root is where the firing starts,
+and a root it goes on to is built in the same worktree.
 
 `build:hold` is maintainer-only. Never dispatch a `decision`-type
 `Decide:` leaf; if the only open leaves are blocked on one, note it on the
@@ -137,8 +139,30 @@ Never stop between a level's implementer closing its bead and that level's
 build-guardian verdict. Before each new level run `still-ours`, `gates
 --queue-only`, then AGENTS.md's Budget Signals bands and `/clear-backlog`'s
 run-level stop rule; start it only if it can reach its verdict in the
-session left (no `[budget]` signals: go on). Every stop writes its block,
-adds its report line and releases the lock.
+session left (no `[budget]` signals: go on). Every stop writes its block
+and adds its report line; the lock is released when the firing ends.
+
+**Going on to the next root.** After a root parks or reaches `spec:built`,
+the firing may build the lane's next root. `gates` decides that, not the run:
+
+1. Write the root's stop block, or its `spec:built` write.
+2. Return the checkout to detached `origin/main`, remove the chain
+   worktrees, then run `stack.ts safe-to-start`.
+3. Re-run `gates --lane=<office>` (plain `gates` in a whole-queue run). Go
+   on only if all of these hold:
+   - the gates pass;
+   - the stopped root is listed in `selection.parked`, or its stop was the
+     `spec:built` write;
+   - `selection.root` is a root this firing has not stopped on;
+   - the check before each new level, above, allows a level. For a
+     `spec:ready` root leave out `still-ours`, which refuses that label, and
+     run it right after the `spec:building` write instead.
+4. Run that root through the normal flow, under the same run id and lock.
+
+If any step fails or any condition does not hold, the firing ends. At the
+firing limit `write` refuses a stop block: write the stall instead (step
+`firing-limit`). A stall, a kill switch, a budget stop or any other refused
+write always ends the firing; do not re-run `gates`.
 
 ## Completion
 
@@ -155,6 +179,7 @@ finding stalls the root (step `sweep`, finding in the stall file). On a pass:
 2. `validate-prs <root> --text`: every recorded PR's published title, body
    and branch; exit 1 stalls the root (step `text-check`).
 3. `write` with `--label spec:built --state-file <file> --firing ended`.
+   Then see "Going on to the next root" under Resume and stop points.
 
 ## Publication guards
 
@@ -181,6 +206,10 @@ check passes (a later run appends `## Run <HH:MM>`), created before the
 first dispatch with the lane (or "whole queue"), the preflight, gate and
 selection readings. Append as
 it happens: each submit (PR number), red gate (one-line finding), retry,
-label change, kill-switch stop, and the stop and why. Bead ids are allowed
+label change, kill-switch stop, the stop and why, and the readings of each
+re-run of `gates` after a stop. One firing keeps one report, which names
+every root it touched; each line goes under the id of the root it is about,
+never under another root's, and a re-run's readings go under the root that
+just stopped. Bead ids are allowed
 here, never in GitHub text, and so are `office:` labels; PR text names a
 lane by its name alone (`prTextCheck` refuses the label form).
