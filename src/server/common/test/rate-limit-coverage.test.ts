@@ -153,6 +153,10 @@ const HIGH_ABUSE_RISK_ROUTES: { method: string; path: string }[] = [
   // through local dispatch; one shared per-account limiter (limitCalendarFollowByAccount).
   { method: 'POST', path: '/api/v1/social/follows' },
   { method: 'DELETE', path: '/api/v1/social/follows/:id' },
+  // Cancel / restore a whole event — each change sends an Update to every
+  // follower; one shared per-account limiter (limitEventStatusChangeByAccount).
+  { method: 'POST', path: '/api/v1/events/:eventId/cancel' },
+  { method: 'DELETE', path: '/api/v1/events/:eventId/cancel' },
   // Add editor — sends email to an existing account and answers whether an
   // address has an account; per-account limited (limitEditorGrantByAccount).
   { method: 'POST', path: '/api/v1/calendars/:calendarId/editors' },

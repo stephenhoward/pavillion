@@ -308,6 +308,21 @@ export const limitFundingPlanChangeByAccount: RequestHandler = isRateLimitEnable
   : noOpMiddleware;
 
 /**
+ * Event status change rate limiter for authenticated users.
+ * Limits: 30 requests per account per 15 minutes (default config).
+ * POST and DELETE /events/:eventId/cancel share this one bucket. Each change
+ * sends an Update to every follower, so alternating cancel and restore draws
+ * on one per-account budget.
+ */
+export const limitEventStatusChangeByAccount: RequestHandler = isRateLimitEnabled()
+  ? createAccountRateLimiter(
+    config.get<number>('rateLimit.eventStatusChange.byAccount.max'),
+    config.get<number>('rateLimit.eventStatusChange.byAccount.windowMs'),
+    'event-status-change',
+  )
+  : noOpMiddleware;
+
+/**
  * Billing portal rate limiter for authenticated users.
  * Limits: 10 requests per account per 15 minutes (default config).
  * Bounds GET /portal, each open of which creates a provider portal session
