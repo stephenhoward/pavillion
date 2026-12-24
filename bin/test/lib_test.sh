@@ -42,4 +42,13 @@ else
   fail "directories survived caller exit (${first}, ${second})"
 fi
 
+echo "test: skip_test prints the reason and records no failure outside CI"
+skipped=$(env -u CI bash -c 'source "$1"; skip_test "no engine"; echo "fails=${_FAILS}"' _ "${SCRIPT_DIR}/lib.sh")
+assert_eq $'  SKIP: no engine\nfails=0' "$skipped" "skip_test skips without CI"
+
+echo "test: skip_test records a failure when CI=true"
+skipped=$(CI=true bash -c 'source "$1"; skip_test "no engine"; echo "fails=${_FAILS}"' _ "${SCRIPT_DIR}/lib.sh")
+assert_contains "$skipped" "FAIL: cannot be skipped in CI: no engine" "skip_test gives the reason in CI"
+assert_contains "$skipped" "fails=1" "skip_test counts one failure in CI"
+
 report_results

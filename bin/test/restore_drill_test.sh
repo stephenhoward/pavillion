@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Unit tests for scripts/restore-drill.sh.
 #
-# The drill's Docker-dependent phases cannot run here — there is no Docker
-# shell-test tier in this repo. What is covered is every decision the script
-# makes in pure bash: which dump is newest, which migrations are expected,
-# whether the applied-migration set matches, and whether the core tables are
-# populated. The script is written so those functions are reachable by
-# sourcing it, which does not run main().
+# The drill's Docker-dependent phases are not run here: this file does not use
+# Docker (deploy_container_test.sh is the one shell test that does). What is
+# covered is every decision the script makes in pure bash: which dump is
+# newest, which migrations are expected, whether the applied-migration set
+# matches, and whether the core tables are populated. The script is written so
+# those functions are reachable by sourcing it, which does not run main().
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -59,6 +59,41 @@ fail() {
   echo "  FAIL: ${msg}"
 }
 
+# skip_test <reason>: say why the calling script cannot run its tests here. With
+# CI=true it records a failure instead, so CI can never skip them unnoticed. It
+# does not exit: the caller follows it with report_results.
+skip_test() {
+  local reason="$1"
+  if [[ "${CI:-}" == true ]]; then
+    fail "cannot be skipped in CI: ${reason}"
+  else
+    echo "  SKIP: ${reason}"
+  fi
+}
+
+# with_deploy <root> [NAME=value ...] <function> [args...]
+# Sources deploy.sh in a subshell rooted at <root>, exports each leading
+# NAME=value into the shell environment, and calls <function>. The settings
+# deploy.sh resolves are unset first, since a developer's shell may export them.
+# Reads ${DEPLOY}, the path of the deploy.sh to source, which the sourcing test
+# script sets before calling this.
+with_deploy() {
+  local root="$1"
+  shift
+  (
+    unset DOMAIN APP_PORT COMPOSE_PROFILES BACKUP_HOST_DIR
+    # shellcheck source=../deploy.sh
+    source "${DEPLOY}"
+    REPO_ROOT="$root"
+    ENV_FILE="${root}/.env"
+    while [[ "${1:-}" == [A-Z_]*=* ]]; do
+      export "$1"
+      shift
+    done
+    "$@"
+  )
+}
+
 report_results() {
   echo ""
   echo "Results: $((_TESTS - _FAILS))/${_TESTS} passed"
