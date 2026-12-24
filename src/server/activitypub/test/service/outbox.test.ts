@@ -1131,6 +1131,69 @@ describe('processOutboxMessage — explicit `to` honoring and per-type local dis
     expect(updateStub.getCalls()[0].args[0]['processed_status']).toBe('ok');
   });
 
+  // ---------- Followers collection in `to` (Update and Delete) ----------
+
+  describe.each(['Update', 'Delete'] as const)('%s addressed to a followers collection', (type) => {
+    const PUBLIC_URI = 'https://www.w3.org/ns/activitystreams#Public';
+    // Literal on purpose: the anchoring calendar's own followers collection.
+    const OWN_FOLLOWERS_URL = 'https://local.federation.test/calendars/events/followers';
+    const OTHER_FOLLOWERS_URL = 'https://target.federation.test/calendars/owner/followers';
+    const EVENT_URL = `${LOCAL_ACTOR_URL}/events/followers-only`;
+
+    let getRecipientsStub: sinon.SinonStub;
+    let resolveStub: sinon.SinonStub;
+    let postStub: sinon.SinonStub;
+    let updateStub: sinon.SinonStub;
+
+    beforeEach(() => {
+      sandbox.stub(service.calendarService, 'getCalendar')
+        .resolves(Calendar.fromObject({ id: TEST_CALENDAR_ID, urlName: 'events' }));
+      getRecipientsStub = sandbox.stub(service, 'getRecipients').resolves([REMOTE_CALENDAR_HANDLE]);
+      resolveStub = sandbox.stub(service, 'resolveInboxUrl').resolves(REMOTE_INBOX_URL);
+      postStub = sandbox.stub(axios, 'post').resolves();
+      updateStub = sandbox.stub(ActivityPubOutboxMessageEntity.prototype, 'update');
+      stubSigning(service, sandbox);
+    });
+
+    async function processAddressed(to: string[], cc: string[] = [], actor: string = LOCAL_ACTOR_URL) {
+      const activity = type === 'Update'
+        ? createMockUpdateActivity(actor, { type: 'Event', id: EVENT_URL, name: 'Updated Event' })
+        : createMockDeleteActivity(actor, EVENT_URL);
+      activity.to = to;
+      activity.cc = cc;
+      await service.processOutboxMessage(ActivityPubOutboxMessageEntity.build({
+        calendar_id: TEST_CALENDAR_ID,
+        type,
+        message: activity,
+      }));
+    }
+
+    const resolvedRecipients = () => resolveStub.getCalls().map(call => call.args[0]);
+
+    it('fans out when `to` is only the calendar\'s own followers collection', async () => {
+      await processAddressed([OWN_FOLLOWERS_URL], [PUBLIC_URI]);
+
+      expect(resolvedRecipients()).toEqual([REMOTE_CALENDAR_HANDLE]);
+      expect(getRecipientsStub.calledOnce).toBe(true);
+      expect(postStub.calledOnce).toBe(true);
+      expect(updateStub.firstCall.args[0]['processed_status']).toBe('ok');
+    });
+
+    it('stays targeted at a remote actor and an unrelated followers collection', async () => {
+      await processAddressed([TARGETED_ACTOR_URI, OTHER_FOLLOWERS_URL]);
+
+      expect(getRecipientsStub.called).toBe(false);
+      expect(resolvedRecipients()).toEqual([TARGETED_ACTOR_URI, OTHER_FOLLOWERS_URL]);
+    });
+
+    it('does not broadcast a user-actor activity addressed to another followers collection', async () => {
+      await processAddressed([OTHER_FOLLOWERS_URL], [], 'https://local.federation.test/users/editor');
+
+      expect(getRecipientsStub.called).toBe(false);
+      expect(resolvedRecipients()).toEqual([OTHER_FOLLOWERS_URL]);
+    });
+  });
+
   // ---------- Add ----------
 
   it('Add: honors explicit `to` and delivers only to that recipient', async () => {

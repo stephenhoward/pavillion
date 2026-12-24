@@ -141,6 +141,11 @@ class ActivityPubActor {
 
     throw('cannot generate url for this account profile: '+ calendar);
   }
+
+  /** URL of a calendar actor's followers collection. */
+  static followersUrl(calendar: Calendar|string): string {
+    return `${ActivityPubActor.actorUrl(calendar)}/followers`;
+  }
 }
 
 export {

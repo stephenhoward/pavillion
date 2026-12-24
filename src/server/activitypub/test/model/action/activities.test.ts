@@ -1,4 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import config from 'config';
+import { Calendar } from '@/common/model/calendar';
+import { ActivityPubActor } from '@/server/activitypub/model/base';
 import CreateActivity from '@/server/activitypub/model/action/create';
 import DeleteActivity from '@/server/activitypub/model/action/delete';
 import UpdateActivity from '@/server/activitypub/model/action/update';
@@ -835,5 +838,14 @@ describe('ActivityPubActivity.addressPublic', () => {
     expect(serialized.to).toEqual([PUBLIC_URI]);
     expect(serialized.cc).toEqual(['https://example.com/calendars/cal/followers']);
     expect(serialized.published).toBeInstanceOf(Date);
+  });
+});
+
+describe('ActivityPubActor.followersUrl', () => {
+  it('returns the followers collection under the calendar\'s actor URL', () => {
+    const calendar = Calendar.fromObject({ id: 'cal-id', urlName: 'events' });
+
+    expect(ActivityPubActor.followersUrl(calendar))
+      .toBe(`https://${config.get<string>('domain')}/calendars/events/followers`);
   });
 });
