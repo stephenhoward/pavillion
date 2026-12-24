@@ -47,7 +47,7 @@ import AnnounceActivity from "@/server/activitypub/model/action/announce";
 import CreateActivity from "@/server/activitypub/model/action/create";
 import UndoActivity from "@/server/activitypub/model/action/undo";
 import FlagActivity from "@/server/activitypub/model/action/flag";
-import { ActivityPubActivity, ActivityPubObject, AS_PUBLIC } from "@/server/activitypub/model/base";
+import { ActivityPubActivity, ActivityPubActor, ActivityPubObject, AS_PUBLIC } from "@/server/activitypub/model/base";
 import CalendarInterface from "@/server/calendar/interface";
 import CalendarActorService from "@/server/activitypub/service/calendar_actor";
 import UserActorService from "@/server/activitypub/service/user_actor";
@@ -482,12 +482,12 @@ class ProcessOutboxService {
           throw new Error('Failed to parse Update activity');
         }
         // Honor explicit `to` for targeted single-recipient delivery (e.g.,
-        // notifying the remote calendar that owns an event). The as:Public
-        // IRI is an addressing marker, not a delivery target, so filter it
-        // out before deciding. Fall back to follower fan-out for the
-        // public-broadcast case.
+        // notifying the remote calendar that owns an event). as:Public and
+        // this calendar's own followers collection are addressing markers for
+        // fan-out, not delivery targets: when `to` names nothing else, fan
+        // out to followers.
         {
-          const explicitTo = (activity.to ?? []).filter(uri => uri !== AS_PUBLIC);
+          const explicitTo = this.explicitRecipients(calendar, activity.to);
           if (explicitTo.length > 0) {
             recipients = explicitTo;
             logger.info({ recipientCount: recipients.length }, 'Using explicit recipients from to field for Update activity');
@@ -502,12 +502,12 @@ class ProcessOutboxService {
         if (!activity) {
           throw new Error('Failed to parse Delete activity');
         }
-        // Honor explicit `to` for targeted single-recipient delivery. The
-        // as:Public IRI is an addressing marker, not a delivery target, so
-        // filter it out before deciding. Fall back to follower fan-out for
-        // the public-broadcast case.
+        // Honor explicit `to` for targeted single-recipient delivery.
+        // as:Public and this calendar's own followers collection are
+        // addressing markers for fan-out, not delivery targets: when `to`
+        // names nothing else, fan out to followers.
         {
-          const explicitTo = (activity.to ?? []).filter(uri => uri !== AS_PUBLIC);
+          const explicitTo = this.explicitRecipients(calendar, activity.to);
           if (explicitTo.length > 0) {
             recipients = explicitTo;
             logger.info({ recipientCount: recipients.length }, 'Using explicit recipients from to field for Delete activity');
@@ -902,6 +902,21 @@ class ProcessOutboxService {
     catch {
       return false;
     }
+  }
+
+  /**
+   * The entries of an Update's or Delete's `to` that name a delivery target.
+   * Drops as:Public and the anchoring calendar's own followers collection,
+   * which ask for follower fan-out. Any other followers collection is kept, so
+   * an activity addressed to one is never broadcast to this calendar's followers.
+   *
+   * @param calendar - The calendar whose outbox holds the activity
+   * @param to - The activity's `to` field
+   * @returns The explicit targets; empty when the activity should fan out
+   */
+  private explicitRecipients(calendar: Calendar, to: string[] | undefined): string[] {
+    const followersUrl = ActivityPubActor.followersUrl(calendar);
+    return (to ?? []).filter(uri => uri !== AS_PUBLIC && uri !== followersUrl);
   }
 
   /**
