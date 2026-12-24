@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
 import { Calendar, CalendarContent } from '@/common/model/calendar';
+import { EVENT_AUDIENCE_VALUES } from '@/common/model/events';
 import { Media } from '@/common/model/media';
 
 describe('Calendar Model', () => {
@@ -175,6 +176,27 @@ describe('Calendar Model', () => {
       cloned.defaultEventImageId = 'media-99';
       expect(calendar.defaultEventImageId).toBe('media-10');
     });
+  });
+});
+
+describe('Calendar.defaultEventAudience', () => {
+  it('defaults to open on a new calendar and when absent from fromObject()', () => {
+    expect(new Calendar('cal-1', 'my-calendar').defaultEventAudience).toBe('open');
+    expect(Calendar.fromObject({ id: 'cal-1', urlName: 'my-calendar' }).defaultEventAudience).toBe('open');
+  });
+
+  it.each(EVENT_AUDIENCE_VALUES)('round-trips %s through toObject/fromObject and clone', (audience) => {
+    const calendar = new Calendar('cal-1', 'my-calendar');
+    calendar.defaultEventAudience = audience;
+
+    const obj = calendar.toObject();
+    expect(obj.defaultEventAudience).toBe(audience);
+    expect(Calendar.fromObject(obj).defaultEventAudience).toBe(audience);
+    expect(calendar.clone().defaultEventAudience).toBe(audience);
+  });
+
+  it.each(['not_public', 'NOT_OPEN', '', null, 1])('reads the unknown value %j as open', (defaultEventAudience) => {
+    expect(Calendar.fromObject({ id: 'cal-1', urlName: 'my-calendar', defaultEventAudience }).defaultEventAudience).toBe('open');
   });
 });
 

@@ -1,4 +1,5 @@
 import { Model, TranslatedContentModel, TranslatedModel } from '@/common/model/model';
+import { EventAudience, isEventAudience } from '@/common/model/events';
 import { Media } from '@/common/model/media';
 
 /**
@@ -40,6 +41,8 @@ class Calendar extends TranslatedModel<CalendarContent> {
   defaultEventImageId: string | null = null;
   defaultEventImage: Media | null = null;
   listed: boolean = true;
+  /** The audience this calendar's new events start with. */
+  defaultEventAudience: EventAudience = 'open';
 
   /**
    * Creates new content for a specified language.
@@ -81,6 +84,8 @@ class Calendar extends TranslatedModel<CalendarContent> {
       defaultEventImage: this.defaultEventImage?.toObject() ?? null,
       // Owner/admin-tier field: public endpoints must strip via toPublicCalendarObject (or omit from allow-list projection).
       listed: this.listed,
+      // Owner/admin-tier field, like `listed`.
+      defaultEventAudience: this.defaultEventAudience,
       content: {
         ...this.droppedContentTombstones(),
         ...Object.fromEntries(
@@ -109,6 +114,7 @@ class Calendar extends TranslatedModel<CalendarContent> {
     // Default to true when the key is absent (backward compatibility with
     // serialized calendars from before the `listed` flag existed).
     calendar.listed = obj.listed === undefined ? true : Boolean(obj.listed);
+    calendar.defaultEventAudience = isEventAudience(obj.defaultEventAudience) ? obj.defaultEventAudience : 'open';
 
     // Deserialize content if present
     if (obj.content && typeof obj.content === 'object') {

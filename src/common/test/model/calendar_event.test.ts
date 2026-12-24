@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { DateTime } from 'luxon';
-import { CalendarEvent, CalendarEventSchedule, EVENT_STATUS_VALUES } from '@/common/model/events';
+import { CalendarEvent, CalendarEventSchedule, EVENT_AUDIENCE_VALUES, EVENT_STATUS_VALUES, isEventAudience } from '@/common/model/events';
 
 describe('CalendarEvent.sourceCalendar', () => {
 
@@ -223,6 +223,37 @@ describe('CalendarEvent.status', () => {
 
   it.each(['postponed', 'CANCELLED', '', null, 1])('reads the unknown value %j as scheduled', (status) => {
     expect(CalendarEvent.fromObject({ id: 'evt-1', calendarId: 'cal-1', status }).status).toBe('scheduled');
+  });
+});
+
+describe('CalendarEvent.audience', () => {
+  it('defaults to open on a new event and when absent from fromObject()', () => {
+    expect(new CalendarEvent('evt-1', 'cal-1').audience).toBe('open');
+    expect(CalendarEvent.fromObject({ id: 'evt-1', calendarId: 'cal-1' }).audience).toBe('open');
+  });
+
+  it.each(EVENT_AUDIENCE_VALUES)('round-trips %s through toObject/fromObject and clone', (audience) => {
+    const event = new CalendarEvent('evt-1', 'cal-1');
+    event.audience = audience;
+
+    const obj = event.toObject();
+    expect(obj.audience).toBe(audience);
+    expect(CalendarEvent.fromObject(obj).audience).toBe(audience);
+    expect(event.clone().audience).toBe(audience);
+  });
+
+  it.each(['not_public', 'NOT_OPEN', '', null, 1, ['not_open']])('reads the unknown value %j as open', (audience) => {
+    expect(CalendarEvent.fromObject({ id: 'evt-1', calendarId: 'cal-1', audience }).audience).toBe('open');
+  });
+});
+
+describe('isEventAudience', () => {
+  it.each(['open', 'not_open'])('accepts %s', (value) => {
+    expect(isEventAudience(value)).toBe(true);
+  });
+
+  it.each(['not_public', 'OPEN', '', null, undefined, 1, true, ['open'], {}])('rejects %j', (value) => {
+    expect(isEventAudience(value)).toBe(false);
   });
 });
 

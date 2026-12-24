@@ -43,6 +43,24 @@ export type EventStatus = 'scheduled' | 'cancelled';
 export const EVENT_STATUS_VALUES: readonly EventStatus[] = ['scheduled', 'cancelled'] as const;
 
 /**
+ * Who can attend an event. A label and a repost preference, never access
+ * control: a 'not_open' event is as publicly visible as an 'open' one.
+ */
+export type EventAudience = 'open' | 'not_open';
+
+/**
+ * Runtime-valid set of {@link EventAudience} values for enum checks on untrusted input.
+ */
+export const EVENT_AUDIENCE_VALUES: readonly EventAudience[] = ['open', 'not_open'] as const;
+
+/**
+ * Type guard for values arriving from the API, the database or a form.
+ */
+export function isEventAudience(value: unknown): value is EventAudience {
+  return EVENT_AUDIENCE_VALUES.includes(value as EventAudience);
+}
+
+/**
  * Orders schedules by start, earliest first, ties broken by id; a schedule
  * with no start sorts last. Schedules load in no fixed order, so anything
  * that picks a representative schedule sorts with this rather than taking
@@ -153,6 +171,8 @@ class CalendarEvent extends TranslatedModel<CalendarEventContent> {
   urlPrompt: UrlPrompt | null = null;
   /** Whether the whole event is scheduled or cancelled. */
   status: EventStatus = 'scheduled';
+  /** Who can attend. Never used to restrict who sees the event. */
+  audience: EventAudience = 'open';
 
   /**
    * Canonical publication timestamp: when the event was first created/published.
@@ -297,6 +317,7 @@ class CalendarEvent extends TranslatedModel<CalendarEventContent> {
     event.externalUrl = obj.externalUrl ?? null;
     event.urlPrompt = URL_PROMPT_VALUES.includes(obj.urlPrompt) ? obj.urlPrompt : null;
     event.status = EVENT_STATUS_VALUES.includes(obj.status) ? obj.status : 'scheduled';
+    event.audience = isEventAudience(obj.audience) ? obj.audience : 'open';
     event.createdAt = obj.createdAt ? new Date(obj.createdAt) : null;
     event.isRecurring = obj.isRecurring === true;
     event.recurrenceSummary = obj.recurrenceSummary ?? null;
@@ -354,6 +375,7 @@ class CalendarEvent extends TranslatedModel<CalendarEventContent> {
       externalUrl: this.externalUrl,
       urlPrompt: this.urlPrompt,
       status: this.status,
+      audience: this.audience,
       isRecurring: this.isRecurring,
       recurrenceSummary: this.recurrenceSummary,
       content: {
