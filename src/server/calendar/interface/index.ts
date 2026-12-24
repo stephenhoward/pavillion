@@ -1,5 +1,5 @@
 import { Calendar, DefaultDateRange } from '@/common/model/calendar';
-import { CalendarEvent } from '@/common/model/events';
+import { CalendarEvent, EventAudience } from '@/common/model/events';
 import { Account } from '@/common/model/account';
 import { EventLocation } from '@/common/model/location';
 import { CalendarEditor } from '@/common/model/calendar_editor';
@@ -800,6 +800,7 @@ export default class CalendarInterface {
       defaultDateRange?: DefaultDateRange;
       defaultEventImageId?: string | null;
       listed?: boolean;
+      defaultEventAudience?: EventAudience;
       content?: Record<string, { name?: string; description?: string; imageAlt?: string } | null>;
     },
   ): Promise<Calendar> {

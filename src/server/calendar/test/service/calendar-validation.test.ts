@@ -143,5 +143,11 @@ describe('CalendarService - Validation', () => {
         service.updateCalendarSettings(mockAccount, 'cal-123', { defaultEventImageId: null }),
       ).rejects.not.toThrow(ValidationError);
     });
+
+    it.each(['not_public', '', null, 1])('should throw ValidationError when defaultEventAudience is %j', async (value) => {
+      await expect(
+        service.updateCalendarSettings(mockAccount, 'cal-123', { defaultEventAudience: value as any }),
+      ).rejects.toMatchObject({ name: 'ValidationError', fields: { defaultEventAudience: ['invalid'] } });
+    });
   });
 });

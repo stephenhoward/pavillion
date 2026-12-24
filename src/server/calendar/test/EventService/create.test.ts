@@ -8,9 +8,11 @@ import { Calendar } from '@/common/model/calendar';
 import { EventLocation } from '@/common/model/location';
 import { Media } from '@/common/model/media';
 import { EventEntity, EventContentEntity, EventScheduleEntity } from '@/server/calendar/entity/event';
+import { CalendarMemberEntity } from '@/server/calendar/entity/calendar_member';
 import { LocationSpaceEntity } from '@/server/calendar/entity/location_space';
 import { SpaceLocationMismatchError } from '@/common/exceptions/calendar';
 import EventService from '@/server/calendar/service/events';
+import type ActivityPubInterface from '@/server/activitypub/interface';
 import type MediaInterface from '@/server/media/interface';
 
 describe('createEvent', () => {
@@ -335,5 +337,39 @@ describe('createEvent Space/Place invariant', () => {
     expect(err.spaceId).toBe(spaceUnderBId);
     expect(err.expectedPlaceId).toBe(placeAId);
     expect(err.actualPlaceId).toBe(placeBId);
+  });
+});
+
+describe('createEvent on a remote calendar', () => {
+  const sandbox = sinon.createSandbox();
+
+  afterEach(() => {
+    sandbox.restore();
+  });
+
+  it('leaves the audience out of the params sent to the owning instance', async () => {
+    const service = new EventService(new EventEmitter());
+    const publishEventCreate = sandbox.stub().resolves();
+    service.setActivityPubInterface({
+      findCalendarActorByCalendarId: sandbox.stub().resolves({ id: 'actor-id' }),
+      publishEventCreate,
+    } as unknown as ActivityPubInterface);
+    sandbox.stub(service['calendarService'], 'getCalendar').resolves(null);
+    sandbox.stub(service['calendarService'], 'editableCalendarsForUser').resolves([]);
+    sandbox.stub(CalendarMemberEntity, 'findOne').resolves({
+      calendarActor: { toModel: () => ({ id: 'actor-id' }) },
+    } as unknown as CalendarMemberEntity);
+
+    await service.createEvent(new Account('testAccountId', 'testme', 'testme'), {
+      calendarId: 'remote-calendar-id',
+      content: { en: { name: 'Staff meeting' } },
+      audience: 'not_open',
+    });
+
+    expect(publishEventCreate.calledOnce).toBe(true);
+    expect(publishEventCreate.firstCall.args[1].eventParams).toEqual({
+      calendarId: 'remote-calendar-id',
+      content: { en: { name: 'Staff meeting' } },
+    });
   });
 });

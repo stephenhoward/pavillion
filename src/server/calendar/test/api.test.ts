@@ -1184,6 +1184,26 @@ describe('Calendar Settings API', () => {
       expect(response.body.listed).toBe(false);
     });
 
+    it('should pass defaultEventAudience to service', async () => {
+      const calendar = new Calendar('cal-id', 'test-calendar');
+      calendar.defaultEventAudience = 'not_open';
+      const updateStub = settingsSandbox.stub(calendarInterface, 'updateCalendarSettings');
+      updateStub.resolves(calendar);
+
+      router.patch('/handler', addRequestUser, (req, res) => {
+        req.params.calendarId = 'cal-id';
+        routes.updateCalendarSettings(req, res);
+      });
+
+      const response = await request(testApp(router))
+        .patch('/handler')
+        .send({ defaultEventAudience: 'not_open' });
+
+      expect(response.status).toBe(200);
+      expect(updateStub.firstCall.args[2].defaultEventAudience).toBe('not_open');
+      expect(response.body.defaultEventAudience).toBe('not_open');
+    });
+
     it('should return 404 when calendar not found', async () => {
       let updateStub = settingsSandbox.stub(calendarInterface, 'updateCalendarSettings');
       updateStub.rejects(new CalendarNotFoundError('Calendar not found'));

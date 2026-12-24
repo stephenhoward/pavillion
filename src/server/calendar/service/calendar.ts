@@ -8,6 +8,7 @@ import { ACTOR_PROFILE_MAX_BYTES, PUBLIC_KEY_FETCH_TIMEOUT_MS } from '@/server/c
 import { federationRequestBounds } from '@/server/common/helper/request-bounds';
 
 import { Calendar, DefaultDateRange, DEFAULT_DATE_RANGES, isDefaultDateRange } from '@/common/model/calendar';
+import { EventAudience, EVENT_AUDIENCE_VALUES, isEventAudience } from '@/common/model/events';
 import { Account } from '@/common/model/account';
 import { CalendarEntity, CalendarContentEntity } from '@/server/calendar/entity/calendar';
 import { MediaEntity } from '@/server/media/entity/media';
@@ -1392,11 +1393,12 @@ class CalendarService {
    * @param calendarId - ID of the calendar to update
    * @param settings - Settings to update. `listed` decides whether the calendar
    *   appears on the instance's public calendar list (/discover); it does not
-   *   change who can see the calendar itself.
+   *   change who can see the calendar itself. `defaultEventAudience` is the
+   *   audience new events start with; existing events keep theirs.
    * @returns The updated calendar
    * @throws CalendarNotFoundError if calendar not found
    * @throws CalendarEditorPermissionError if permission denied
-   * @throws ValidationError if any language's imageAlt is invalid
+   * @throws ValidationError if any setting or any language's imageAlt is invalid
    */
   async updateCalendarSettings(
     account: Account,
@@ -1405,6 +1407,7 @@ class CalendarService {
       defaultDateRange?: DefaultDateRange;
       defaultEventImageId?: string | null;
       listed?: boolean;
+      defaultEventAudience?: EventAudience;
       content?: Record<string, { name?: string; description?: string; imageAlt?: string } | null>;
     },
   ): Promise<Calendar> {
@@ -1431,6 +1434,14 @@ class CalendarService {
     // calendar the owner asked to take off the list.
     if (settings.listed !== undefined && typeof settings.listed !== 'boolean') {
       throw new ValidationError('listed must be a boolean', { listed: ['must be a boolean'] });
+    }
+
+    if (settings.defaultEventAudience !== undefined
+      && (typeof settings.defaultEventAudience !== 'string' || !isEventAudience(settings.defaultEventAudience))) {
+      throw new ValidationError(
+        `Invalid defaultEventAudience. Must be one of: ${EVENT_AUDIENCE_VALUES.join(', ')}`,
+        { defaultEventAudience: ['invalid'] },
+      );
     }
 
     // Validate every language's imageAlt before the first setting or content
@@ -1471,6 +1482,10 @@ class CalendarService {
 
     if (settings.listed !== undefined) {
       await calendarEntity.update({ listed: settings.listed });
+    }
+
+    if (settings.defaultEventAudience !== undefined) {
+      await calendarEntity.update({ default_event_audience: settings.defaultEventAudience });
     }
 
     // Update defaultEventImageId if provided

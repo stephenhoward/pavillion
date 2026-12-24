@@ -10,10 +10,12 @@ import { CalendarEventContent, CalendarEventSchedule, language, EventFrequency }
 import { EventLocation } from '@/common/model/location';
 import { EventEntity, EventContentEntity, EventScheduleEntity } from '@/server/calendar/entity/event';
 import { EventImportOriginEntity } from '@/server/calendar/entity/event_import_origin';
+import { CalendarMemberEntity } from '@/server/calendar/entity/calendar_member';
 import { LocationSpaceEntity } from '@/server/calendar/entity/location_space';
 import { SpaceLocationMismatchError } from '@/common/exceptions/calendar';
 import { ValidationError } from '@/common/exceptions/base';
 import EventService from '@/server/calendar/service/events';
+import type ActivityPubInterface from '@/server/activitypub/interface';
 
 describe('updateEvent with content', () => {
   let service: EventService;
@@ -1476,4 +1478,39 @@ describe('updateEvent with mediaId', () => {
     })).rejects.toThrow('Media not found or does not belong to this calendar');
   });
 
+});
+
+describe('updateEvent on a remote calendar', () => {
+  const sandbox = sinon.createSandbox();
+
+  afterEach(() => {
+    sandbox.restore();
+  });
+
+  it('leaves the audience out of the params sent to the owning instance', async () => {
+    const service = new EventService(new EventEmitter());
+    const publishEventUpdate = sandbox.stub().resolves();
+    service.setActivityPubInterface({
+      findCalendarActorByCalendarId: sandbox.stub().resolves({ id: 'actor-id' }),
+      publishEventUpdate,
+    } as unknown as ActivityPubInterface);
+    sandbox.stub(service['calendarService'], 'getCalendar').resolves(null);
+    sandbox.stub(service['calendarService'], 'editableCalendarsForUser').resolves([]);
+    sandbox.stub(CalendarMemberEntity, 'findOne').resolves({
+      calendarActor: { toModel: () => ({ id: 'actor-id' }) },
+    } as unknown as CalendarMemberEntity);
+    sandbox.stub(EventEntity, 'findByPk').resolves(null);
+
+    await service.updateEvent(new Account('testAccountId', 'testme', 'testme'), '11111111-1111-4111-8111-111111111111', {
+      calendarId: 'remote-calendar-id',
+      content: { en: { name: 'Staff meeting' } },
+      audience: 'not_open',
+    });
+
+    expect(publishEventUpdate.calledOnce).toBe(true);
+    expect(publishEventUpdate.firstCall.args[1].eventParams).toEqual({
+      calendarId: 'remote-calendar-id',
+      content: { en: { name: 'Staff meeting' } },
+    });
+  });
 });

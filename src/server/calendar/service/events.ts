@@ -6,7 +6,7 @@ import { Account } from "@/common/model/account";
 import { Calendar } from "@/common/model/calendar";
 import { CalendarMemberEntity } from "@/server/calendar/entity/calendar_member";
 import type { CalendarActor } from "@/server/activitypub/entity/calendar_actor";
-import { CalendarEvent, CalendarEventContent, compareEventsByStart, CalendarEventSchedule, EventStatus, UrlPrompt, URL_PROMPT_VALUES } from "@/common/model/events";
+import { CalendarEvent, CalendarEventContent, compareEventsByStart, CalendarEventSchedule, EventAudience, EventStatus, UrlPrompt, URL_PROMPT_VALUES, isEventAudience } from "@/common/model/events";
 import { EventCategory } from "@/common/model/event_category";
 import { EventLocation, validateLocationHierarchy } from "@/common/model/location";
 import { EventContentEntity, EventEntity, EventScheduleEntity } from "@/server/calendar/entity/event";
@@ -93,6 +93,27 @@ function validateUrlPrompt(value: unknown): UrlPrompt | null {
     throw new ValidationError('invalid url prompt', { urlPrompt: ['invalid'] });
   }
   return value as UrlPrompt;
+}
+
+/**
+ * Validates an audience the caller supplied. Unlike urlPrompt, null is refused:
+ * every event has an audience, so there is nothing to clear.
+ */
+function validateAudience(value: unknown): EventAudience {
+  if (typeof value !== 'string' || !isEventAudience(value)) {
+    throw new ValidationError('invalid audience', { audience: ['invalid'] });
+  }
+  return value;
+}
+
+/**
+ * Copies event params without the audience, which the remote-editor envelope
+ * does not carry: the calendar's own instance decides it.
+ */
+function withoutAudience(eventParams: Record<string, any>): Record<string, any> {
+  const params = { ...eventParams };
+  delete params.audience;
+  return params;
 }
 
 /**
@@ -891,7 +912,7 @@ class EventService {
         if (remoteMembership && remoteMembership.calendarActor) {
           // This is a remote calendar - delegate to remote event creation
           const remoteCalendarActor = remoteMembership.calendarActor.toModel();
-          return this.createRemoteEvent(account, remoteCalendarActor, eventParams);
+          return this.createRemoteEvent(account, remoteCalendarActor, withoutAudience(eventParams));
         }
       }
 
@@ -908,6 +929,11 @@ class EventService {
     validateExternalUrlPair(normalizedExternalUrl, validatedUrlPrompt);
     eventParams.externalUrl = normalizedExternalUrl;
     eventParams.urlPrompt = validatedUrlPrompt;
+
+    // Without an answer, a new event takes its calendar's default.
+    eventParams.audience = eventParams.audience === undefined
+      ? calendar.defaultEventAudience
+      : validateAudience(eventParams.audience);
 
     const event = CalendarEvent.fromObject(eventParams);
     // A new event is always scheduled, whatever the request or a duplicated
@@ -1195,7 +1221,7 @@ class EventService {
             if (eventParams.schedules) {
               eventParams.schedules = normalizeScheduleZones(eventParams.schedules);
             }
-            return this.updateRemoteEventViaActivityPub(account, remoteCalendarActor, eventId, eventParams);
+            return this.updateRemoteEventViaActivityPub(account, remoteCalendarActor, eventId, withoutAudience(eventParams));
           }
         }
       }
@@ -1234,6 +1260,11 @@ class EventService {
       event.urlPrompt = validatedUrlPrompt;
       eventEntity.external_url = normalizedExternalUrl;
       eventEntity.url_prompt = validatedUrlPrompt;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(eventParams, 'audience')) {
+      event.audience = validateAudience(eventParams.audience);
+      eventEntity.audience = event.audience;
     }
 
     // Handle locationId (reference to existing location) if present
