@@ -4,8 +4,9 @@ Stack operations go through GitHub's native stacking extension, `gh stack`
 (private preview, pinned at **gh-stack 0.0.8** as of the 2026-07-21 spike).
 Singles — independent, unstacked work — **never touch `gh stack`**: they use
 plain `git checkout -b` / `git push` + `gh pr create`, exactly as before any
-stacking tool existed. `gh` itself (not `gh stack`) remains the tool for PR
-body edits, merging, and CI queries in both cases.
+stacking tool existed. The one exception is the two leaves of a stacked pair
+("When a stack exists" below). `gh` itself (not `gh stack`) remains the
+tool for PR body edits, merging, and CI queries in both cases.
 
 This file is the **sole source of truth** for `gh stack` command patterns and
 stacking rules. Other skills (`bead-branch-and-pr`,
@@ -23,10 +24,30 @@ A stack exists when:
   building on its predecessor's.
 - **Size-driven:** an oversized single piece of work split at working
   checkpoints into reviewable levels.
+- **Across two chains (a stacked pair):** a blocker leaf and the one leaf in
+  another chain that is stacked on it. `stack.ts plan` names the blocker in
+  `stackedOn`; without that entry two chains never share a stack. The entry
+  only allows the pair: it exists once the dependent's branch is cut from the
+  blocker's, and a submitted pair shows it by the dependent's PR having the
+  blocker's branch as its base.
+
+Rules for a stacked pair:
+
+- The blocker is a chain of one, but its branch starts the stack with
+  `gh stack init`. The dependent's branch goes on top with `gh stack add`.
+- The pair is one stack in one checkout, for as long as either branch is being
+  worked on.
+- It is two levels deep, with one dependent. Every other dependent of that
+  blocker, and anything that depends on the stacked leaf, waits for the merge
+  and starts from `main`.
+- The dependent is built in the same run that submitted the blocker, straight
+  after that submit. If it is not submitted in that run, it waits for the
+  merge like the others.
 
 Independent pieces of work are **not** a stack: a lone bead, or a bead with no
 chain, stays a plain branch off `main`, created and pushed with ordinary
-`git`/`gh` — it never runs any `gh stack` command.
+`git`/`gh`. It never runs any `gh stack` command, unless it is one of the
+two leaves of a stacked pair.
 
 ## gh-stack command patterns
 
@@ -109,7 +130,7 @@ stacking-specific section.
 ## Merge ritual
 
 **Merging a stacked PR is web-UI-only — this is a hard platform constraint,
-not a preference.** `gh pr merge --squash` (even with `--admin`) and the
+not a preference.** The `gh` merge subcommand (even with `--admin`) and the
 direct REST merge endpoint both reject stacked PRs and say to use the GitHub
 web interface; there is no `gh stack merge` subcommand. No CLI or API path
 exists to merge a stacked PR in gh-stack 0.0.8. Merging happens by clicking
@@ -167,7 +188,8 @@ PRs merged. The `/restack` command wraps this.
 **One rule: stack operations always run in the checkout that owns the
 branch.** For a single-chain epic, that checkout is the main checkout — no
 worktree overhead, as with any other work. For each concurrently-scheduled
-chain, it is that chain's own dedicated git worktree.
+chain, it is that chain's own dedicated git worktree; a stacked pair shares
+one checkout.
 
 This is settled, not provisional. gh-stack's stack-tracking state lives in a
 **per-git-dir JSON file** — `.git/gh-stack` for the main checkout,

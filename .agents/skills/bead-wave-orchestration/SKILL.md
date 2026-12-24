@@ -88,7 +88,9 @@ runs together. Chains come from the plan tool (`npx tsx
 .agents/skills/bead-branch-and-pr/scripts/stack.ts plan`), which turns an
 epic's full child set plus the bd "blocks" edges among them into an ordered
 forest of chains; non-linear graphs (cycles, forks, joins) fall back to a flat
-plan of singleton chains with a warning. Branch/stack conventions the chains
+plan of singleton chains with a warning. In a flat plan, `stackedOn[k]` names
+the blocker leaf that chain k may be stacked on, or is null; see "Chains
+stacked on a blocker" in step 2. Branch/stack conventions the chains
 follow: `git-workflow/stacking.md`.
 
 ### 1. Identify ready + enriched chains
@@ -100,7 +102,12 @@ Before spawning anything, the orchestrator:
 2. Each wave, reads the ready set (`bd ready --parent <epic>`) and
    schedules the remaining chains whose HEAD bead is ready. `bd` stays the
    source of cross-chain unblocking, but mid-chain beads are owned by
-   their chain runner and are never scheduled directly.
+   their chain runner and are never scheduled directly. Leave out every
+   **join stop**: a chain whose head waits for another chain's PR to
+   merge. `bd ready` lists such a head as soon as its blocker's bead
+   closes, which is before that PR merges. A join stop starts from
+   `main` once its head is ready and the PRs of all its blockers have
+   merged; run `git fetch origin main` first, so its branch contains them.
 3. Checks enrichment on chain heads before spawn (mid-chain beads are
    re-checked at dispatch time). For any unenriched bead, spawns a
    **general-purpose enrichment subagent** that populates the
@@ -122,6 +129,47 @@ checkout; each ADDITIONAL concurrent chain gets its own git worktree,
 with its agents dispatched at that cwd. The orchestrator owns the
 worktree lifecycle (create before the chain starts, remove when it
 finishes).
+
+**Chains stacked on a blocker.** Where `stackedOn[k]` names a blocker,
+chain k need not wait for the blocker's PR to merge: it is built on the
+blocker's branch straight after the blocker's level is submitted. The rules
+for such a pair are in `git-workflow/stacking.md` "When a stack exists".
+
+1. Create the blocker's level with `stack.ts create <blocker-branch> main
+   --chained`, even though its chain is a singleton, and submit it with
+   `--chained` after its auditors and build gate pass. Do everything that
+   normally follows a submit and precedes a level: a scheduled run writes
+   the Build state block and runs its checks before each new level.
+2. Check that `bd ready` lists chain k's head. `stackedOn` covers only
+   blockers inside the plan, so the head may still wait on a bead outside
+   the epic or on a `Decide:` leaf. If it is not listed, do not stack it:
+   chain k is a join stop. If it is listed but unenriched, enrich it first,
+   like any chain head.
+3. With the blocker's branch still checked out, run `stack.ts create
+   <branch> <blocker-branch> --chained` and dispatch the implementer.
+4. Run the level's per-bead auditors and build gate as usual.
+5. Scheduled run: `build.ts submit-check <root> --leaf <id> --base
+   <blocker-branch>`.
+6. `stack.ts submit <branch> --chained`.
+7. Set the PR's title and body. Scheduled run: `build.ts publish-pr`, then
+   record the level in the Build state block under chain k, not under the
+   blocker's chain. Attended run: as for any other level.
+
+Chain k runs in its blocker's slot: the pair holds that one slot of the
+3-chain cap until chain k finishes, and its worktree, if it has one, is
+kept until then.
+
+Chain k is a join stop instead when:
+
+- `stackedOn[k]` is null and its head has a blocker in another chain. A
+  blocker's first dependent keeps its one place even after closing, so a
+  later dependent stays null.
+- An earlier run submitted the blocker's level.
+- The run was cut, or a check before the level stopped it, after the
+  blocker's submit and before chain k's own submit. If chain k's head was
+  already claimed or closed, set it back to `open` (`bd update <id>
+  --status=open`) and discard its local branch. Left as it was, it reads
+  as work to redo now, and a scheduled root never parks on the merge.
 
 Implementers receive the canonical prompt from
 [`implementer-prompt-template`](../implementer-prompt-template/SKILL.md).
@@ -206,9 +254,10 @@ that level's submit)**
 **Per-chain verification pass (after a chain's levels complete)**
 
 - **cross-bead-integration-verifier** — run only if the chain has > 1
-  bead. It looks for conflicts, duplications, and inconsistencies
-  between the chain's beads that per-bead auditors miss because each
-  bead was verified in isolation.
+  bead; a stacked pair counts as one chain of two, checked once the
+  stacked level is submitted. It looks for conflicts, duplications, and
+  inconsistencies between the chain's beads that per-bead auditors miss
+  because each bead was verified in isolation.
 - **architecture-auditor (light pass)** — always. It reads product docs
   (mission.md, decisions.md, roadmap.md), diffs the chain's combined
   changes, and flags vision drift, decision violations, and conceptual
@@ -229,14 +278,19 @@ that level's submit)**
 
 ### 5. Cascade to the next wave
 
-Once every chain in the wave has finished:
+Once every chain in the wave has finished or halted:
 
 1. Run `bd ready --parent <epic>` to find newly unblocked chain heads
    (e.g. a chain that was waiting on a blocker outside its own chain).
+   Leave out join stops (step 1), which wait for the merge although
+   `bd ready` lists them. A chain stacked on a blocker does not wait for
+   this step: it was built straight after its blocker's submit (step 2).
 2. Return to step 1 of this lifecycle for the next wave of remaining
    chains.
-3. When no remaining chain has a ready head, proceed to the **Epic
-   completion sweep** (see below).
+3. When every chain has all its levels submitted, proceed to the **Epic
+   completion sweep** (see below). If any chain is halted, or cannot start yet (a
+   join stop, for one), the run ends without the sweep. A later run takes
+   up the waiting chains once what they wait for has cleared.
 
 ### Resuming an interrupted run
 
@@ -248,7 +302,13 @@ read from what was submitted, never from what the local checkout holds:
   the chain on (`git-workflow/stacking.md` "Worktree mode"). If a lower
   level merged in the meantime, catch the local stack up first per
   `git-workflow/stacking.md` "Merge ritual" (`stack.ts sync`).
-- **A level with no submitted PR is redone** from its bead — whatever
+- **A stacked pair is one checkout.** `gh stack checkout` of the stacked
+  chain's PR restores both levels; do not check out the blocker's PR
+  separately. If the blocker's PR exists and the stacked chain's does not,
+  the stacked chain is a join stop: reopen its head and discard its branch
+  as "Chains stacked on a blocker" says, and build it from `main` only
+  after the blocker's PR merges.
+- **Any other level with no submitted PR is redone** from its bead — whatever
   its local branch holds is never trusted as gated. The bead is
   dispatched again (reopened if it had closed) on a level created from
   its parent, then goes through its per-bead auditors and build gate as
@@ -368,9 +428,12 @@ a final comprehensive sweep before declaring the epic done.
    union of every chain's diff against `origin/main`, fetched first
    because local `main` can be stale. A bare `main...HEAD` sees only the
    chain checked out. With one chain the union is that chain's diff.
+   Treat a stacked pair as one stack, here and in the next step: its top
+   is the stacked chain's branch, which already contains the blocker's
+   level.
    ```bash
    git fetch origin main
-   git diff --name-only origin/main...<top>   # once per chain's top submitted branch; union the lists
+   git diff --name-only origin/main...<top>   # once per stack's top submitted branch; union the lists
    ```
 3. **Make the integration checkout.** The sweep's agents run in one
    local checkout that merges every chain's top level: a detached
@@ -382,7 +445,7 @@ a final comprehensive sweep before declaring the epic done.
    ```bash
    SCRATCHPAD=$(realpath <session scratchpad>); : "${SCRATCHPAD:?}"
    git worktree add --detach "$SCRATCHPAD/integration-check" origin/main
-   cd "$SCRATCHPAD/integration-check" && git merge --no-edit <chain-1-top>   # once per chain, in chain order
+   cd "$SCRATCHPAD/integration-check" && git merge --no-edit <chain-1-top>   # once per stack, in chain order
    ```
    A merge that conflicts is a sweep FAIL that no level owns, so the
    failure-handling flow cannot route it: `git merge --abort` in the

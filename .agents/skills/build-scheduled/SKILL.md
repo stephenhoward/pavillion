@@ -46,11 +46,13 @@ gh aliases, `npx tsx -e`, `git -C` and MCP merge tools reach around it.
 `validate-flags`, then `preflight --owner-pid $PPID`, then `gates`; each
 prints its readings and fails closed, and a failure ends the run with one
 report line. On `dryRun: true` run `build.ts dry-run` alone: no preflight,
-no lock, no write. Its `chain_plan` is the selected root's `stack.ts plan`
-output as printed, `stackedOn` included: per chain, the blocker leaf it may
-be stacked on, or null. The lock is one run per clone, its worktrees included; no repository setting is
-read. Preflight prints this run's own id (`run`): `write` and `release`
-take `--run <id>` and refuse another run's lock. Every exit after
+no lock, no write. Its `selected` line is the root's id, `none`, or
+`none (parked: <id>, …)`; a failed gate shows only in `gates`. Its
+`chain_plan` is the selected root's `stack.ts plan` output as printed,
+`stackedOn` included: per chain, the blocker leaf it may be stacked on, or
+null. The lock is one run per clone, its worktrees included; no repository
+setting is read. Preflight prints this run's own id (`run`): `write` and
+`release` take `--run <id>` and refuse another run's lock. Every exit after
 preflight, a failed gate included, ends with `release --run <id>`.
 
 `gates` prints the selection, with each skipped root and its reason. The
@@ -165,8 +167,15 @@ last block, never the local checkout. On top of it:
    A merged top of an unfinished chain stalls. `sync_first` means a
    recorded PR merged: run `stack.ts sync` first.
 2. `gh stack checkout <pr>` on each chain's `top` PR, each chain in its own
-   checkout (`git-workflow/stacking.md` "Worktree mode").
-3. Redo each leaf in `redo`. The only discard is a local reset or delete
+   checkout (`git-workflow/stacking.md` "Worktree mode"). A stacked
+   pair is the exception: it is one checkout, restored from the stacked
+   chain's PR alone (the wave skill's "Resuming an interrupted run"). To
+   find one, look for a `top` PR whose base is another chain's recorded
+   branch (`gh pr view <pr> --json baseRefName`).
+3. Redo each leaf in `redo`, except the head of a chain whose blocker in
+   another chain has an open PR: discard its `next` branch, set the leaf
+   back to `open` and do not redo it. The root then parks on that PR if
+   nothing else can be built. The only discard is a local reset or delete
    of that chain's `next` branch; a submitted branch is only ever reset to
    `origin/<branch>`. The budget-cut `wip: <bead-id> …` commit goes with
    the discard; if this rule ever keeps branch work, it stalls every cut.
@@ -182,8 +191,10 @@ and adds its report line; the lock is released when the firing ends.
 the firing may build the lane's next root. `gates` decides that, not the run:
 
 1. Write the root's stop block, or its `spec:built` write.
-2. Return the checkout to detached `origin/main`, remove the chain
-   worktrees, then run `stack.ts safe-to-start`.
+2. `git fetch origin main`: a PR that merged during the firing can unpark
+   the next root, whose branches must start from that merge. Return the
+   checkout to detached `origin/main`, remove the chain worktrees, then run
+   `stack.ts safe-to-start`.
 3. Re-run `gates --lane=<office>` (plain `gates` in a whole-queue run). Go
    on only if all of these hold:
    - the gates pass;
@@ -212,6 +223,7 @@ finding stalls the root (step `sweep`, finding in the stall file). On a pass:
    it with `publish-pr`: verifier names with verdicts (`security-auditor`
    and `privacy-auditor` pass or fail only), chain and changed-file counts,
    and the sibling chains' top PRs as `#<n>` (not a "Stacked on" line).
+   Both chains of a stacked pair get the report, each on its own PR.
 2. `validate-prs <root> --text`: every recorded PR's published title, body
    and branch; exit 1 stalls the root (step `text-check`).
 3. `write` with `--label spec:built --state-file <file> --firing ended`.
