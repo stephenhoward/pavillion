@@ -10,8 +10,8 @@
  *     TRUNK, STALL_REPORT_MAX, LANES, UNLABELLED_LANE
  *   Pure: validateFlags, parseLane, laneArgs, assertRootId, lockDecision,
  *     passingCi, queueGate, laneOf, filterLane,
- *     priorEpicGate, selectRoot, evaluateGates, scanNotes, parseBuildState,
- *     parseSpecState,
+ *     priorEpicGate, selectRoot, parkedOn, evaluateGates, scanNotes,
+ *     parseBuildState, parseSpecState,
  *     buildStateWriteArgs, stateWriteCommand, chainPlanInput,
  *     nextFiringCount, rootStillOurs, startDecision, resumePoint,
  *     formatBuildState, formatStallBlock, writeGuard, firingContext,
@@ -702,14 +702,65 @@ export function selectRoot(beads: BuildBead[], lane?: Lane): Selection {
   return { ...s, lane, unlabelled: s.root !== null && filtered.unlabelled.has(s.root) };
 }
 
+/** The ids a bead's `blocks` rows name, in either row shape `bd` prints. */
+function blockerIds(b: BuildBead): string[] {
+  return (b.dependencies ?? [])
+    .filter(d => (d.type ?? d.dependency_type) === 'blocks')
+    .flatMap(d => d.depends_on_id ?? d.id ?? []);
+}
+
 /** The first open `blocks` dependency of a root, read from every loaded bead (any lane); a blocker not loaded counts as not open. */
 function openBlocker(b: BuildBead, all: BuildBead[]): string | null {
-  for (const d of b.dependencies ?? []) {
-    if ((d.type ?? d.dependency_type) !== 'blocks') continue;
-    const id = d.depends_on_id ?? d.id;
-    if (id && all.some(o => o.id === id && o.status !== 'closed')) return id;
+  return blockerIds(b).find(id => all.some(o => o.id === id && o.status !== 'closed')) ?? null;
+}
+
+/**
+ * The waits that park a spec:building root, or null when it is not parked.
+ * A root is parked when no unfinished chain can build its next leaf and at
+ * least one waits on something only the maintainer can clear: another
+ * chain's open PR (`#<pr>`, first, ascending) or an open bead outside the
+ * chain plan (its id). `all` is every loaded bead, `plan` the chain plan of
+ * the root's children (block chain k is plan chain k, as in resumePoint).
+ * Anything unclear is not parked: a wrong null costs one idle firing, a
+ * wrong wait strands the root.
+ */
+export function parkedOn(root: BuildBead, all: BuildBead[], plan: string[][], openPrs: Set<number>): string[] | null {
+  const parsed = parseBuildState(root.notes);
+  if (!parsed.ok || parsed.state === null || parsed.state.stopped === 'stalled') return null;
+  const { chains } = parsed.state;
+  if (chains.length !== plan.length || chains.some((c, k) => c.levels.length > plan[k].length)) return null;
+
+  const byId = new Map(all.map(b => [b.id, b]));
+  const planned = new Map(plan.flatMap((ids, k) =>
+    ids.map((id, n) => [id, { chain: k, pr: chains[k].levels[n]?.pr }] as const)));
+  const prs = new Set<number>();
+  const beadIds = new Set<string>();
+
+  for (const [k, chain] of chains.entries()) {
+    if (chain.next === 'done') continue;
+    const next = byId.get(plan[k][chain.levels.length]);
+    if (!next) return null;
+    // An escalated leaf stays with the maintainer; resumePoint never redoes it either.
+    if (labelsOf(next).includes(NEEDS_HUMAN)) continue;
+    if (next.status !== 'open') return null;
+
+    let buildable = true;
+    for (const id of blockerIds(next)) {
+      const leaf = planned.get(id);
+      const open = leaf
+        ? leaf.chain !== k && (leaf.pr === undefined || openPrs.has(leaf.pr))
+        : (byId.get(id)?.status ?? 'closed') !== 'closed';
+      if (!open) continue;
+      buildable = false;
+      // A planned blocker with no recorded level is no wait: its own chain is judged in its turn.
+      if (!leaf) beadIds.add(id);
+      else if (leaf.pr !== undefined) prs.add(leaf.pr);
+    }
+    if (buildable) return null;
   }
-  return null;
+
+  const waits = [...[...prs].sort((a, b) => a - b).map(n => `#${n}`), ...[...beadIds].sort(compareIds)];
+  return waits.length ? waits : null;
 }
 
 function selectFrom(beads: BuildBead[], skipped: Skip[], all: BuildBead[]): Selection {
