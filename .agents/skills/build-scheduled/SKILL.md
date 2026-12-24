@@ -6,7 +6,8 @@ description: Use when running `/spawn-bead-workers --scheduled` (the unattended 
 # Build, scheduled
 
 The unattended mode of `/spawn-bead-workers`, modelled on `/plan
---scheduled`: at most one root per run, no human, a report. Chain
+--scheduled`: one root at a time, no human, a report. A run goes on to
+another root only as "Going on to the next root" below says. Chain
 mechanics stay [`bead-wave-orchestration`](../bead-wave-orchestration/SKILL.md)'s;
 this skill adds what goes around them. `build.ts` means
 `npx tsx .agents/skills/build-scheduled/scripts/build.ts` (no command: usage).
@@ -45,17 +46,47 @@ gh aliases, `npx tsx -e`, `git -C` and MCP merge tools reach around it.
 `validate-flags`, then `preflight --owner-pid $PPID`, then `gates`; each
 prints its readings and fails closed, and a failure ends the run with one
 report line. On `dryRun: true` run `build.ts dry-run` alone: no preflight,
-no lock, no write. The lock is one run per clone, its worktrees included; no repository setting is
+no lock, no write. Its `chain_plan` is the selected root's `stack.ts plan`
+output as printed, `stackedOn` included: per chain, the blocker leaf it may
+be stacked on, or null. The lock is one run per clone, its worktrees included; no repository setting is
 read. Preflight prints this run's own id (`run`): `write` and `release`
 take `--run <id>` and refuse another run's lock. Every exit after
 preflight, a failed gate included, ends with `release --run <id>`.
 
-`gates` prints the selection: a `spec:building` root resumes first,
-otherwise the highest-priority `spec:ready` root, earliest ready among
-equals, with each skipped root and its reason. Time ready is a label-event
-time when bd supplies one, else the root's last `## Spec state` line (written
-by the planner's `spec:ready` write), else its `updated_at`; the selection and the gate reading name the pick's priority and
-which source its time came from.
+`gates` prints the selection, with each skipped root and its reason. The
+`spec:building` root with the lowest id that is neither held (`build:hold`,
+`needs-human`) nor parked resumes, ahead of every `spec:ready` root. With
+none to resume, the highest-priority `spec:ready` root starts, earliest
+ready among equals. Time ready is a label-event time when bd supplies one,
+else the root's last `## Spec state` line (written by the planner's
+`spec:ready` write), else its `updated_at`; the selection and the gate
+reading name the pick's priority and which source its time came from.
+
+**Parked.** A `spec:building` root is parked when no unfinished chain can
+build its next leaf and at least one waits on something only the maintainer
+can clear: another chain's recorded PR that is still open, or an open bead
+outside the chain plan, such as a `Decide:` leaf. `gates` works this out
+afresh each time; there is no label for it. A parked root is skipped as
+`parked: waiting on #<pr>, <bead-id>`, is listed in `selection.parked`, and
+takes no firings. Once a PR merges or a bead closes and a chain can build
+again, the root is no longer parked and resumes as above. A root the
+maintainer has moved back from `spec:stalled` is not parked until a run
+writes its next block, whatever it waits on.
+
+**Two roots a lane.** A `spec:ready` root starts only while its own lane
+holds fewer than two open `spec:building` roots, held and parked ones
+included. When nothing resumes, a root kept out this way is skipped as
+`lane <office> holds <n> spec:building roots (the cap)`. Selection never
+starts a third. A maintainer who moves a `spec:stalled` root back to
+`spec:building` can exceed the cap: those roots still resume, and no new one
+starts until fewer than two are left.
+
+**Open PRs.** The prior-epic gate (`prior-epic-in-review`) passes on a
+`spec:built` root whose recorded PRs are still open and names them, so an
+epic waiting for review does not hold its lane. It fails when the
+root has no Build state block. It also fails when the last block is malformed
+and either no PR can be read from it or a PR read from it is still open. The review-queue gate (`queue`) is the only limit on open
+PRs; it also runs on a resume and before each new level.
 
 **Lanes.** `--scheduled --lane=<office>` (`product`, `engineering` or
 `operations`, at most once) restricts the run to one office's roots:
@@ -77,8 +108,8 @@ the firing, not to the root: the dry run's root is where the firing starts,
 and a root it goes on to is built in the same worktree.
 
 `build:hold` is maintainer-only. Never dispatch a `decision`-type
-`Decide:` leaf; if the only open leaves are blocked on one, note it on the
-root and in the report, and leave the root `spec:building`.
+`Decide:` leaf: it is outside the chain plan and the maintainer closes it. A
+root whose only open leaves are blocked on one is parked, like any other wait.
 
 ## Labels and the kill switch
 
@@ -91,12 +122,17 @@ the write guard, then **one** `bd update` with the label flags and
   sweep's flow; **`spec:stalled`** on any failure the retries cannot clear.
   Only the maintainer moves a root out of `spec:built` or `spec:stalled`.
 - A stall takes `--stall-step`, a closed vocabulary the script checks, and
-  the investigator's report as `--stall-file`. No failure text is ever typed
-  on a command line. If a stall `write` is refused, report it and stop.
+  the investigator's report as `--stall-file`. A stall no investigator
+  looked at (`firing-limit`, for one) still needs the file: put the script's
+  own refusal or reading in it. No failure text is ever typed on a command
+  line. If a stall `write` is refused, report it and stop.
 
-**Kill switch.** Run `still-ours <root>` before every level start;
-`submit-check`, `publish-pr` and `write` apply it themselves. On exit 1,
-stop there, write nothing more, and add one report line.
+**Kill switch.** Run `still-ours <root>` before every level start. It refuses
+`spec:ready`, so for such a root run it first right after the `spec:building`
+write. `submit-check`, `publish-pr` and `write` apply the same check
+themselves, except that a `write` over `spec:ready` (the first
+`spec:building`, or a stall before it) checks that the root is still
+`spec:ready` and not held. On exit 1, stop there, write nothing more, and add one report line.
 
 ## Build state
 

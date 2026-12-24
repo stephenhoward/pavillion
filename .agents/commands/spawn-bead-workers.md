@@ -176,7 +176,7 @@ If a prior run was interrupted:
 4. Re-run the Phase 2 enrichment gate on the remaining ready beads.
 5. Resume from the current wave state, reusing the standard Phase 3-6 flow.
 
-An interrupted scheduled run needs no `--resume`: the next `--scheduled` firing resumes its `spec:building` root from the root's last Build state block ([`build-scheduled`](../skills/build-scheduled/SKILL.md) "Resume and stop points"), and Phase 1 refuses that root attended.
+An interrupted scheduled run needs no `--resume`: a later `--scheduled` firing resumes the root from its last Build state block once selection picks it (not held or parked, lowest id first) ([`build-scheduled`](../skills/build-scheduled/SKILL.md) "Resume and stop points"), and Phase 1 refuses that root attended.
 
 ### Scheduled
 
@@ -191,8 +191,10 @@ See "Scheduled mode" below.
 
 ## Scheduled mode (`--scheduled`)
 
-Unattended run: no questions, at most one root per run, a report file per
-run. The whole mode is the
+Unattended run: no questions, one root at a time, a report file per run. A
+run may go on to the lane's next root, and selection starts no root in a
+lane that already holds two `spec:building` ones. An epic waiting for review
+does not hold its lane; the review-queue gate limits open PRs. The whole mode is the
 [`build-scheduled`](../skills/build-scheduled/SKILL.md) skill. Load it and
 follow it; the phases above apply only as its Overrides list says.
 `--scheduled --dry-run` prints what a run would read and write, and changes
