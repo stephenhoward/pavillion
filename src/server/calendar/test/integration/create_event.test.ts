@@ -151,6 +151,65 @@ describe('Event API', () => {
     expect(postStub.called,"post to remote inbox").toBe(true);
   });
 
+  describe('whole-event status', () => {
+    beforeEach(() => {
+      const getStub = sinon.stub(axios, 'get');
+      sinon.stub(axios, 'post');
+      sinon.stub(CalendarActorService.prototype, 'signActivity').resolves({
+        keyId: 'https://local.test/calendars/testcalendar#main-key',
+        signature: 'mock-signature-base64',
+        algorithm: 'rsa-sha256',
+        headers: '(request-target) host date digest',
+        date: new Date().toUTCString(),
+      });
+      env.stubRemoteCalendar(getStub, 'remotedomain', 'testcalendar');
+    });
+
+    const createWithStatus = async (authKey: string, status: string) => {
+      const created = await env.authPost(authKey, '/api/v1/events', {
+        calendarId: calendar.id,
+        content: { en: { name: 'Status Event', description: 'One event' } },
+        status,
+      });
+      expect(created.status, 'event created').toBe(201);
+      // The ActivityPub listener writes after the request returns, on the one
+      // connection in-memory SQLite has; wait for its row before writing again.
+      await waitFor(async () => (await EventObjectEntity.count({ where: { event_id: created.body.id } })) > 0);
+      return created.body;
+    };
+
+    it('createEvent: should create a scheduled event when the body says cancelled', async () => {
+      const authKey = await env.login(userEmail, userPassword);
+      const created = await createWithStatus(authKey, 'cancelled');
+
+      expect(created.status, 'status in the response').toBe('scheduled');
+      const stored = await EventEntity.findByPk(created.id);
+      expect(stored?.status, 'status stored').toBe('scheduled');
+    });
+
+    it.each([
+      { storedStatus: 'scheduled', sentStatus: 'cancelled' },
+      { storedStatus: 'cancelled', sentStatus: 'scheduled' },
+    ])('updateEvent: should leave a $storedStatus event $storedStatus when the body says $sentStatus', async ({ storedStatus, sentStatus }) => {
+      const authKey = await env.login(userEmail, userPassword);
+      const { id } = await createWithStatus(authKey, 'scheduled');
+      await EventEntity.update({ status: storedStatus }, { where: { id } });
+
+      const updated = await env.authPut(authKey, `/api/v1/events/${id}`, {
+        calendarId: calendar.id,
+        content: { en: { name: 'Edited Event', description: 'One event' } },
+        externalUrl: 'https://example.com/edited',
+        urlPrompt: 'more_info',
+        status: sentStatus,
+      });
+      expect(updated.status, 'event updated').toBe(200);
+
+      const stored = await EventEntity.findByPk(id);
+      expect(stored?.external_url, 'the edit was saved').toBe('https://example.com/edited');
+      expect(stored?.status, 'status stored').toBe(storedStatus);
+    });
+  });
+
   describe('schedule zone', () => {
     let savedDefaultZone: typeof Settings.defaultZone;
 

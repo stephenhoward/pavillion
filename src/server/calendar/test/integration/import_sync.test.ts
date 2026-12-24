@@ -275,6 +275,45 @@ describe('SyncService integration', () => {
   });
 
   // --------------------------------------------------------------------------
+  // Whole-event status: a feed never sets it
+  // --------------------------------------------------------------------------
+
+  describe('whole-event status', () => {
+    it('a re-sync whose VEVENT turned STATUS:CANCELLED updates the event and leaves it scheduled', async () => {
+      const source = await createVerifiedSource();
+      const syncFeed = async (contentHash: string, event: VEvent) => {
+        fetcherStub.fetch.resolves({
+          outcome: 'ok',
+          httpStatus: 200,
+          body: Buffer.from('BEGIN:VCALENDAR'),
+          contentHash,
+          etag: undefined,
+          bytesReceived: 1,
+        });
+        parseICSFake = () => ({ a: event });
+        return syncService.syncSource({ account: testAccount, importSourceId: source.id });
+      };
+      const uid = 'status-a@example.test';
+
+      const first = await syncFeed('HASH-STATUS-1', makeVEvent({ uid, status: 'CONFIRMED' }));
+      expect(first.eventsCreated).toBe(1);
+
+      const second = await syncFeed('HASH-STATUS-2', makeVEvent({
+        uid,
+        summary: 'Sample, called off',
+        status: 'CANCELLED',
+        sequence: '1',
+        lastmodified: makeDtz('2026-04-23T10:00:00Z'),
+      } as Partial<VEvent>));
+      expect(second.eventsUpdated).toBe(1);
+
+      const origin = await EventImportOriginEntity.findOne({ where: { import_source_id: source.id } });
+      const stored = await EventEntity.findByPk(origin!.event_id);
+      expect(stored?.status).toBe('scheduled');
+    });
+  });
+
+  // --------------------------------------------------------------------------
   // Rate limiting
   // --------------------------------------------------------------------------
 
@@ -673,8 +712,8 @@ describe('SyncService integration', () => {
       sandbox.restore();
     });
 
-    /** A VCALENDAR file carrying one VEVENT per uid. */
-    function icsFile(uids: string[]): Buffer {
+    /** A VCALENDAR file carrying one VEVENT per uid, each with any extra property lines given. */
+    function icsFile(uids: string[], extraLines: string[] = []): Buffer {
       const vevents = uids.map((uid) =>
         'BEGIN:VEVENT\r\n'
         + `UID:${uid}\r\n`
@@ -682,6 +721,7 @@ describe('SyncService integration', () => {
         + 'DTSTART:20260422T100000Z\r\n'
         + 'DTEND:20260422T110000Z\r\n'
         + `SUMMARY:Dispatch ${uid}\r\n`
+        + extraLines.map((line) => `${line}\r\n`).join('')
         + 'END:VEVENT\r\n',
       ).join('');
       return Buffer.from(
@@ -782,6 +822,17 @@ describe('SyncService integration', () => {
       const origins = await EventImportOriginEntity.findAll({ where: { import_source_id: source.id } });
       expect(origins).toHaveLength(2);
       expect(await EventObjectEntity.count({ where: { event_id: origins.map((o) => o.event_id) } })).toBe(2);
+    });
+
+    it('a file whose VEVENT carries STATUS:CANCELLED imports a scheduled event', async () => {
+      const { source, run } = await apCalendarInterface.createImportSourceFromFile(
+        testAccount, apCalendar.id, icsFile(['cancelled@example.test'], ['STATUS:CANCELLED']), 'cancelled.ics',
+      );
+
+      expect(run.eventsCreated).toBe(1);
+      const origin = await EventImportOriginEntity.findOne({ where: { import_source_id: source.id } });
+      const stored = await EventEntity.findByPk(origin!.event_id);
+      expect(stored?.status).toBe('scheduled');
     });
 
     it('returns at the bound with the unsettled emission counted while its handler still runs', async () => {

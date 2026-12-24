@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { DateTime } from 'luxon';
-import { CalendarEvent, CalendarEventSchedule } from '@/common/model/events';
+import { CalendarEvent, CalendarEventSchedule, EVENT_STATUS_VALUES } from '@/common/model/events';
 
 describe('CalendarEvent.sourceCalendar', () => {
 
@@ -203,6 +203,26 @@ describe('CalendarEvent.mediaFocalPoint', () => {
     expect(restored.mediaFocalPointX).toBe(0.1);
     expect(restored.mediaFocalPointY).toBe(0.9);
     expect(restored.mediaZoom).toBe(1.5);
+  });
+});
+
+describe('CalendarEvent.status', () => {
+  it('defaults to scheduled on a new event and when absent from fromObject()', () => {
+    expect(new CalendarEvent('evt-1', 'cal-1').status).toBe('scheduled');
+    expect(CalendarEvent.fromObject({ id: 'evt-1', calendarId: 'cal-1' }).status).toBe('scheduled');
+  });
+
+  it.each(EVENT_STATUS_VALUES)('round-trips %s through toObject/fromObject', (status) => {
+    const event = new CalendarEvent('evt-1', 'cal-1');
+    event.status = status;
+
+    const obj = event.toObject();
+    expect(obj.status).toBe(status);
+    expect(CalendarEvent.fromObject(obj).status).toBe(status);
+  });
+
+  it.each(['postponed', 'CANCELLED', '', null, 1])('reads the unknown value %j as scheduled', (status) => {
+    expect(CalendarEvent.fromObject({ id: 'evt-1', calendarId: 'cal-1', status }).status).toBe('scheduled');
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { EventEntity } from '../entity/event';
-import { CalendarEvent } from '@/common/model/events';
+import { CalendarEvent, EVENT_STATUS_VALUES } from '@/common/model/events';
 
 describe('EventEntity Schema - Calendar ID Support', () => {
   let uuidIdentifier: string;
@@ -103,5 +103,22 @@ describe('EventEntity Schema - Calendar ID Support', () => {
     const roundTripped = entity.toModel();
     expect(roundTripped.externalUrl).toBeNull();
     expect(roundTripped.urlPrompt).toBeNull();
+  });
+
+  it.each(EVENT_STATUS_VALUES)('should round-trip status %s from model through entity back to model', (status) => {
+    const event = new CalendarEvent(eventId, uuidIdentifier, '/testcalendar/event-1');
+    event.status = status;
+
+    const entity = EventEntity.fromModel(event);
+    expect(entity.status).toBe(status);
+    expect(entity.toModel().status).toBe(status);
+  });
+
+  it('should default status to scheduled, and read an unknown stored value as scheduled', () => {
+    const entity = EventEntity.build({ id: eventId, calendar_id: uuidIdentifier });
+    expect(entity.status).toBe('scheduled');
+
+    entity.status = 'postponed';
+    expect(entity.toModel().status).toBe('scheduled');
   });
 });
