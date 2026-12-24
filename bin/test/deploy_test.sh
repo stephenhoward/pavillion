@@ -1999,8 +1999,8 @@ assert_directory_remedy "$output" "$ws" "upgrade"
 assert_eq "yes" "$(cmp -s "${ws}/.env" "${ws}/saved.env" && echo yes || echo no)" ".env is byte-identical"
 assert_eq "no" "$(composed_up "$ws")" "the run never reaches docker compose up"
 
-echo "test: the directory remedy quotes an install path with a space"
-ws="$(main_ws)/my site"
+echo "test: the directory remedy quotes an install path with a space and a backslash"
+ws="$(main_ws)/my \\;site"
 mkdir -p "${ws}/config/local.yaml"
 cp -R "${ws%/*}/bin" "${ws}/"
 output=$(with_deploy "$ws" require_local_yaml_not_directory 2>&1; echo "EXIT:$?")

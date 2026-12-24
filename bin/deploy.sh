@@ -190,10 +190,12 @@ else
   C_RED=""; C_GREEN=""; C_YELLOW=""; C_BLUE=""; C_BOLD=""; C_RESET=""
 fi
 
-log_info()    { echo -e "${C_BLUE}[INFO]${C_RESET} $*"; }
-log_success() { echo -e "${C_GREEN}[OK]${C_RESET} $*"; }
-log_warn()    { echo -e "${C_YELLOW}[WARN]${C_RESET} $*"; }
-log_error()   { echo -e "${C_RED}[ERROR]${C_RESET} $*" >&2; }
+# printf, not echo -e: a backslash in a message, such as one in a shell-quoted
+# path, must print as it is.
+log_info()    { printf '%s\n' "${C_BLUE}[INFO]${C_RESET} $*"; }
+log_success() { printf '%s\n' "${C_GREEN}[OK]${C_RESET} $*"; }
+log_warn()    { printf '%s\n' "${C_YELLOW}[WARN]${C_RESET} $*"; }
+log_error()   { printf '%s\n' "${C_RED}[ERROR]${C_RESET} $*" >&2; }
 
 print_help() {
   sed -n '/^# bin\/deploy.sh/,/^$/p' "$0" | sed 's/^# \{0,1\}//'
