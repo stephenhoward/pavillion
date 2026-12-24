@@ -1958,12 +1958,29 @@ yes|yes|upgrade
 yes|dir|upgrade
 TABLE
 
+# assert_directory_remedy <output> <ws> <run>: the refusal names, in order, the
+# removal of the failed run's containers, the rmdir and the re-run, and the
+# script ran none of it.
+assert_directory_remedy() {
+  local output="$1" ws="$2" run="$3" removal rmdir_step rerun
+  removal=$(printf '%s\n' "$output" | grep -n -F "cd ${ws} && docker compose rm --stop --force app worker" | cut -d: -f1 || true)
+  rmdir_step=$(printf '%s\n' "$output" | grep -n -F "rmdir ${ws}/config/local.yaml" | cut -d: -f1 || true)
+  rerun=$(printf '%s\n' "$output" | grep -n -F "re-run bin/deploy.sh" | cut -d: -f1 || true)
+  assert_eq "yes" "$([[ -n "$removal" && -n "$rmdir_step" && -n "$rerun" ]] \
+    && (( removal < rmdir_step && rmdir_step < rerun )) && echo yes || echo no)" \
+    "${run}: the error says to remove the app and worker containers, then rmdir, then re-run"
+  assert_contains "$output" "deletes no data" "${run}: the error says removing the containers deletes no data"
+  assert_eq "" "$(cat "${ws}/docker.log" 2>/dev/null || true)" "${run}: the run makes no docker call, so it removes no container"
+  assert_eq "yes" "$([[ -d "${ws}/config/local.yaml" ]] && echo yes || echo no)" "${run}: the run leaves the directory in place"
+}
+
 echo "test: an install refuses a config/local.yaml that is a directory, before writing anything"
 ws=$(main_ws)
 mkdir "${ws}/config/local.yaml"
 output=$(deploy_main "$ws" -- --domain=events.example.org)
 assert_eq "1" "${output##*EXIT:}" "a directory at config/local.yaml exits 1"
 assert_contains "$output" "config/local.yaml is a directory" "the error says config/local.yaml is a directory"
+assert_directory_remedy "$output" "$ws" "install"
 assert_eq "" "$(printf '%s\n' "$output" | grep -F "Created config/local.yaml" || true)" "the run does not claim to have created config/local.yaml"
 assert_eq "no" "$([[ -e "${ws}/.env" || -e "${ws}/.deploy-state" ]] && echo yes || echo no)" \
   "no .env or .deploy-state is written"
@@ -1978,8 +1995,19 @@ cp "${ws}/.env" "${ws}/saved.env"
 output=$(deploy_main "$ws")
 assert_eq "1" "${output##*EXIT:}" "a directory at config/local.yaml with .env present exits 1"
 assert_contains "$output" "config/local.yaml is a directory" "the error says config/local.yaml is a directory"
+assert_directory_remedy "$output" "$ws" "upgrade"
 assert_eq "yes" "$(cmp -s "${ws}/.env" "${ws}/saved.env" && echo yes || echo no)" ".env is byte-identical"
 assert_eq "no" "$(composed_up "$ws")" "the run never reaches docker compose up"
+
+echo "test: the directory remedy quotes an install path with a space"
+ws="$(main_ws)/my site"
+mkdir -p "${ws}/config/local.yaml"
+cp -R "${ws%/*}/bin" "${ws}/"
+output=$(with_deploy "$ws" require_local_yaml_not_directory 2>&1; echo "EXIT:$?")
+assert_eq "1" "${output##*EXIT:}" "require_local_yaml_not_directory returns 1"
+quoted=$(printf '%q' "$ws")
+assert_contains "$output" "cd ${quoted} && docker compose rm" "the cd path is quoted"
+assert_contains "$output" "rmdir ${quoted}/config/local.yaml" "the rmdir path is quoted"
 
 echo "test: write_local_yaml refuses a directory at config/local.yaml"
 ws=$(main_ws)

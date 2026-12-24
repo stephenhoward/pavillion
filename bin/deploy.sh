@@ -635,12 +635,22 @@ prompt_domain() {
 
 # require_local_yaml_not_directory: return 1, with the remedy, when
 # config/local.yaml is a directory — what Docker creates for the bind mount
-# when docker compose up runs before the file exists. Writes nothing.
+# when docker compose up runs before the file exists. The remedy removes the
+# app and worker containers first: a container keeps the directory mount it was
+# created with, and docker compose up restarts it rather than replacing it, so
+# it cannot start once config/local.yaml is a file. Writes and removes nothing.
 require_local_yaml_not_directory() {
   local target="${REPO_ROOT}/config/local.yaml"
   [[ -d "$target" ]] || return 0
+  # Quoted, so the commands can be pasted whatever the install path contains.
   log_error "config/local.yaml is a directory, not a file. Docker creates one when docker compose up"
-  log_error "  runs before config/local.yaml exists. Remove it (rmdir ${target}) and re-run bin/deploy.sh."
+  log_error "  runs before config/local.yaml exists."
+  log_error "  1. Remove the containers that run created. This deletes no data: the database, media"
+  log_error "     and backups are in Docker volumes, which stay."
+  log_error "       cd $(printf '%q' "$REPO_ROOT") && docker compose rm --stop --force app worker"
+  log_error "  2. Remove the directory:"
+  log_error "       rmdir $(printf '%q' "$target")"
+  log_error "  3. Then re-run bin/deploy.sh."
   return 1
 }
 
