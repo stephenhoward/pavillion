@@ -6,7 +6,7 @@ import { Account } from "@/common/model/account";
 import { Calendar } from "@/common/model/calendar";
 import { CalendarMemberEntity } from "@/server/calendar/entity/calendar_member";
 import type { CalendarActor } from "@/server/activitypub/entity/calendar_actor";
-import { CalendarEvent, CalendarEventContent, compareEventsByStart, CalendarEventSchedule, UrlPrompt, URL_PROMPT_VALUES } from "@/common/model/events";
+import { CalendarEvent, CalendarEventContent, compareEventsByStart, CalendarEventSchedule, EventStatus, UrlPrompt, URL_PROMPT_VALUES } from "@/common/model/events";
 import { EventCategory } from "@/common/model/event_category";
 import { EventLocation, validateLocationHierarchy } from "@/common/model/location";
 import { EventContentEntity, EventEntity, EventScheduleEntity } from "@/server/calendar/entity/event";
@@ -1470,6 +1470,124 @@ class EventService {
     }
 
     return event;
+  }
+
+  /**
+   * Cancels a whole event. The event keeps its dates, content and reposts;
+   * it is not hidden. Cancelling a cancelled event changes nothing.
+   *
+   * A one-off event may already carry a shown cancellation of its only date.
+   * That row is removed in the same write, so the event has one cancellation.
+   *
+   * @param account - The account cancelling; must be able to edit the event's calendar
+   * @param eventId - The ID of the event to cancel
+   * @returns the event as stored afterwards
+   * @throws EventNotFoundError if no such event exists
+   * @throws InsufficientCalendarPermissionsError if the event is remote, or
+   *   the account cannot edit its calendar
+   */
+  async cancelEvent(account: Account, eventId: string): Promise<CalendarEvent> {
+    return this.setEventStatus(account, eventId, 'cancelled');
+  }
+
+  /**
+   * Restores a cancelled event to scheduled. Restoring a scheduled event
+   * changes nothing. Cancellations of single dates are left as they are.
+   *
+   * @param account - The account restoring; must be able to edit the event's calendar
+   * @param eventId - The ID of the event to restore
+   * @returns the event as stored afterwards
+   * @throws EventNotFoundError if no such event exists
+   * @throws InsufficientCalendarPermissionsError if the event is remote, or
+   *   the account cannot edit its calendar
+   */
+  async restoreEvent(account: Account, eventId: string): Promise<CalendarEvent> {
+    return this.setEventStatus(account, eventId, 'scheduled');
+  }
+
+  /**
+   * Writes an event's status and emits one `eventUpdated` if it changed.
+   */
+  private async setEventStatus(account: Account, eventId: string, status: EventStatus): Promise<CalendarEvent> {
+    if (!eventId || (typeof eventId === 'string' && eventId.trim() === '')) {
+      throw new ValidationError('Event ID is required');
+    }
+
+    if (!isValidUuidV4(eventId)) {
+      throw new ValidationError('Invalid UUID format in event ID');
+    }
+
+    const eventEntity = await EventEntity.findByPk(eventId);
+    if (!eventEntity) {
+      throw new EventNotFoundError('Event not found');
+    }
+
+    // Only the owning instance may change a remote event's status.
+    if (!eventEntity.calendar_id) {
+      throw new InsufficientCalendarPermissionsError('Cannot change the status of a remote event');
+    }
+
+    const calendar = await this.calendarService.getCalendar(eventEntity.calendar_id);
+    if (!calendar) {
+      throw new EventNotFoundError('Event not found');
+    }
+
+    const calendars = await this.calendarService.editableCalendarsForUser(account);
+    if (!calendars.some(c => c.id === calendar.id)) {
+      throw new InsufficientCalendarPermissionsError('Insufficient permissions to modify events in this calendar');
+    }
+
+    const changed = await db.transaction(async (transaction) => {
+      // Read under a row lock, so of two concurrent requests only one sees a
+      // change to make and only one emits.
+      const current = await EventEntity.findByPk(eventId, {
+        transaction,
+        lock: Transaction.LOCK.NO_KEY_UPDATE,
+      });
+      if (!current) {
+        throw new EventNotFoundError('Event not found');
+      }
+      if (current.status === status) {
+        return false;
+      }
+
+      await current.update({ status }, { transaction });
+      if (status === 'cancelled') {
+        await this.removeOneOffDateCancellation(eventId, transaction);
+      }
+      return true;
+    });
+
+    const event = await this.getEventById(eventId);
+    if (changed) {
+      // Instance rows hold no status, so they need no rebuild.
+      this.eventBus.emit('eventUpdated', { calendar, event, skipRebuild: true });
+    }
+    return event;
+  }
+
+  /**
+   * Removes the shown cancellation of a one-off event's only date. Does
+   * nothing for any other event, and leaves a hidden date hidden.
+   */
+  private async removeOneOffDateCancellation(eventId: string, transaction: Transaction): Promise<void> {
+    const rows = await EventScheduleEntity.findAll({ where: { event_id: eventId }, transaction });
+    const positives = rows.filter(row => !row.is_exclusion);
+    if (positives.length !== 1 || positives[0].frequency) {
+      return;
+    }
+
+    // Exclusions are stored in UTC and the schedule in the event's zone, so
+    // the stored digits differ; compare instants.
+    const start = positives[0].toModel().startDate?.toMillis();
+    if (start === undefined) {
+      return;
+    }
+    for (const row of rows) {
+      if (row.is_exclusion && !row.hide_from_public && row.toModel().startDate?.toMillis() === start) {
+        await row.destroy({ transaction });
+      }
+    }
   }
 
   /**
