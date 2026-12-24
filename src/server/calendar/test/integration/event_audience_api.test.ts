@@ -1,16 +1,19 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { EventEmitter } from 'events';
 import request from 'supertest';
+import { Op } from 'sequelize';
 
 import { Calendar } from '@/common/model/calendar';
 import { EVENT_AUDIENCE_VALUES, EventAudience } from '@/common/model/events';
 import AccountService from '@/server/accounts/service/account';
 import AccountsInterface from '@/server/accounts/interface';
+import { ActivityPubOutboxMessageEntity } from '@/server/activitypub/entity/activitypub';
 import CalendarInterface from '@/server/calendar/interface';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
 import { CalendarEntity } from '@/server/calendar/entity/calendar';
 import { EventEntity } from '@/server/calendar/entity/event';
+import { waitFor } from '@/server/common/test/helpers/emit-and-settle';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 
 /**
@@ -43,7 +46,17 @@ describe('Event audience — HTTP API (integration)', () => {
   const createEvent = async (audience: EventAudience): Promise<string> => {
     const response = await postEvent({ audience });
     expect(response.status).toBe(201);
-    return response.body.id;
+    const eventId: string = response.body.id;
+
+    // POST /events returns before the ActivityPub eventCreated handler is done.
+    // It opens a transaction, which would collide with the one an update opens
+    // on the single SQLite connection. Its last writes are the outbox rows for
+    // the Event and its Note, so it is finished once both are delivered.
+    await waitFor(async () => await ActivityPubOutboxMessageEntity.count({
+      where: { id: { [Op.like]: `%${eventId}%` }, processed_time: { [Op.ne]: null } },
+    }) === 2, { timeoutMs: 8000 });
+
+    return eventId;
   };
 
   const setDefault = (audience: EventAudience) =>

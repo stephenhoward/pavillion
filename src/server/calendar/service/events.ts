@@ -6,7 +6,7 @@ import { Account } from "@/common/model/account";
 import { Calendar } from "@/common/model/calendar";
 import { CalendarMemberEntity } from "@/server/calendar/entity/calendar_member";
 import type { CalendarActor } from "@/server/activitypub/entity/calendar_actor";
-import { CalendarEvent, CalendarEventContent, compareEventsByStart, CalendarEventSchedule, EventAudience, EventStatus, UrlPrompt, URL_PROMPT_VALUES, isEventAudience } from "@/common/model/events";
+import { CalendarEvent, CalendarEventContent, compareEventsByStart, CalendarEventSchedule, EventStatus, UrlPrompt, URL_PROMPT_VALUES } from "@/common/model/events";
 import { EventCategory } from "@/common/model/event_category";
 import { EventLocation, validateLocationHierarchy } from "@/common/model/location";
 import { EventContentEntity, EventEntity, EventScheduleEntity } from "@/server/calendar/entity/event";
@@ -27,6 +27,7 @@ import type MediaInterface from '@/server/media/interface';
 import type ActivityPubInterface from '@/server/activitypub/interface';
 import { EventNotFoundError, InsufficientCalendarPermissionsError, CalendarNotFoundError, BulkEventsNotFoundError, MixedCalendarEventsError, CategoriesNotFoundError, LocationValidationError, InvalidExternalUrlError, SpaceLocationMismatchError } from '@/common/exceptions/calendar';
 import { ValidationError } from '@/common/exceptions/base';
+import { EventAudience, isEventAudience } from '@/common/model/events';
 import { sanitizeImageAlt, validateContentImageAlts, validateImageAlt } from '@/server/calendar/service/image_alt';
 import { truncateDescription } from '@/server/calendar/service/description_limit';
 import { validateContentLanguages, foldContentLanguages } from '@/server/calendar/service/language_code';
@@ -108,7 +109,8 @@ function validateAudience(value: unknown): EventAudience {
 
 /**
  * Copies event params without the audience, which the remote-editor envelope
- * does not carry: the calendar's own instance decides it.
+ * does not carry. The calendar's own instance stores 'open' for a new event,
+ * whatever that calendar's default, and leaves an existing event's as it is.
  */
 function withoutAudience(eventParams: Record<string, any>): Record<string, any> {
   const params = { ...eventParams };

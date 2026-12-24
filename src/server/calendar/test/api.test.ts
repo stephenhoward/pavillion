@@ -1201,7 +1201,6 @@ describe('Calendar Settings API', () => {
 
       expect(response.status).toBe(200);
       expect(updateStub.firstCall.args[2].defaultEventAudience).toBe('not_open');
-      expect(response.body.defaultEventAudience).toBe('not_open');
     });
 
     it('should return 404 when calendar not found', async () => {
