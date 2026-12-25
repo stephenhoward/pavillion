@@ -1654,6 +1654,14 @@ assert_eq "COMPOSE_PROFILES=standalone" "$(grep '^COMPOSE_PROFILES=' "${ws}/env_
   "COMPOSE_PROFILES=standalone is in .env before docker compose up"
 assert_eq "DOMAIN=events.example.org" "$(grep '^DOMAIN=' "${ws}/env_at_up" || true)" "standalone install also writes DOMAIN"
 
+echo "test: install with standalone in the shell and another profile in .env warns and keeps the line"
+ws=$(main_ws)
+printf 'COMPOSE_PROFILES=foo\n' > "${ws}/.env"
+output=$(deploy_main "$ws" COMPOSE_PROFILES=standalone -- --domain=events.example.org --install-only)
+assert_eq "0" "${output##*EXIT:}" "install with a stored profile exits 0"
+assert_eq "1" "$(count_lines "$(warn_lines "$output")" 'COMPOSE_PROFILES=foo')" "one warning names the line to change"
+assert_eq "COMPOSE_PROFILES=foo" "$(grep '^COMPOSE_PROFILES=' "${ws}/.env" || true)" ".env keeps its one COMPOSE_PROFILES line"
+
 echo "test: install with an invalid --domain exits 1 and writes no domain"
 ws=$(main_ws)
 output=$(deploy_main "$ws" -- '--domain=Events.example.org')
@@ -1707,6 +1715,60 @@ ws=$(upgrade_ws events.example.org)
 save_files "$ws"
 output=$(deploy_main "$ws" -- --skip-git-pull)
 assert_eq "0" "${output##*EXIT:}" "non-standalone upgrade exits 0"
+assert_eq "yes" "$(files_unchanged "$ws")" ".env and config/local.yaml are byte-identical"
+
+echo "test: upgrade with standalone only in the shell records it, so a plain re-run still checks the proxy"
+ws=$(upgrade_ws events.example.org)
+output=$(deploy_main "$ws" COMPOSE_PROFILES=standalone -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "upgrade with a shell profile exits 0"
+assert_eq "COMPOSE_PROFILES=standalone" "$(grep '^COMPOSE_PROFILES=' "${ws}/env_at_up" || true)" \
+  "COMPOSE_PROFILES=standalone is in .env before docker compose up"
+assert_eq "" "$(warn_lines "$output")" "recording the profile produces no warning"
+assert_private_files "$ws" "upgrade with a shell profile"
+save_files "$ws"
+: > "${ws}/curl.log"
+output=$(deploy_main "$ws" -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "the plain re-run exits 0"
+assert_eq "yes" "$([[ -n "$(proxy_calls "$ws")" ]] && echo yes || echo no)" "the plain re-run checks the proxy over https"
+assert_eq "yes" "$(files_unchanged "$ws")" "the plain re-run leaves .env byte-identical"
+
+echo "test: upgrade with no profile in the shell writes no COMPOSE_PROFILES"
+ws=$(upgrade_ws events.example.org DOMAIN=events.example.org)
+save_files "$ws"
+output=$(deploy_main "$ws" -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "upgrade with no shell profile exits 0"
+assert_eq "yes" "$(files_unchanged "$ws")" ".env and config/local.yaml are byte-identical"
+
+echo "test: upgrade with a shell profile list without standalone writes no COMPOSE_PROFILES"
+ws=$(upgrade_ws events.example.org DOMAIN=events.example.org)
+save_files "$ws"
+output=$(deploy_main "$ws" COMPOSE_PROFILES=foo -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "upgrade with another shell profile exits 0"
+assert_eq "yes" "$(files_unchanged "$ws")" ".env and config/local.yaml are byte-identical"
+
+echo "test: upgrade with standalone among other shell profiles records only standalone"
+ws=$(upgrade_ws events.example.org DOMAIN=events.example.org)
+output=$(deploy_main "$ws" COMPOSE_PROFILES=foo,standalone -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "upgrade with a shell profile list exits 0"
+assert_eq "COMPOSE_PROFILES=standalone" "$(grep '^COMPOSE_PROFILES=' "${ws}/.env" || true)" "only standalone is recorded"
+
+echo "test: upgrade with standalone in the shell and another profile in .env warns and keeps the line"
+ws=$(upgrade_ws events.example.org COMPOSE_PROFILES=foo DOMAIN=events.example.org)
+save_files "$ws"
+output=$(deploy_main "$ws" COMPOSE_PROFILES=standalone -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "upgrade with a stored profile exits 0"
+warnings=$(warn_lines "$output")
+assert_eq "1" "$(count_lines "$warnings" 'COMPOSE_PROFILES=foo')" "one warning names the line to change"
+assert_eq "1" "$(count_lines "$warnings" 'WARN')" "it is the only warning"
+assert_contains "$warnings" "COMPOSE_PROFILES=foo,standalone" "the warning gives the corrected line"
+assert_eq "yes" "$(files_unchanged "$ws")" ".env and config/local.yaml are byte-identical"
+
+echo "test: upgrade with standalone in the shell and already in .env's list is silent"
+ws=$(upgrade_ws events.example.org COMPOSE_PROFILES=standalone,foo DOMAIN=events.example.org)
+save_files "$ws"
+output=$(deploy_main "$ws" COMPOSE_PROFILES=standalone -- --skip-git-pull)
+assert_eq "0" "${output##*EXIT:}" "upgrade with standalone stored exits 0"
+assert_eq "" "$(warn_lines "$output")" "a stored list with standalone produces no warning"
 assert_eq "yes" "$(files_unchanged "$ws")" ".env and config/local.yaml are byte-identical"
 
 echo "test: without standalone, .env and config/local.yaml disagreeing warns and rewrites neither"
