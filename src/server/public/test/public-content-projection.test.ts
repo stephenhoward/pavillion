@@ -5,7 +5,7 @@ import { EventSeries } from '@/common/model/event_series';
 import { EventSeriesContent } from '@/common/model/event_series_content';
 import { EventCategory } from '@/common/model/event_category';
 import { EventCategoryContent } from '@/common/model/event_category_content';
-import { CalendarEvent, CalendarEventContent } from '@/common/model/events';
+import { CalendarEvent, CalendarEventContent, EVENT_STATUS_VALUES } from '@/common/model/events';
 import { EventLocation, EventLocationContent, EventLocationSpace, EventLocationSpaceContent } from '@/common/model/location';
 import {
   PUBLIC_CONTENT_FIELDS,
@@ -17,9 +17,10 @@ import {
 
 /**
  * The public projections allow-list per-language content fields. These tests
- * pin two things: every field a content model emits today is still served
- * (so the allow-list and the model cannot drift apart silently), and a key
- * the allow-list does not name never reaches the output.
+ * pin that every field a content model emits today is still served (so the
+ * allow-list and the model cannot drift apart silently), and that a key the
+ * allow-list does not name never reaches the output. The event's status is
+ * pinned here too.
  */
 describe('public content projection', () => {
   const full = {
@@ -74,6 +75,13 @@ describe('public content projection', () => {
     expect(result.space?.content).toEqual({ en: full.space.toObject() });
     expect(result.series?.content).toEqual({ en: full.series.toObject() });
     expect(result.categories[0].content).toEqual({ en: full.category.toObject() });
+  });
+
+  it.each(EVENT_STATUS_VALUES)('serves the status of a %s event', (status) => {
+    const event = new CalendarEvent('e1', 'c1');
+    event.status = status;
+
+    expect(toPublicEventObject(event.toObject()).status).toBe(status);
   });
 
   it('drops a content key the allow-list does not name, at every level', () => {

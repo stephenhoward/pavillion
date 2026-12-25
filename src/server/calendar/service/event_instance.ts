@@ -839,7 +839,7 @@ export default class EventInstanceService {
         return instance;
       });
 
-    // Mark shown cancellations in-memory from the already-loaded schedules.
+    // Mark cancelled occurrences in-memory from the already-loaded event and schedules.
     this.markShownCancellations(mappedInstances);
 
     // Resolve source calendar information for reposted events.
@@ -923,7 +923,8 @@ export default class EventInstanceService {
     const scheduleEntities = (event.getDataValue('schedules') ?? []) as EventScheduleEntity[];
     instance.event.schedules = scheduleEntities.map((s: EventScheduleEntity) => s.toModel());
 
-    // Mark as cancelled in-memory if a shown-cancellation schedule targets this instance.
+    // Mark as cancelled in-memory if the event is cancelled, or a shown-cancellation
+    // schedule targets this instance.
     this.markShownCancellations([instance]);
 
     // Populate location with content (accessibility info)
@@ -1668,9 +1669,16 @@ export default class EventInstanceService {
   }
 
   /**
-   * Mutates the given instances in-place to set `isCancelled = true` for any
-   * instance whose start matches a shown-cancellation schedule
-   * (is_exclusion = true, hide_from_public = false) on the parent event.
+   * Mutates the given instances in-place to set `isCancelled = true` for every
+   * instance of a cancelled event, and for any instance whose start matches a
+   * shown-cancellation schedule (is_exclusion = true, hide_from_public = false)
+   * on the parent event.
+   *
+   * `event.status` is the owner's fact about the whole event;
+   * `instance.isCancelled` is derived from it and from the single-date
+   * cancellations, and says that this occurrence does not go ahead. Hidden
+   * cancellations are not considered here: a hidden date of a cancelled event
+   * is still dropped by {@link isHiddenCancellation}.
    *
    * Reads only from the event's already-loaded schedules — no additional DB
    * query. Matching is by UTC millisecond timestamp so timezone/zone handling
@@ -1678,6 +1686,9 @@ export default class EventInstanceService {
    */
   private markShownCancellations(instances: CalendarEventInstance[]): void {
     for (const instance of instances) {
+      if (instance.event?.status === 'cancelled') {
+        instance.isCancelled = true;
+      }
       const schedules = instance.event?.schedules;
       if (!schedules || schedules.length === 0) {
         continue;
