@@ -1,6 +1,7 @@
 import { Model, Column, Table, BelongsTo, ForeignKey, DataType, PrimaryKey, HasMany } from 'sequelize-typescript';
 
 import { Calendar, CalendarContent, DefaultDateRange } from '@/common/model/calendar';
+import { isEventAudience } from '@/common/model/events';
 import db from '@/server/common/entity/db';
 
 @Table({ tableName: 'calendar' })
@@ -27,6 +28,10 @@ class CalendarEntity extends Model {
 
   @Column({ type: DataType.BOOLEAN, allowNull: false, defaultValue: true })
   declare listed: boolean;
+
+  /** Audience for the calendar's new events, one of EVENT_AUDIENCE_VALUES. */
+  @Column({ type: DataType.STRING(16), allowNull: false, defaultValue: 'open' })
+  declare default_event_audience: string;
 
   @HasMany(() => CalendarContentEntity)
   declare contentEntities: CalendarContentEntity[];
@@ -55,6 +60,7 @@ class CalendarEntity extends Model {
     calendar.widgetAllowedDomain = this.widget_allowed_domain || null;
     calendar.defaultEventImageId = this.default_event_image_id || null;
     calendar.listed = this.listed;
+    calendar.defaultEventAudience = isEventAudience(this.default_event_audience) ? this.default_event_audience : 'open';
 
     if (this.defaultEventImage) {
       calendar.defaultEventImage = this.defaultEventImage.toModel();
@@ -79,6 +85,7 @@ class CalendarEntity extends Model {
       widget_allowed_domain: calendar.widgetAllowedDomain,
       default_event_image_id: calendar.defaultEventImageId,
       listed: calendar.listed,
+      default_event_audience: calendar.defaultEventAudience,
     });
   }
 };

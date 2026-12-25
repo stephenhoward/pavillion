@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { EventEntity } from '../entity/event';
-import { CalendarEvent, EVENT_STATUS_VALUES } from '@/common/model/events';
+import { CalendarEvent, EVENT_AUDIENCE_VALUES, EVENT_STATUS_VALUES } from '@/common/model/events';
 
 describe('EventEntity Schema - Calendar ID Support', () => {
   let uuidIdentifier: string;
@@ -120,5 +120,22 @@ describe('EventEntity Schema - Calendar ID Support', () => {
 
     entity.status = 'postponed';
     expect(entity.toModel().status).toBe('scheduled');
+  });
+
+  it.each(EVENT_AUDIENCE_VALUES)('should round-trip audience %s from model through entity back to model', (audience) => {
+    const event = new CalendarEvent(eventId, uuidIdentifier, '/testcalendar/event-1');
+    event.audience = audience;
+
+    const entity = EventEntity.fromModel(event);
+    expect(entity.audience).toBe(audience);
+    expect(entity.toModel().audience).toBe(audience);
+  });
+
+  it('should default audience to open, and read an unknown stored value as open', () => {
+    const entity = EventEntity.build({ id: eventId, calendar_id: uuidIdentifier });
+    expect(entity.audience).toBe('open');
+
+    entity.audience = 'members';
+    expect(entity.toModel().audience).toBe('open');
   });
 });

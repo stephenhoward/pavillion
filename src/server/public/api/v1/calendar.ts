@@ -67,6 +67,7 @@ function projectContent(
  * Dropped from the calendar root:
  *   - `listed` — owner-discovery flag; knowing whether a calendar is hidden
  *     from the /discover index is not the public's business.
+ *   - `defaultEventAudience` — owner setting for new events.
  *   - `widgetAllowedDomain` — embed-policy config. The widget HTML shell's
  *     frame-ancestors header necessarily carries it (DEC-020); that bounded
  *     exception does not license adding it to any JSON projection.
