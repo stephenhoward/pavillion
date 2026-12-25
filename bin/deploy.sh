@@ -190,10 +190,12 @@ else
   C_RED=""; C_GREEN=""; C_YELLOW=""; C_BLUE=""; C_BOLD=""; C_RESET=""
 fi
 
-log_info()    { echo -e "${C_BLUE}[INFO]${C_RESET} $*"; }
-log_success() { echo -e "${C_GREEN}[OK]${C_RESET} $*"; }
-log_warn()    { echo -e "${C_YELLOW}[WARN]${C_RESET} $*"; }
-log_error()   { echo -e "${C_RED}[ERROR]${C_RESET} $*" >&2; }
+# printf, not echo -e: a backslash in a message, such as one in a shell-quoted
+# path, must print as it is.
+log_info()    { printf '%s\n' "${C_BLUE}[INFO]${C_RESET} $*"; }
+log_success() { printf '%s\n' "${C_GREEN}[OK]${C_RESET} $*"; }
+log_warn()    { printf '%s\n' "${C_YELLOW}[WARN]${C_RESET} $*"; }
+log_error()   { printf '%s\n' "${C_RED}[ERROR]${C_RESET} $*" >&2; }
 
 print_help() {
   sed -n '/^# bin\/deploy.sh/,/^$/p' "$0" | sed 's/^# \{0,1\}//'
@@ -635,12 +637,22 @@ prompt_domain() {
 
 # require_local_yaml_not_directory: return 1, with the remedy, when
 # config/local.yaml is a directory — what Docker creates for the bind mount
-# when docker compose up runs before the file exists. Writes nothing.
+# when docker compose up runs before the file exists. The remedy removes the
+# app and worker containers first: a container keeps the directory mount it was
+# created with, and docker compose up restarts it rather than replacing it, so
+# it cannot start once config/local.yaml is a file. Writes and removes nothing.
 require_local_yaml_not_directory() {
   local target="${REPO_ROOT}/config/local.yaml"
   [[ -d "$target" ]] || return 0
+  # Quoted, so the commands can be pasted whatever the install path contains.
   log_error "config/local.yaml is a directory, not a file. Docker creates one when docker compose up"
-  log_error "  runs before config/local.yaml exists. Remove it (rmdir ${target}) and re-run bin/deploy.sh."
+  log_error "  runs before config/local.yaml exists."
+  log_error "  1. Remove the containers that run created. This deletes no data: the database, media"
+  log_error "     and backups are in Docker volumes, which stay."
+  log_error "       cd $(printf '%q' "$REPO_ROOT") && docker compose rm --stop --force app worker"
+  log_error "  2. Remove the directory:"
+  log_error "       rmdir $(printf '%q' "$target")"
+  log_error "  3. Then re-run bin/deploy.sh."
   return 1
 }
 
