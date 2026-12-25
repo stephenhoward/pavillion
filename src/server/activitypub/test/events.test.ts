@@ -388,6 +388,7 @@ describe('follow accepted listener', () => {
 });
 
 describe('handleEventUpdated guard', () => {
+  let getEventStatusStub: sinon.SinonStub;
   let service: ActivityPubInterface;
   let eventHandler: ActivityPubEventHandlers;
   let eventBus: EventEmitter;
@@ -398,7 +399,7 @@ describe('handleEventUpdated guard', () => {
     service = new ActivityPubInterface(eventBus);
     const calendarInterface = new CalendarInterface(eventBus);
     // The events these cases emit are not stored; report them as existing.
-    sandbox.stub(calendarInterface, 'eventExists').resolves(true);
+    getEventStatusStub = sandbox.stub(calendarInterface, 'getEventStatus').resolves('scheduled');
     eventHandler = new ActivityPubEventHandlers(service, calendarInterface, { publishJob: async () => {} } as any);
     eventHandler.install(eventBus);
   });
@@ -474,9 +475,23 @@ describe('handleEventUpdated guard', () => {
     expect(updateNote.cc).toEqual(['https://example.com/calendars/my_calendar/followers']);
     expect(updateNote.published).toBeInstanceOf(Date);
   });
+
+  it('sends the stored status when the emitted copy is older', async () => {
+    const calendar = Calendar.fromObject({ id: 'local-calendar-id', urlName: 'my_calendar' });
+    const event = CalendarEvent.fromObject({ id: 'local-event-id', status: 'scheduled' });
+    getEventStatusStub.resolves('cancelled');
+    sandbox.stub(service, 'actorUrl').resolves('https://example.com/calendars/my_calendar');
+    const addToOutboxStub = sandbox.stub(service, 'addToOutbox').resolves();
+
+    await emitAndAwaitDispatch(eventBus, eventHandler, 'eventUpdated', { calendar, event });
+
+    const updateEvent = addToOutboxStub.getCall(0).args[1];
+    expect((updateEvent.object as EventObject).toActivityPubObject().eventStatus).toBe('EventCancelled');
+  });
 });
 
 describe('handleEventCreated', () => {
+  let getEventStatusStub: sinon.SinonStub;
   let service: ActivityPubInterface;
   let handlers: ActivityPubEventHandlers;
   let eventBus: EventEmitter;
@@ -489,7 +504,7 @@ describe('handleEventCreated', () => {
     service = new ActivityPubInterface(eventBus);
     const calendarInterface = new CalendarInterface(eventBus);
     // The events these cases emit are not stored; report them as existing.
-    sandbox.stub(calendarInterface, 'eventExists').resolves(true);
+    getEventStatusStub = sandbox.stub(calendarInterface, 'getEventStatus').resolves('scheduled');
     handlers = new ActivityPubEventHandlers(service, calendarInterface, { publishJob: async () => {} } as any);
     handlers.install(eventBus);
   });
@@ -497,6 +512,19 @@ describe('handleEventCreated', () => {
   afterEach(async () => {
     sandbox.restore();
     await teardownActivityPubSchema();
+  });
+
+  it('sends the stored status when the emitted copy is older', async () => {
+    const calendar = Calendar.fromObject({ id: uuidv4(), urlName: 'my_calendar' });
+    const event = CalendarEvent.fromObject({ id: uuidv4(), status: 'scheduled' });
+    getEventStatusStub.resolves('cancelled');
+    sandbox.stub(service, 'actorUrl').resolves(ActivityPubActor.actorUrl(calendar));
+    const addToOutboxStub = sandbox.stub(service, 'addToOutbox').resolves();
+
+    await (handlers as any)['handleEventCreated']({ calendar, event });
+
+    const createEvent = addToOutboxStub.getCall(0).args[1];
+    expect((createEvent.object as EventObject).toActivityPubObject().eventStatus).toBe('EventCancelled');
   });
 
   it('creates an EventObjectEntity for the local event before dispatching paired Create(Event) + Create(Note)', async () => {

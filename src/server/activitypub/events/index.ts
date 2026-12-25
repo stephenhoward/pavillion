@@ -34,6 +34,7 @@ import { Account } from '@/common/model/account';
 import { logError } from '@/server/common/helper/error-logger';
 import { guardEventHandler, type HandlerOutcome } from '@/server/common/helper/guard-event-handler';
 import { Calendar } from '@/common/model/calendar';
+import type { EventStatus } from '@/common/model/events';
 import { createLogger } from '@/server/common/helper/logger';
 
 const logger = createLogger('activitypub');
@@ -217,21 +218,24 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
   }
 
   /**
-   * Whether the event a queued Create or Update handler is about to federate
-   * has been deleted since it was emitted. On PostgreSQL the handler can wait
-   * behind {@link MAX_CONCURRENT_EVENT_HANDLERS} for the length of a backlog,
-   * so the payload's snapshot can outlive the event.
+   * The stored status of the event a Create or Update handler is about to
+   * federate, or null when the event has been deleted since it was emitted.
    *
-   * The check and the outbox writes that follow are not atomic: a delete
-   * committed between them still lets one Create or Update through, the same
-   * window as before the limiter existed.
+   * The payload's copy can be older than the row. An edit emits the event as
+   * it read it before its transaction, so a cancel committed meanwhile is
+   * missing from it; and on PostgreSQL the handler can wait behind
+   * {@link MAX_CONCURRENT_EVENT_HANDLERS} for the length of a backlog.
+   *
+   * The read and the outbox writes that follow are not atomic: a delete or
+   * cancel committed between them still lets one older Create or Update
+   * through.
    */
-  private async eventIsGone(eventId: string): Promise<boolean> {
-    if (await this.calendarInterface.eventExists(eventId)) {
-      return false;
+  private async currentStatus(eventId: string): Promise<EventStatus | null> {
+    const status = await this.calendarInterface.getEventStatus(eventId);
+    if (status === null) {
+      logger.debug({ eventId }, '[ActivityPub] Event deleted before its lifecycle handler ran; not federating');
     }
-    logger.debug({ eventId }, '[ActivityPub] Event deleted before its lifecycle handler ran; not federating');
-    return true;
+    return status;
   }
 
   /**
@@ -242,13 +246,14 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
    * remote create would trigger an outbound Create back to federation,
    * creating a loop. Mirrors the handleEventUpdated guard. Also returns
    * without writing when the event was deleted before this handler ran
-   * (see {@link eventIsGone}).
+   * (see {@link currentStatus}).
    */
   private async handleEventCreated(payload: ActivityPubEventCreatedPayload): Promise<void> {
     if (!payload.calendar) {
       return;
     }
-    if (await this.eventIsGone(payload.event.id)) {
+    const status = await this.currentStatus(payload.event.id);
+    if (status === null) {
       return;
     }
 
@@ -295,7 +300,7 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
       payload.calendar,
       new CreateActivity(
         actorUrl,
-        new EventObject(payload.calendar, payload.event),
+        new EventObject(payload.calendar, payload.event, status),
       ).addressPublic(`${actorUrl}/followers`),
     );
 
@@ -318,13 +323,14 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
    * Without this guard, processing a remote update would trigger an outbound
    * Update back to federation, creating an infinite loop. Also returns
    * without writing when the event was deleted before this handler ran
-   * (see {@link eventIsGone}).
+   * (see {@link currentStatus}).
    */
   private async handleEventUpdated(payload: ActivityPubEventUpdatedPayload): Promise<void> {
     if (!payload.calendar) {
       return;
     }
-    if (await this.eventIsGone(payload.event.id)) {
+    const status = await this.currentStatus(payload.event.id);
+    if (status === null) {
       return;
     }
 
@@ -333,7 +339,7 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
       payload.calendar,
       new UpdateActivity(
         actorUrl,
-        new EventObject(payload.calendar, payload.event),
+        new EventObject(payload.calendar, payload.event, status),
       ).addressPublic(`${actorUrl}/followers`),
     );
 

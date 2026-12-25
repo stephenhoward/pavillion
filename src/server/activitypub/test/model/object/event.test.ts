@@ -543,15 +543,19 @@ describe('EventObject', () => {
         });
       });
 
-      it('should always emit eventStatus EventScheduled for a live event', () => {
+      it.each([
+        ['scheduled', 'EventScheduled'],
+        ['cancelled', 'EventCancelled'],
+      ] as const)('should emit the eventStatus of a %s event as %s', (status, eventStatus) => {
         const calendar = new Calendar('calendar-uuid', 'mycal');
         const event = new CalendarEvent('event-uuid', 'calendar-uuid');
+        event.status = status;
         event.addContent(new CalendarEventContent('en', 'Live Event', ''));
         event.schedules = [new CalendarEventSchedule('s1', DateTime.fromISO('2026-04-15T09:00:00.000Z'))];
 
         const result = new EventObject(calendar, event).toActivityPubObject();
 
-        expect(result.eventStatus).toBe('EventScheduled');
+        expect(result.eventStatus).toBe(eventStatus);
       });
 
     });

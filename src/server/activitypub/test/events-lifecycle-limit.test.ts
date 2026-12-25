@@ -57,7 +57,7 @@ describe('event-lifecycle handler concurrency', () => {
   let actorUrlStub: sinon.SinonStub;
   let addToOutboxStub: sinon.SinonStub;
   let calendarInterface: CalendarInterface;
-  let eventExistsStub: sinon.SinonStub;
+  let eventStatusStub: sinon.SinonStub;
   /** Event ids the calendar store reports missing, as if deleted after emit. */
   let deletedEventIds: Set<string>;
   /** One release function per lifecycle handler blocked in `actorUrl`, in start order. */
@@ -89,8 +89,8 @@ describe('event-lifecycle handler concurrency', () => {
     service = new ActivityPubInterface(eventBus);
     calendarInterface = new CalendarInterface(eventBus);
     deletedEventIds = new Set();
-    eventExistsStub = sandbox.stub(calendarInterface, 'eventExists').callsFake(
-      async (eventId: string) => !deletedEventIds.has(eventId),
+    eventStatusStub = sandbox.stub(calendarInterface, 'getEventStatus').callsFake(
+      async (eventId: string) => deletedEventIds.has(eventId) ? null : 'scheduled',
     );
 
     // Every lifecycle handler with a calendar awaits actorUrl first, so a
@@ -164,7 +164,7 @@ describe('event-lifecycle handler concurrency', () => {
       deletedEventIds.add(queued.event.id);
       await releaseAll();
 
-      expect(eventExistsStub.calledWith(queued.event.id), 'existence was checked when the slot freed').toBe(true);
+      expect(eventStatusStub.calledWith(queued.event.id), 'existence was checked when the slot freed').toBe(true);
       expect(addToOutboxStub.callCount, 'only the four in-flight handlers wrote their paired activities').toBe(BOUND * 2);
       expect(outboxObjectTypesFor(queued), 'nothing federated for the deleted event').toEqual([]);
     });

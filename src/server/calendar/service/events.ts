@@ -6,7 +6,7 @@ import { Account } from "@/common/model/account";
 import { Calendar } from "@/common/model/calendar";
 import { CalendarMemberEntity } from "@/server/calendar/entity/calendar_member";
 import type { CalendarActor } from "@/server/activitypub/entity/calendar_actor";
-import { CalendarEvent, CalendarEventContent, compareEventsByStart, CalendarEventSchedule, EventStatus, UrlPrompt, URL_PROMPT_VALUES } from "@/common/model/events";
+import { CalendarEvent, CalendarEventContent, compareEventsByStart, CalendarEventSchedule, EventStatus, EVENT_STATUS_VALUES, UrlPrompt, URL_PROMPT_VALUES } from "@/common/model/events";
 import { EventCategory } from "@/common/model/event_category";
 import { EventLocation, validateLocationHierarchy } from "@/common/model/location";
 import { EventContentEntity, EventEntity, EventScheduleEntity } from "@/server/calendar/entity/event";
@@ -533,17 +533,20 @@ class EventService {
   }
 
   /**
-   * Whether an event row exists, by primary key, without loading its content,
-   * schedules, media or series.
+   * An event's stored whole-event status, by primary key, without loading its
+   * content, schedules, media or series.
    *
-   * @param eventId - the event to check
-   * @returns true when the event exists
+   * @param eventId - the event to read
+   * @returns the status, or null when the event does not exist
    */
-  async eventExists(eventId: string): Promise<boolean> {
+  async getEventStatus(eventId: string): Promise<EventStatus | null> {
     const event = await EventEntity.findByPk(eventId, {
-      attributes: ['id'],
+      attributes: ['id', 'status'],
     });
-    return event !== null;
+    if (!event) {
+      return null;
+    }
+    return EVENT_STATUS_VALUES.find(status => status === event.status) ?? 'scheduled';
   }
 
   /**

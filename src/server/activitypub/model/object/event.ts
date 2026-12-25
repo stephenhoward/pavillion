@@ -4,7 +4,7 @@ import { DateTime } from 'luxon';
 import striptags from 'striptags';
 
 import { Calendar } from '@/common/model/calendar';
-import { CalendarEvent, CalendarEventSchedule, UrlPrompt, URL_PROMPT_VALUES } from '@/common/model/events';
+import { CalendarEvent, CalendarEventSchedule, EventStatus, UrlPrompt, URL_PROMPT_VALUES } from '@/common/model/events';
 import { EventLocation, EventLocationSpace } from '@/common/model/location';
 import { ActivityPubObject } from '@/server/activitypub/model/base';
 import { SeriesObject } from '@/server/activitypub/model/object/series';
@@ -138,6 +138,7 @@ class EventObject extends ActivityPubObject {
 
   private readonly _calendar: Calendar;
   private readonly _event: CalendarEvent;
+  private readonly _status: EventStatus;
 
   static eventUrl(calendar: Calendar, event: CalendarEvent|string ): string {
     let id = typeof event == 'string'
@@ -149,10 +150,17 @@ class EventObject extends ActivityPubObject {
       : 'https://'+config.get('domain')+'/calendars/'+calendar.urlName+'/events/'+id;
   }
 
-  constructor( calendar: Calendar, event: CalendarEvent ) {
+  /**
+   * @param calendar - The calendar that owns the event
+   * @param event - The event to serialize
+   * @param status - The event's status, for a caller whose `event` may be an
+   *   older copy than the stored row
+   */
+  constructor( calendar: Calendar, event: CalendarEvent, status: EventStatus = event.status ) {
     super();
     this._calendar = calendar;
     this._event = event;
+    this._status = status;
     this.id = EventObject.eventUrl(calendar,event);
 
     // Set attributedTo to the calendar's actor URL
@@ -1237,11 +1245,11 @@ class EventObject extends ActivityPubObject {
       result.timezone = scheduleZone;
     }
 
-    // eventStatus: Pavillion has no event-level cancellation state (whole-event
-    // removal federates as a Delete activity; per-occurrence cancellation lives
-    // in pavillion:schedules). Every live serialized event is therefore
-    // Scheduled — emitted unconditionally so non-Pavillion peers see a status.
-    result.eventStatus = 'EventScheduled';
+    // eventStatus: the whole event's status, in the bare FEP-8a8e short form.
+    // Emitted for scheduled events too, so a restore reaches peers as an
+    // explicit value. A cancelled single date is not a status; it is carried
+    // in pavillion:schedules.
+    result.eventStatus = this._status === 'cancelled' ? 'EventCancelled' : 'EventScheduled';
 
     // organizers: FEP-8a8e's only MUST beyond name/startTime/endTime. The
     // property must be present on every Event; a null value would signal

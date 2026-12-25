@@ -6,10 +6,10 @@ import { EventEntity } from '@/server/calendar/entity/event';
 import EventService from '@/server/calendar/service/events';
 
 /**
- * Coverage for EventService.eventExists — a primary-key existence read that
+ * Coverage for EventService.getEventStatus — a primary-key status read that
  * loads no content, schedules, media or series.
  */
-describe('EventService.eventExists', () => {
+describe('EventService.getEventStatus', () => {
   const EVENT_ID = '11111111-1111-4111-8111-111111111111';
 
   let service: EventService;
@@ -26,16 +26,16 @@ describe('EventService.eventExists', () => {
     sandbox.restore();
   });
 
-  it('is true for an event that exists, reading only its id', async () => {
-    findByPk.resolves(EventEntity.build({ id: EVENT_ID }));
+  it.each(['scheduled', 'cancelled'])('returns %s as stored, reading only the id and status', async (status) => {
+    findByPk.resolves(EventEntity.build({ id: EVENT_ID, status }));
 
-    expect(await service.eventExists(EVENT_ID)).toBe(true);
-    expect(findByPk.firstCall.args).toEqual([EVENT_ID, { attributes: ['id'] }]);
+    expect(await service.getEventStatus(EVENT_ID)).toBe(status);
+    expect(findByPk.firstCall.args).toEqual([EVENT_ID, { attributes: ['id', 'status'] }]);
   });
 
-  it('is false for an event that does not exist', async () => {
+  it('is null for an event that does not exist', async () => {
     findByPk.resolves(null);
 
-    expect(await service.eventExists(EVENT_ID)).toBe(false);
+    expect(await service.getEventStatus(EVENT_ID)).toBeNull();
   });
 });
