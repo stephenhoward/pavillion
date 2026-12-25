@@ -25,6 +25,7 @@ import SyncService, { type SyncDependencies, type SyncResult } from '../service/
 import CalendarExportService, { type CalendarIcsExport } from '../service/export/export_service';
 import { ImportSource, ImportSourceVerificationType } from '@/common/model/import_source';
 import CalendarEventInstance from '@/common/model/event_instance';
+import { EventAudience } from '@/common/model/events';
 import AccountsInterface from '@/server/accounts/interface';
 import EmailInterface from '@/server/email/interface';
 import FundingInterface from '@/server/funding/interface';
@@ -800,6 +801,7 @@ export default class CalendarInterface {
       defaultDateRange?: DefaultDateRange;
       defaultEventImageId?: string | null;
       listed?: boolean;
+      defaultEventAudience?: EventAudience;
       content?: Record<string, { name?: string; description?: string; imageAlt?: string } | null>;
     },
   ): Promise<Calendar> {

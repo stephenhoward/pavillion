@@ -9,6 +9,8 @@ import type { VEvent, DateWithTimeZone } from 'node-ical';
 
 import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
+import { EVENT_AUDIENCE_VALUES } from '@/common/model/events';
+import { CalendarEntity } from '@/server/calendar/entity/calendar';
 import { EventEntity } from '@/server/calendar/entity/event';
 import { EventImportOriginEntity } from '@/server/calendar/entity/event_import_origin';
 import { ImportRunEntity } from '@/server/calendar/entity/import_run';
@@ -310,6 +312,54 @@ describe('SyncService integration', () => {
       const origin = await EventImportOriginEntity.findOne({ where: { import_source_id: source.id } });
       const stored = await EventEntity.findByPk(origin!.event_id);
       expect(stored?.status).toBe('scheduled');
+    });
+  });
+
+  // --------------------------------------------------------------------------
+  // Audience: imported events start with the calendar's default
+  // --------------------------------------------------------------------------
+
+  describe('audience', () => {
+    afterEach(async () => {
+      await CalendarEntity.update({ default_event_audience: 'open' }, { where: { id: testCalendar.id } });
+    });
+
+    it.each(EVENT_AUDIENCE_VALUES)('creates events with the calendar default %s, and a re-sync leaves it alone', async (audience) => {
+      const source = await createVerifiedSource();
+      const syncFeed = async (contentHash: string, event: VEvent) => {
+        fetcherStub.fetch.resolves({
+          outcome: 'ok',
+          httpStatus: 200,
+          body: Buffer.from('BEGIN:VCALENDAR'),
+          contentHash,
+          etag: undefined,
+          bytesReceived: 1,
+        });
+        parseICSFake = () => ({ a: event });
+        return syncService.syncSource({ account: testAccount, importSourceId: source.id });
+      };
+      const storedAudience = async () => {
+        const origin = await EventImportOriginEntity.findOne({ where: { import_source_id: source.id } });
+        return (await EventEntity.findByPk(origin!.event_id))!.audience;
+      };
+      const uid = `audience-${audience}@example.test`;
+
+      await CalendarEntity.update({ default_event_audience: audience }, { where: { id: testCalendar.id } });
+      const first = await syncFeed(`HASH-AUDIENCE-1-${audience}`, makeVEvent({ uid }));
+      expect(first.eventsCreated).toBe(1);
+      expect(await storedAudience()).toBe(audience);
+
+      // The default moves on; the event already imported keeps its answer.
+      const other = audience === 'open' ? 'not_open' : 'open';
+      await CalendarEntity.update({ default_event_audience: other }, { where: { id: testCalendar.id } });
+      const second = await syncFeed(`HASH-AUDIENCE-2-${audience}`, makeVEvent({
+        uid,
+        summary: 'Sample, renamed',
+        sequence: '1',
+        lastmodified: makeDtz('2026-04-23T10:00:00Z'),
+      } as Partial<VEvent>));
+      expect(second.eventsUpdated).toBe(1);
+      expect(await storedAudience()).toBe(audience);
     });
   });
 

@@ -161,13 +161,13 @@ class CalendarRoutes {
       return;
     }
 
-    const { defaultDateRange, defaultEventImageId, listed, content } = req.body;
+    const { defaultDateRange, defaultEventImageId, listed, defaultEventAudience, content } = req.body;
 
     try {
       const calendar = await this.service.updateCalendarSettings(
         account,
         calendarId,
-        { defaultDateRange, defaultEventImageId, listed, content },
+        { defaultDateRange, defaultEventImageId, listed, defaultEventAudience, content },
       );
 
       res.json(calendar.toObject());
