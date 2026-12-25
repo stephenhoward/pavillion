@@ -1,6 +1,7 @@
 {
-  "subject": "🚨 CRITICAL: Disk Space at {{usagePercent}}%",
+  "subject": "🚨 [{{domain}}] CRITICAL: Disk Space at {{usagePercent}}%",
   "title": "CRITICAL Disk Space Alert",
+  "instance_line": "This alert is from the Pavillion instance at {{domain}}.",
   "greeting": "Hello Administrator,",
   "current_usage": "Current disk usage: {{usagePercent}}% ({{usedSpace}} of {{totalSpace}})",
   "threshold": "Critical threshold: {{threshold}}%",

@@ -1,6 +1,7 @@
 {
-  "subject": "🚨 CRÍTICO: espacio en disco al {{usagePercent}}%",
+  "subject": "🚨 [{{domain}}] CRÍTICO: espacio en disco al {{usagePercent}}%",
   "title": "Alerta CRÍTICA de espacio en disco",
+  "instance_line": "Esta alerta procede de la instancia de Pavillion en {{domain}}.",
   "greeting": "Hola, administrador:",
   "current_usage": "Uso actual del disco: {{usagePercent}}% ({{usedSpace}} de {{totalSpace}})",
   "threshold": "Umbral crítico: {{threshold}}%",

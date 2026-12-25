@@ -1,6 +1,7 @@
 {
-  "subject": "⚠️ Advertencia de espacio en disco: {{usagePercent}}% usado",
+  "subject": "⚠️ [{{domain}}] Advertencia de espacio en disco: {{usagePercent}}% usado",
   "title": "Advertencia de espacio en disco",
+  "instance_line": "Esta alerta procede de la instancia de Pavillion en {{domain}}.",
   "greeting": "Hola, administrador:",
   "current_usage": "Uso actual del disco: {{usagePercent}}% ({{usedSpace}} de {{totalSpace}})",
   "threshold": "Umbral de advertencia: {{threshold}}%",

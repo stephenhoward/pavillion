@@ -13,11 +13,11 @@ const LOCALES: DiskAlertLocale[] = ['en', 'es', 'fr'];
 
 const EXPECTED_KEYS: Record<string, string[]> = {
   disk_warning_email: [
-    'subject', 'title', 'greeting', 'current_usage', 'threshold', 'footer_note', 'footer_text',
+    'subject', 'title', 'instance_line', 'greeting', 'current_usage', 'threshold', 'footer_note', 'footer_text',
     'signature', 'disk_scope', 'first_step', 'guide_link_text', 'action_expand_storage',
   ],
   disk_critical_email: [
-    'subject', 'title', 'greeting', 'current_usage', 'threshold', 'footer_text',
+    'subject', 'title', 'instance_line', 'greeting', 'current_usage', 'threshold', 'footer_text',
     'signature', 'disk_scope', 'first_step', 'guide_link_text', 'action_expand_storage',
   ],
 };
