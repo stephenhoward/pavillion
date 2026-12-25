@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'events';
 import { DateTime } from 'luxon';
+import { Transaction } from 'sequelize';
 import sinon from 'sinon';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -210,6 +211,40 @@ describe('Whole-event cancel and restore (service integration, real DB)', () => 
       expect(await storedSchedules(event.id)).toEqual([positive]);
       expect(updatedSpy.callCount).toBe(1);
       expect(updatedSpy.firstCall.args[0].event.schedules).toHaveLength(1);
+    });
+
+    it('locks the schedule rows it reads to find the date cancellation', async () => {
+      const event = await createEvent();
+      await calendarInterface.cancelOccurrenceByDate(owner, event.id, event.schedules[0].startDate!, false);
+      const findAll = sinon.spy(EventScheduleEntity, 'findAll');
+
+      await calendarInterface.cancelEvent(owner, event.id);
+
+      // SQLite takes no row locks, so the request for one is what can be checked.
+      const locking = findAll.getCalls().filter(call => call.args[0]?.lock === Transaction.LOCK.UPDATE);
+      expect(locking).toHaveLength(1);
+      expect(locking[0].args[0]!.where).toEqual({ event_id: event.id });
+      expect(locking[0].args[0]!.transaction).toBeDefined();
+    });
+
+    it('keeps a shown cancellation at another instant than the one-off date', async () => {
+      const event = await createEvent();
+      const other = event.schedules[0].startDate!.plus({ days: 1 });
+      await EventScheduleEntity.create({
+        id: uuidv4(),
+        event_id: event.id,
+        timezone: 'UTC',
+        start_date: other.toUTC().toJSDate(),
+        is_exclusion: true,
+        hide_from_public: false,
+      });
+      const before = await storedExclusions(event.id);
+      expect(before).toHaveLength(1);
+
+      await calendarInterface.cancelEvent(owner, event.id);
+
+      expect(await storedStatus(event.id)).toBe('cancelled');
+      expect(await storedExclusions(event.id)).toEqual(before);
     });
 
     it('changes nothing when removing the date cancellation fails', async () => {

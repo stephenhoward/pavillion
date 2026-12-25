@@ -2,12 +2,14 @@ import express, { Request, Response, Application } from 'express';
 import { DateTime } from 'luxon';
 
 import { Account } from '@/common/model/account';
+import { CalendarEvent } from '@/common/model/events';
 import ExpressHelper from '@/server/common/helper/express';
 import CalendarInterface from '@/server/calendar/interface';
 import { EARLIEST_SCHEDULE_YEAR } from '@/server/calendar/service/inbound_schedules';
 import { EventNotFoundError, InsufficientCalendarPermissionsError, CalendarNotFoundError, BulkEventsNotFoundError, MixedCalendarEventsError, CategoriesNotFoundError, LocationValidationError, InvalidOccurrenceDateError, SpaceLocationMismatchError } from '@/common/exceptions/calendar';
 import { ValidationError } from '@/common/exceptions/base';
 import { logError } from '@/server/common/helper/error-logger';
+import { limitEventStatusChangeByAccount } from '@/server/common/middleware/rate-limiters';
 
 export default class EventRoutes {
   private service: CalendarInterface;
@@ -39,6 +41,18 @@ export default class EventRoutes {
       '/events/:eventId/occurrences/cancel',
       ExpressHelper.loggedInOnly,
       this.restoreEventOccurrence.bind(this),
+    );
+    router.post(
+      '/events/:eventId/cancel',
+      ExpressHelper.loggedInOnly,
+      limitEventStatusChangeByAccount,
+      this.cancelEvent.bind(this),
+    );
+    router.delete(
+      '/events/:eventId/cancel',
+      ExpressHelper.loggedInOnly,
+      limitEventStatusChangeByAccount,
+      this.restoreEvent.bind(this),
     );
     app.use(routePrefix, router);
   }
@@ -736,6 +750,77 @@ export default class EventRoutes {
         logError(error, "Error restoring event occurrence");
         res.status(500).json({
           "error": "An error occurred while restoring the event occurrence",
+        });
+      }
+    }
+  }
+
+  /**
+   * POST /events/:eventId/cancel
+   *
+   * Cancels the whole event and returns it. Repeating it changes nothing.
+   */
+  async cancelEvent(req: Request, res: Response) {
+    await this.changeEventStatus(req, res, 'cancelling', (account, eventId) => this.service.cancelEvent(account, eventId));
+  }
+
+  /**
+   * DELETE /events/:eventId/cancel
+   *
+   * Restores a cancelled event and returns it. Repeating it changes nothing.
+   */
+  async restoreEvent(req: Request, res: Response) {
+    await this.changeEventStatus(req, res, 'restoring', (account, eventId) => this.service.restoreEvent(account, eventId));
+  }
+
+  /**
+   * Shared body of the whole-event cancel and restore routes.
+   *
+   * Security: both EventNotFoundError and InsufficientCalendarPermissionsError
+   * remap to the same 404 (IDOR prevention).
+   */
+  private async changeEventStatus(
+    req: Request,
+    res: Response,
+    action: 'cancelling' | 'restoring',
+    change: (account: Account, eventId: string) => Promise<CalendarEvent>,
+  ) {
+    const account = req.user as Account;
+    if (!account) {
+      res.status(401).json({
+        "error": "not authenticated",
+        errorName: 'AuthenticationError',
+      });
+      return;
+    }
+
+    const eventId = req.params.eventId;
+    if (!ExpressHelper.isValidUUID(eventId)) {
+      res.status(400).json({
+        "error": "invalid UUID format in event ID",
+        errorName: 'ValidationError',
+      });
+      return;
+    }
+
+    try {
+      const event = await change(account, eventId);
+      res.json(event.toObject());
+    }
+    catch (error) {
+      if (error instanceof EventNotFoundError || error instanceof InsufficientCalendarPermissionsError) {
+        res.status(404).json({
+          "error": "Event not found",
+          errorName: 'NotFoundError',
+        });
+      }
+      else if (error instanceof ValidationError) {
+        ExpressHelper.sendValidationError(res, error);
+      }
+      else {
+        logError(error, `Error ${action} event`);
+        res.status(500).json({
+          "error": `An error occurred while ${action} the event`,
         });
       }
     }

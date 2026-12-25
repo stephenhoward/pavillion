@@ -215,6 +215,12 @@ rateLimit:
     byAccount:
       windowMs: 900000  # 15 minutes in milliseconds
       max: 10  # 10 cancel/resume requests per account per 15 minutes
+  # POST and DELETE /api/v1/events/:eventId/cancel share this one bucket. Each
+  # change sends an Update to every follower.
+  eventStatusChange:
+    byAccount:
+      windowMs: 900000  # 15 minutes in milliseconds
+      max: 30  # 30 cancel or restore requests per account per 15 minutes
   billingPortal:
     byAccount:
       windowMs: 900000  # 15 minutes in milliseconds

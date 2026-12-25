@@ -1607,7 +1607,14 @@ class EventService {
    * nothing for any other event, and leaves a hidden date hidden.
    */
   private async removeOneOffDateCancellation(eventId: string, transaction: Transaction): Promise<void> {
-    const rows = await EventScheduleEntity.findAll({ where: { event_id: eventId }, transaction });
+    // Hiding a date writes its row without locking the event, so lock the rows:
+    // a hide already being written is then seen as hidden, and kept. One that
+    // read the row before this and saves after it is still lost.
+    const rows = await EventScheduleEntity.findAll({
+      where: { event_id: eventId },
+      transaction,
+      lock: Transaction.LOCK.UPDATE,
+    });
     const positives = rows.filter(row => !row.is_exclusion);
     if (positives.length !== 1 || positives[0].frequency) {
       return;

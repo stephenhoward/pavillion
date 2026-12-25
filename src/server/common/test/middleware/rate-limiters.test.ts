@@ -21,6 +21,7 @@ import {
   limitCheckoutSessionByAccount,
   limitCheckoutSessionStatusByAccount,
   limitFundingPlanChangeByAccount,
+  limitEventStatusChangeByAccount,
   limitBillingPortalByAccount,
   limitCalendarFollowByAccount,
   limitEditorGrantByAccount,
@@ -407,6 +408,11 @@ describe('rate-limiters', () => {
     it('should export limitFundingPlanChangeByAccount limiter', () => {
       expect(limitFundingPlanChangeByAccount).toBeDefined();
       expect(typeof limitFundingPlanChangeByAccount).toBe('function');
+    });
+
+    it('should export limitEventStatusChangeByAccount limiter', () => {
+      expect(limitEventStatusChangeByAccount).toBeDefined();
+      expect(typeof limitEventStatusChangeByAccount).toBe('function');
     });
 
     it('should export limitBillingPortalByAccount limiter', () => {
