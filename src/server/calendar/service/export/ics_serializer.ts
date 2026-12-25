@@ -351,7 +351,8 @@ function occurrenceTimes(event: CalendarEvent, start: DateTime, zoneYears: ZoneY
 /**
  * The VEVENTs of one event, each as its unfolded content lines: the base
  * schedule's first, then the other positive schedules by start, then the
- * overrides for dates shown as cancelled, by instant. Empty when the event
+ * overrides for dates shown as cancelled, by instant. Every one of them says
+ * STATUS:CANCELLED when the event itself is cancelled. Empty when the event
  * has no dated occurrence.
  */
 function eventVevents(entry: IcsExportEvent, input: IcsExportInput, zoneYears: ZoneYears): string[][] {
@@ -473,6 +474,15 @@ function eventVevents(entry: IcsExportEvent, input: IcsExportInput, zoneYears: Z
     if (properties.summary) lines.push(properties.summary);
     lines.push(properties.url, 'STATUS:CANCELLED');
     vevents.push(lines);
+  }
+
+  // A cancelled event marks every VEVENT; a date shown as cancelled already is.
+  if (event.status === 'cancelled') {
+    for (const lines of vevents) {
+      if (!lines.includes('STATUS:CANCELLED')) {
+        lines.push('STATUS:CANCELLED');
+      }
+    }
   }
 
   return vevents;

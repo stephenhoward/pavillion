@@ -661,6 +661,78 @@ describe('serializeCalendarToIcs', () => {
     });
   });
 
+  describe('a cancelled event', () => {
+    const statusLines = (lines: string[]) => lines.filter(line => line.startsWith('STATUS'));
+
+    /** A series with a hidden date and a date shown as cancelled, plus a one-off date. */
+    function seriesAndOneOff(status: CalendarEvent['status']): CalendarEvent {
+      const event = makeEvent(EVENT_A, [
+        weekly(SCHEDULE_1, MONDAY_EVENING),
+        schedule(SCHEDULE_2, MONDAY_EVENING.plus({ days: 2 })),
+        exclusion('exclusion-hidden', MONDAY_EVENING.plus({ weeks: 2 }), true),
+        exclusion('exclusion-shown', MONDAY_EVENING.plus({ weeks: 3 }), false),
+      ]);
+      event.status = status;
+      return event;
+    }
+
+    it('writes exactly one STATUS:CANCELLED on the series, the one-off and the override', () => {
+      const blocks = vevents(serialize([seriesAndOneOff('cancelled')]).ics);
+
+      expect(blocks.map(lines => [property(lines, 'DTSTART'), statusLines(lines)])).toEqual([
+        ['DTSTART;TZID=America/New_York:20260504T180000', ['STATUS:CANCELLED']],
+        ['DTSTART;TZID=America/New_York:20260506T180000', ['STATUS:CANCELLED']],
+        ['DTSTART;TZID=America/New_York:20260525T180000', ['STATUS:CANCELLED']],
+      ]);
+    });
+
+    it('writes one STATUS on a one-off date that is also shown as cancelled', () => {
+      const event = makeEvent(EVENT_A, [
+        schedule(SCHEDULE_1, MONDAY_EVENING),
+        exclusion(SCHEDULE_2, MONDAY_EVENING, false),
+      ]);
+      event.status = 'cancelled';
+
+      expect(statusLines(onlyVevent([event]))).toEqual(['STATUS:CANCELLED']);
+    });
+
+    it('changes nothing in the file but the STATUS lines', () => {
+      const cancelled = contentLines(serialize([seriesAndOneOff('cancelled')]).ics);
+      const scheduled = contentLines(serialize([seriesAndOneOff('scheduled')]).ics);
+      const withoutStatus = (lines: string[]) => lines.filter(line => line !== 'STATUS:CANCELLED');
+
+      expect(withoutStatus(cancelled)).toEqual(withoutStatus(scheduled));
+      // Scheduled: only the date shown as cancelled carries a STATUS
+      expect(statusLines(scheduled)).toEqual(['STATUS:CANCELLED']);
+    });
+
+    it('leaves another event in the same file without a STATUS', () => {
+      const cancelled = makeEvent(EVENT_A, [schedule(SCHEDULE_1, MONDAY_EVENING)]);
+      cancelled.status = 'cancelled';
+      const scheduled = makeEvent(EVENT_B, [schedule(SCHEDULE_2, MONDAY_EVENING.plus({ days: 1 }))]);
+
+      const blocks = vevents(serialize([cancelled, scheduled]).ics);
+
+      expect(blocks.map(statusLines)).toEqual([['STATUS:CANCELLED'], []]);
+    });
+
+    it.each(['cancelled', 'scheduled'] as const)('keeps hidden dates out of the file while its status is %s', (status) => {
+      const event = makeEvent(EVENT_A, [
+        weekly(SCHEDULE_1, MONDAY_EVENING),
+        schedule(SCHEDULE_2, MONDAY_EVENING.plus({ days: 2 })),
+        exclusion('exclusion-series', MONDAY_EVENING.plus({ weeks: 2 }), true),
+        exclusion('exclusion-one-off', MONDAY_EVENING.plus({ days: 2 }), true),
+      ]);
+      event.status = status;
+
+      const lines = onlyVevent([event]);
+
+      // The series alone: no VEVENT for the hidden one-off, no override for the hidden date
+      expect(property(lines, 'DTSTART')).toBe('DTSTART;TZID=America/New_York:20260504T180000');
+      expect(property(lines, 'EXDATE')).toBe('EXDATE;TZID=America/New_York:20260506T180000,20260518T180000');
+    });
+  });
+
   describe('text', () => {
     function multilingualEvent(): CalendarEvent {
       const event = makeEvent(EVENT_A, [schedule(SCHEDULE_1, MONDAY_EVENING)], 'Town Meeting');
