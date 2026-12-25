@@ -1,6 +1,7 @@
 {
-  "subject": "❌ Backup Failed: {{backupType}} backup of {{filename}}",
+  "subject": "❌ [{{domain}}] Backup Failed: {{backupType}} backup of {{filename}}",
   "title": "Backup Job Failed",
+  "instance_line": "This alert is from the Pavillion instance at {{domain}}.",
   "greeting": "Hello Administrator,",
   "alert_message": "A Pavillion backup job has failed and could not be completed.",
   "backup_type": "Backup type: {{backupType}}",
