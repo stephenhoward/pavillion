@@ -1729,7 +1729,7 @@ describe('ProcessInboxService - checkAndPerformAutoRepost paired Note emission',
       object: { type: 'Event', id: eventApId, attributedTo: sourceActorUri, name: 'Concert', ...addressing },
     })!;
 
-    const announceAddressedTo = (addressing: { to: string[]; cc?: string[] }) => AnnounceActivity.fromObject({
+    const announceAddressedTo = (addressing: { to?: string | string[]; cc?: string | string[] }) => AnnounceActivity.fromObject({
       type: 'Announce',
       id: `${sourceActorUri}/shares/${uuidv4()}`,
       actor: sourceActorUri,
@@ -1768,6 +1768,12 @@ describe('ProcessInboxService - checkAndPerformAutoRepost paired Note emission',
       expect(await outboxTypes()).toEqual([]);
 
       await inboxService.processShareEvent(testCalendar, announceAddressedTo({ to: [AS_PUBLIC], cc: [followersUrl] }));
+
+      expect(await countShares()).toBe(1);
+    });
+
+    it.each(['to', 'cc'])('reposts an Announce naming as:Public as a bare string in %s', async (field) => {
+      await inboxService.processShareEvent(testCalendar, announceAddressedTo({ [field]: AS_PUBLIC }));
 
       expect(await countShares()).toBe(1);
     });
