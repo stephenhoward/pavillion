@@ -3,6 +3,7 @@ import sinon from 'sinon';
 import config from 'config';
 import BackupService, { BACKUP_JOB_EXPIRE_SECONDS } from '@/server/housekeeping/service/backup';
 import OffsiteCopyService from '@/server/housekeeping/service/offsite-copy';
+import OffsiteCopyStateService from '@/server/housekeeping/service/offsite-copy-state';
 import RetentionService from '@/server/housekeeping/service/retention';
 import AlertsService from '@/server/housekeeping/service/alerts';
 import IpCleanupService from '@/server/moderation/service/ip-cleanup';
@@ -47,6 +48,7 @@ describe('Worker backup-job retry-storm alerting', () => {
   let createBackupStub: sinon.SinonStub;
   let enforceRetentionStub: sinon.SinonStub;
   let sendBackupFailedStub: sinon.SinonStub;
+  let recordConfiguredStub: sinon.SinonStub;
   let queue: FakeJobQueueService;
 
   beforeEach(async () => {
@@ -62,6 +64,9 @@ describe('Worker backup-job retry-storm alerting', () => {
 
     // Track sendBackupFailed calls
     sendBackupFailedStub = sandbox.stub(AlertsService.prototype, 'sendBackupFailed').resolves();
+
+    // registerJobHandlers records the off-host copy state at startup
+    recordConfiguredStub = sandbox.stub(OffsiteCopyStateService.prototype, 'recordConfigured').resolves();
 
     // Stub other handlers so registerJobHandlers can run without side effects
     sandbox.stub(IpCleanupService.prototype, 'cleanupExpiredIpData').resolves({ hashCleared: 0, subnetCleared: 0 });
@@ -252,6 +257,23 @@ describe('Worker backup-job retry-storm alerting', () => {
 
       expect(logStartup.called).toBe(false);
       expect((createBackupStub.firstCall.thisValue as any).offsiteCopy).toBeNull();
+    });
+
+    it.each([
+      { name: 'true when a destination is configured', copier: { configError: null }, expected: true },
+      // A misconfigured copier fails every copy. Recorded as off, that would
+      // never look stale and nobody would be told.
+      { name: 'true when the destination is misconfigured', copier: { configError: 'bad prefix' }, expected: true },
+      { name: 'false when no destination is configured', copier: null, expected: false },
+    ])('records at startup: $name', async ({ copier, expected }) => {
+      const service = copier && { ...copier, logStartup: sandbox.stub(), copy: sandbox.stub() };
+      sandbox.stub(OffsiteCopyService, 'fromConfig').returns(service as unknown as OffsiteCopyService | null);
+      // beforeEach already registered handlers once
+      recordConfiguredStub.resetHistory();
+
+      await registerJobHandlers(new FakeJobQueueService() as any);
+
+      expect(recordConfiguredStub.args).toEqual([[expected]]);
     });
   });
 

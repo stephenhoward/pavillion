@@ -10,6 +10,7 @@ import db from '@/server/common/entity/db';
 import JobQueueService from '@/server/housekeeping/service/job-queue';
 import BackupService, { BACKUP_JOB_EXPIRE_SECONDS } from '@/server/housekeeping/service/backup';
 import OffsiteCopyService from '@/server/housekeeping/service/offsite-copy';
+import OffsiteCopyStateService from '@/server/housekeeping/service/offsite-copy-state';
 import RetentionService from '@/server/housekeeping/service/retention';
 import DiskMonitorService from '@/server/housekeeping/service/disk-monitor';
 import DiskSnapshotService, { BACKUP_PATH_STAT_KEY } from '@/server/housekeeping/service/disk-snapshot';
@@ -78,6 +79,9 @@ async function registerJobHandlers(queue: JobQueueService): Promise<void> {
   // Built once so both backup handlers share it; null when the configured
   // destination has no target (for s3, no bucket).
   const offsiteCopy = OffsiteCopyService.fromConfig();
+  // A misconfigured copier still counts as configured: its copies all fail, and
+  // only an enabled state lets that show up as a stale last success.
+  await new OffsiteCopyStateService().recordConfigured(offsiteCopy !== null);
   offsiteCopy?.logStartup();
   const backupService = new BackupService(offsiteCopy);
   const retentionService = new RetentionService();
