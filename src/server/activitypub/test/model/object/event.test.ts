@@ -1743,6 +1743,29 @@ describe('EventObject', () => {
       expect(result.location.virtualUrl).toBe('https://zoom.example.com/meeting');
     });
 
+    it('should keep the web address of a single VirtualLocation sent as a bare object', () => {
+      const result = EventObject.parseInboundEvent({
+        location: {
+          type: 'VirtualLocation',
+          name: 'Online Meeting',
+          url: 'https://zoom.example.com/meeting',
+        },
+      });
+
+      expect(result.location).toEqual({
+        name: 'Online Meeting',
+        virtualUrl: 'https://zoom.example.com/meeting',
+      });
+    });
+
+    it.each([undefined, '', 7, null])('should keep only the name of a single VirtualLocation whose url is %s', (url) => {
+      const result = EventObject.parseInboundEvent({
+        location: { type: 'VirtualLocation', name: 'Online Meeting', url },
+      });
+
+      expect(result.location).toEqual({ name: 'Online Meeting' });
+    });
+
     it('should handle location array with Place only (no VirtualLocation)', () => {
       const apObject = {
         location: [
@@ -2427,14 +2450,34 @@ describe('EventObject', () => {
         expect(result.urlPrompt).toBeNull();
       });
 
-      it('should handle non-array attachment gracefully', () => {
-        const apObject = {
+      it('should keep the link from a single Link attachment sent as a bare object', () => {
+        const result = EventObject.parseInboundEvent({
           name: 'Test',
           attachment: { type: 'Link', href: 'https://example.com', rel: 'external' },
           'pavillion:urlPrompt': 'tickets',
-        };
+        });
 
-        const result = EventObject.parseInboundEvent(apObject);
+        expect(result.externalUrl).toBe('https://example.com/');
+        expect(result.urlPrompt).toBe('tickets');
+      });
+
+      it('should sanitize a single Link attachment like a listed one', () => {
+        const result = EventObject.parseInboundEvent({
+          name: 'Test',
+          attachment: { type: 'Link', href: 'javascript:alert(1)', rel: 'external' },
+          'pavillion:urlPrompt': 'tickets',
+        });
+
+        expect(result.externalUrl).toBeNull();
+        expect(result.urlPrompt).toBeNull();
+      });
+
+      it.each(['https://example.com', 7, null])('should ignore a malformed attachment value (%s)', (attachment) => {
+        const result = EventObject.parseInboundEvent({
+          name: 'Test',
+          attachment,
+          'pavillion:urlPrompt': 'tickets',
+        });
 
         expect(result.externalUrl).toBeNull();
         expect(result.urlPrompt).toBeNull();

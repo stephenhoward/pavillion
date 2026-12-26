@@ -583,8 +583,10 @@ class EventObject extends ActivityPubObject {
     // Cross-field invariant: both must be valid together, or both are null. A partial
     // record (only one field valid) is never persisted — it is dropped entirely.
     let rawHref: unknown = undefined;
-    if (Array.isArray(apObject.attachment)) {
-      const externalLink = apObject.attachment.find(
+    // Some servers send a list of one as a bare object.
+    const attachments = isRecord(apObject.attachment) ? [apObject.attachment] : apObject.attachment;
+    if (Array.isArray(attachments)) {
+      const externalLink = attachments.find(
         (a: any) => a && a.type === 'Link' && a.rel === 'external',
       );
       if (externalLink) {
@@ -1174,8 +1176,9 @@ class EventObject extends ActivityPubObject {
 
   /**
    * Normalizes an AP location value into the EventLocation-compatible shape.
-   * Handles Place objects with optional PostalAddress, plain strings, and
-   * arrays (Mobilizon hybrid events send [Place, VirtualLocation]).
+   * Handles Place objects with optional PostalAddress, plain strings,
+   * arrays (Mobilizon hybrid events send [Place, VirtualLocation]), and a
+   * bare VirtualLocation.
    * All string values are sanitized against XSS.
    */
   private static _normalizeLocation(location: any): Record<string, any> {
@@ -1214,6 +1217,11 @@ class EventObject extends ActivityPubObject {
     }
 
     if (typeof location === 'object' && location !== null) {
+      // A bare VirtualLocation is a list of one. Without a string url it stays
+      // here: the list branch recurses forever on an empty one.
+      if (location.type === 'VirtualLocation' && typeof location.url === 'string' && location.url) {
+        return EventObject._normalizeLocation([location]);
+      }
       return EventObject._normalizeSingleLocation(location);
     }
 
