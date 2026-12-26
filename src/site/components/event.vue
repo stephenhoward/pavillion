@@ -4,7 +4,7 @@ import { useTranslation } from 'i18next-vue';
 import { useRoute, useRouter } from 'vue-router';
 import { DateTime } from 'luxon';
 import i18next from 'i18next';
-import { ArrowLeft, Calendar, MapPin, Accessibility } from 'lucide-vue-next';
+import { ArrowLeft, Calendar, CalendarX, MapPin, Accessibility } from 'lucide-vue-next';
 
 import CalendarService from '../service/calendar';
 import { useLocalizedContent } from '../composables/useLocalizedContent';
@@ -110,6 +110,14 @@ const locationDisplayName = computed(() => {
  */
 const hasAccessibilityInfo = computed(() => {
   return !!(eventAccessibilityInfo.value || venueAccessibilityInfo.value || spaceAccessibilityInfo.value);
+});
+
+/**
+ * Returns true when the whole event is cancelled. This page has no occurrence
+ * to read, so it reads the event's own status.
+ */
+const isCancelled = computed(() => {
+  return state.event?.status === 'cancelled';
 });
 
 /**
@@ -267,6 +275,12 @@ function closeReportModal() {
           :focal-point-y="state.event.mediaFocalPointY"
           :zoom="state.event.mediaZoom"
         />
+      </div>
+
+      <!-- Cancelled badge -->
+      <div v-if="isCancelled" class="cancelled-badge" role="status">
+        <CalendarX :size="14" aria-hidden="true" />
+        <span>{{ t('event_cancelled') }}</span>
       </div>
 
       <!-- Source calendar pill -->
@@ -489,6 +503,19 @@ function closeReportModal() {
     height: 100%;
     border-radius: 0;
   }
+}
+
+// ================================================================
+// CANCELLED BADGE
+// ================================================================
+
+.cancelled-badge {
+  @include public-cancelled-badge;
+  gap: $public-space-sm;
+  padding: $public-space-xs $public-space-md;
+  font-size: $public-font-size-sm;
+  margin-bottom: $public-space-md;
+  margin-inline-end: $public-space-sm;
 }
 
 // ================================================================

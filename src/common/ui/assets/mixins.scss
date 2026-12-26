@@ -655,6 +655,23 @@ $public-transition-normal: all $public-duration-normal $public-ease-out;
   }
 }
 
+// ===== CANCELLED BADGE COMPONENT =====
+
+// The shared look only: each consumer sets its own position, gap, padding,
+// font size and margins.
+@mixin public-cancelled-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: $public-radius-full;
+  font-weight: $public-font-weight-semibold;
+  background-color: var(--pav-text-error);
+  // The page surface as ink: white on the light error red, near-black on
+  // the dark theme's lighter red.
+  color: var(--pav-surface-primary);
+  text-transform: uppercase;
+  letter-spacing: $public-letter-spacing-wide;
+}
+
 // ===== SEARCH INPUT COMPONENT =====
 
 @mixin public-search-input-container {
