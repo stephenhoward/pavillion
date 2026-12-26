@@ -11,6 +11,8 @@ import MetricsRoutes, { METRICS_CONTENT_TYPE } from '@/server/housekeeping/api/m
 import { BackupEntity } from '@/server/housekeeping/entity/backup';
 import { BackupDrillEntity } from '@/server/housekeeping/entity/drill';
 import { DiskUsageSnapshotEntity } from '@/server/housekeeping/entity/disk-snapshot';
+import { OffsiteCopyStateEntity } from '@/server/housekeeping/entity/offsite-copy-state';
+import OffsiteCopyStateService from '@/server/housekeeping/service/offsite-copy-state';
 import DiskSnapshotService, { BACKUP_PATH_STAT_KEY } from '@/server/housekeeping/service/disk-snapshot';
 
 /**
@@ -59,6 +61,7 @@ describe('Operational metrics endpoint', () => {
     await BackupEntity.destroy({ where: {}, truncate: true });
     await DiskUsageSnapshotEntity.destroy({ where: {}, truncate: true });
     await BackupDrillEntity.destroy({ where: {}, truncate: true });
+    await OffsiteCopyStateEntity.destroy({ where: {}, truncate: true });
   });
 
   /** Seeds the two data sources this environment can actually populate. */
@@ -135,6 +138,53 @@ describe('Operational metrics endpoint', () => {
       expect(samples(body)[SERIES]).toBe(Math.floor(passedAt.getTime() / 1000));
       expect(body).not.toContain('name.dump');
       expect(body).not.toContain('later-fail');
+    });
+  });
+
+  describe('off-host backup copies', () => {
+    const ENABLED = 'pavillion_backup_offsite_enabled';
+    const WRITTEN = 'pavillion_backup_offsite_state_written_timestamp_seconds';
+    const LAST_SUCCESS = 'pavillion_backup_offsite_last_success_timestamp_seconds';
+
+    /** The write time as stored, since the service stamps it itself. */
+    async function storedWriteSeconds(): Promise<number> {
+      const state = await new OffsiteCopyStateService().getState();
+      return Math.floor(state!.writtenAt.getTime() / 1000);
+    }
+
+    it('reports the last success, the enabled marker and the state write time', async () => {
+      const copiedAt = new Date('2026-11-09T02:05:00.000Z');
+      const service = new OffsiteCopyStateService();
+      await service.recordConfigured(true);
+      await service.recordSuccess(copiedAt);
+
+      const parsed = samples(await (await fetch(`${baseUrl}/metrics`)).text());
+
+      expect(parsed[ENABLED]).toBe(1);
+      expect(parsed[LAST_SUCCESS]).toBe(copiedAt.getTime() / 1000);
+      expect(parsed[WRITTEN]).toBe(await storedWriteSeconds());
+    });
+
+    it('reports enabled without a last success when no copy has succeeded', async () => {
+      await new OffsiteCopyStateService().recordConfigured(true);
+
+      const body = await (await fetch(`${baseUrl}/metrics`)).text();
+      const parsed = samples(body);
+
+      expect(parsed[ENABLED]).toBe(1);
+      expect(parsed[WRITTEN]).toBe(await storedWriteSeconds());
+      expect(body).not.toContain(LAST_SUCCESS);
+    });
+
+    it('serves the scrape with no off-host series when no state is recorded', async () => {
+      await seedHousekeepingData();
+
+      const response = await fetch(`${baseUrl}/metrics`);
+      const body = await response.text();
+
+      expect(response.status).toBe(200);
+      expect(body).not.toContain('pavillion_backup_offsite_');
+      expect(samples(body)['pavillion_backup_last_success_size_bytes']).toBe(5242880);
     });
   });
 

@@ -29,6 +29,7 @@ export type {
   OperationalMetrics,
   BackupMetrics,
   RestoreDrillMetrics,
+  OffsiteCopyMetrics,
   VolumeMetrics,
   QueueMetrics,
   FederationBacklogMetrics,
