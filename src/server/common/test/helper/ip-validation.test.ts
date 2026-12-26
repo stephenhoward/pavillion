@@ -52,6 +52,13 @@ const SSRF_FIXTURES: readonly SsrfFixture[] = [
   ['fd00::1', true, 'IPv6 unique local fd00::/8'],
   ['fd12:3456:789a:1::1', true, 'IPv6 unique local (realistic)'],
 
+  // --- IPv6 translation, tunnel and former site-local ranges
+  ['64:ff9b::a00:1', true, 'IPv4/IPv6 translation (RFC 6052)'],
+  ['::ffff:0:a00:1', true, 'IPv4-translated (RFC 6145)'],
+  ['2002:a00:1::1', true, '6to4'],
+  ['2001:0:4136:e378:8000:63bf:3fff:fdd2', true, 'Teredo'],
+  ['fec0::1', true, 'deprecated site-local'],
+
   // --- CGNAT (RFC 6598)
   ['100.64.0.0', true, 'CGNAT 100.64/10 (bottom)'],
   ['100.64.0.1', true, 'CGNAT 100.64/10'],

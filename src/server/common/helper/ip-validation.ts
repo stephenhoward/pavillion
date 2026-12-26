@@ -21,6 +21,10 @@
  * - Link-local: fe80::/10
  * - Unique local: fc00::/7
  * - Multicast: ff00::/8
+ * - Translation: 64:ff9b::/96 and 64:ff9b:1::/48 (RFC 6052, RFC 8215),
+ *   ::ffff:0:0:0/96 (RFC 6145)
+ * - Tunnel: 6to4 (2002::/16), Teredo (2001::/32)
+ * - Former site-local: fec0::/10
  * - IPv4-mapped (::ffff:X.X.X.X) — unwrapped and the underlying IPv4 validated
  *
  * Alternate IPv4 literal encodings (octal 0177.0.0.1, decimal integer
@@ -66,6 +70,11 @@ const BLOCKED_IPV6_RANGES: ReadonlySet<string> = new Set([
   'multicast',     // ff00::/8
   'loopback',      // ::1
   'uniqueLocal',   // fc00::/7
+  'rfc6052',       // 64:ff9b::/96 and 64:ff9b:1::/48 (IPv4/IPv6 translation)
+  'rfc6145',       // ::ffff:0:0:0/96 (IPv4-translated)
+  '6to4',          // 2002::/16
+  'teredo',        // 2001::/32
+  'deprecatedSiteLocal', // fec0::/10
   // ipv4Mapped is handled explicitly via unwrap + recursive IPv4 validation
 ]);
 
