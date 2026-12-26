@@ -3,10 +3,10 @@ import sinon from 'sinon';
 import { v4 as uuidv4 } from 'uuid';
 import config from 'config';
 
-const { warnMock } = vi.hoisted(() => ({ warnMock: vi.fn() }));
+const { warnMock, errorMock } = vi.hoisted(() => ({ warnMock: vi.fn(), errorMock: vi.fn() }));
 
 // The inbox service's logger is created at module scope and not exported, so
-// its warnings are observed by wrapping the 'activitypub' child logger.
+// its warnings and errors are observed by wrapping the 'activitypub' child logger.
 vi.mock('@/server/common/helper/logger', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/server/common/helper/logger')>();
   return {
@@ -18,6 +18,7 @@ vi.mock('@/server/common/helper/logger', async (importOriginal) => {
       }
       const wrapped = Object.create(real);
       wrapped.warn = warnMock;
+      wrapped.error = errorMock;
       return wrapped;
     },
   };
@@ -35,10 +36,12 @@ import AnnounceActivity from '@/server/activitypub/model/action/announce';
 import CreateActivity from '@/server/activitypub/model/action/create';
 import UpdateActivity from '@/server/activitypub/model/action/update';
 import DeleteActivity from '@/server/activitypub/model/action/delete';
+import UndoActivity from '@/server/activitypub/model/action/undo';
 import { NoteObject } from '@/server/activitypub/model/object/note';
 import { ActivityPubActor, AS_PUBLIC } from '@/server/activitypub/model/base';
 import { Calendar, CalendarContent } from '@/common/model/calendar';
 import { CalendarEvent, CalendarEventContent } from '@/common/model/events';
+import { EventNotFoundError } from '@/common/exceptions/calendar';
 import { CalendarEntity } from '@/server/calendar/entity/calendar';
 import { EventEmitter } from 'events';
 import CalendarInterface from '@/server/calendar/interface';
@@ -51,6 +54,17 @@ type InboxInternals = {
   isPersonActorUri: ProcessInboxService['isPersonActorUri'];
 };
 const inboxInternals = (s: ProcessInboxService) => s as unknown as InboxInternals;
+
+async function createCalendarRow(urlName: string): Promise<Calendar> {
+  const calendar = new Calendar(uuidv4(), urlName);
+  await CalendarEntity.create({
+    id: calendar.id,
+    url_name: calendar.urlName,
+    account_id: uuidv4(),
+    languages: 'en',
+  });
+  return calendar;
+}
 
 describe('ProcessInboxService - Follow Activity Processing', () => {
   let sandbox: sinon.SinonSandbox;
@@ -1840,12 +1854,16 @@ describe('ProcessInboxService - inbox-originated lifecycle Note cascade (pv-taf2
     });
   }
 
-  async function seedShare(eventId: string) {
-    await SharedEventEntity.create({
+  async function seedShare(
+    eventId: string,
+    calendarId: string = testCalendar.id,
+    autoPosted: boolean = true,
+  ): Promise<SharedEventEntity> {
+    return SharedEventEntity.create({
       id: uuidv4(),
       event_id: eventId,
-      calendar_id: testCalendar.id,
-      auto_posted: true,
+      calendar_id: calendarId,
+      auto_posted: autoPosted,
     });
   }
 
@@ -1964,19 +1982,53 @@ describe('ProcessInboxService - inbox-originated lifecycle Note cascade (pv-taf2
   });
 
   describe('origin delete of a re-shared event retracts the Announce', () => {
-    async function runDelete(eventId: string, eventApId: string) {
+    let deleteRemoteEvent: sinon.SinonStub;
+
+    beforeEach(() => {
+      warnMock.mockClear();
+      errorMock.mockClear();
+      deleteRemoteEvent = sandbox.stub(calendarInterface, 'deleteRemoteEvent').resolves();
       sandbox.stub(inboxInternals(inboxService), 'isPersonActorUri').resolves(false);
+    });
+
+    async function seedRemoteEvent() {
+      const eventId = uuidv4();
+      const eventApId = `https://remote.instance/events/${eventId}`;
+      await seedEventObject(eventId, eventApId);
+      return { eventId, eventApId };
+    }
+
+    async function runDelete(eventId: string, eventApId: string) {
       sandbox.stub(calendarInterface, 'getEventById').resolves(buildReconstitutedEvent(eventId));
-      sandbox.stub(calendarInterface, 'deleteRemoteEvent').resolves();
       const enqueued: any[] = [];
       eventBus.on('outboxMessageAdded', (activity) => enqueued.push(activity));
-      const deleteMessage = DeleteActivity.fromObject({
-        type: 'Delete',
-        actor: sourceActorUri,
-        object: eventApId,
-      });
-      await inboxService.processDeleteEvent(testCalendar, deleteMessage!);
+      await inboxService.processDeleteEvent(testCalendar, new DeleteActivity(sourceActorUri, eventApId));
       return enqueued;
+    }
+
+    const outboxRows = (calendar: Calendar) =>
+      ActivityPubOutboxMessageEntity.findAll({ where: { calendar_id: calendar.id } });
+
+    /** The calendar's outbox holds exactly the share's Undo and Delete(Note), from its own actor. */
+    async function expectRetractedOnce(calendar: Calendar, share: SharedEventEntity) {
+      const actorUrl = ActivityPubActor.actorUrl(calendar);
+      const noteUrl = NoteObject.noteUrl(calendar, share.event_id);
+      const rows = await outboxRows(calendar);
+      expect(rows.map(row => row.type).sort()).toEqual(['Delete', 'Undo']);
+
+      const undo = rows.find(row => row.type === 'Undo')!.message as Record<string, any>;
+      expect(undo).toMatchObject({ id: `${share.id}/undo`, actor: actorUrl, object: share.id });
+      expect(undo).not.toHaveProperty('to');
+      expect(undo).not.toHaveProperty('cc');
+
+      expect(rows.find(row => row.type === 'Delete')!.message).toMatchObject({
+        id: `${noteUrl}/delete`,
+        actor: actorUrl,
+        object: noteUrl,
+        to: [AS_PUBLIC],
+        cc: [`${actorUrl}/followers`],
+      });
+      expect(await SharedEventEntity.findByPk(share.id)).toBeNull();
     }
 
     it('emits Undo of the share id and writes no dismissal', async () => {
@@ -2005,16 +2057,159 @@ describe('ProcessInboxService - inbox-originated lifecycle Note cascade (pv-taf2
       expect(enqueued.filter(a => a.type === 'Undo').length).toBe(0);
     });
 
-    it('destroys the share row even when addToOutbox throws', async () => {
-      const eventId = uuidv4();
-      const eventApId = `https://remote.instance/events/${eventId}`;
-      await seedEventObject(eventId, eventApId);
+    it('retracts another follower\'s share from that follower\'s own actor', async () => {
+      const { eventId, eventApId } = await seedRemoteEvent();
+      const otherCalendar = await createCalendarRow('other-calendar');
+      const ownShare = await seedShare(eventId);
+      const otherShare = await seedShare(eventId, otherCalendar.id);
+
+      await runDelete(eventId, eventApId);
+
+      await expectRetractedOnce(testCalendar, ownShare);
+      await expectRetractedOnce(otherCalendar, otherShare);
+      expect(await SharedEventEntity.count({ where: { event_id: eventId } })).toBe(0);
+      expect(await RepostDismissalEntity.count({ where: { event_id: eventId } })).toBe(0);
+    });
+
+    it('retracts a manual share on a calendar the Delete never reached and leaves its share of another event', async () => {
+      const { eventId, eventApId } = await seedRemoteEvent();
+      const unreachedCalendar = await createCalendarRow('unreached-calendar');
+      const manualShare = await seedShare(eventId, unreachedCalendar.id, false);
+      const unrelatedShare = await seedShare(uuidv4(), unreachedCalendar.id);
+
+      await runDelete(eventId, eventApId);
+
+      // Exactly one Undo and one Delete, so nothing was written for the unrelated share.
+      await expectRetractedOnce(unreachedCalendar, manualShare);
+      expect(await SharedEventEntity.findByPk(unrelatedShare.id)).not.toBeNull();
+    });
+
+    it('retracts the other shares, keeps the failed one and deletes the event when one calendar\'s retraction write fails', async () => {
+      const { eventId, eventApId } = await seedRemoteEvent();
+      const failingCalendar = await createCalendarRow('failing-calendar');
+      const lastCalendar = await createCalendarRow('last-calendar');
+      const firstShare = await seedShare(eventId);
+      const failingShare = await seedShare(eventId, failingCalendar.id);
+      const lastShare = await seedShare(eventId, lastCalendar.id);
+      const failingActor = ActivityPubActor.actorUrl(failingCalendar);
+      eventBus.on('outboxMessageAdded', (activity) => {
+        if (activity.actor === failingActor) {
+          throw new TypeError('outbox down');
+        }
+      });
+
+      const rejection = await runDelete(eventId, eventApId).catch(error => error);
+
+      expect(rejection).toBeInstanceOf(AggregateError);
+      expect(rejection.errors.map((error: Error) => error.message)).toEqual(['outbox down']);
+      await expectRetractedOnce(testCalendar, firstShare);
+      await expectRetractedOnce(lastCalendar, lastShare);
+      const remaining = await SharedEventEntity.findAll({ where: { event_id: eventId } });
+      expect(remaining.map(share => share.id)).toEqual([failingShare.id]);
+      expect(deleteRemoteEvent.calledOnceWith(testCalendar, eventId)).toBe(true);
+      expect(await EventObjectEntity.count({ where: { ap_id: eventApId } })).toBe(0);
+      expect(errorMock).toHaveBeenCalledTimes(1);
+      expect(errorMock.mock.calls[0][0]).toEqual({ errorName: 'TypeError', calendarId: failingCalendar.id });
+    });
+
+    it('destroys a share whose calendar no longer exists without emitting and retracts the rest', async () => {
+      const { eventId, eventApId } = await seedRemoteEvent();
+      const missingCalendarId = uuidv4();
+      const orphanedShares = [
+        await seedShare(eventId, missingCalendarId),
+        await seedShare(eventId, missingCalendarId),
+      ];
+      const ownShare = await seedShare(eventId);
+      const getCalendar = sandbox.spy(calendarInterface, 'getCalendar');
+
+      await runDelete(eventId, eventApId);
+
+      for (const orphanedShare of orphanedShares) {
+        expect(await SharedEventEntity.findByPk(orphanedShare.id)).toBeNull();
+        expect(warnMock).toHaveBeenCalledWith(
+          { shareId: orphanedShare.id, calendarId: missingCalendarId },
+          expect.any(String),
+        );
+      }
+      expect(getCalendar.args).toEqual([[missingCalendarId]]);
+      expect(await ActivityPubOutboxMessageEntity.count({ where: { calendar_id: missingCalendarId } })).toBe(0);
+      await expectRetractedOnce(testCalendar, ownShare);
+      expect(deleteRemoteEvent.calledOnce).toBe(true);
+    });
+
+    it('finishes a retraction an interrupted dispatch began without writing its Undo twice', async () => {
+      const { eventId, eventApId } = await seedRemoteEvent();
+      const share = await seedShare(eventId);
+      const undo = new UndoActivity(ActivityPubActor.actorUrl(testCalendar), share.id);
+      const messageTime = new Date('2026-01-01T00:00:00Z');
+      await ActivityPubOutboxMessageEntity.create({
+        id: undo.id,
+        type: undo.type,
+        calendar_id: testCalendar.id,
+        message_time: messageTime,
+        message: undo.toObject(),
+      });
+
+      const enqueued = await runDelete(eventId, eventApId);
+
+      await expectRetractedOnce(testCalendar, share);
+      const undoRow = await ActivityPubOutboxMessageEntity.findByPk(undo.id);
+      expect(undoRow!.message_time).toEqual(messageTime);
+      expect(undoRow!.processed_status ?? null).toBeNull();
+      expect(enqueued.map(activity => activity.type)).toEqual(['Delete']);
+      expect(deleteRemoteEvent.calledOnce).toBe(true);
+    });
+
+    it.each([
+      ['error', true],
+      ['skipped: superseded', true],
+      ['ok', false],
+    ])('retracts past an existing Undo row marked %s (warns: %s)', async (status, warns) => {
+      const { eventId, eventApId } = await seedRemoteEvent();
+      const share = await seedShare(eventId);
+      const undo = new UndoActivity(ActivityPubActor.actorUrl(testCalendar), share.id);
+      await ActivityPubOutboxMessageEntity.create({
+        id: undo.id,
+        type: undo.type,
+        calendar_id: testCalendar.id,
+        message_time: new Date(),
+        message: undo.toObject(),
+        processed_time: new Date(),
+        processed_status: status,
+      });
+
+      await runDelete(eventId, eventApId);
+
+      expect((await ActivityPubOutboxMessageEntity.findByPk(undo.id))!.processed_status).toBe(status);
+      await expectRetractedOnce(testCalendar, share);
+      expect(warnMock.mock.calls.map(call => call[0])).toEqual(
+        warns ? [{ calendarId: testCalendar.id, status: status.split(':')[0] }] : [],
+      );
+    });
+
+    it('writes nothing for a later recipient once the event is gone', async () => {
+      const { eventId, eventApId } = await seedRemoteEvent();
+      const laterCalendar = await createCalendarRow('later-calendar');
       await seedShare(eventId);
-      eventBus.on('outboxMessageAdded', () => { throw new Error('outbox down'); });
+      await seedShare(eventId, laterCalendar.id);
+      await runDelete(eventId, eventApId);
+      const rowsAfterFirst = await ActivityPubOutboxMessageEntity.count();
 
-      await expect(runDelete(eventId, eventApId)).rejects.toThrow();
+      await inboxService.processDeleteEvent(laterCalendar, new DeleteActivity(sourceActorUri, eventApId));
 
-      expect(await SharedEventEntity.count({ where: { event_id: eventId, calendar_id: testCalendar.id } })).toBe(0);
+      expect(await ActivityPubOutboxMessageEntity.count()).toBe(rowsAfterFirst);
+      expect(deleteRemoteEvent.calledOnce).toBe(true);
+    });
+
+    it('ends without error when another dispatch deleted the event first', async () => {
+      const { eventId, eventApId } = await seedRemoteEvent();
+      const share = await seedShare(eventId);
+      deleteRemoteEvent.rejects(new EventNotFoundError());
+
+      await runDelete(eventId, eventApId);
+
+      expect(await EventObjectEntity.count({ where: { ap_id: eventApId } })).toBe(0);
+      await expectRetractedOnce(testCalendar, share);
     });
   });
 
@@ -2329,6 +2524,50 @@ describe('ProcessInboxService - processDeleteEvent calendar-actor ownership', ()
 
     expect(deleteRemoteEvent.called).toBe(false);
     expect(await EventObjectEntity.findOne({ where: { ap_id: eventApId } })).not.toBeNull();
+  });
+
+  it.each([
+    {
+      gate: 'the actor domain does not match the event',
+      actor: 'https://malicious.instance/calendars/attacker',
+      attributedTo: 'https://malicious.instance/calendars/attacker',
+      local: false,
+    },
+    {
+      gate: 'attributed_to names another actor',
+      actor: 'https://remote.instance/calendars/other-calendar',
+      attributedTo: sourceActorUri,
+      local: false,
+    },
+    {
+      gate: 'the event is local',
+      actor: sourceActorUri,
+      attributedTo: sourceActorUri,
+      local: true,
+    },
+  ])('leaves every share and writes no outbox row when a gate refuses the Delete: $gate', async ({ actor, attributedTo, local }) => {
+    const eventId = uuidv4();
+    const eventApId = `https://remote.instance/events/${eventId}`;
+    const otherCalendar = await createCalendarRow('other-sharing-calendar');
+    await EventObjectEntity.create({ event_id: eventId, ap_id: eventApId, attributed_to: attributedTo });
+    sandbox.stub(calendarInterface, 'getEventById')
+      .resolves(new CalendarEvent(eventId, local ? testCalendar.id : null));
+    const deleteRemoteEvent = sandbox.stub(calendarInterface, 'deleteRemoteEvent').resolves();
+    const calendarIds = [testCalendar.id, otherCalendar.id];
+    for (const calendarId of calendarIds) {
+      await SharedEventEntity.create({ id: uuidv4(), event_id: eventId, calendar_id: calendarId, auto_posted: true });
+    }
+    const counts = () => Promise.all(calendarIds.flatMap(calendarId => [
+      SharedEventEntity.count({ where: { calendar_id: calendarId } }),
+      ActivityPubOutboxMessageEntity.count({ where: { calendar_id: calendarId } }),
+    ]));
+    const before = await counts();
+
+    await inboxService.processDeleteEvent(testCalendar, new DeleteActivity(actor, eventApId));
+
+    expect(before).toEqual([1, 0, 1, 0]);
+    expect(await counts()).toEqual(before);
+    expect(deleteRemoteEvent.called).toBe(false);
   });
 
   it('is a no-op for an unknown object IRI and never fetches it', async () => {

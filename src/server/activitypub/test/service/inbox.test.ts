@@ -1923,7 +1923,6 @@ describe('Structured Logging for Activity Rejections', () => {
       sandbox.stub(inboxInternals(service), 'isPersonActorUri').resolves(true);
       sandbox.stub(inboxInternals(service), 'isAuthorizedRemoteEditor').resolves(true);
       stubEventLookup(OTHER_CALENDAR_ID);
-      sandbox.stub(SharedEventEntity, 'findOne').resolves(null);
       const deleteRemoteEvent = sandbox.stub(service.calendarInterface, 'deleteRemoteEvent').resolves();
 
       const calendar = Calendar.fromObject({ id: TEST_CALENDAR_ID, urlName: TEST_CALENDAR_URL_NAME });
@@ -1942,7 +1941,6 @@ describe('Structured Logging for Activity Rejections', () => {
       sandbox.stub(inboxInternals(service), 'isPersonActorUri').resolves(true);
       sandbox.stub(inboxInternals(service), 'isAuthorizedRemoteEditor').resolves(true);
       stubEventLookup(TEST_CALENDAR_ID);
-      sandbox.stub(SharedEventEntity, 'findOne').resolves(null);
       const deleteRemoteEvent = sandbox.stub(service.calendarInterface, 'deleteRemoteEvent').resolves();
 
       const calendar = Calendar.fromObject({ id: TEST_CALENDAR_ID, urlName: TEST_CALENDAR_URL_NAME });

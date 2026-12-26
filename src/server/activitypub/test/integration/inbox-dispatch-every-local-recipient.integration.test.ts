@@ -24,7 +24,9 @@ import { Calendar } from '@/common/model/calendar';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 import { waitFor } from '@/server/common/test/helpers/emit-and-settle';
 import { createFollowingRelationship } from '@/server/common/test/helpers/database';
-import { AS_PUBLIC } from '@/server/activitypub/model/base';
+import { ActivityPubActor, AS_PUBLIC } from '@/server/activitypub/model/base';
+import { NoteObject } from '@/server/activitypub/model/object/note';
+import ActivityPubService from '@/server/activitypub/service/server';
 import AccountService from '@/server/accounts/service/account';
 import ActivityPubInterface from '@/server/activitypub/interface';
 import AccountsInterface from '@/server/accounts/interface';
@@ -32,8 +34,10 @@ import { EventEntity } from '@/server/calendar/entity/event';
 import {
   ActivityPubInboxMessageEntity,
   ActivityPubOutboxMessageEntity,
+  RepostDismissalEntity,
   SharedEventEntity,
 } from '@/server/activitypub/entity/activitypub';
+import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
 import CalendarInterface from '@/server/calendar/interface';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
@@ -55,6 +59,7 @@ describe('ActivityPub inbox dispatch when two local calendars follow one remote'
   let env: TestEnvironment;
   let account: Account;
   let calendarInterface: CalendarInterface;
+  let activityPubService: ActivityPubService;
   let firstFollower: Calendar;
   let secondFollower: Calendar;
   const firstFollowerName = 'firstfollower';
@@ -73,6 +78,7 @@ describe('ActivityPub inbox dispatch when two local calendars follow one remote'
     calendarInterface.setActivityPubInterface(
       new ActivityPubInterface(eventBus, calendarInterface, new AccountsInterface()),
     );
+    activityPubService = new ActivityPubService(eventBus, calendarInterface, new AccountsInterface());
     const accountService = new AccountService(eventBus, new ConfigurationInterface(), new SetupInterface());
 
     const accountInfo = await accountService._setupAccount(userEmail, userPassword);
@@ -186,5 +192,122 @@ describe('ActivityPub inbox dispatch when two local calendars follow one remote'
       expect(announce, `${label}: repost was queued in the outbox as an Announce`).not.toBeNull();
       expect((announce!.message as any).object, `${label}: Announce carries the canonical event IRI`).toBe(remoteEventUrl);
     }
+  });
+
+  it('retracts both local followers\' reposts when the origin\'s Delete reaches each of them', async () => {
+    const remoteDomain = 'remotedomain.dev';
+    const remoteCalendar = 'deletingsource';
+    const remoteActorUri = `https://${remoteDomain}/calendars/${remoteCalendar}`;
+    const remoteEventUrl = `https://${remoteDomain}/api/v1/events/deleted-1`;
+    const createId = `${remoteEventUrl}/create`;
+    const deleteId = `${remoteEventUrl}/delete`;
+    const followers = [firstFollower, secondFollower];
+
+    const inboxUrls = new Map<string, string>();
+    for (const follower of followers) {
+      await createFollowingRelationship(follower.id, remoteActorUri, true, false);
+      inboxUrls.set(follower.id, await findInboxForCalendar(follower.urlName, env.app));
+    }
+    const getStub = sandbox.stub(axios, 'get');
+    sandbox.stub(httpSignature, 'verifySignature').returns(true);
+    env.stubRemoteCalendar(getStub, remoteDomain, remoteCalendar);
+    getStub.withArgs(remoteEventUrl).resolves({
+      status: 200,
+      data: { id: remoteEventUrl, type: 'Event', attributedTo: remoteActorUri },
+    });
+    const auth = env.fakeRemoteAuth(remoteDomain, remoteCalendar);
+
+    const deliver = async (follower: Calendar, activity: { id: string }) => {
+      const response = await env.signedPost(inboxUrls.get(follower.id)!, auth, activity);
+      expect(response.status, `${follower.urlName}: inbox accepted the delivery`).toBe(200);
+      const row = await waitFor(async () => {
+        const found = await ActivityPubInboxMessageEntity.findOne({
+          where: { calendar_id: follower.id, id: activity.id },
+        });
+        return found?.processed_status ? found : null;
+      });
+      expect(row.processed_status, `${follower.urlName}: processed ${activity.id}`).toBe('ok');
+    };
+
+    for (const follower of followers) {
+      await deliver(follower, {
+        '@context': 'https://www.w3.org/ns/activitystreams',
+        id: createId,
+        type: 'Create',
+        actor: remoteActorUri,
+        object: {
+          id: remoteEventUrl,
+          type: 'Event',
+          attributedTo: remoteActorUri,
+          to: [AS_PUBLIC],
+          content: { en: { name: 'Doomed Event', description: 'x' } },
+        },
+      } as { id: string });
+    }
+
+    const eventId = (await EventEntity.findOne({ where: { event_source_url: remoteEventUrl } }))!.id;
+
+    // Each repost is served before the Delete, so its later absence is meaningful.
+    const reposts = new Map<string, { shareId: string; totalItems: number }>();
+    for (const follower of followers) {
+      const share = await SharedEventEntity.findOne({ where: { event_id: eventId, calendar_id: follower.id } });
+      expect(share, `${follower.urlName}: auto-repost recorded a share`).not.toBeNull();
+      // Wait for the paired Create(Note) too: totalItems counts processed rows only.
+      await waitFor(async () => {
+        const pending = await ActivityPubOutboxMessageEntity.count({
+          where: { calendar_id: follower.id, processed_time: null },
+        });
+        return pending === 0 ? true : null;
+      });
+      const { items, totalItems } = await activityPubService.readOutbox(follower.id);
+      expect(items.map(item => item.id), `${follower.urlName}: Announce is served`).toContain(share!.id);
+      reposts.set(follower.id, { shareId: share!.id, totalItems });
+    }
+
+    // One after the other: the second recipient arrives after the event is gone.
+    for (const follower of followers) {
+      await deliver(follower, {
+        '@context': 'https://www.w3.org/ns/activitystreams',
+        id: deleteId,
+        type: 'Delete',
+        actor: remoteActorUri,
+        object: remoteEventUrl,
+      } as { id: string });
+    }
+
+    for (const follower of followers) {
+      const label = follower.urlName;
+      const { shareId, totalItems: totalBefore } = reposts.get(follower.id)!;
+
+      const undo = await ActivityPubOutboxMessageEntity.findByPk(`${shareId}/undo`);
+      expect(undo, `${label}: the repost's Undo was recorded`).not.toBeNull();
+      expect(undo!.type).toBe('Undo');
+      expect(undo!.calendar_id).toBe(follower.id);
+      expect((undo!.message as any).object).toBe(shareId);
+
+      const noteUrl = NoteObject.noteUrl(follower, eventId);
+      const noteDelete = await waitFor(async () => {
+        const row = await ActivityPubOutboxMessageEntity.findByPk(`${noteUrl}/delete`);
+        return row?.processed_time ? row : null;
+      });
+      expect(noteDelete.type).toBe('Delete');
+      expect(noteDelete.calendar_id).toBe(follower.id);
+      expect(noteDelete.message).toMatchObject({
+        object: noteUrl,
+        to: [AS_PUBLIC],
+        cc: [`${ActivityPubActor.actorUrl(follower)}/followers`],
+      });
+
+      const { items, totalItems } = await activityPubService.readOutbox(follower.id);
+      expect(items.map(item => item.id), `${label}: Announce is no longer served`).not.toContain(shareId);
+      expect(items.map(item => item.type), `${label}: no Undo is served`).not.toContain('Undo');
+      // The Announce leaves the collection and the public Delete(Note) joins it.
+      expect(totalItems, `${label}: only the Delete(Note) replaced the Announce`).toBe(totalBefore);
+    }
+
+    expect(await RepostDismissalEntity.count({ where: { event_id: eventId } })).toBe(0);
+    expect(await SharedEventEntity.count({ where: { event_id: eventId } })).toBe(0);
+    expect(await EventEntity.findByPk(eventId)).toBeNull();
+    expect(await EventObjectEntity.count({ where: { ap_id: remoteEventUrl } })).toBe(0);
   });
 });
