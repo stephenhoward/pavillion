@@ -1,8 +1,16 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'fs';
+import sinon from 'sinon';
+import config from 'config';
 
 import { renderOpenMetrics, METRIC_FAMILY_PREFIXES } from '@/server/housekeeping/api/metrics';
-import { OperationalMetrics } from '@/server/housekeeping/service/metrics';
+import MetricsService, { OperationalMetrics } from '@/server/housekeeping/service/metrics';
+import db from '@/server/common/entity/db';
+import { BackupEntity } from '@/server/housekeeping/entity/backup';
+import DiskSnapshotService from '@/server/housekeeping/service/disk-snapshot';
+import DrillService from '@/server/housekeeping/service/drill';
+import JobQueueService from '@/server/housekeeping/service/job-queue';
+import OffsiteCopyStateService from '@/server/housekeeping/service/offsite-copy-state';
 
 /**
  * Parses an exposition document into the sample lines it declares, so tests
@@ -37,6 +45,7 @@ function expectDeclaredFamily(name: string): void {
 const fullMetrics: OperationalMetrics = {
   backup: { lastSuccessTimestampSeconds: 1756000000, lastSuccessSizeBytes: 5242880 },
   restoreDrill: { lastSuccessTimestampSeconds: 1756100000 },
+  offsiteCopy: { lastSuccessTimestampSeconds: 1756200000, stateWrittenTimestampSeconds: 1756200005 },
   backupVolume: {
     volume: 'backups',
     totalBytes: 1000, freeBytes: 600, usedBytes: 400, snapshotTimestampSeconds: 1756003600,
@@ -57,6 +66,7 @@ const fullMetrics: OperationalMetrics = {
 const emptyMetrics: OperationalMetrics = {
   backup: null,
   restoreDrill: null,
+  offsiteCopy: null,
   backupVolume: null,
   databaseSizeBytes: null,
   mediaVolume: null,
@@ -288,6 +298,81 @@ describe('OpenMetrics exposition', () => {
     const document = renderOpenMetrics({ ...fullMetrics, restoreDrill: null });
 
     expect(document).not.toContain('pavillion_restore_drill_');
+  });
+
+  describe('off-host backup copies', () => {
+    const ENABLED = 'pavillion_backup_offsite_enabled';
+    const WRITTEN = 'pavillion_backup_offsite_state_written_timestamp_seconds';
+    const LAST_SUCCESS = 'pavillion_backup_offsite_last_success_timestamp_seconds';
+
+    let sandbox: sinon.SinonSandbox;
+
+    /** Only the off-host samples; a labelled series would show up in the key. */
+    function offsiteSamples(document: string): Record<string, number> {
+      return Object.fromEntries(
+        Object.entries(samples(document)).filter(([series]) => series.startsWith('pavillion_backup_offsite_')),
+      );
+    }
+
+    beforeEach(() => {
+      sandbox = sinon.createSandbox();
+    });
+
+    afterEach(() => {
+      sandbox.restore();
+    });
+
+    it('renders all three unlabelled gauges once a copy has succeeded', () => {
+      const document = renderOpenMetrics(fullMetrics);
+
+      expect(offsiteSamples(document)).toEqual({
+        [ENABLED]: 1,
+        [WRITTEN]: 1756200005,
+        [LAST_SUCCESS]: 1756200000,
+      });
+      for (const name of [ENABLED, WRITTEN, LAST_SUCCESS]) {
+        expect(document).toContain(`# TYPE ${name} gauge\n# HELP ${name} `);
+      }
+    });
+
+    it('omits the last success, rather than zeroing it, when no copy has succeeded', () => {
+      const document = renderOpenMetrics({
+        ...fullMetrics,
+        offsiteCopy: { lastSuccessTimestampSeconds: null, stateWrittenTimestampSeconds: 1756200005 },
+      });
+
+      expect(offsiteSamples(document)).toEqual({ [ENABLED]: 1, [WRITTEN]: 1756200005 });
+      expect(declaredFamilies(document)).not.toContain(LAST_SUCCESS);
+    });
+
+    it('emits none of them when the family is absent', () => {
+      const document = renderOpenMetrics({ ...fullMetrics, offsiteCopy: null });
+
+      expect(document).not.toContain('pavillion_backup_offsite_');
+      expect(samples(document)['pavillion_backup_last_success_size_bytes']).toBe(5242880);
+    });
+
+    it('emits none of them when copies are turned off, even after an earlier success', async () => {
+      // Goes through the collector, which is where a disabled row becomes an
+      // absent family. Every other source is stubbed to report no data.
+      sandbox.stub(BackupEntity, 'findOne').resolves(null);
+      sandbox.stub(DrillService.prototype, 'getLastSuccessful').resolves(null);
+      sandbox.stub(DiskSnapshotService.prototype, 'getSnapshot').resolves(null);
+      sandbox.stub(db, 'query').resolves([[], {}] as any);
+      sandbox.stub(JobQueueService.prototype, 'getQueueStats').resolves([]);
+      const realGet = config.get.bind(config);
+      sandbox.stub(config, 'get').callsFake((key: any) => key === 'media.storage.driver' ? 's3' : realGet(key));
+      const getState = sandbox.stub(OffsiteCopyStateService.prototype, 'getState').resolves({
+        enabled: false,
+        lastSuccessAt: new Date('2026-11-09T02:05:00.000Z'),
+        writtenAt: new Date('2026-11-10T00:00:00.000Z'),
+      });
+
+      const document = renderOpenMetrics(await new MetricsService().collect());
+
+      expect(getState.calledOnce).toBe(true);
+      expect(document).not.toContain('pavillion_backup_offsite_');
+    });
   });
 
   it('omits the whole federation family when its source is absent', () => {
