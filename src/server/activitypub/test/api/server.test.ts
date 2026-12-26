@@ -8,6 +8,8 @@ import ActivityPubServerRoutes from '@/server/activitypub/api/v1/server';
 import ActivityPubInterface from '@/server/activitypub/interface';
 import CalendarInterface from '@/server/calendar/interface';
 import { logInboxActivityAccepted } from '@/server/activitypub/helper/inbox-acceptance-log';
+import { SenderInstanceBlockedError } from '@/server/activitypub/helper/sender-instance-blocked';
+import { logError } from '@/server/common/helper/error-logger';
 
 // The acceptance record is the observable that federation e2e assertions key
 // off (tests/e2e/federation/helpers/instances.ts). Stubbing the emitter lets
@@ -15,6 +17,11 @@ import { logInboxActivityAccepted } from '@/server/activitypub/helper/inbox-acce
 vi.mock('@/server/activitypub/helper/inbox-acceptance-log', () => ({
   logInboxActivityAccepted: vi.fn(),
   logInboxActivityArrival: vi.fn(),
+}));
+
+vi.mock('@/server/common/helper/error-logger', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/server/common/helper/error-logger')>(),
+  logError: vi.fn(),
 }));
 
 describe('lookupUser', () => {
@@ -401,6 +408,56 @@ describe('addToInbox', () => {
     expect(res.send.calledWith('Error processing activity')).toBe(true);
     expect(inboxMock.called).toBe(false);
     expect(vi.mocked(logInboxActivityAccepted)).not.toHaveBeenCalled();
+  });
+
+  describe('Person actor on a blocked instance', () => {
+    // The route hands the verified origin to the service, and answers a block
+    // exactly as it answers a revoked editor grant.
+    it('should pass the Signature keyId origin as the auth context', async () => {
+      let req = {
+        ...personActorCreate('https://example.com/activities/131'),
+        method: 'POST',
+        url: '/api/ap/v1/calendars/testuser/inbox',
+        headers: {
+          host: 'local.example.com',
+          date: new Date().toUTCString(),
+          signature: 'keyId="https://signer.example.com/users/alice#main-key",algorithm="rsa-sha256",headers="(request-target) host date",signature="dGVzdA=="',
+        },
+      };
+      let res = { status: sinon.stub(), send: sinon.stub(), json: sinon.stub() };
+      let personMock = sandbox.stub(activityPubInterface, 'processPersonActorActivity');
+
+      res.status.returns(res);
+      sandbox.stub(calendarAPI, 'getCalendarByName').resolves(new Calendar('testId', 'testuser'));
+      personMock.resolves(null);
+
+      await routes.addToInbox(req as any, res as any);
+
+      expect(personMock.calledOnce).toBe(true);
+      expect(personMock.firstCall.args[2]).toEqual({
+        source: 'http_signature',
+        origin: 'https://signer.example.com',
+      });
+    });
+
+    it('should answer the revoked-grant 403 and log neither acceptance nor an error', async () => {
+      let req = personActorCreate('https://example.com/activities/132');
+      let res = { status: sinon.stub(), send: sinon.stub(), json: sinon.stub() };
+      let inboxMock = sandbox.stub(activityPubInterface, 'addToInbox');
+
+      res.status.returns(res);
+      sandbox.stub(calendarAPI, 'getCalendarByName').resolves(new Calendar('testId', 'testuser'));
+      sandbox.stub(activityPubInterface, 'processPersonActorActivity').rejects(new SenderInstanceBlockedError());
+      vi.mocked(logError).mockClear();
+
+      await routes.addToInbox(req as any, res as any);
+
+      expect(res.status.calledOnceWith(403)).toBe(true);
+      expect(res.send.calledOnceWith('Forbidden: Not an authorized editor')).toBe(true);
+      expect(inboxMock.called).toBe(false);
+      expect(vi.mocked(logInboxActivityAccepted)).not.toHaveBeenCalled();
+      expect(vi.mocked(logError)).not.toHaveBeenCalled();
+    });
   });
 
   it('should pass keyId origin from Signature header as auth_origin', async () => {

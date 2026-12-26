@@ -583,12 +583,18 @@ export default class ActivityPubInterface {
   /**
    * Process a Person actor activity synchronously
    * Used for cross-instance editor operations where immediate response is needed
+   *
+   * @param calendar - The calendar receiving the activity
+   * @param activity - The activity to process (Create, Update, Delete)
+   * @param auth - How the request was authenticated; the instance block keys on its origin
+   * @returns The created/updated event or null
    */
   async processPersonActorActivity(
     calendar: Calendar,
     activity: CreateActivity | UpdateActivity | DeleteActivity,
+    auth: InboxAuthContext,
   ): Promise<CalendarEvent | null> {
-    return this.inboxService.processPersonActorActivity(calendar, activity);
+    return this.inboxService.processPersonActorActivity(calendar, activity, auth);
   }
 
   /**

@@ -23,6 +23,9 @@ import { EventEmitter } from 'events';
 import { Calendar } from '@/common/model/calendar';
 import ProcessInboxService from '@/server/activitypub/service/inbox';
 import { ActivityPubInboxMessageEntity, ActivityPubOutboxMessageEntity, BlockedActorEntity, FollowerCalendarEntity, FollowingCalendarEntity, SharedEventEntity } from '@/server/activitypub/entity/activitypub';
+import CreateActivity from '@/server/activitypub/model/action/create';
+import UpdateActivity from '@/server/activitypub/model/action/update';
+import DeleteActivity from '@/server/activitypub/model/action/delete';
 import CalendarInterface from '@/server/calendar/interface';
 import ModerationInterface from '@/server/moderation/interface';
 import { CalendarActorEntity } from '@/server/activitypub/entity/calendar_actor';
@@ -80,6 +83,9 @@ type InboxInternals = {
   isAuthorizedRemoteEditor: ProcessInboxService['isAuthorizedRemoteEditor'];
   isPersonActorUri: ProcessInboxService['isPersonActorUri'];
   queueAccept: ProcessInboxService['queueAccept'];
+  processCreateEvent: ProcessInboxService['processCreateEvent'];
+  processUpdateEvent: ProcessInboxService['processUpdateEvent'];
+  processDeleteEvent: ProcessInboxService['processDeleteEvent'];
 };
 const inboxInternals = (s: ProcessInboxService) => s as unknown as InboxInternals;
 
@@ -1691,6 +1697,125 @@ describe('Structured Logging for Activity Rejections', () => {
       const [fields] = apLogger.info.mock.calls[0];
       expect(fields.actorUri).toBe(`https://${ACTOR_HOST}`);
       expect(Object.values(fields)).not.toContain(ACTOR_URI);
+    });
+  });
+
+  describe('Blocked Instance on the Person-actor path', () => {
+    // Person-actor Create, Update and Delete are processed synchronously,
+    // outside processInboxMessage, and run the instance block check before the
+    // editor check.
+    const ORIGIN_HOST = 'origin.example';
+    const ACTOR_HOST = 'claimed.example';
+    const ACTOR_URI = `https://${ACTOR_HOST}/users/alice`;
+    const ACTIVITY_ID = `https://${ORIGIN_HOST}/activities/1`;
+    const EVENT_OBJECT = { type: 'Event', id: `https://${ORIGIN_HOST}/events/1`, name: 'Remote Event' };
+    const ORIGIN_AUTH = { source: 'http_signature', origin: `https://${ORIGIN_HOST}` };
+
+    const calendar = Calendar.fromObject({ id: TEST_CALENDAR_ID, urlName: TEST_CALENDAR_URL_NAME });
+    const createActivity = () =>
+      CreateActivity.fromObject({ type: 'Create', id: ACTIVITY_ID, actor: ACTOR_URI, object: EVENT_OBJECT })!;
+
+    /** Stubs the editor check and the three process methods on a service. */
+    const stubProcessing = (target: ProcessInboxService) => ({
+      editorCheck: sandbox.stub(inboxInternals(target), 'isAuthorizedRemoteEditor').resolves(true),
+      create: sandbox.stub(inboxInternals(target), 'processCreateEvent').resolves(null),
+      update: sandbox.stub(inboxInternals(target), 'processUpdateEvent').resolves(null),
+      delete: sandbox.stub(inboxInternals(target), 'processDeleteEvent').resolves(),
+    });
+
+    let isBlockedStub: sinon.SinonStub;
+    let stubs: ReturnType<typeof stubProcessing>;
+
+    beforeEach(() => {
+      isBlockedStub = sandbox.stub(service.moderationInterface!, 'isInstanceBlocked').resolves(false);
+      stubs = stubProcessing(service);
+      apLogger.info.mockClear();
+    });
+
+    it('rejects a Create whose verified origin host is blocked although the actor host is clean', async () => {
+      isBlockedStub.withArgs(ORIGIN_HOST).resolves(true);
+
+      await expect(service.processPersonActorActivity(calendar, createActivity(), ORIGIN_AUTH))
+        .rejects.toMatchObject({ name: 'SenderInstanceBlockedError', message: 'Sender instance is blocked' });
+
+      expect(stubs.editorCheck.called).toBe(false);
+      expect(stubs.create.called).toBe(false);
+      // The Person URI identifies someone; only the matched host is logged.
+      expect(mockLogActivityRejection).toHaveBeenCalledOnce();
+      expect(mockLogActivityRejection.mock.calls[0][0]).toMatchObject({
+        rejection_type: 'blocked_instance',
+        activity_type: 'Create',
+        actor_uri: `https://${ORIGIN_HOST}`,
+        actor_domain: ORIGIN_HOST,
+        calendar_id: TEST_CALENDAR_ID,
+        calendar_url_name: TEST_CALENDAR_URL_NAME,
+        message_id: ACTIVITY_ID,
+      });
+      expect(apLogger.info).toHaveBeenCalledWith({
+        domain: ORIGIN_HOST,
+        activityType: 'Create',
+        calendarId: TEST_CALENDAR_ID,
+        activityId: ACTIVITY_ID,
+        actorUri: `https://${ORIGIN_HOST}`,
+      }, '[INBOX] Rejected activity from blocked instance');
+    });
+
+    it('rejects an Update whose verified origin host is blocked', async () => {
+      isBlockedStub.withArgs(ORIGIN_HOST).resolves(true);
+      const activity = UpdateActivity.fromObject({
+        type: 'Update', id: ACTIVITY_ID, actor: ACTOR_URI, object: EVENT_OBJECT,
+      })!;
+
+      await expect(service.processPersonActorActivity(calendar, activity, ORIGIN_AUTH))
+        .rejects.toMatchObject({ name: 'SenderInstanceBlockedError' });
+
+      expect(stubs.editorCheck.called).toBe(false);
+      expect(stubs.update.called).toBe(false);
+    });
+
+    it('rejects a Delete whose actor host is blocked and whose origin is unknown', async () => {
+      isBlockedStub.withArgs(ACTOR_HOST).resolves(true);
+      const activity = DeleteActivity.fromObject({
+        type: 'Delete', id: ACTIVITY_ID, actor: ACTOR_URI, object: EVENT_OBJECT.id,
+      })!;
+
+      await expect(service.processPersonActorActivity(calendar, activity, { source: 'http_signature', origin: null }))
+        .rejects.toMatchObject({ name: 'SenderInstanceBlockedError' });
+
+      expect(stubs.editorCheck.called).toBe(false);
+      expect(stubs.delete.called).toBe(false);
+      expect(mockLogActivityRejection.mock.calls[0][0].actor_uri).toBe(`https://${ACTOR_HOST}`);
+    });
+
+    it('processes a Create when neither host is blocked', async () => {
+      await service.processPersonActorActivity(calendar, createActivity(), ORIGIN_AUTH);
+
+      expect(stubs.editorCheck.calledOnceWith(TEST_CALENDAR_ID, ACTOR_URI)).toBe(true);
+      expect(stubs.create.calledOnce).toBe(true);
+      expect(mockLogActivityRejection).not.toHaveBeenCalled();
+    });
+
+    it('rejects without reaching the editor check when no moderation interface is wired', async () => {
+      const eventBus = new EventEmitter();
+      const unwired = new ProcessInboxService(eventBus, new CalendarInterface(eventBus));
+      const unwiredStubs = stubProcessing(unwired);
+
+      await expect(unwired.processPersonActorActivity(calendar, createActivity(), ORIGIN_AUTH))
+        .rejects.toThrow('Instance block check unavailable');
+
+      expect(unwiredStubs.editorCheck.called).toBe(false);
+      expect(unwiredStubs.create.called).toBe(false);
+    });
+
+    it('propagates a failed block lookup without reaching the editor check', async () => {
+      const lookupError = new Error('Database unavailable');
+      isBlockedStub.rejects(lookupError);
+
+      await expect(service.processPersonActorActivity(calendar, createActivity(), ORIGIN_AUTH))
+        .rejects.toBe(lookupError);
+
+      expect(stubs.editorCheck.called).toBe(false);
+      expect(stubs.create.called).toBe(false);
     });
   });
 
