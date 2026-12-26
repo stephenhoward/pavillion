@@ -1,10 +1,31 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } from 'vitest';
 import { DateTime } from 'luxon';
 import BackupService from '@/server/housekeeping/service/backup';
 import config from 'config';
 import * as fs from 'fs';
 import * as path from 'path';
+
+// createLogger returns a new pino child per call, and pino is silent under
+// test, so the module is mocked to record what would have been logged.
+const { logCalls } = vi.hoisted(() => ({ logCalls: [] as unknown[][] }));
+
+vi.mock('@/server/common/helper/logger', () => {
+  const record = (level: string) => (...args: unknown[]) => { logCalls.push([level, ...args]); };
+  const stub: Record<string, unknown> = {
+    trace: record('trace'),
+    debug: record('debug'),
+    info: record('info'),
+    warn: record('warn'),
+    error: record('error'),
+    fatal: record('fatal'),
+    level: 'silent',
+  };
+  stub.child = () => stub;
+  return { createLogger: () => stub, default: stub };
+});
+
 import type OffsiteCopyService from '@/server/housekeeping/service/offsite-copy';
+import OffsiteCopyStateService from '@/server/housekeeping/service/offsite-copy-state';
 import { BackupEntity } from '@/server/housekeeping/entity/backup';
 import { BackupCreateError } from '@/common/exceptions/housekeeping';
 
@@ -32,6 +53,7 @@ describe('BackupService', () => {
   beforeEach(() => {
     service = new BackupService();
     vi.clearAllMocks();
+    logCalls.length = 0;
 
     // Spy on the protected executeCommand method to prevent real execFile calls.
     // This avoids the need to mock the Node.js child_process built-in module, which
@@ -226,9 +248,11 @@ describe('BackupService', () => {
     describe('off-host copy', () => {
       let copy: ReturnType<typeof vi.fn>;
       let copyingService: BackupService;
+      let recordSuccess: MockInstance<OffsiteCopyStateService['recordSuccess']>;
 
       beforeEach(() => {
         copy = vi.fn().mockResolvedValue(true);
+        recordSuccess = vi.spyOn(OffsiteCopyStateService.prototype, 'recordSuccess').mockResolvedValue(undefined);
         copyingService = new BackupService({ copy } as unknown as OffsiteCopyService);
         vi.spyOn(copyingService as any, 'executeCommand').mockResolvedValue(undefined);
       });
@@ -280,6 +304,66 @@ describe('BackupService', () => {
 
         await expect(copyingService.createBackup('manual')).rejects.toBeInstanceOf(BackupCreateError);
         expect(copy).not.toHaveBeenCalled();
+      });
+
+      describe('success state', () => {
+        const startedAt = new Date('2026-11-14T02:00:00Z');
+        const copyDurationMs = 90_000;
+
+        beforeEach(() => {
+          vi.useFakeTimers({ now: startedAt, toFake: ['Date'] });
+        });
+
+        afterEach(() => {
+          vi.useRealTimers();
+        });
+
+        it('should record a successful copy once, at the time the copy finished', async () => {
+          copy.mockImplementation(async () => {
+            vi.setSystemTime(startedAt.getTime() + copyDurationMs);
+            return true;
+          });
+
+          const result = await copyingService.createBackup('scheduled');
+
+          expect(result.created_at).toEqual(startedAt);
+          expect(recordSuccess).toHaveBeenCalledTimes(1);
+          expect(recordSuccess).toHaveBeenCalledWith(new Date(startedAt.getTime() + copyDurationMs));
+        });
+
+        it('should record nothing when the copy fails', async () => {
+          copy.mockResolvedValue(false);
+
+          await copyingService.createBackup('scheduled');
+
+          expect(copy).toHaveBeenCalledTimes(1);
+          expect(recordSuccess).not.toHaveBeenCalled();
+        });
+
+        it('should record nothing when the copier throws', async () => {
+          copy.mockRejectedValue(new Error('logger exploded'));
+
+          await copyingService.createBackup('scheduled');
+
+          expect(recordSuccess).not.toHaveBeenCalled();
+        });
+
+        it('should resolve the same metadata, and log only the error name, when the state write throws', async () => {
+          recordSuccess.mockRejectedValue(new Error('INSERT failed: marker-query-text'));
+
+          const result = await copyingService.createBackup('manual');
+
+          expect(recordSuccess).toHaveBeenCalledTimes(1);
+          expect(BackupEntity.create).toHaveBeenCalledTimes(1);
+          expect(BackupEntity.create).toHaveBeenCalledWith(result);
+          expect(result).toMatchObject({ verified: true, size_bytes: 5000, type: 'manual', created_at: startedAt });
+          // The whole list, so a 'copy threw' line or a logged error object fails here.
+          expect(logCalls.filter(([level]) => level !== 'info')).toStrictEqual([
+            ['warn', { errorName: 'Error' }, 'Recording the off-host copy threw; backup and copy kept'],
+          ]);
+          expect(logCalls.flat()).not.toContain('Off-host backup copy threw; backup kept');
+          expect(JSON.stringify(logCalls)).not.toContain('marker-query-text');
+        });
       });
     });
   });
