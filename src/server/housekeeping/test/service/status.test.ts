@@ -3,6 +3,7 @@ import config from 'config';
 import StatusService from '@/server/housekeeping/service/status';
 import DiskSnapshotService, { BACKUP_PATH_STAT_KEY } from '@/server/housekeeping/service/disk-snapshot';
 import DrillService from '@/server/housekeeping/service/drill';
+import OffsiteCopyStateService from '@/server/housekeeping/service/offsite-copy-state';
 import { BackupEntity } from '@/server/housekeeping/entity/backup';
 
 vi.mock('@/server/housekeeping/entity/backup');
@@ -27,6 +28,7 @@ describe('StatusService', () => {
     service = new StatusService();
     vi.clearAllMocks();
     vi.spyOn(DrillService.prototype, 'getLastSuccessful').mockResolvedValue(null);
+    vi.spyOn(OffsiteCopyStateService.prototype, 'getState').mockResolvedValue(null);
   });
 
   afterEach(() => {
@@ -183,6 +185,39 @@ describe('StatusService', () => {
       const status = await service.getStatus();
 
       expect(status.lastSuccessfulDrill).toBeNull();
+      expect(status.alerts).toEqual(['ok']);
+    });
+  });
+
+  describe('offsiteCopy', () => {
+    const writtenAt = new Date('2026-01-14T00:00:00.000Z');
+    const lastSuccessAt = new Date('2026-01-13T02:05:00.000Z');
+
+    beforeEach(() => {
+      vi.mocked(BackupEntity.findOne).mockResolvedValue(null);
+      vi.mocked(BackupEntity.count).mockResolvedValue(0);
+      vi.spyOn(DiskSnapshotService.prototype, 'getSnapshot').mockResolvedValue(null);
+    });
+
+    it.each([
+      ['an ISO date after a successful copy', { enabled: true, lastSuccessAt, writtenAt }, { date: '2026-01-13T02:05:00.000Z' }],
+      ['a null date when configured but no copy has succeeded', { enabled: true, lastSuccessAt: null, writtenAt }, { date: null }],
+      ['null when copies are off, even if one succeeded earlier', { enabled: false, lastSuccessAt, writtenAt }, null],
+      ['null when the worker has recorded no state', null, null],
+    ])('reports %s', async (_label, state, expected) => {
+      vi.spyOn(OffsiteCopyStateService.prototype, 'getState').mockResolvedValue(state);
+
+      const status = await service.getStatus();
+
+      expect(status.offsiteCopy).toEqual(expected);
+    });
+
+    it('reports null without failing the status when the state read throws', async () => {
+      vi.spyOn(OffsiteCopyStateService.prototype, 'getState').mockRejectedValue(new Error('connection refused'));
+
+      const status = await service.getStatus();
+
+      expect(status.offsiteCopy).toBeNull();
       expect(status.alerts).toEqual(['ok']);
     });
   });

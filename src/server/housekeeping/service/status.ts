@@ -3,6 +3,7 @@ import { DateTime } from 'luxon';
 import DiskMonitorService from '@/server/housekeeping/service/disk-monitor';
 import DiskSnapshotService, { BACKUP_PATH_STAT_KEY } from '@/server/housekeeping/service/disk-snapshot';
 import DrillService from '@/server/housekeeping/service/drill';
+import OffsiteCopyStateService from '@/server/housekeeping/service/offsite-copy-state';
 import { BackupEntity } from '@/server/housekeeping/entity/backup';
 import { createLogger } from '@/server/common/helper/logger';
 
@@ -17,6 +18,12 @@ export interface HousekeepingStatus {
     size: number;
     type: string;
   } | null;
+  /**
+   * The newest successful off-host backup copy. The object is null when
+   * off-host copies are turned off or their state is unavailable; `date` is
+   * null when copies are configured but none has succeeded.
+   */
+  offsiteCopy: { date: string | null } | null;
   nextBackup: string | null;
   /**
    * The newest restore drill that passed, or null when none has. A later
@@ -53,11 +60,13 @@ export default class StatusService {
   private diskMonitor: DiskMonitorService;
   private diskSnapshots: DiskSnapshotService;
   private drills: DrillService;
+  private offsiteCopyState: OffsiteCopyStateService;
 
   constructor() {
     this.diskMonitor = new DiskMonitorService();
     this.diskSnapshots = new DiskSnapshotService();
     this.drills = new DrillService();
+    this.offsiteCopyState = new OffsiteCopyStateService();
   }
 
   /**
@@ -72,6 +81,9 @@ export default class StatusService {
   async getStatus(): Promise<HousekeepingStatus> {
     // Get last backup
     const lastBackupInfo = await this.getLastBackupInfo();
+
+    // Get the last off-host copy that succeeded
+    const offsiteCopy = await this.getOffsiteCopyInfo();
 
     // Get next scheduled backup time
     const nextBackupTime = this.getNextBackupTime();
@@ -92,6 +104,7 @@ export default class StatusService {
 
     return {
       lastBackup: lastBackupInfo,
+      offsiteCopy,
       nextBackup: nextBackupTime,
       lastSuccessfulDrill,
       diskUsage: diskUsageInfo,
@@ -128,6 +141,29 @@ export default class StatusService {
     }
     catch (error) {
       logger.error({ err: error }, 'Error fetching last backup info');
+      return null;
+    }
+  }
+
+  /**
+   * Gets the off-host backup copy state recorded by the worker.
+   *
+   * A failed read yields null rather than failing the whole status.
+   *
+   * @returns Last copy info, or null if copies are off or no state is available
+   */
+  private async getOffsiteCopyInfo(): Promise<{ date: string | null } | null> {
+    try {
+      const state = await this.offsiteCopyState.getState();
+
+      if (!state?.enabled) {
+        return null;
+      }
+
+      return { date: state.lastSuccessAt?.toISOString() ?? null };
+    }
+    catch (error) {
+      logger.error({ err: error }, 'Error fetching off-host copy info');
       return null;
     }
   }
