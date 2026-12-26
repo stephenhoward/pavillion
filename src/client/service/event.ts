@@ -251,6 +251,46 @@ export default class EventService {
   }
 
   /**
+   * Cancel a whole event, updating the store with the server's copy.
+   *
+   * @param eventId The ID of the event to cancel
+   * @returns Promise<CalendarEvent> The cancelled event
+   */
+  async cancelEvent(eventId: string): Promise<CalendarEvent> {
+    const encodedEventId = validateAndEncodeId(eventId, 'Event ID');
+    try {
+      const response = await axios.post(`/api/v1/events/${encodedEventId}/cancel`);
+      const event = CalendarEvent.fromObject(response.data);
+      this.store.updateEvent(event.calendarId!, event);
+      return event;
+    }
+    catch (error) {
+      console.error('Error cancelling event:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Restore a cancelled event, updating the store with the server's copy.
+   *
+   * @param eventId The ID of the event to restore
+   * @returns Promise<CalendarEvent> The restored event
+   */
+  async restoreEvent(eventId: string): Promise<CalendarEvent> {
+    const encodedEventId = validateAndEncodeId(eventId, 'Event ID');
+    try {
+      const response = await axios.delete(`/api/v1/events/${encodedEventId}/cancel`);
+      const event = CalendarEvent.fromObject(response.data);
+      this.store.updateEvent(event.calendarId!, event);
+      return event;
+    }
+    catch (error) {
+      console.error('Error restoring event:', error);
+      throw error;
+    }
+  }
+
+  /**
    * Strips IDs and auto-generated fields from an event to prepare for duplication.
    * Creates a copy of the event with all identifying fields cleared while preserving
    * content, location data, media data, schedules, and categories.

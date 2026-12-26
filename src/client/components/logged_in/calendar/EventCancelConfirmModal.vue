@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, useId } from 'vue';
+import { computed, ref, useId } from 'vue';
 import { useTranslation } from 'i18next-vue';
 import PillButton from '@/client/components/common/pill-button.vue';
 import Sheet from '@/client/components/common/sheet.vue';
@@ -7,14 +7,17 @@ import Sheet from '@/client/components/common/sheet.vue';
 /**
  * EventCancelConfirmModal
  *
- * Sheet-based confirmation dialog shown when a calendar owner cancels a
- * recurring event instance. Presents the cancellation copy plus a
- * "Hide from public" checkbox, and emits the owner's choice back to the
+ * Sheet-based confirmation dialog shown when a calendar owner cancels one
+ * date of an event, or the whole event. Presents the cancellation copy plus,
+ * for a single date, a "Hide from public" checkbox, and emits the owner's choice back to the
  * consumer. This component is intentionally dumb: no service or store
  * calls happen here — the consumer wires the `confirm` event to the
  * actual cancellation action.
  *
  * Props:
+ * @prop {'date' | 'event'} scope - What is being cancelled. 'event' uses the
+ *   whole-event copy, ignores date and allowHide, never shows the "Hide from
+ *   public" toggle and always emits hideFromPublic:false. Defaults to 'date'.
  * @prop {boolean} allowHide - When false, the "Hide from public" toggle is
  *   suppressed and confirm always emits hideFromPublic:false. Used by the
  *   single-event cancel control where cancellation is show-as-cancelled only.
@@ -30,10 +33,12 @@ import Sheet from '@/client/components/common/sheet.vue';
 
 const props = withDefaults(
   defineProps<{
+    scope?: 'date' | 'event';
     allowHide?: boolean;
     date?: string;
   }>(),
   {
+    scope: 'date',
     allowHide: true,
     date: '',
   },
@@ -48,13 +53,31 @@ const { t } = useTranslation('event_editor', {
   keyPrefix: 'cancellations',
 });
 
+const copy = computed(() => {
+  if (props.scope === 'event') {
+    return {
+      title: t('confirm_event_title'),
+      message: t('confirm_event_message'),
+      keep: t('keep_event_button'),
+      submit: t('confirm_event_submit'),
+    };
+  }
+  return {
+    title: props.date ? t('confirm_title_dated', { date: props.date }) : t('confirm_title'),
+    message: t('confirm_message'),
+    keep: t('keep_button'),
+    submit: t('confirm_submit'),
+  };
+});
+
+const showHideToggle = computed(() => props.scope === 'date' && props.allowHide);
 const hideFromPublic = ref(false);
 const hideToggleId = useId();
 const hideDescriptionId = useId();
 
 function onSubmit() {
   emit('confirm', {
-    hideFromPublic: props.allowHide ? hideFromPublic.value : false,
+    hideFromPublic: showHideToggle.value ? hideFromPublic.value : false,
   });
 }
 
@@ -69,13 +92,13 @@ function onSheetClose() {
 
 <template>
   <Sheet
-    :title="props.date ? t('confirm_title_dated', { date: props.date }) : t('confirm_title')"
+    :title="copy.title"
     @close="onSheetClose"
   >
     <div class="cancel-confirm-body">
-      <p class="confirm-message">{{ t('confirm_message') }}</p>
+      <p class="confirm-message">{{ copy.message }}</p>
 
-      <label v-if="allowHide" :for="hideToggleId" class="hide-toggle">
+      <label v-if="showHideToggle" :for="hideToggleId" class="hide-toggle">
         <input
           :id="hideToggleId"
           v-model="hideFromPublic"
@@ -96,14 +119,14 @@ function onSheetClose() {
           data-testid="confirm-cancel"
           @click="onCancel"
         >
-          {{ t('keep_button') }}
+          {{ copy.keep }}
         </PillButton>
         <PillButton
           variant="primary"
           data-testid="confirm-submit"
           @click="onSubmit"
         >
-          {{ t('confirm_submit') }}
+          {{ copy.submit }}
         </PillButton>
       </footer>
     </div>
