@@ -9,6 +9,7 @@ import EmailInterface from '@/server/email/interface';
 import AccountsInterface from '@/server/accounts/interface';
 import DiskSnapshotService, { BACKUP_PATH_STAT_KEY } from '@/server/housekeeping/service/disk-snapshot';
 import DrillService from '@/server/housekeeping/service/drill';
+import OffsiteCopyStateService from '@/server/housekeeping/service/offsite-copy-state';
 import { BackupEntity } from '@/server/housekeeping/entity/backup';
 import { Account } from '@/common/model/account';
 import ExpressHelper from '@/server/common/helper/express';
@@ -193,6 +194,42 @@ describe('Housekeeping Dashboard Status', () => {
         .expect(200);
 
       expect(response.body).toHaveProperty('lastSuccessfulDrill', null);
+    });
+
+    it('should return the last successful off-host copy', async () => {
+      sandbox.stub(BackupEntity, 'findOne').resolves(null);
+      sandbox.stub(BackupEntity, 'count').resolves(0);
+      sandbox.stub(OffsiteCopyStateService.prototype, 'getState').resolves({
+        enabled: true,
+        lastSuccessAt: new Date('2026-01-13T02:05:00Z'),
+        writtenAt: new Date('2026-01-13T02:05:01Z'),
+      });
+
+      stubDiskSnapshot(sandbox, 50.0);
+
+      const testApp = createAppWithAuth(true);
+
+      const response = await request(testApp)
+        .get('/api/v1/admin/housekeeping/status')
+        .expect(200);
+
+      expect(response.body.offsiteCopy).toEqual({ date: '2026-01-13T02:05:00.000Z' });
+    });
+
+    it('should return a null off-host copy when none is configured', async () => {
+      sandbox.stub(BackupEntity, 'findOne').resolves(null);
+      sandbox.stub(BackupEntity, 'count').resolves(0);
+      sandbox.stub(OffsiteCopyStateService.prototype, 'getState').resolves(null);
+
+      stubDiskSnapshot(sandbox, 50.0);
+
+      const testApp = createAppWithAuth(true);
+
+      const response = await request(testApp)
+        .get('/api/v1/admin/housekeeping/status')
+        .expect(200);
+
+      expect(response.body).toHaveProperty('offsiteCopy', null);
     });
 
     it('should require admin authentication', async () => {
