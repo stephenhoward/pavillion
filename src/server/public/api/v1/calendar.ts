@@ -605,19 +605,29 @@ export default class CalendarRoutes {
         }
       }
 
-      // Handle categories parameter (can be array or single value)
+      // Handle categories parameter
       // Note: Store sends 'categories' (plural) via params.append('categories', id)
       if (req.query.categories) {
-        if (Array.isArray(req.query.categories)) {
-          options.categories = req.query.categories
-            .filter(c => typeof c === 'string' && c.trim().length > 0)
-            .map(c => (c as string).trim());
-        }
-        else if (typeof req.query.categories === 'string') {
+        if (typeof req.query.categories === 'string') {
           const categoryId = req.query.categories.trim();
           if (categoryId.length > 0) {
             options.categories = [categoryId];
           }
+        }
+        else {
+          // The extended query parser gives more than 20 repeated values as an
+          // object keyed by index rather than an array
+          const values: unknown[] = Object.values(req.query.categories);
+          if (!values.every((value): value is string => typeof value === 'string')) {
+            res.status(400).json({
+              "error": "Invalid category IDs provided",
+              errorName: 'ValidationError',
+            });
+            return;
+          }
+          options.categories = values
+            .map(value => value.trim())
+            .filter(value => value.length > 0);
         }
       }
 

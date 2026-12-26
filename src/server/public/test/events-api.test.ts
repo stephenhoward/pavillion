@@ -24,6 +24,14 @@ import CalendarInterface from '@/server/calendar/interface';
 const CATEGORY_1 = randomUUID();
 const CATEGORY_2 = randomUUID();
 
+// server.ts sets the extended (qs) parser, which parses more than 20 repeated
+// values as an object rather than an array
+const extendedQueryApp = (router: express.Router) => testApp(router).set('query parser', 'extended');
+
+// Repeated keys, as the site's URLSearchParams.append sends them
+const categoryQuery = (values: string[], key = 'categories') =>
+  values.map(value => `${key}=${encodeURIComponent(value)}`).join('&');
+
 describe('Public Events API - Search and Filtering', () => {
   let routes: CalendarRoutes;
   let router: express.Router;
@@ -115,9 +123,8 @@ describe('Public Events API - Search and Filtering', () => {
         routes.listInstances(req, res);
       });
 
-      const response = await request(testApp(router))
-        .get('/handler')
-        .query({ categories: [CATEGORY_1, CATEGORY_2] });
+      const response = await request(extendedQueryApp(router))
+        .get(`/handler?${categoryQuery([CATEGORY_1, CATEGORY_2])}`);
 
       expect(response.status).toBe(200);
       expect(response.body).toHaveLength(2);
@@ -131,44 +138,53 @@ describe('Public Events API - Search and Filtering', () => {
   describe('GET /calendars/:calendar/events - Category ID Validation', () => {
     const categoryIds = (count: number) => Array.from({ length: count }, () => randomUUID());
 
-    async function getEvents(categories: string | string[]) {
+    async function getEvents(query: string) {
       apiSandbox.stub(publicInterface, 'getCalendarByName').resolves(new Calendar('cal-id', 'test-calendar'));
       const filterStub = apiSandbox.stub(publicInterface, 'listEventInstancesWithFilters').resolves([]);
+      apiSandbox.stub(publicInterface, 'listEventInstances').resolves([]);
 
       router.get('/handler', (req, res) => {
         req.params.calendar = 'test-calendar';
         routes.listInstances(req, res);
       });
 
-      const response = await request(testApp(router))
-        .get('/handler')
-        .query({ categories });
+      const response = await request(extendedQueryApp(router)).get(`/handler?${query}`);
 
       return { response, filterStub };
     }
 
     it.each([
-      ['a single non-UUID value', 'not-a-uuid'],
-      ['one non-UUID value among valid ids', [randomUUID(), 'not-a-uuid']],
-      ['comma-joined ids', `${randomUUID()},${randomUUID()}`],
-    ])('should reject %s with 400', async (_label, categories) => {
-      const { response, filterStub } = await getEvents(categories);
+      ['a single non-UUID value', categoryQuery(['not-a-uuid'])],
+      ['one non-UUID value among valid ids', categoryQuery([randomUUID(), 'not-a-uuid'])],
+      ['comma-joined ids', categoryQuery([`${randomUUID()},${randomUUID()}`])],
+      ['one non-UUID value among 21 ids', categoryQuery([...categoryIds(20), 'not-a-uuid'])],
+      ['a nested object', `categories[a][b]=${randomUUID()}`],
+      ['a nested object among valid ids', `${categoryQuery(categoryIds(21))}&categories[a][b]=${randomUUID()}`],
+      ['an object inside an array', `categories[0][a]=${randomUUID()}`],
+    ])('should reject %s with 400', async (_label, query) => {
+      const { response, filterStub } = await getEvents(query);
 
       expect(response.status).toBe(400);
       expect(response.body).toEqual({ error: 'Invalid category IDs provided', errorName: 'ValidationError' });
       expect(filterStub.called).toBe(false);
     });
 
-    it('should accept 100 category ids', async () => {
-      const ids = categoryIds(100);
-      const { response, filterStub } = await getEvents(ids);
+    it.each([
+      ['a single id', 1, 'categories'],
+      ['several ids', 3, 'categories'],
+      ['the bracket form', 2, 'categories[]'],
+      ['21 ids', 21, 'categories'],
+      ['100 ids', 100, 'categories'],
+    ])('should filter by %s', async (_label, count, key) => {
+      const ids = categoryIds(count);
+      const { response, filterStub } = await getEvents(categoryQuery(ids, key));
 
       expect(response.status).toBe(200);
       expect(filterStub.firstCall.args[1].categories).toEqual(ids);
     });
 
     it('should reject more than 100 category ids with 400', async () => {
-      const { response, filterStub } = await getEvents(categoryIds(101));
+      const { response, filterStub } = await getEvents(categoryQuery(categoryIds(101)));
 
       expect(response.status).toBe(400);
       expect(response.body).toEqual({ error: 'categories cannot exceed 100 entries', errorName: 'ValidationError' });
