@@ -242,6 +242,18 @@ describe('Activity Model fromObject Null Checks', () => {
       expect(result).toBeNull();
     });
 
+    it('should drop to and cc values that are neither a string nor an array', () => {
+      const result = AnnounceActivity.fromObject({
+        actor: 'https://example.com/users/1',
+        object: 'https://example.com/event/123',
+        to: { id: 'https://www.w3.org/ns/activitystreams#Public' },
+        cc: 42,
+      });
+
+      expect(result!.to).toEqual([]);
+      expect(result!.cc).toEqual([]);
+    });
+
     it('should return null for undefined input', () => {
       const result = AnnounceActivity.fromObject(undefined as any);
       expect(result).toBeNull();
