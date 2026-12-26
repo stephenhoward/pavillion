@@ -317,6 +317,21 @@ describe('EventInstanceService.generateInstances', () => {
       });
     });
 
+    it.each([EventFrequency.DAILY, EventFrequency.WEEKLY])('expands a %s 0MO rule the same as MO', (frequency) => {
+      const expand = (byDay: string[]) => {
+        const s = createSchedule({
+          startDate: DateTime.fromISO('2025-09-01T09:00:00', { zone: 'utc' }),
+          frequency,
+          interval: 1,
+          byDay,
+        });
+        return expandScheduleOccurrences(s, s, null, 5);
+      };
+
+      expect(expand(['0MO'])).toEqual(expand(['MO']));
+      expect(expand(['0MO'])).toHaveLength(5);
+    });
+
     // Monthly "first Monday of the month" — the canonical bug case.
     // Sept 2025 first Monday is the 1st; Oct is the 6th; Nov is the 3rd.
     it('should generate "first Monday of the month" for monthly 1MO', () => {
