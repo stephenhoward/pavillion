@@ -7,6 +7,7 @@ import { BackupEntity } from '@/server/housekeeping/entity/backup';
 import DiskMonitorService from '@/server/housekeeping/service/disk-monitor';
 import DiskSnapshotService, { BACKUP_PATH_STAT_KEY } from '@/server/housekeeping/service/disk-snapshot';
 import DrillService from '@/server/housekeeping/service/drill';
+import OffsiteCopyStateService from '@/server/housekeeping/service/offsite-copy-state';
 import JobQueueService from '@/server/housekeeping/service/job-queue';
 import MetricsService, {
   MONITORED_QUEUES,
@@ -29,6 +30,7 @@ describe('MetricsService', () => {
     sandbox.stub(BackupEntity, 'findOne').resolves(null);
     sandbox.stub(DrillService.prototype, 'getLastSuccessful').resolves(null);
     sandbox.stub(DiskSnapshotService.prototype, 'getSnapshot').resolves(null);
+    sandbox.stub(OffsiteCopyStateService.prototype, 'getState').resolves(null);
     sandbox.stub(db, 'query').resolves([[], {}] as any);
     sandbox.stub(JobQueueService.prototype, 'getQueueStats').resolves([]);
     configStub.withArgs('media.storage.driver').returns('s3');
@@ -53,6 +55,7 @@ describe('MetricsService', () => {
 
     expect(metrics.backup).toBeNull();
     expect(metrics.restoreDrill).toBeNull();
+    expect(metrics.offsiteCopy).toBeNull();
     expect(metrics.backupVolume).toBeNull();
     expect(metrics.databaseSizeBytes).toBeNull();
     expect(metrics.mediaVolume).toBeNull();
@@ -91,6 +94,35 @@ describe('MetricsService', () => {
     expect(metrics.restoreDrill).toEqual({
       lastSuccessTimestampSeconds: Math.floor(Date.parse('2026-09-01T03:00:00.000Z') / 1000),
     });
+  });
+
+  it('reports the last off-host copy and the state write time as unix seconds', async () => {
+    stubAllSourcesEmpty();
+    (OffsiteCopyStateService.prototype.getState as sinon.SinonStub).resolves({
+      enabled: true,
+      lastSuccessAt: new Date('2026-11-09T02:05:00.700Z'),
+      writtenAt: new Date('2026-11-09T02:05:01.200Z'),
+    });
+
+    const metrics = await new MetricsService().collect();
+
+    expect(metrics.offsiteCopy).toEqual({
+      lastSuccessTimestampSeconds: Date.parse('2026-11-09T02:05:00.000Z') / 1000,
+      stateWrittenTimestampSeconds: Date.parse('2026-11-09T02:05:01.000Z') / 1000,
+    });
+  });
+
+  it('omits only the off-host copy family when its state cannot be read', async () => {
+    stubAllSourcesEmpty();
+    (OffsiteCopyStateService.prototype.getState as sinon.SinonStub)
+      .rejects(new Error('no such table: backup_offsite_copy_state'));
+    (db.query as sinon.SinonStub).resolves([[{ size_bytes: '10' }], {}] as any);
+
+    const metrics = await new MetricsService().collect();
+
+    expect(metrics.offsiteCopy).toBeNull();
+    expect(metrics.databaseSizeBytes).toBe(10);
+    expect(metrics.queues).toHaveLength(MONITORED_QUEUES.length);
   });
 
   it('reports backup-volume usage and the snapshot write time', async () => {

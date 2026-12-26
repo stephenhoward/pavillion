@@ -4,6 +4,7 @@ import db from '@/server/common/entity/db';
 import { BackupEntity } from '@/server/housekeeping/entity/backup';
 import DiskMonitorService from '@/server/housekeeping/service/disk-monitor';
 import DiskSnapshotService, { BACKUP_PATH_STAT_KEY } from '@/server/housekeeping/service/disk-snapshot';
+import OffsiteCopyStateService from '@/server/housekeeping/service/offsite-copy-state';
 import JobQueueService from '@/server/housekeeping/service/job-queue';
 import DrillService from '@/server/housekeeping/service/drill';
 import { createLogger } from '@/server/common/helper/logger';
@@ -89,6 +90,17 @@ export interface RestoreDrillMetrics {
 }
 
 /**
+ * Off-host backup copy state. Absent when copies are turned off or the worker
+ * has never recorded a state, so its presence means copies are enabled.
+ */
+export interface OffsiteCopyMetrics {
+  /** Unix seconds at which a copy last succeeded; null when none has. */
+  lastSuccessTimestampSeconds: number | null;
+  /** Unix seconds at which the worker last wrote this state. */
+  stateWrittenTimestampSeconds: number;
+}
+
+/**
  * Usage for one filesystem.
  *
  * `volume` becomes the series label, so monitoring another filesystem adds a
@@ -139,6 +151,8 @@ export interface OperationalMetrics {
   backup: BackupMetrics | null;
   /** Null when no drill has ever passed, or the drill record could not be read. */
   restoreDrill: RestoreDrillMetrics | null;
+  /** Null when off-host copies are off, no state is recorded, or its read failed. */
+  offsiteCopy: OffsiteCopyMetrics | null;
   /**
    * Volumes are separate fields rather than one list so a failure in either
    * source stays isolated to its own label value; the exposition joins them
@@ -165,11 +179,13 @@ export interface OperationalMetrics {
 export default class MetricsService {
   private diskMonitor: DiskMonitorService;
   private diskSnapshots: DiskSnapshotService;
+  private offsiteCopyState: OffsiteCopyStateService;
   private federationSource: FederationBacklogSource | null = null;
 
   constructor() {
     this.diskMonitor = new DiskMonitorService();
     this.diskSnapshots = new DiskSnapshotService();
+    this.offsiteCopyState = new OffsiteCopyStateService();
   }
 
   /**
@@ -188,9 +204,12 @@ export default class MetricsService {
    * @returns The operational metric values, with an absent family as null
    */
   async collect(now: Date = new Date()): Promise<OperationalMetrics> {
-    const [backup, restoreDrill, backupVolume, databaseSizeBytes, mediaVolume, queues, federation] = await Promise.all([
+    const [
+      backup, restoreDrill, offsiteCopy, backupVolume, databaseSizeBytes, mediaVolume, queues, federation,
+    ] = await Promise.all([
       this.isolate('backup', () => this.getBackupMetrics()),
       this.isolate('restoreDrill', () => this.getRestoreDrillMetrics()),
+      this.isolate('offsiteCopy', () => this.getOffsiteCopyMetrics()),
       this.isolate('backupVolume', () => this.getBackupVolumeMetrics()),
       this.isolate('databaseSize', () => this.getDatabaseSizeBytes()),
       this.isolate('mediaVolume', () => this.getMediaVolumeMetrics()),
@@ -198,7 +217,7 @@ export default class MetricsService {
       this.isolate('federation', () => this.getFederationMetrics()),
     ]);
 
-    return { backup, restoreDrill, backupVolume, mediaVolume, databaseSizeBytes, queues, federation };
+    return { backup, restoreDrill, offsiteCopy, backupVolume, mediaVolume, databaseSizeBytes, queues, federation };
   }
 
   /**
@@ -258,6 +277,25 @@ export default class MetricsService {
     }
 
     return { lastSuccessTimestampSeconds: Math.floor(drill.ranAt.getTime() / 1000) };
+  }
+
+  /**
+   * Reads the off-host copy state the worker records.
+   *
+   * A disabled row can still hold an old success. Reporting it would raise a
+   * staleness alert for copies the operator turned off, so it counts as absent.
+   */
+  private async getOffsiteCopyMetrics(): Promise<OffsiteCopyMetrics | null> {
+    const state = await this.offsiteCopyState.getState();
+
+    if (!state?.enabled) {
+      return null;
+    }
+
+    return {
+      lastSuccessTimestampSeconds: state.lastSuccessAt ? Math.floor(state.lastSuccessAt.getTime() / 1000) : null,
+      stateWrittenTimestampSeconds: Math.floor(state.writtenAt.getTime() / 1000),
+    };
   }
 
   /**

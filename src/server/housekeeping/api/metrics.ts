@@ -159,6 +159,21 @@ export function renderOpenMetrics(metrics: OperationalMetrics): string {
       metrics.backup?.lastSuccessSizeBytes,
     ),
     scalarGauge(
+      'pavillion_backup_offsite_enabled',
+      'Always 1 when off-host backup copies are enabled, as last recorded by the background worker. Absent when they are off or no state has been recorded.',
+      metrics.offsiteCopy ? 1 : null,
+    ),
+    scalarGauge(
+      'pavillion_backup_offsite_last_success_timestamp_seconds',
+      'Unix timestamp of the most recent successful off-host backup copy. Absent until a copy has succeeded, and while off-host copies are off.',
+      metrics.offsiteCopy?.lastSuccessTimestampSeconds,
+    ),
+    scalarGauge(
+      'pavillion_backup_offsite_state_written_timestamp_seconds',
+      'Unix timestamp at which the background worker last recorded the off-host copy state. An old value means the worker has neither started nor completed a copy since then. It shows how current the enabled marker is; for alerting, use the off-host last-success timestamp.',
+      metrics.offsiteCopy?.stateWrittenTimestampSeconds,
+    ),
+    scalarGauge(
       'pavillion_restore_drill_last_success_timestamp_seconds',
       'Unix timestamp of the most recent restore drill that passed. Absent until a drill has passed; a failed drill does not advance it.',
       metrics.restoreDrill?.lastSuccessTimestampSeconds,
