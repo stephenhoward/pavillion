@@ -163,7 +163,8 @@ function parseByDay(entry: string): InstanceType<typeof Weekday> | null {
     return null;
   }
   const weekday = Weekday.fromStr(parsed.dayCode as any);
-  return parsed.ordinal !== null ? weekday.nth(parsed.ordinal) : weekday;
+  // nth(0) throws; a zero ordinal is left off like any other that does not apply.
+  return parsed.ordinal ? weekday.nth(parsed.ordinal) : weekday;
 }
 
 /**
