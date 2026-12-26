@@ -12,6 +12,7 @@ import { createLogger } from '@/server/common/helper/logger';
 // Type-only, so the web process and the CLI, which also import this file,
 // never load the AWS SDK.
 import type OffsiteCopyService from '@/server/housekeeping/service/offsite-copy';
+import OffsiteCopyStateService from '@/server/housekeeping/service/offsite-copy-state';
 
 const logger = createLogger('housekeeping');
 
@@ -62,6 +63,7 @@ interface DatabaseConfig {
 export default class BackupService {
   private backupPath: string;
   private minBackupSize: number = 1024; // 1KB minimum
+  private readonly offsiteCopyState: OffsiteCopyStateService;
 
   /**
    * @param offsiteCopy - Copies each verified backup off the host; null when
@@ -69,6 +71,7 @@ export default class BackupService {
    */
   constructor(private readonly offsiteCopy: OffsiteCopyService | null = null) {
     this.backupPath = config.get('housekeeping.backup.path');
+    this.offsiteCopyState = new OffsiteCopyStateService();
   }
 
   /**
@@ -162,14 +165,30 @@ export default class BackupService {
     // retry a backup that already succeeded. The catch logs only the filename
     // and error name, because the copier's secret redaction has not run on
     // this path. An unverified dump is not worth sending off the host.
+    let copied = false;
     if (this.offsiteCopy && metadata.verified) {
       try {
-        await this.offsiteCopy.copy(fullPath);
+        copied = await this.offsiteCopy.copy(fullPath);
       }
       catch (error) {
         logger.error(
           { filename, errorName: error instanceof Error ? error.name : typeof error },
           'Off-host backup copy threw; backup kept',
+        );
+      }
+    }
+
+    // A failed copy records nothing: the ageing last success is the signal.
+    // Guarded apart from the copy so a state failure is not logged as a failed
+    // copy, and cannot fail a backup that already succeeded.
+    if (copied) {
+      try {
+        await this.offsiteCopyState.recordSuccess(new Date());
+      }
+      catch (error) {
+        logger.warn(
+          { errorName: error instanceof Error ? error.name : typeof error },
+          'Recording the off-host copy threw; backup and copy kept',
         );
       }
     }
