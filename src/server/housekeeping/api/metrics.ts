@@ -170,7 +170,7 @@ export function renderOpenMetrics(metrics: OperationalMetrics): string {
     ),
     scalarGauge(
       'pavillion_backup_offsite_state_written_timestamp_seconds',
-      'Unix timestamp at which the background worker last recorded the off-host copy state. Advances only when the worker starts and after each successful copy, so an old value is normal on a long-running worker.',
+      'Unix timestamp at which the background worker last recorded the off-host copy state. An old value means the worker has neither started nor completed a copy since then. It shows how current the enabled marker is; for alerting, use the off-host last-success timestamp.',
       metrics.offsiteCopy?.stateWrittenTimestampSeconds,
     ),
     scalarGauge(
