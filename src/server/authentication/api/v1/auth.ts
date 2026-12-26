@@ -1,4 +1,4 @@
-import express, { Request, Response, Application } from 'express';
+import express, { Request, Response, Application, NextFunction } from 'express';
 import passport from 'passport';
 
 import { Account } from '@/common/model/account';
@@ -53,9 +53,13 @@ export default class AuthenticationRouteHandlers {
     app.use(routePrefix, router);
   }
 
-  async login(req: Request, res: Response) {
+  async login(req: Request, res: Response, next: NextFunction) {
     passport.authenticate('local', {session: false}, (err: any, account: Account) => {
-      if (err || !account) {
+      if (err) {
+        return next(err);
+      }
+
+      if (!account) {
         return res.status(400).json({
           error: 'Invalid credentials',
           errorName: 'AuthenticationError',
@@ -64,7 +68,7 @@ export default class AuthenticationRouteHandlers {
 
       req.user = account;
       res.send(ExpressHelper.generateJWT(account));
-    })(req, res);
+    })(req, res, next);
   }
 
   async getToken(req: Request, res: Response) {

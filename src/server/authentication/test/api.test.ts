@@ -19,6 +19,7 @@ import AuthenticationDomain from '@/server/authentication';
 import EventEmitter from 'events';
 import AuthenticationRouteHandlers from '../api/v1/auth';
 import { noAccountExistsError } from '@/server/accounts/exceptions';
+import { globalErrorHandler } from '@/server/common/middleware/error-handler';
 
 describe('API v1', () => {
 
@@ -208,7 +209,7 @@ describe('login', () => {
     let router = express.Router();
     passportStub.callsFake((strategy: string, options: any, cb: any) => {
       return () => {
-        cb('hasAnError', new Account('id', 'testme', 'testme'));
+        cb(new Error('hasAnError'), new Account('id', 'testme', 'testme'));
       };
     });
 
@@ -216,7 +217,7 @@ describe('login', () => {
 
     let response = await request(testApp(router)).post('/handler').send({email: 'testEmail', password: 'testPassword'});
 
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(500);
 
   });
 
@@ -465,5 +466,85 @@ describe('non-string credentials on the installed auth routes', () => {
         });
       }
     }
+  });
+});
+
+describe('account lookup failures in the passport strategies', () => {
+  const failure = 'connection lost while reading user@example.com';
+  const credentials = { email: 'user@example.com', password: 'password123' };
+  // Short, so an unanswered request fails the test rather than waiting it out.
+  const bound = 2000;
+
+  let app: express.Application;
+  let getAccountByEmail: sinon.SinonStub;
+  let getAccountById: sinon.SinonStub;
+  let checkPassword: sinon.SinonStub;
+
+  beforeEach(() => {
+    const eventBus = new EventEmitter();
+    const configurationDomain = new ConfigurationDomain(eventBus);
+    const setupDomain = new SetupDomain();
+    const accountsDomain = new AccountsDomain(eventBus, configurationDomain.interface, setupDomain.interface);
+    const authenticationDomain = new AuthenticationDomain(eventBus, accountsDomain.interface);
+    const account = new Account('id', 'user@example.com', 'user@example.com');
+    getAccountByEmail = sinon.stub(accountsDomain.interface, 'getAccountByEmail').resolves(account);
+    getAccountById = sinon.stub(accountsDomain.interface, 'getAccountById').resolves(account);
+    checkPassword = sinon.stub(authenticationDomain.interface, 'checkPassword').resolves(true);
+
+    app = express();
+    // Express's own fallback handler prints stacks in this mode, so a response
+    // that reached it would fail the body assertions.
+    app.set('env', 'development');
+    AuthenticationAPI.install(app, authenticationDomain.interface, accountsDomain.interface);
+    app.use(globalErrorHandler);
+  });
+
+  afterEach(() => {
+    sinon.restore();
+  });
+
+  function login() {
+    return request(app).post('/api/auth/v1/login').send(credentials).timeout(bound);
+  }
+
+  function expectBareServerError(response: request.Response) {
+    expect(response.status).toBe(500);
+    expect(response.body).toEqual({ error: 'Internal server error' });
+  }
+
+  it('answers 500 when the login account lookup rejects', async () => {
+    getAccountByEmail.rejects(new Error(failure));
+
+    expectBareServerError(await login());
+  });
+
+  it('answers 500 when the password check rejects', async () => {
+    checkPassword.rejects(new Error(failure));
+
+    expectBareServerError(await login());
+  });
+
+  it('answers 500 when the account lookup for a session token rejects', async () => {
+    getAccountById.rejects(new Error(failure));
+    const token = ExpressHelper.generateJWT(new Account('id', 'user@example.com', 'user@example.com'));
+
+    const response = await request(app)
+      .get('/api/auth/v1/token')
+      .set('Authorization', `Bearer ${token}`)
+      .timeout(bound);
+
+    expectBareServerError(response);
+  });
+
+  it('gives a wrong password and an unknown address the same answer', async () => {
+    checkPassword.resolves(false);
+    const wrongPassword = await login();
+
+    getAccountByEmail.resolves(undefined);
+    const unknownAddress = await login();
+
+    expect(wrongPassword.status).toBe(400);
+    expect(unknownAddress.status).toBe(wrongPassword.status);
+    expect(unknownAddress.body).toEqual(wrongPassword.body);
   });
 });

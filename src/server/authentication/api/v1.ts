@@ -20,14 +20,23 @@ export default class AuthenticationAPI {
       passwordField: 'password',
     },
     async function(email: string, password: string, done: (error: any, user?: Account | boolean, info?: any) => void) {
-      let account = await accountAPI.getAccountByEmail(email);
+      let account: Account | undefined;
+      let passwordMatch = false;
 
-      if ( account ) {
-        let passwordMatch = await internalAPI.checkPassword(account, password);
-
-        if ( passwordMatch ) {
-          return done(null, account);
+      // passport ignores a rejected promise from this callback, which would
+      // leave the request unanswered.
+      try {
+        account = await accountAPI.getAccountByEmail(email);
+        if ( account ) {
+          passwordMatch = await internalAPI.checkPassword(account, password);
         }
+      }
+      catch (error) {
+        return done(error);
+      }
+
+      if ( account && passwordMatch ) {
+        return done(null, account);
       }
 
       return done(null, false, { message: 'Incorrect email or password.' });
@@ -39,7 +48,14 @@ export default class AuthenticationAPI {
       algorithms: [JWT_ALGORITHM],
     }, async (jwtPayload, done) => {
 
-      const account = await accountAPI.getAccountById(jwtPayload.id);
+      let account: Account | undefined;
+
+      try {
+        account = await accountAPI.getAccountById(jwtPayload.id);
+      }
+      catch (error) {
+        return done(error);
+      }
 
       if ( !account ) {
         return done(null, false, { message: 'Incorrect email or password.' });
