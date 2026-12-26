@@ -13,6 +13,8 @@ import { createLogger } from '@/server/common/helper/logger';
 import { sanitizeExternalUrlHref } from '@/server/activitypub/helper/url-sanitizer';
 import { mapEventCategoriesToFep } from '@/server/activitypub/helper/fep_category_map';
 import { mappedContentLanguages } from '@/server/activitypub/helper/content-languages';
+import { verifiedOriginMatchesEvent } from '@/server/activitypub/helper/event-origin';
+import { instanceHostFromOrigin } from '@/server/common/helper/instance-host';
 
 const logger = createLogger('activitypub');
 
@@ -28,6 +30,22 @@ const URL_PROMPT_EN_LABELS: Record<UrlPrompt, string> = {
   more_info: 'More Information',
   register: 'Register',
 };
+
+/**
+ * Inbound `eventStatus` values this instance acts on: the bare FEP-8a8e term
+ * and the schema.org IRI it expands to, over either scheme.
+ */
+const INBOUND_EVENT_STATUSES: ReadonlyMap<unknown, EventStatus> = new Map<unknown, EventStatus>([
+  ['EventScheduled', 'scheduled'],
+  ['https://schema.org/EventScheduled', 'scheduled'],
+  ['http://schema.org/EventScheduled', 'scheduled'],
+  ['EventCancelled', 'cancelled'],
+  ['https://schema.org/EventCancelled', 'cancelled'],
+  ['http://schema.org/EventCancelled', 'cancelled'],
+]);
+
+/** Longest part of an unrecognized `eventStatus` that is logged. */
+const LOGGED_EVENT_STATUS_MAX_LENGTH = 64;
 
 /**
  * Strips HTML tags and decodes HTML entities from a string.
@@ -96,6 +114,11 @@ export interface RemoteEventParams {
   location?: Record<string, any>;
   /** EventLocationSpace-shaped object from `pavillion:space` (only when its parent path matches the place id). */
   space?: { originUri?: string; content?: Record<string, any> };
+  /**
+   * The whole event's status. Present only when the caller passed a verified
+   * origin that matches the event's own and the wire value was recognized.
+   */
+  status?: EventStatus;
 }
 
 /**
@@ -465,11 +488,14 @@ class EventObject extends ActivityPubObject {
    *   stripped from every schedule entry. Omit `actorUri` for legacy callers or
    *   contexts where origin enforcement is handled elsewhere (e.g. calendar-actor
    *   Update activities that already reject on domain mismatch).
+   *   `verifiedOrigin` is the peer origin verified at the ingest boundary.
+   *   `eventStatus` is read only when it matches the event's own origin (see
+   *   {@link verifiedOriginMatchesEvent}); without it no status is returned.
    * @returns eventParams shape compatible with CalendarEvent.fromObject()
    */
   static parseInboundEvent(
     apObject: Record<string, any>,
-    options: { actorUri?: string } = {},
+    options: { actorUri?: string; verifiedOrigin?: string | null } = {},
   ): RemoteEventParams {
     // Build the result from the normalized keys only — never a spread of the
     // wire object, so an unhandled wire key cannot reach eventParams.
@@ -589,10 +615,8 @@ class EventObject extends ActivityPubObject {
       // canonicalized by CalendarEventSchedule.parseZone, the same gate the
       // schedule wire key uses; a bare offset (or garbage) is ignored, the
       // instant passes through unchanged and no zone is recorded.
-      // displayEndTime / eventStatus are non-mapping FEP terms — they are
-      // tolerated (dropped by the closed key set) rather than acted on; a
-      // remote EventCancelled is intentionally NOT applied here (would require
-      // an origin-gated hide flow — follow-up).
+      // displayEndTime is a non-mapping FEP term — it is tolerated (dropped by
+      // the closed key set) rather than acted on.
       const inboundZone = CalendarEventSchedule.parseZone(apObject.timezone);
       const applyZone = (iso: string): string => {
         if (!inboundZone) {
@@ -626,6 +650,16 @@ class EventObject extends ActivityPubObject {
     // apply, but cancellation state cannot be forged across origins.
     if (options.actorUri && Array.isArray(result.schedules)) {
       result.schedules = EventObject._gateHideFromPublic(result.schedules, apObject, options.actorUri);
+    }
+
+    // --- Origin-gated event status ---
+    // Only the instance that owns the event may cancel or restore it, so the
+    // wire value is not read, or logged, until the verified origin matches.
+    if (options.verifiedOrigin && verifiedOriginMatchesEvent(apObject, options.verifiedOrigin)) {
+      const status = EventObject._parseEventStatus(apObject.eventStatus, options.verifiedOrigin);
+      if (status) {
+        result.status = status;
+      }
     }
 
     // --- published → createdAt mapping ---
@@ -895,6 +929,34 @@ class EventObject extends ActivityPubObject {
       return { externalUrl: null, urlPrompt: null };
     }
     return { externalUrl, urlPrompt };
+  }
+
+  /**
+   * Maps a wire `eventStatus` to an {@link EventStatus}. An absent value is
+   * undefined; so is any value this instance does not act on (postponed,
+   * rescheduled, moved online, a non-string), which is also logged. Call only
+   * after the origin gate has passed.
+   *
+   * @param raw - The wire value
+   * @param verifiedOrigin - The verified origin, logged as a bare host
+   */
+  private static _parseEventStatus(raw: unknown, verifiedOrigin: string): EventStatus | undefined {
+    if (raw === undefined) {
+      return undefined;
+    }
+    const status = INBOUND_EVENT_STATUSES.get(raw);
+    if (!status) {
+      logger.warn(
+        {
+          senderDomain: instanceHostFromOrigin(verifiedOrigin),
+          ...(typeof raw === 'string' && {
+            eventStatus: raw.replace(/\p{Cc}/gu, '').slice(0, LOGGED_EVENT_STATUS_MAX_LENGTH),
+          }),
+        },
+        'Inbound eventStatus ignored: unsupported value',
+      );
+    }
+    return status;
   }
 
   /**
