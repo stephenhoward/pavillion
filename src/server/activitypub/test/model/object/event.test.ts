@@ -2040,6 +2040,8 @@ describe('EventObject', () => {
         expect(result.content.en.description).toBe('A description');
         expect(result.date).toBe('2026-04-15');
         expect(result.schedules).toHaveLength(1);
+        // No verified origin was passed, so the status is not applied.
+        expect(result).not.toHaveProperty('status');
       });
 
       it('should reinterpret a synthesized schedule into a valid IANA timezone (preserving the instant)', () => {
@@ -2127,6 +2129,104 @@ describe('EventObject', () => {
         // pavillion:schedules pass through verbatim; the FEP timezone hint is
         // only used on the synthesize-from-startTime path.
         expect(result.schedules).toEqual([{ id: 's1', start: '2026-04-15T09:00:00Z' }]);
+      });
+
+    });
+
+    describe('origin-gated eventStatus', () => {
+
+      const verifiedOrigin = 'https://peer.example';
+
+      function peerEvent(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+        return {
+          type: 'Event',
+          id: 'https://peer.example/calendars/cal/events/1',
+          attributedTo: 'https://peer.example/calendars/cal',
+          name: 'Peer Event',
+          ...overrides,
+        };
+      }
+
+      beforeEach(() => {
+        mockWarn.mockClear();
+      });
+
+      it.each([
+        ['EventScheduled', 'scheduled'],
+        ['https://schema.org/EventScheduled', 'scheduled'],
+        ['http://schema.org/EventScheduled', 'scheduled'],
+        ['EventCancelled', 'cancelled'],
+        ['https://schema.org/EventCancelled', 'cancelled'],
+        ['http://schema.org/EventCancelled', 'cancelled'],
+      ])('should read %s as %s from the event\'s own origin', (eventStatus, status) => {
+        const result = EventObject.parseInboundEvent(peerEvent({ eventStatus }), { verifiedOrigin });
+
+        expect(result.status).toBe(status);
+        expect(mockWarn).not.toHaveBeenCalled();
+      });
+
+      it('should read the status of an event that carries pavillion:schedules', () => {
+        const result = EventObject.parseInboundEvent(
+          peerEvent({
+            eventStatus: 'EventCancelled',
+            'pavillion:schedules': [{ id: 's1', start: '2026-04-15T09:00:00Z' }],
+          }),
+          { verifiedOrigin },
+        );
+
+        expect(result.status).toBe('cancelled');
+      });
+
+      it.each([
+        ['no verified origin', {}, {}],
+        ['only an actorUri', {}, { actorUri: 'https://peer.example/calendars/cal' }],
+        ['a null verified origin', {}, { verifiedOrigin: null }],
+        ['an id on another host', { id: 'https://other.example/events/1' }, { verifiedOrigin }],
+        ['an attributedTo on another host', { attributedTo: 'https://other.example/calendars/cal' }, { verifiedOrigin }],
+      ])('should neither apply nor log a status given %s', (_label, overrides, options) => {
+        for (const eventStatus of ['EventCancelled', 'EventPostponed']) {
+          const result = EventObject.parseInboundEvent(peerEvent({ eventStatus, ...overrides }), options);
+          expect(result).not.toHaveProperty('status');
+        }
+
+        expect(mockWarn).not.toHaveBeenCalled();
+      });
+
+      it('should give no status and no log line when eventStatus is absent', () => {
+        const result = EventObject.parseInboundEvent(
+          peerEvent({ 'ical:status': 'CANCELLED' }),
+          { verifiedOrigin },
+        );
+
+        expect(result).not.toHaveProperty('status');
+        expect(mockWarn).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['a postponed event', 'EventPostponed', 'EventPostponed'],
+        ['a rescheduled event', 'https://schema.org/EventRescheduled', 'https://schema.org/EventRescheduled'],
+        ['an event moved online', 'EventMovedOnline', 'EventMovedOnline'],
+        ['an inherited object key', 'constructor', 'constructor'],
+        ['control characters', 'Event\r\n\u0000\u007f\u009bPostponed', 'EventPostponed'],
+        ['a long value', `\n${'x'.repeat(200)}`, 'x'.repeat(64)],
+      ])('should give no status and log the bounded value for %s', (_label, eventStatus, logged) => {
+        const result = EventObject.parseInboundEvent(peerEvent({ eventStatus }), { verifiedOrigin });
+
+        expect(result).not.toHaveProperty('status');
+        expect(mockWarn).toHaveBeenCalledTimes(1);
+        expect(mockWarn.mock.calls[0][0]).toStrictEqual({ senderDomain: 'peer.example', eventStatus: logged });
+      });
+
+      it.each([
+        ['null', null],
+        ['an array', ['EventCancelled']],
+        ['an object', { id: 'EventCancelled' }],
+      ])('should give no status and log only the sender when eventStatus is %s', (_label, eventStatus) => {
+        const result = EventObject.parseInboundEvent(peerEvent({ eventStatus }), { verifiedOrigin });
+
+        expect(result).not.toHaveProperty('status');
+        expect(mockWarn).toHaveBeenCalledTimes(1);
+        expect(mockWarn.mock.calls[0][0]).toStrictEqual({ senderDomain: 'peer.example' });
       });
 
     });
