@@ -184,6 +184,40 @@ describe('EventCancelConfirmModal', () => {
     });
   });
 
+  describe("scope='event'", () => {
+    it('uses the whole-event title, message and button labels', async () => {
+      const wrapper = await mountModal({ scope: 'event' });
+      currentWrapper = wrapper;
+      await flushPromises();
+
+      expect(wrapper.find('h2').text()).toBe('Cancel this event?');
+      expect(wrapper.find('.confirm-message').text()).toBe(
+        'The event stays on your calendar, marked Cancelled. Calendars that follow yours, on this instance and on others, are told. You can restore it later. This takes effect right away, even if you leave the editor without saving.',
+      );
+      expect(wrapper.find('[data-testid="confirm-cancel"]').text()).toBe('Keep event');
+      expect(wrapper.find('[data-testid="confirm-submit"]').text()).toBe('Cancel event');
+    });
+
+    it('ignores the date in the title', async () => {
+      const wrapper = await mountModal({ scope: 'event', date: 'Jan 1, 2030, 12:00 PM' });
+      currentWrapper = wrapper;
+      await flushPromises();
+
+      expect(wrapper.find('h2').text()).toBe('Cancel this event?');
+    });
+
+    it('shows no hide-from-public toggle, even with allowHide, and confirms with hideFromPublic=false', async () => {
+      const wrapper = await mountModal({ scope: 'event', allowHide: true });
+      currentWrapper = wrapper;
+      await flushPromises();
+
+      expect(wrapper.find('input[type="checkbox"]').exists()).toBe(false);
+      await wrapper.find('[data-testid="confirm-submit"]').trigger('click');
+
+      expect(wrapper.emitted('confirm')).toEqual([[{ hideFromPublic: false }]]);
+    });
+  });
+
   describe('cancel / close', () => {
     it('emits close when the cancel button is clicked', async () => {
       const wrapper = await mountModal();

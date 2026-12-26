@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import sinon from 'sinon';
+import axios from 'axios';
+import { createPinia, setActivePinia } from 'pinia';
 import EventService from '@/client/service/event';
 import ModelService from '@/client/service/models';
 import ListResult from '@/client/service/list-result';
@@ -246,3 +248,75 @@ describe('createEvent', () => {
   });
 });
 
+describe('cancelEvent and restoreEvent', () => {
+  const sandbox = sinon.createSandbox();
+  let store: ReturnType<typeof useEventStore>;
+  let service: EventService;
+
+  const storedEvent = (status: 'scheduled' | 'cancelled') =>
+    CalendarEvent.fromObject({ id: 'evt1', calendarId: 'cal123', status });
+
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    store = useEventStore();
+    service = new EventService(store);
+    sandbox.stub(console, 'error');
+  });
+
+  afterEach(() => {
+    sandbox.restore();
+  });
+
+  it('cancelEvent posts, stores the returned event and returns it', async () => {
+    store.addEvent('cal123', storedEvent('scheduled'));
+    const post = sandbox.stub(axios, 'post').resolves({ data: storedEvent('cancelled').toObject() });
+
+    const result = await service.cancelEvent('evt1');
+
+    expect(post.calledOnceWithExactly('/api/v1/events/evt1/cancel')).toBe(true);
+    expect(result).toBeInstanceOf(CalendarEvent);
+    expect(result.status).toBe('cancelled');
+    expect(store.events['cal123'].map(e => [e.id, e.status])).toEqual([['evt1', 'cancelled']]);
+  });
+
+  it('restoreEvent deletes the cancellation, stores the returned event and returns it', async () => {
+    store.addEvent('cal123', storedEvent('cancelled'));
+    const del = sandbox.stub(axios, 'delete').resolves({ data: storedEvent('scheduled').toObject() });
+
+    const result = await service.restoreEvent('evt1');
+
+    expect(del.calledOnceWithExactly('/api/v1/events/evt1/cancel')).toBe(true);
+    expect(result).toBeInstanceOf(CalendarEvent);
+    expect(result.status).toBe('scheduled');
+    expect(store.events['cal123'].map(e => [e.id, e.status])).toEqual([['evt1', 'scheduled']]);
+  });
+
+  it('cancelEvent rejects and leaves the store unchanged when the request fails', async () => {
+    store.addEvent('cal123', storedEvent('scheduled'));
+    sandbox.stub(axios, 'post').rejects(new Error('API Error'));
+
+    await expect(service.cancelEvent('evt1')).rejects.toThrow('API Error');
+
+    expect(store.events['cal123'].map(e => e.status)).toEqual(['scheduled']);
+  });
+
+  it('restoreEvent rejects and leaves the store unchanged when the request fails', async () => {
+    store.addEvent('cal123', storedEvent('cancelled'));
+    sandbox.stub(axios, 'delete').rejects(new Error('API Error'));
+
+    await expect(service.restoreEvent('evt1')).rejects.toThrow('API Error');
+
+    expect(store.events['cal123'].map(e => e.status)).toEqual(['cancelled']);
+  });
+
+  it('encodes the event id in the URL', async () => {
+    const post = sandbox.stub(axios, 'post').resolves({ data: storedEvent('cancelled').toObject() });
+    const del = sandbox.stub(axios, 'delete').resolves({ data: storedEvent('scheduled').toObject() });
+
+    await service.cancelEvent('a/b');
+    await service.restoreEvent('a/b');
+
+    expect(post.firstCall.args[0]).toBe('/api/v1/events/a%2Fb/cancel');
+    expect(del.firstCall.args[0]).toBe('/api/v1/events/a%2Fb/cancel');
+  });
+});
