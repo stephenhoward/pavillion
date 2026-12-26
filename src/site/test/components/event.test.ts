@@ -17,6 +17,7 @@
  * - Two-column layout: description and categories in main column, sidebar cards in aside.
  * - Source calendar pill renders for reposted events with sourceCalendar data.
  * - Source calendar pill does NOT render when sourceCalendar is null.
+ * - Cancelled badge renders for a cancelled event and not for a scheduled one.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises, VueWrapper } from '@vue/test-utils';
@@ -25,6 +26,7 @@ import { createMemoryHistory, createRouter, Router, RouteRecordRaw } from 'vue-r
 import { createPinia } from 'pinia';
 import I18NextVue from 'i18next-vue';
 import i18next from 'i18next';
+import type { EventStatus } from '@/common/model/events';
 
 // ---------------------------------------------------------------------------
 // Mocks — declared before component import
@@ -80,6 +82,9 @@ let mockSourceCalendar: {
   url: string;
 } | null = null;
 
+// Mutable event status so tests can inject a cancelled event
+let mockStatus: EventStatus = 'scheduled';
+
 // Mutable externalUrl / urlPrompt so tests can inject external CTA data
 // Report-control gating (viewer-edits lookup)
 let mockRepostStatus: 'none' | 'manual' | 'auto' = 'none';
@@ -129,6 +134,7 @@ vi.mock('@/site/service/calendar', () => {
             schedules: [],
             sourceCalendar: mockSourceCalendar,
             repostStatus: mockRepostStatus,
+            status: mockStatus,
             externalUrl: mockExternalUrl,
             urlPrompt: mockUrlPrompt,
           }),
@@ -310,6 +316,7 @@ beforeAll(async () => {
       venue_label: 'Venue accessibility',
       space_label: 'Space accessibility',
     },
+    event_cancelled: 'Cancelled',
     event_location: 'Location',
     event_source_calendar: 'Source Calendar',
     event_source_calendar_label: 'View source calendar {{name}}',
@@ -1260,6 +1267,39 @@ describe('event source calendar pill', () => {
     const pill = wrapper.find('.source-calendar-pill');
     expect(pill.attributes('aria-label')).toContain('arts-cal@arts.org');
     wrapper.unmount();
+  });
+});
+
+describe('event cancelled badge', () => {
+  let wrapper: VueWrapper;
+
+  beforeEach(() => {
+    mockLocalizedPath.mockReset();
+    mockCurrentLocale.value = 'en';
+  });
+
+  afterEach(() => {
+    wrapper?.unmount();
+    mockStatus = 'scheduled';
+  });
+
+  it('should show the Cancelled badge as a status when the event is cancelled', async () => {
+    mockStatus = 'cancelled';
+
+    wrapper = await mountEvent('/test_calendar/events/evt-1', (path) => path);
+
+    const badge = wrapper.find('.cancelled-badge');
+    expect(badge.exists()).toBe(true);
+    expect(badge.text()).toBe('Cancelled');
+    expect(badge.attributes('role')).toBe('status');
+    expect(badge.find('svg').attributes('aria-hidden')).toBe('true');
+  });
+
+  it('should not show the badge when the event is scheduled', async () => {
+    wrapper = await mountEvent('/test_calendar/events/evt-1', (path) => path);
+
+    expect(wrapper.find('.event-title').exists()).toBe(true);
+    expect(wrapper.find('.cancelled-badge').exists()).toBe(false);
   });
 });
 

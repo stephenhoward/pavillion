@@ -2,6 +2,7 @@
 import { reactive, onBeforeMount } from 'vue';
 import { useTranslation } from 'i18next-vue';
 import { useRoute } from 'vue-router';
+import { CalendarX } from 'lucide-vue-next';
 
 import CalendarService from '../service/calendar';
 import { useLocalizedContent } from '../composables/useLocalizedContent';
@@ -208,6 +209,17 @@ onBeforeMount(async () => {
             >
               {{ localizedContent(event).name }}
             </a>
+            <!-- No role="status": a list of live regions would all announce. -->
+            <span
+              v-if="event.status === 'cancelled'"
+              class="cancelled-badge"
+            >
+              <CalendarX
+                :size="14"
+                aria-hidden="true"
+              />
+              {{ t('event_cancelled') }}
+            </span>
           </li>
         </ul>
 
@@ -397,6 +409,13 @@ onBeforeMount(async () => {
   &:focus-visible {
     @include public-focus-visible;
   }
+}
+
+.cancelled-badge {
+  @include public-cancelled-badge;
+  gap: $public-space-xs;
+  padding: $public-space-xs 0.625rem;
+  font-size: $public-font-size-xs;
 }
 
 .series-no-events {

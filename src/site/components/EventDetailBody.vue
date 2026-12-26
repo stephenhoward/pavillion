@@ -128,7 +128,8 @@ const isRemoteSourceCalendar = computed(() => {
 });
 
 /**
- * Returns true when this specific occurrence has been cancelled by the calendar owner.
+ * Returns true when this occurrence is cancelled: the calendar owner cancelled
+ * this date alone, or the whole event it belongs to.
  */
 const isCancelled = computed(() => {
   return props.instance?.isCancelled === true;
@@ -398,19 +399,10 @@ const safePrompt = computed<UrlPrompt | null>(() => {
 // ================================================================
 
 .cancelled-badge {
-  display: inline-flex;
-  align-items: center;
+  @include public-cancelled-badge;
   gap: $public-space-sm;
   padding: $public-space-xs $public-space-md;
-  border-radius: $public-radius-full;
-  background-color: var(--pav-text-error);
-  // The page surface as ink: white on the light error red, near-black on
-  // the dark theme's lighter red.
-  color: var(--pav-surface-primary);
   font-size: $public-font-size-sm;
-  font-weight: $public-font-weight-semibold;
-  text-transform: uppercase;
-  letter-spacing: $public-letter-spacing-wide;
   margin-bottom: $public-space-md;
   margin-right: $public-space-sm;
 }

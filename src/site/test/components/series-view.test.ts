@@ -6,6 +6,7 @@
  * - Breadcrumb link uses localizedPath() for locale awareness
  * - NotFound is shown when calendar or series is not found
  * - Event list items link to the correct event page
+ * - A cancelled event stays in the list with a Cancelled badge
  * - Pagination controls appear when there are more events than the current page
  * - document.title is set to "Series Name | Pavillion" after loading
  */
@@ -16,6 +17,7 @@ import { createMemoryHistory, createRouter, Router, RouteRecordRaw } from 'vue-r
 import { createPinia } from 'pinia';
 import I18NextVue from 'i18next-vue';
 import i18next from 'i18next';
+import type { EventStatus } from '@/common/model/events';
 
 // ---------------------------------------------------------------------------
 // Mocks — declared before component import
@@ -164,9 +166,10 @@ function makeSeries(
   };
 }
 
-function makeEvent(id: string, name: string) {
+function makeEvent(id: string, name: string, status: EventStatus = 'scheduled') {
   return {
     id,
+    status,
     content: (_lang: string) => ({ name, description: '' }),
     hasContent: (_lang: string) => true,
     getLanguages: () => ['en'],
@@ -192,6 +195,7 @@ beforeAll(async () => {
         series_page_info: 'Page {{current}} of {{total}}',
         series_loading: 'Loading series...',
         series_pagination: 'Pagination',
+        event_cancelled: 'Cancelled',
       },
     },
   };
@@ -261,6 +265,33 @@ describe('SeriesView', () => {
       const wrapper = await mountSeriesView('/test_calendar/series/yoga-classes');
 
       expect(document.title).toBe('Yoga Classes | Pavillion');
+      wrapper.unmount();
+    });
+  });
+
+  describe('cancelled events', () => {
+    it('keeps a cancelled event in the list and badges only that event', async () => {
+      mockSeriesResult.events = [
+        makeEvent('event-1', 'Morning Yoga', 'cancelled'),
+        makeEvent('event-2', 'Evening Yoga'),
+      ];
+
+      const wrapper = await mountSeriesView('/test_calendar/series/yoga-classes');
+
+      const items = wrapper.findAll('.series-event-item');
+      expect(items).toHaveLength(2);
+
+      // The badge sits outside the link, so the link's name is the event's alone.
+      expect(items[0].find('.series-event-link').text()).toBe('Morning Yoga');
+      const badge = items[0].find('.cancelled-badge');
+      expect(badge.exists()).toBe(true);
+      expect(badge.text()).toBe('Cancelled');
+      expect(badge.find('svg').attributes('aria-hidden')).toBe('true');
+      // Static text: one live region per list item would all announce at once.
+      expect(badge.attributes('role')).toBeUndefined();
+
+      expect(items[1].find('.series-event-link').text()).toBe('Evening Yoga');
+      expect(items[1].find('.cancelled-badge').exists()).toBe(false);
       wrapper.unmount();
     });
   });

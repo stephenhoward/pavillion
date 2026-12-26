@@ -99,7 +99,8 @@ const isRecurring = computed(() => {
 });
 
 /**
- * Returns true when this specific occurrence has been cancelled by the calendar owner.
+ * Returns true when this occurrence is cancelled: the calendar owner cancelled
+ * this date alone, or the whole event it belongs to.
  * The server-side filter hides cancellations that the owner has marked hideFromPublic,
  * so any isCancelled=true instance reaching this component should render the badge.
  */
@@ -378,23 +379,14 @@ function navigateToDetail(event: MouseEvent): void {
 // ================================================================
 
 .cancelled-badge {
+  @include public-cancelled-badge;
   position: absolute;
   top: 0.75rem;
   right: 0.75rem;
-  display: inline-flex;
-  align-items: center;
   gap: 0.25rem;
   padding: 0.25rem 0.625rem;
-  border-radius: $public-radius-full;
   font-size: $public-font-size-xs;
-  font-weight: $public-font-weight-semibold;
-  background: var(--pav-text-error);
-  // The page surface as ink: white on the light error red, near-black on
-  // the dark theme's lighter red.
-  color: var(--pav-surface-primary);
   white-space: nowrap;
-  text-transform: uppercase;
-  letter-spacing: $public-letter-spacing-wide;
 }
 
 // De-emphasis: desaturate content but keep the cancelled badge prominent.
