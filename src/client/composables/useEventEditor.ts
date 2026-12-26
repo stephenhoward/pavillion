@@ -156,7 +156,7 @@ export function useEventEditor(defaultLanguage: string = 'en') {
         && schedule.startDate && schedule.eventEndTime
         && schedule.eventEndTime < schedule.startDate,
     )) {
-      fieldErrors.schedule = t('recurrence.error_end_before_start');
+      fieldErrors.schedule = i18next.t('recurrence.error_end_before_start', { ns: 'event_editor' });
     }
 
     return Object.keys(fieldErrors).length === 0;

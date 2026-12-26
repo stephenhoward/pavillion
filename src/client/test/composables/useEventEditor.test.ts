@@ -1329,6 +1329,42 @@ describe('useEventEditor', () => {
     });
   });
 
+  describe('Schedule Error Messages', () => {
+    it.each([
+      ['en', enEventEditor],
+      ['es', esEventEditor],
+      ['fr', frEventEditor],
+    ])('should show the %s message when the end is before the start', async (language, messages) => {
+      const translator = i18next.createInstance();
+      await translator.init({
+        lng: language,
+        fallbackLng: false,
+        ns: ['event_editor'],
+        resources: { [language]: { event_editor: messages } },
+      });
+      sandbox.stub(i18next, 't').callsFake(translator.t.bind(translator) as any);
+
+      const calendar = new Calendar('cal-1', 'test-calendar');
+      sandbox.stub(CalendarService.prototype, 'loadCalendars').resolves([calendar]);
+      const saveStub = sandbox.stub(EventService.prototype, 'saveEvent');
+
+      const { state, fieldErrors, initializeEvent, saveEvent } = useEventEditor();
+
+      await initializeEvent();
+
+      const start = DateTime.now();
+      state.event!.content('en').name = 'Test Event';
+      state.event!.schedules[0].startDate = start;
+      state.event!.schedules[0].eventEndTime = start.minus({ hours: 1 });
+
+      // The component hands saveEvent a translator prefixed with `editor`.
+      await saveEvent(translator.getFixedT(language, 'event_editor', 'editor'));
+
+      expect(fieldErrors.schedule).toBe(messages.recurrence.error_end_before_start);
+      sinon.assert.notCalled(saveStub);
+    });
+  });
+
   describe('Server Field Error Parsing', () => {
     // The server sends each field's messages as a list of developer wording.
     const saveRejectedWith = async (error: unknown) => {
