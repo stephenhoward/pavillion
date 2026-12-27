@@ -24,6 +24,7 @@ import { calendarPath } from '@/common/routing/public-paths';
 import { ValidationError } from '@/common/exceptions/base';
 import { MediaNotFoundError } from '@/common/exceptions/media';
 import { CalendarEditorPermissionError, EditorAlreadyExistsError, EditorNotFoundError } from '@/common/exceptions/editor';
+import { FundingAccessIndeterminateError } from '@/common/exceptions/funding';
 import { SubscriptionRequiredError } from '@/common/exceptions/subscription';
 import { noAccountExistsError } from '@/server/accounts/exceptions';
 import AccountsInterface from '@/server/accounts/interface';
@@ -2042,21 +2043,7 @@ class CalendarService {
     const searchTerm = rawSearch.length > 0 ? rawSearch.slice(0, 200) : '';
 
     // Runs before any early return below, because every result carries the count.
-    let uncoveredEmbedIds: string[] | null = null;
-    const embeddedIds = this.fundingInterface ? await this.embeddedCalendarIds() : [];
-    try {
-      // With no funding domain nothing is refused, as in assertWidgetEmbeddingAccess.
-      uncoveredEmbedIds = (await this.fundingInterface?.calendarIdsWithoutFundingAccess(
-        embeddedIds, 'widget_embedding',
-      )) ?? [];
-    }
-    catch (error) {
-      // An empty filtered list would say that nobody is affected.
-      if (filters.embeddedWithoutCover) {
-        throw error;
-      }
-      logError(error, '[Calendar] Failed to check cover for embedded calendars');
-    }
+    const uncoveredEmbedIds = await this.uncoveredEmbedIds(filters.embeddedWithoutCover ?? false);
     const embeddedWithoutCoverCount = uncoveredEmbedIds?.length ?? null;
 
     const emptyResult: AdminCalendarListResult = {
@@ -2080,18 +2067,22 @@ class CalendarService {
         return emptyResult;
       }
       hasOpenReportsIdSet = await this.moderationInterface.calendarIdsWithOpenReports();
-      if (hasOpenReportsIdSet.length === 0) {
-        return emptyResult;
-      }
     }
 
     // Both pre-filters restrict the same column, so they are intersected here.
     let restrictToIds = hasOpenReportsIdSet;
     if (filters.embeddedWithoutCover) {
-      const uncovered = uncoveredEmbedIds ?? [];
+      // Null means unreadable, which must never be listed as "nobody".
+      if (uncoveredEmbedIds === null) {
+        throw new FundingAccessIndeterminateError();
+      }
+      const uncovered = new Set(uncoveredEmbedIds);
       restrictToIds = hasOpenReportsIdSet
-        ? hasOpenReportsIdSet.filter((id) => uncovered.includes(id))
-        : uncovered;
+        ? hasOpenReportsIdSet.filter((id) => uncovered.has(id))
+        : uncoveredEmbedIds;
+    }
+    if (restrictToIds?.length === 0) {
+      return emptyResult;
     }
 
     // Build the WHERE clause for CalendarMemberEntity (owner memberships).
@@ -2249,6 +2240,36 @@ class CalendarService {
       },
       embeddedWithoutCoverCount,
     };
+  }
+
+  /**
+   * Ids of the embedded calendars whose widget the funding gate refuses.
+   *
+   * With no funding domain nothing is refused, as in assertWidgetEmbeddingAccess.
+   *
+   * @param filterRequested - Whether the caller lists only these calendars. An
+   *   unreadable answer is then thrown, because an empty list would say that
+   *   nobody is affected.
+   * @returns The refused ids, or null if cover could not be read
+   * @throws FundingAccessIndeterminateError if cover could not be read and
+   *   filterRequested is set
+   */
+  private async uncoveredEmbedIds(filterRequested: boolean): Promise<string[] | null> {
+    if (!this.fundingInterface) {
+      return [];
+    }
+
+    const embeddedIds = await this.embeddedCalendarIds();
+    try {
+      return await this.fundingInterface.calendarIdsWithoutFundingAccess(embeddedIds, 'widget_embedding');
+    }
+    catch (error) {
+      if (filterRequested) {
+        throw error;
+      }
+      logError(error, '[Calendar] Failed to check cover for embedded calendars');
+      return null;
+    }
   }
 
   /**

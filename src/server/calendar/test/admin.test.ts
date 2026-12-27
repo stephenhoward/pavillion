@@ -267,6 +267,27 @@ describe('CalendarService.listAllCalendarsForAdmin', () => {
       expect(idsWithoutAccessStub.args).toEqual([[['cal-1'], 'widget_embedding']]);
     });
 
+    it('checks cover once in a filtered request, for both the filter and the count', async () => {
+      idsWithoutAccessStub.resolves(['cal-1']);
+
+      const result = await service.listAllCalendarsForAdmin({ embeddedWithoutCover: true });
+
+      expect(idsWithoutAccessStub.calledOnce).toBe(true);
+      expect(countStub.firstCall.args[0].where.calendar_id).toEqual({ [Op.in]: ['cal-1'] });
+      expect(result.embeddedWithoutCoverCount).toBe(1);
+    });
+
+    it('returns an empty list, keeping the count, when the two filters share no calendar', async () => {
+      idsWithoutAccessStub.resolves(['cal-1']);
+      calendarIdsWithOpenReportsStub.resolves(['cal-2']);
+
+      const result = await service.listAllCalendarsForAdmin({ hasOpenReports: true, embeddedWithoutCover: true });
+
+      expect(result.items).toEqual([]);
+      expect(result.embeddedWithoutCoverCount).toBe(1);
+      expect(countStub.called).toBe(false);
+    });
+
     it('fails a filtered request when cover cannot be read', async () => {
       const unreadable = new FundingAccessIndeterminateError();
       idsWithoutAccessStub.rejects(unreadable);
@@ -306,9 +327,10 @@ describe('CalendarService.listAllCalendarsForAdmin', () => {
       expect(unfiltered.items).toHaveLength(1);
       expect(unfiltered.embeddedWithoutCoverCount).toBe(0);
 
-      countStub.resetHistory();
-      await service.listAllCalendarsForAdmin({ embeddedWithoutCover: true });
-      expect(countStub.firstCall.args[0].where.calendar_id).toEqual({ [Op.in]: [] });
+      const filtered = await service.listAllCalendarsForAdmin({ embeddedWithoutCover: true });
+      expect(filtered.items).toEqual([]);
+      expect(filtered.pagination.totalCount).toBe(0);
+      expect(filtered.embeddedWithoutCoverCount).toBe(0);
     });
   });
 

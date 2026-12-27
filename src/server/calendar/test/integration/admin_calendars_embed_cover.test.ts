@@ -3,10 +3,12 @@ import { EventEmitter } from 'events';
 import { v4 as uuidv4 } from 'uuid';
 import request from 'supertest';
 
+import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
 import { ReportCategory, ReportStatus } from '@/common/model/report';
 import AccountService from '@/server/accounts/service/account';
 import { CalendarEntity } from '@/server/calendar/entity/calendar';
+import { CalendarMemberEntity } from '@/server/calendar/entity/calendar_member';
 import CalendarInterface from '@/server/calendar/interface';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 import ConfigurationInterface from '@/server/configuration/interface';
@@ -31,6 +33,7 @@ describe('GET /api/v1/admin/calendars: embeds without cover', () => {
   let env: TestEnvironment;
   let eventBus: EventEmitter;
   let adminToken: string;
+  let ownerAccount: Account;
 
   let uncovered: Calendar;
   let granted: Calendar;
@@ -81,7 +84,9 @@ describe('GET /api/v1/admin/calendars: embeds without cover', () => {
       return { account, calendar };
     };
 
-    uncovered = (await createOwned('uncovered-cal', 'uncovered.example.com')).calendar;
+    const uncoveredOwned = await createOwned('uncovered-cal', 'uncovered.example.com');
+    uncovered = uncoveredOwned.calendar;
+    ownerAccount = uncoveredOwned.account;
     granted = (await createOwned('granted-cal', 'granted.example.com')).calendar;
     noDomain = (await createOwned('no-domain-cal', null)).calendar;
     const lapsedOwned = await createOwned('lapsed-cal', 'lapsed.example.com');
@@ -164,6 +169,40 @@ describe('GET /api/v1/admin/calendars: embeds without cover', () => {
     expect(await widgetStatus(uncovered, 'uncovered.example.com')).toBe(402);
     expect(await widgetStatus(lapsed, 'lapsed.example.com')).toBe(402);
     expect(await widgetStatus(granted, 'granted.example.com')).toBe(200);
+  });
+
+  it('does not count an embedded calendar that has an editor and no owner', async () => {
+    const orphan = await CalendarEntity.create({
+      id: uuidv4(),
+      url_name: 'orphan-cal',
+      languages: 'en',
+      widget_allowed_domain: 'orphan.example.com',
+    });
+    const editor = await CalendarMemberEntity.create({
+      calendar_id: orphan.id,
+      account_id: ownerAccount.id,
+      role: 'editor',
+    });
+
+    try {
+      const response = await list('?embeddedWithoutCover=true');
+
+      expect(ids(response)).toEqual([uncovered.id, lapsed.id].sort());
+      expect(response.body.embeddedWithoutCoverCount).toBe(2);
+    }
+    finally {
+      await editor.destroy();
+      await orphan.destroy();
+    }
+  });
+
+  it('refuses a calendar owner who is not an administrator, without naming a domain', async () => {
+    const ownerToken = await env.login(ownerAccount.email, password);
+
+    const response = await env.authGet(ownerToken, '/api/v1/admin/calendars');
+
+    expect(response.status).toBe(403);
+    expect(response.text).not.toContain('example.com');
   });
 
   it('reads an empty stored domain as no domain', async () => {
