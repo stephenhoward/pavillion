@@ -29,7 +29,7 @@ The file holds every event your calendar publishes, past and future. Each event 
 - Its **dates and times**. A recurring event comes out as a recurring event, so the other app keeps repeating it.
 - Its **place**, its **categories**, and a link to the event's page on your public calendar.
 
-A date you cancelled with **Hide from public** on is left out of the file. A date shown on your public page as **Cancelled**, including a one-time event you cancelled, is in the file with its usual title, marked cancelled. How the other app displays a cancelled date is up to that app. [Post a recurring event](./recurring-events#cancel-a-single-occurrence) covers the difference between the two.
+A date you cancelled with **Hide from public** on is left out of the file. A date shown on your public page as **Cancelled** is in the file with its usual title, marked cancelled. If you cancelled a whole event, all its dates are in the file, marked cancelled, except any hidden from the public. How the other app displays a cancelled date is up to that app. [Cancel an event the right way](./cancel-event#how-to-cancel-an-event) covers the difference between cancelling a whole event, cancelling one date, and hiding a date.
 
 The file leaves out events you reposted from other calendars, and from your own events it leaves out the image, the **External Link**, and which series an event belongs to.
 
