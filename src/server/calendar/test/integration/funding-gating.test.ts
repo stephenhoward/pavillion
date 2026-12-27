@@ -423,11 +423,37 @@ describe('Funding Gating Integration Tests', () => {
           .set('Origin', 'https://example.com');
 
         expect(response.status).toBe(500);
+        expect(response.body).toEqual({ error: 'Failed to fetch calendar' });
         expect(planLookup).toHaveBeenCalled();
       }
       finally {
         planLookup.mockRestore();
       }
+    });
+
+    it('should return 500 and keep the stored domain when the funding plan cannot be read on a domain change', async () => {
+      await enableFunding();
+
+      const planLookup = vi.spyOn(CalendarFundingPlanEntity, 'findOne')
+        .mockRejectedValue(new Error('DB error'));
+
+      try {
+        const response = await env.authPut(
+          nonSupporterToken,
+          `/api/v1/calendars/${uncoveredCalendar.id}/widget/domain`,
+          { domain: 'changed.example.com' },
+        );
+
+        expect(response.status).toBe(500);
+        expect(planLookup).toHaveBeenCalled();
+      }
+      finally {
+        planLookup.mockRestore();
+      }
+
+      // The domain this block's beforeEach stored.
+      expect(await calendarInterface.getWidgetDomain(nonSupporterAccount, uncoveredCalendar.id))
+        .toBe('example.com');
     });
 
     it('should return 200 when funding enabled and calendar owner has a funding plan', async () => {

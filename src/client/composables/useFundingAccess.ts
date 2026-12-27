@@ -16,7 +16,9 @@ import type { FundingGatedFeature, FundingStatus } from '@/common/model/funding-
  * `denied` is a determinate answer: the server read every source of cover and
  * none allows. When it could not read one and no other source allows, it
  * answers with a server error instead of `false`
- * (`FundingService.checkFundingAccess`), which arrives here as `unknown`.
+ * (`FundingService.checkFundingAccess`). That is recorded as a load failure
+ * and changes no decision: a feature never decided stays `unknown`, and an
+ * earlier decision stays as it was.
  */
 export type FundingAccessState = 'unknown' | 'granted' | 'denied';
 

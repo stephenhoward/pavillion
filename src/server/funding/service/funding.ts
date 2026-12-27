@@ -1044,14 +1044,14 @@ export default class FundingService {
    *  3. Display-only read failures. The gate wraps each of its sources in
    *     readAccessSource so that a determinate allow beats an indeterminate
    *     sibling read, and throws only when no source allows; this method
-   *     leaves the same reads (grant table, plan allocation) unguarded, so
-   *     any one of them failing throws. So an unreadable grant
-   *     table with a healthy paid allocation is a case where the gate still
-   *     allows and this method throws. getCalendarFundingSummary therefore
-   *     takes the gate's answer first, in isolation, and withholds the status
-   *     (null) when this method fails — the display half degrades, the
-   *     access half does not. When no source allows and one is
-   *     unreadable, the gate has thrown already and the summary rejects.
+   *     leaves the same reads (grant table, plan allocation) unguarded, so a
+   *     failure in any read it reaches throws. An unreadable grant table with
+   *     a healthy paid allocation is therefore a case where the gate still
+   *     allows and this method throws. getCalendarFundingSummary takes the
+   *     gate's answer first, in isolation, and withholds the status (null)
+   *     when this method fails — the display half degrades, the access half
+   *     does not. When no source allows and one is unreadable, the gate has
+   *     thrown already and the summary rejects.
    *
    * The consequence for callers: use {@link getCalendarFundingSummary}'s
    * `features` — never this status — to decide what a calendar may do.

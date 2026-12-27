@@ -14,8 +14,8 @@ import type { FundingGatedFeature, FundingStatus } from '@/common/model/funding-
  *
  * A cached `false` is determinate: the server read every source of cover and
  * none allows. When it could not read one and no other source allows, it
- * answers with a server error instead (see FundingService.checkFundingAccess),
- * so no decision is cached.
+ * answers with a server error instead (see FundingService.checkFundingAccess).
+ * That is recorded in `loadFailed`, and any earlier decision stays.
  */
 export interface CalendarFundingCache {
   /**

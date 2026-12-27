@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, beforeAll, vi } from 'vitest';
 import sinon from 'sinon';
+import { inspect } from 'util';
 import { EventEmitter } from 'events';
 import { Op, UniqueConstraintError } from 'sequelize';
 import db from '@/server/common/entity/db';
@@ -1976,6 +1977,17 @@ describe('FundingService', () => {
         expect(allowed).toBe(true);
       });
 
+      it('should open the gate on a determinate plan allocation when the owner admin-role lookup fails', async () => {
+        stubFundingEnabled(true);
+        mockAccountsInterface.accountIsAdmin.rejects(new Error('DB error'));
+        stubGrant(false);
+        stubAllocation({});
+
+        const allowed = await service.checkFundingAccess(calendarId, feature);
+
+        expect(allowed).toBe(true);
+      });
+
       it('should open the gate on a determinate plan allocation when the grant lookup fails', async () => {
         stubFundingEnabled(true);
         stubOwnerIsAdmin(false);
@@ -2018,6 +2030,26 @@ describe('FundingService', () => {
 
         await expect(service.checkFundingAccess(calendarId, feature))
           .rejects.toThrow(FundingAccessIndeterminateError);
+      });
+
+      it('should log an unreadable source without naming the calendar in the log or the error', async () => {
+        stubFundingEnabled(true);
+        stubOwnerIsAdmin(false);
+        stubGrant(false);
+        const readError = new Error('DB error');
+        sandbox.stub(CalendarFundingPlanEntity, 'findOne').rejects(readError);
+        const errorLog = sandbox.stub(logger, 'error');
+
+        const thrown = await service.checkFundingAccess(calendarId, feature).catch((error: unknown) => error);
+
+        expect(thrown).toBeInstanceOf(FundingAccessIndeterminateError);
+        expect((thrown as Error).message).not.toContain(calendarId);
+        sinon.assert.calledOnce(errorLog);
+        sinon.assert.calledWithMatch(errorLog, {
+          err: readError,
+          context: 'checkFundingAccess: funding plan lookup unreadable',
+        });
+        expect(inspect(errorLog.firstCall.args, { depth: null })).not.toContain(calendarId);
       });
 
       it('should raise the indeterminate error when every funding read fails', async () => {
