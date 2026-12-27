@@ -1,10 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import sinon from 'sinon';
 import { EventEmitter } from 'events';
+import { Op } from 'sequelize';
 
 import CalendarService from '@/server/calendar/service/calendar';
 import { CalendarMemberEntity } from '@/server/calendar/entity/calendar_member';
 import { ValidationError } from '@/common/exceptions/base';
+import { FundingAccessIndeterminateError } from '@/common/exceptions/funding';
+import rootLogger from '@/server/common/helper/logger';
 import FundingInterface from '@/server/funding/interface';
 import type ModerationInterface from '@/server/moderation/interface';
 
@@ -12,7 +15,7 @@ import type ModerationInterface from '@/server/moderation/interface';
  * Unit tests for CalendarService.listAllCalendarsForAdmin.
  *
  * These tests stub the underlying CalendarMemberEntity calls (count + findAll)
- * plus the two cross-domain decoration methods on FundingInterface /
+ * plus the cross-domain methods the listing calls on FundingInterface /
  * ModerationInterface. They verify sort whitelisting, pagination math,
  * decoration fall-backs, and pre-filter behavior.
  */
@@ -24,6 +27,7 @@ describe('CalendarService.listAllCalendarsForAdmin', () => {
   let fundingInterface: FundingInterface;
   let moderationInterface: ModerationInterface;
   let getPlanStatusStub: sinon.SinonStub;
+  let idsWithoutAccessStub: sinon.SinonStub;
   let getOpenReportCountsStub: sinon.SinonStub;
   let calendarIdsWithOpenReportsStub: sinon.SinonStub;
 
@@ -65,15 +69,20 @@ describe('CalendarService.listAllCalendarsForAdmin', () => {
     };
   };
 
+  /** Calls for the listing itself, leaving out the lookup of embedded calendars. */
+  const listingCalls = () => findAllStub.getCalls().filter((call) => call.args[0].limit !== undefined);
+
   beforeEach(() => {
     sandbox = sinon.createSandbox();
     countStub = sandbox.stub(CalendarMemberEntity, 'count');
     findAllStub = sandbox.stub(CalendarMemberEntity, 'findAll');
 
-    // FundingInterface with getPlanStatusForCalendars stubbed.
+    // FundingInterface with the methods the listing calls stubbed.
     fundingInterface = new FundingInterface(new EventEmitter());
     getPlanStatusStub = sandbox.stub(fundingInterface, 'getPlanStatusForCalendars');
     getPlanStatusStub.resolves(new Map());
+    idsWithoutAccessStub = sandbox.stub(fundingInterface, 'calendarIdsWithoutFundingAccess');
+    idsWithoutAccessStub.resolves([]);
 
     // Minimal moderation interface double — only the two methods the
     // service reaches through are stubbed, so we don't need to build a
@@ -183,7 +192,7 @@ describe('CalendarService.listAllCalendarsForAdmin', () => {
       const countArgs = countStub.firstCall.args[0];
       expect(countArgs.replacements).toEqual({ search: '%test%' });
 
-      const findArgs = findAllStub.firstCall.args[0];
+      const findArgs = listingCalls()[0].args[0];
       expect(findArgs.replacements).toEqual({ search: '%test%' });
     });
 
@@ -230,13 +239,76 @@ describe('CalendarService.listAllCalendarsForAdmin', () => {
 
     it('short-circuits to an empty result when no calendars have open reports', async () => {
       calendarIdsWithOpenReportsStub.resolves([]);
+      findAllStub.resolves([]);
 
       const result = await service.listAllCalendarsForAdmin({ hasOpenReports: true });
 
       expect(result.items).toEqual([]);
       expect(result.pagination.totalCount).toBe(0);
       expect(countStub.called).toBe(false);
-      expect(findAllStub.called).toBe(false);
+      expect(listingCalls()).toHaveLength(0);
+    });
+  });
+
+  describe('embeds without cover', () => {
+    beforeEach(() => {
+      countStub.resolves(1);
+      findAllStub.resolves([buildRow({ calendarId: 'cal-1', urlName: 'one' })]);
+    });
+
+    it('checks a calendar with two owner rows once', async () => {
+      findAllStub.resolves([
+        buildRow({ calendarId: 'cal-1', urlName: 'one', ownerId: 'acct-1' }),
+        buildRow({ calendarId: 'cal-1', urlName: 'one', ownerId: 'acct-2' }),
+      ]);
+
+      await service.listAllCalendarsForAdmin({});
+
+      expect(idsWithoutAccessStub.args).toEqual([[['cal-1'], 'widget_embedding']]);
+    });
+
+    it('fails a filtered request when cover cannot be read', async () => {
+      const unreadable = new FundingAccessIndeterminateError();
+      idsWithoutAccessStub.rejects(unreadable);
+
+      await expect(service.listAllCalendarsForAdmin({ embeddedWithoutCover: true })).rejects.toBe(unreadable);
+    });
+
+    it('keeps the rows, with a null count and a logged error, when cover cannot be read', async () => {
+      const unreadable = new FundingAccessIndeterminateError();
+      idsWithoutAccessStub.rejects(unreadable);
+      const errorLog = sandbox.stub(rootLogger, 'error');
+
+      const result = await service.listAllCalendarsForAdmin({});
+
+      expect(result.items.map((row) => row.id)).toEqual(['cal-1']);
+      expect(result.embeddedWithoutCoverCount).toBeNull();
+      expect(errorLog.args).toEqual([[
+        { err: unreadable, context: '[Calendar] Failed to check cover for embedded calendars' },
+        unreadable.message,
+      ]]);
+    });
+
+    it('carries the count when there is no moderation interface to filter by', async () => {
+      idsWithoutAccessStub.resolves(['cal-1']);
+      service = new CalendarService(undefined, undefined, new EventEmitter(), fundingInterface);
+
+      const result = await service.listAllCalendarsForAdmin({ hasOpenReports: true });
+
+      expect(result.items).toEqual([]);
+      expect(result.embeddedWithoutCoverCount).toBe(1);
+    });
+
+    it('counts 0 and filters to nothing with no funding interface', async () => {
+      service = new CalendarService(undefined, undefined, new EventEmitter());
+
+      const unfiltered = await service.listAllCalendarsForAdmin({});
+      expect(unfiltered.items).toHaveLength(1);
+      expect(unfiltered.embeddedWithoutCoverCount).toBe(0);
+
+      countStub.resetHistory();
+      await service.listAllCalendarsForAdmin({ embeddedWithoutCover: true });
+      expect(countStub.firstCall.args[0].where.calendar_id).toEqual({ [Op.in]: [] });
     });
   });
 
@@ -319,6 +391,7 @@ describe('CalendarService.listAllCalendarsForAdmin', () => {
         lastActivityAt: lastActivity,
         fundingStatus: 'grant',
         openReportCount: 2,
+        widgetAllowedDomain: null,
       });
       // Owner email must not leak.
       expect((row.owner as any).email).toBeUndefined();

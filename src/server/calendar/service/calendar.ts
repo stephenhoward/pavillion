@@ -2002,9 +2002,14 @@ class CalendarService {
    * interface bulk calls. Remote-owned calendars are excluded (admin page
    * is local-only in v1 per DEC-006 / epic scope).
    *
+   * Every result carries the instance-wide number of embeds without cover,
+   * whatever the search or the other filters.
+   *
    * @param filters - Search / sort / pagination filters
    * @returns Paginated envelope of AdminCalendarRow DTOs
    * @throws ValidationError on invalid sortBy or sortDir values
+   * @throws FundingAccessIndeterminateError if embeddedWithoutCover is set and
+   *   a calendar's cover could not be read
    */
   async listAllCalendarsForAdmin(filters: AdminCalendarListFilters = {}): Promise<AdminCalendarListResult> {
     // Sort whitelist — NEVER interpolate user-supplied sort values into
@@ -2036,6 +2041,35 @@ class CalendarService {
     const rawSearch = typeof filters.search === 'string' ? filters.search.trim() : '';
     const searchTerm = rawSearch.length > 0 ? rawSearch.slice(0, 200) : '';
 
+    // Runs before any early return below, because every result carries the count.
+    let uncoveredEmbedIds: string[] | null = null;
+    const embeddedIds = this.fundingInterface ? await this.embeddedCalendarIds() : [];
+    try {
+      // With no funding domain nothing is refused, as in assertWidgetEmbeddingAccess.
+      uncoveredEmbedIds = (await this.fundingInterface?.calendarIdsWithoutFundingAccess(
+        embeddedIds, 'widget_embedding',
+      )) ?? [];
+    }
+    catch (error) {
+      // An empty filtered list would say that nobody is affected.
+      if (filters.embeddedWithoutCover) {
+        throw error;
+      }
+      logError(error, '[Calendar] Failed to check cover for embedded calendars');
+    }
+    const embeddedWithoutCoverCount = uncoveredEmbedIds?.length ?? null;
+
+    const emptyResult: AdminCalendarListResult = {
+      items: [],
+      pagination: {
+        currentPage: sanitizedPage,
+        totalPages: 0,
+        totalCount: 0,
+        limit: sanitizedLimit,
+      },
+      embeddedWithoutCoverCount,
+    };
+
     // hasOpenReports pre-filter — fetch the set of calendar IDs with open
     // reports BEFORE the main query, so the main query's WHERE clause can
     // restrict to that set.
@@ -2043,28 +2077,21 @@ class CalendarService {
     if (filters.hasOpenReports) {
       if (!this.moderationInterface) {
         // If we can't determine the set, return empty — fail-closed.
-        return {
-          items: [],
-          pagination: {
-            currentPage: sanitizedPage,
-            totalPages: 0,
-            totalCount: 0,
-            limit: sanitizedLimit,
-          },
-        };
+        return emptyResult;
       }
       hasOpenReportsIdSet = await this.moderationInterface.calendarIdsWithOpenReports();
       if (hasOpenReportsIdSet.length === 0) {
-        return {
-          items: [],
-          pagination: {
-            currentPage: sanitizedPage,
-            totalPages: 0,
-            totalCount: 0,
-            limit: sanitizedLimit,
-          },
-        };
+        return emptyResult;
       }
+    }
+
+    // Both pre-filters restrict the same column, so they are intersected here.
+    let restrictToIds = hasOpenReportsIdSet;
+    if (filters.embeddedWithoutCover) {
+      const uncovered = uncoveredEmbedIds ?? [];
+      restrictToIds = hasOpenReportsIdSet
+        ? hasOpenReportsIdSet.filter((id) => uncovered.includes(id))
+        : uncovered;
     }
 
     // Build the WHERE clause for CalendarMemberEntity (owner memberships).
@@ -2076,8 +2103,8 @@ class CalendarService {
       calendar_id: { [Op.ne]: null },
       account_id: { [Op.ne]: null },
     };
-    if (hasOpenReportsIdSet) {
-      memberWhere.calendar_id = { [Op.in]: hasOpenReportsIdSet };
+    if (restrictToIds) {
+      memberWhere.calendar_id = { [Op.in]: restrictToIds };
     }
 
     // Search is applied to the included CalendarEntity via an inner-join
@@ -2118,15 +2145,7 @@ class CalendarService {
     } as any);
 
     if (totalCount === 0) {
-      return {
-        items: [],
-        pagination: {
-          currentPage: sanitizedPage,
-          totalPages: 0,
-          totalCount: 0,
-          limit: sanitizedLimit,
-        },
-      };
+      return emptyResult;
     }
 
     // Map sort column onto the included calendar alias where needed so
@@ -2216,6 +2235,7 @@ class CalendarService {
         lastActivityAt,
         fundingStatus: fundingMap.get(calendar?.id) ?? 'none',
         openReportCount: reportMap.get(calendar?.id) ?? 0,
+        widgetAllowedDomain: calendar?.widget_allowed_domain || null,
       };
     });
 
@@ -2227,7 +2247,37 @@ class CalendarService {
         totalCount,
         limit: sanitizedLimit,
       },
+      embeddedWithoutCoverCount,
     };
+  }
+
+  /**
+   * Ids of every local calendar that has a local owner and an embed domain.
+   *
+   * Rooted at the owner membership, like the admin listing, so both see the
+   * same calendars. An empty-string domain counts as none.
+   *
+   * @returns Distinct calendar ids
+   */
+  private async embeddedCalendarIds(): Promise<string[]> {
+    const owners = await CalendarMemberEntity.findAll({
+      attributes: ['calendar_id'],
+      where: {
+        role: 'owner',
+        calendar_id: { [Op.ne]: null },
+        account_id: { [Op.ne]: null },
+      },
+      include: [{
+        model: CalendarEntity,
+        as: 'calendar',
+        attributes: [],
+        required: true,
+        where: { widget_allowed_domain: { [Op.and]: [{ [Op.ne]: null }, { [Op.ne]: '' }] } },
+      }],
+    } as any);
+
+    // A calendar with two owner rows must be checked, and counted, once.
+    return [...new Set(owners.map((owner) => owner.calendar_id as string))];
   }
 }
 
@@ -2237,6 +2287,8 @@ class CalendarService {
 export interface AdminCalendarListFilters {
   search?: string;
   hasOpenReports?: boolean;
+  /** Only calendars with an embed domain whose widget the funding gate refuses. */
+  embeddedWithoutCover?: boolean;
   sortBy?: 'created' | 'lastActivity' | 'eventCount';
   sortDir?: 'asc' | 'desc';
   page?: number;
@@ -2261,6 +2313,8 @@ export interface AdminCalendarRow {
   lastActivityAt: Date | null;
   fundingStatus: 'subscribed' | 'grant' | 'none';
   openReportCount: number;
+  /** Administrator-only: never copy this into a public response (DEC-020). */
+  widgetAllowedDomain: string | null;
 }
 
 /**
@@ -2283,6 +2337,11 @@ export interface AdminCalendarListResult {
     totalCount: number;
     limit: number;
   };
+  /**
+   * Embeds the funding gate refuses across the whole instance, whatever the
+   * filters. Null when cover could not be read.
+   */
+  embeddedWithoutCoverCount: number | null;
 }
 
 export default CalendarService;
