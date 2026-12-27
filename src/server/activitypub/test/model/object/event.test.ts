@@ -2215,6 +2215,25 @@ describe('EventObject', () => {
         expect(mockWarn).not.toHaveBeenCalled();
       });
 
+      it('should drop a top-level status, which is not a wire key', () => {
+        const result = EventObject.parseInboundEvent(peerEvent({ status: 'cancelled' }), { verifiedOrigin });
+
+        expect(result).not.toHaveProperty('status');
+      });
+
+      it('should gate the status on the verified origin and hideFromPublic on the actor', () => {
+        const result = EventObject.parseInboundEvent(
+          peerEvent({
+            eventStatus: 'EventCancelled',
+            'pavillion:schedules': [{ id: 's1', start: '2026-04-15T09:00:00Z', hideFromPublic: false }],
+          }),
+          { verifiedOrigin, actorUri: 'https://other.example/users/editor' },
+        );
+
+        expect(result.status).toBe('cancelled');
+        expect(result.schedules).toEqual([{ id: 's1', start: '2026-04-15T09:00:00Z' }]);
+      });
+
       it('should give no status and no log line when eventStatus is absent', () => {
         const result = EventObject.parseInboundEvent(
           peerEvent({ 'ical:status': 'CANCELLED' }),

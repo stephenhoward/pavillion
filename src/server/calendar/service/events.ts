@@ -1991,6 +1991,12 @@ class EventService {
         throw new EventNotFoundError(`Remote event ${eventParams.id} not found for update`);
       }
 
+      // Present only when the event's own origin sent it; absent leaves the
+      // stored status alone. Set before toModel() so the returned event agrees.
+      if (eventParams.status) {
+        lockedEntity.status = eventParams.status;
+      }
+
       const event = lockedEntity.toModel();
 
       // Update content translations. Peer language keys are folded to bare

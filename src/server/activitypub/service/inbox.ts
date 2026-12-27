@@ -486,7 +486,7 @@ class ProcessInboxService {
             });
             throw new Error('Failed to parse Create activity');
           }
-          await this.processCreateEvent(calendar, activity, options);
+          await this.processCreateEvent(calendar, activity, { ...options, authOrigin: message.auth_origin });
         }
         break;
       case 'Update':
@@ -506,7 +506,7 @@ class ProcessInboxService {
             });
             throw new Error('Failed to parse Update activity');
           }
-          await this.processUpdateEvent(calendar, activity, options);
+          await this.processUpdateEvent(calendar, activity, { ...options, authOrigin: message.auth_origin });
         }
         break;
       case 'Delete':
@@ -1105,16 +1105,18 @@ class ProcessInboxService {
    *
    * @param {Calendar} calendar - The calendar context for the event
    * @param {CreateActivity} message - The Create activity message
-   * @param {{ trustLocalOrigin?: boolean }} [options] - When `trustLocalOrigin`
-   *   is `true`, the actorOwnsObject remote attributedTo fetch is skipped
-   *   (ownership trusted by outbox row provenance). Set only by the
-   *   local-dispatch path; HTTP callers omit it.
+   * @param {{ trustLocalOrigin?: boolean; authOrigin?: string | null }} [options] -
+   *   When `trustLocalOrigin` is `true`, the actorOwnsObject remote attributedTo
+   *   fetch is skipped (ownership trusted by outbox row provenance). Set only by
+   *   the local-dispatch path; HTTP callers omit it. `authOrigin` is the
+   *   ap_inbox row's verified origin (`auth_origin`); without it the event's
+   *   `eventStatus` is not applied.
    * @returns {Promise<void>}
    */
   async processCreateEvent(
     calendar: Calendar,
     message: CreateActivity,
-    options: { trustLocalOrigin?: boolean } = {},
+    options: { trustLocalOrigin?: boolean; authOrigin?: string | null } = {},
   ): Promise<CalendarEvent | null> {
     if (!message.object || !message.object.id) {
       logger.warn('[INBOX] Create activity missing object or object.id');
@@ -1297,8 +1299,14 @@ class ProcessInboxService {
     // Pass actorUri so parseInboundEvent can origin-gate privileged
     // schedule fields (hideFromPublic) — a remote Person editor cannot
     // forge cancellation state for an event on a non-matching origin.
+    // A Person actor gets no verified origin, so it cannot set the event's
+    // status: an editor's object names the editor's own instance in id and
+    // attributedTo, which would match the origin gate.
     const eventParams: Record<string, any> = {
-      ...EventObject.parseInboundEvent(message.object, { actorUri }),
+      ...EventObject.parseInboundEvent(message.object, {
+        actorUri,
+        verifiedOrigin: isPersonActor ? null : options.authOrigin,
+      }),
       id: localEventId,
       eventSourceUrl: apObjectId,
       calendarId: null,
@@ -1879,17 +1887,18 @@ class ProcessInboxService {
    *
    * @param {Calendar} calendar - The calendar context for the event
    * @param {UpdateActivity} message - The Update activity message
-   * @param {{ trustLocalOrigin?: boolean }} [_options] - Accepted for
-   *   signature parity with the dispatch helper. processUpdateEvent verifies
-   *   ownership against the locally-stored `attributed_to` column rather
-   *   than via remote fetch, so the flag is currently unused here. Kept on
-   *   the signature so all dispatchByType branches share the same shape.
+   * @param {{ trustLocalOrigin?: boolean; authOrigin?: string | null }} [options] -
+   *   `authOrigin` is the ap_inbox row's verified origin (`auth_origin`);
+   *   without it the event's `eventStatus` is not applied. `trustLocalOrigin`
+   *   is accepted for signature parity with the dispatch helper and has no
+   *   effect: ownership is verified against the locally-stored `attributed_to`
+   *   column, not by a remote fetch.
    * @returns {Promise<CalendarEvent | null>}
    */
   async processUpdateEvent(
     calendar: Calendar,
     message: UpdateActivity,
-    _options: { trustLocalOrigin?: boolean } = {},
+    options: { trustLocalOrigin?: boolean; authOrigin?: string | null } = {},
   ): Promise<CalendarEvent | null> {
     if (!message.object || !message.object.id) {
       logger.warn(`Update activity missing object or object.id`);
@@ -2070,8 +2079,15 @@ class ProcessInboxService {
     // the calendar-actor path, domain-of-origin is already enforced above
     // (line 1324), but passing actorUri here is harmless and makes the origin
     // invariant explicit at the parse boundary.
+    // A Person actor gets no verified origin, so it cannot set the event's
+    // status (see processCreateEvent). For a calendar actor the attributed_to
+    // check above is also load-bearing: the origin gate alone would let one
+    // calendar change the status of another calendar's event on the same host.
     const eventParams: Record<string, any> = {
-      ...EventObject.parseInboundEvent(message.object, { actorUri }),
+      ...EventObject.parseInboundEvent(message.object, {
+        actorUri,
+        verifiedOrigin: isPersonActor ? null : options.authOrigin,
+      }),
       id: apObject.event_id,
       eventSourceUrl: apObjectId,
     };
@@ -3082,10 +3098,12 @@ class ProcessInboxService {
       // privileged schedule fields (hideFromPublic). An Announce reshared into
       // this calendar can carry arbitrary payload, but cancellation state must
       // only stick when the owning-actor domain matches the event origin.
+      // The verified origin is the URL actually fetched (no redirects are
+      // followed), not anything the fetched object says about itself.
       const eventParams = {
         ...EventObject.parseInboundEvent(
           remoteData as Record<string, any>,
-          { actorUri: attributedTo },
+          { actorUri: attributedTo, verifiedOrigin: apObjectId },
         ),
         id: localEventId,
         eventSourceUrl: apObjectId,
