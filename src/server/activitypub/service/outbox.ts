@@ -42,6 +42,7 @@ import AddActivity from "@/server/activitypub/model/action/add";
 import RemoveActivity from "@/server/activitypub/model/action/remove";
 import FollowActivity from "@/server/activitypub/model/action/follow";
 import AcceptActivity from "@/server/activitypub/model/action/accept";
+import RejectActivity from "@/server/activitypub/model/action/reject";
 import IgnoreActivity from "@/server/activitypub/model/action/ignore";
 import AnnounceActivity from "@/server/activitypub/model/action/announce";
 import CreateActivity from "@/server/activitypub/model/action/create";
@@ -570,6 +571,17 @@ class ProcessOutboxService {
           recipients = [activity.object.actor];
         }
         break;
+      case 'Reject':
+        activity = RejectActivity.fromObject(message.message);
+        if (!activity) {
+          throw new Error('Failed to parse Reject activity');
+        }
+        // Mirrors Accept: only the actor of the refused or removed Follow is
+        // told, never the calendar's followers.
+        if (activity.object && typeof activity.object === 'object' && activity.object.actor) {
+          recipients = [activity.object.actor];
+        }
+        break;
       case 'Ignore':
         activity = IgnoreActivity.fromObject(message.message);
         if (!activity) {
@@ -624,7 +636,7 @@ class ProcessOutboxService {
       let deliveryErrors: string[] = [];
 
       // In-process dispatch covers all currently-handled activity types
-      // (Create, Update, Delete, Follow, Accept, Flag, Announce, Undo) —
+      // (Create, Update, Delete, Follow, Accept, Reject, Flag, Announce, Undo) —
       // the trust contract is rooted at the outbox row itself, not at the
       // activity type. See ProcessInboxService.handleLocalActivityDispatch
       // for the full trust-contract documentation. `this.inboxService` is

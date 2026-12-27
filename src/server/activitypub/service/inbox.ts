@@ -37,6 +37,7 @@ import { EventNotFoundError } from "@/common/exceptions/calendar";
 import expressHelper from "@/server/common/helper/express";
 import { Calendar } from "@/common/model/calendar";
 import { addToOutbox } from "@/server/activitypub/helper/outbox";
+import { isActorBlocked } from "@/server/activitypub/helper/blocked-actor";
 import { isPubliclyAddressed as isActivityPubliclyAddressed } from "@/server/activitypub/helper/addressing";
 import { fetchRemoteObject } from "@/server/activitypub/helper/remote-fetch";
 import { findOrCreateLocalEventObject } from "@/server/activitypub/helper/local-event-object";
@@ -2490,6 +2491,7 @@ class ProcessInboxService {
    * Processes a Follow activity by creating a new follower relationship
    * and queuing an Accept activity for asynchronous delivery. A Follow from
    * an actor that is already a follower queues a fresh Accept and changes
+   * nothing else. A Follow from a blocked actor queues a Reject and changes
    * nothing else.
    *
    * @param {Calendar} calendar - The calendar being followed
@@ -2497,6 +2499,15 @@ class ProcessInboxService {
    * @returns {Promise<void>}
    */
   async processFollowAccount(calendar: Calendar, message: FollowActivity) {
+    // Ahead of everything else, the re-Accept below included: a refused Follow
+    // stores no actor and no follower, and its sender is logged at debug only.
+    if (await isActorBlocked(calendar.id, message.actor)) {
+      await this.queueReject(calendar, message);
+      logger.info({ calendarId: calendar.id }, 'Refused a Follow from a blocked actor');
+      logger.debug({ calendarId: calendar.id, actorUri: message.actor }, 'Blocked actor tried to follow');
+      return;
+    }
+
     logger.info(`Processing Follow activity from ${message.actor} for calendar ${calendar.urlName}`);
 
     // Get or create CalendarActorEntity for the follower
@@ -2560,6 +2571,19 @@ class ProcessInboxService {
     const acceptActivity = new AcceptActivity(ActivityPubActor.actorUrl(calendar), message);
     await addToOutbox(this.eventBus, calendar, acceptActivity);
   }
+
+  /**
+   * Queues a Reject for a Follow on the followed calendar's outbox. Delivery
+   * goes to the embedded Follow's actor.
+   *
+   * @param calendar - The calendar that refuses the Follow
+   * @param message - The Follow being refused
+   */
+  private async queueReject(calendar: Calendar, message: FollowActivity): Promise<void> {
+    const rejectActivity = new RejectActivity(ActivityPubActor.actorUrl(calendar), message);
+    await addToOutbox(this.eventBus, calendar, rejectActivity);
+  }
+
   /**
    * Processes an Accept activity received in response to a Follow or Flag request.
    * For Follow: Confirms the follow relationship on the initiating side.
@@ -2602,16 +2626,17 @@ class ProcessInboxService {
       return;
     }
 
-    const remoteCalendar = await this.remoteCalendarService.getByActorUri(message.actor);
+    // The followed calendar may be on this instance, stored as a local actor.
+    const followedActor = await this.remoteCalendarService.getAnyTypeByActorUri(message.actor);
     let followingRecord: FollowingCalendarEntity | null = null;
 
-    if (remoteCalendar) {
+    if (followedActor) {
       followingRecord = followId
         ? await FollowingCalendarEntity.findOne({ where: { id: followId, calendar_id: calendar.id } })
         : await FollowingCalendarEntity.findOne({
-          where: { calendar_actor_id: remoteCalendar.id, calendar_id: calendar.id },
+          where: { calendar_actor_id: followedActor.id, calendar_id: calendar.id },
         });
-      if (followingRecord && followingRecord.calendar_actor_id !== remoteCalendar.id) {
+      if (followingRecord && followingRecord.calendar_actor_id !== followedActor.id) {
         logger.warn(`Reject from ${message.actor} does not match the actor of the referenced Follow`);
         return;
       }
@@ -2925,8 +2950,8 @@ class ProcessInboxService {
    * the outbox. Called by ProcessOutboxService when a recipient resolves
    * to a local CalendarActorEntity.
    *
-   * Covered activity types: Create, Update, Delete, Follow, Accept, Flag,
-   * Announce, Undo. Local dispatch writes an ActivityPubInboxMessageEntity
+   * Covered activity types: Create, Update, Delete, Follow, Accept, Reject,
+   * Flag, Announce, Undo. Local dispatch writes an ActivityPubInboxMessageEntity
    * row keyed on (calendar_id, id), then routes the row through the same
    * private `dispatchByType` helper that processInboxMessage uses for
    * HTTP-arrived activities. The row insertion mirrors the existing
@@ -2946,7 +2971,7 @@ class ProcessInboxService {
    *   provenance argument does not depend on the activity payload shape.
    *
    *   Per-handler audit:
-   *     - Follow / Accept / Flag: no remote fetches; no inbox-row
+   *     - Follow / Accept / Reject / Flag: no remote fetches; no inbox-row
    *       dependency on the local path beyond the row this method writes
    *       (Follow's row is what Undo(Follow) later looks up). Safe by
    *       inspection.

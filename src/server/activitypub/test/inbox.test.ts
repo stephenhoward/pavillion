@@ -3,10 +3,10 @@ import sinon from 'sinon';
 import { v4 as uuidv4 } from 'uuid';
 import config from 'config';
 
-const { warnMock, errorMock } = vi.hoisted(() => ({ warnMock: vi.fn(), errorMock: vi.fn() }));
+const { infoMock, warnMock, errorMock } = vi.hoisted(() => ({ infoMock: vi.fn(), warnMock: vi.fn(), errorMock: vi.fn() }));
 
 // The inbox service's logger is created at module scope and not exported, so
-// its warnings and errors are observed by wrapping the 'activitypub' child logger.
+// its info lines, warnings and errors are observed by wrapping the 'activitypub' child logger.
 vi.mock('@/server/common/helper/logger', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/server/common/helper/logger')>();
   return {
@@ -17,6 +17,7 @@ vi.mock('@/server/common/helper/logger', async (importOriginal) => {
         return real;
       }
       const wrapped = Object.create(real);
+      wrapped.info = infoMock;
       wrapped.warn = warnMock;
       wrapped.error = errorMock;
       return wrapped;
@@ -28,7 +29,7 @@ import ProcessInboxService from '@/server/activitypub/service/inbox';
 import * as remoteFetch from '@/server/activitypub/helper/remote-fetch';
 import * as rejectionLogger from '@/server/activitypub/helper/rejection-logger';
 import * as localEventObject from '@/server/activitypub/helper/local-event-object';
-import { FollowerCalendarEntity, FollowingCalendarEntity, ActivityPubInboxMessageEntity, ActivityPubOutboxMessageEntity, EventActivityEntity, SharedEventEntity, RepostDismissalEntity } from '@/server/activitypub/entity/activitypub';
+import { BlockedActorEntity, FollowerCalendarEntity, FollowingCalendarEntity, ActivityPubInboxMessageEntity, ActivityPubOutboxMessageEntity, EventActivityEntity, SharedEventEntity, RepostDismissalEntity } from '@/server/activitypub/entity/activitypub';
 import { CalendarActorEntity } from '@/server/activitypub/entity/calendar_actor';
 import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
 import FollowActivity from '@/server/activitypub/model/action/follow';
@@ -355,6 +356,100 @@ describe('ProcessInboxService - Follow Activity Processing', () => {
         expect((accepts[0].message as any).object.id).toBe(follow.id);
         expect((accepts[0].message as any).object.actor).toBe(actorUri);
         expect(followed).toEqual([]);
+      });
+    });
+
+    describe('from a blocked actor', () => {
+      const BLOCKED_URI = 'https://remote.instance/calendars/blocked';
+      let followed: unknown[];
+
+      const block = (calendarId: string | null) =>
+        BlockedActorEntity.create({ actor_uri: BLOCKED_URI, calendar_id: calendarId });
+      const followFrom = (actorUri: string) =>
+        new FollowActivity(actorUri, ActivityPubActor.actorUrl(testCalendar));
+      const queuedTypes = async () => (await ActivityPubOutboxMessageEntity.findAll()).map(row => row.type);
+
+      beforeEach(() => {
+        followed = [];
+        eventBus.on('activitypub:calendar:followed', (payload) => followed.push(payload));
+      });
+
+      it("a blocked actor's Follow never reaches the re-Accept: it is rejected and stores nothing", async () => {
+        await block(testCalendar.id);
+        const follow = followFrom(BLOCKED_URI);
+
+        await inboxService.processFollowAccount(testCalendar, follow);
+
+        const rows = await ActivityPubOutboxMessageEntity.findAll();
+        expect(rows).toHaveLength(1);
+        expect(rows[0].type).toBe('Reject');
+        expect(rows[0].is_public).toBe(false);
+        expect((rows[0].message as any).object).toEqual({
+          id: follow.id,
+          type: 'Follow',
+          actor: BLOCKED_URI,
+          object: ActivityPubActor.actorUrl(testCalendar),
+        });
+        expect(await FollowerCalendarEntity.count()).toBe(0);
+        expect(await CalendarActorEntity.count()).toBe(0);
+        expect(followed).toEqual([]);
+      });
+
+      it('is not named in any log line above debug', async () => {
+        await block(testCalendar.id);
+        for (const mock of [infoMock, warnMock, errorMock]) {
+          mock.mockClear();
+        }
+
+        await inboxService.processFollowAccount(testCalendar, followFrom(BLOCKED_URI));
+
+        const logged = [infoMock, warnMock, errorMock].flatMap(mock => mock.mock.calls);
+        expect(logged).toHaveLength(1);
+        expect(JSON.stringify(logged)).not.toContain('remote.instance');
+      });
+
+      it('is rejected, not re-accepted, even while a follower row remains', async () => {
+        await block(testCalendar.id);
+        const actor = await CalendarActorEntity.create({
+          id: uuidv4(),
+          actor_type: 'remote',
+          calendar_id: null,
+          actor_uri: BLOCKED_URI,
+          remote_domain: 'remote.instance',
+          private_key: null,
+        });
+        await FollowerCalendarEntity.create({ id: uuidv4(), calendar_actor_id: actor.id, calendar_id: testCalendar.id });
+
+        await inboxService.processFollowAccount(testCalendar, followFrom(BLOCKED_URI));
+
+        expect(await queuedTypes()).toEqual(['Reject']);
+      });
+
+      it.each([
+        ['an instance-wide block', BLOCKED_URI],
+        ['a different host case', 'https://REMOTE.instance/calendars/blocked'],
+        ['an explicit default port', 'https://remote.instance:443/calendars/blocked'],
+      ])('is rejected for %s', async (_, actorUri) => {
+        await block(null);
+
+        await inboxService.processFollowAccount(testCalendar, followFrom(actorUri));
+
+        expect(await queuedTypes()).toEqual(['Reject']);
+        expect(await FollowerCalendarEntity.count()).toBe(0);
+      });
+
+      it.each([
+        ["only another calendar blocked it", BLOCKED_URI],
+        ['the blocked actor is another one on its host', 'https://remote.instance/calendars/other'],
+      ])('is accepted when %s', async (_, actorUri) => {
+        const otherCalendarId = uuidv4();
+        await CalendarEntity.create({ id: otherCalendarId, url_name: 'other', account_id: uuidv4(), languages: 'en' });
+        await block(actorUri === BLOCKED_URI ? otherCalendarId : testCalendar.id);
+
+        await inboxService.processFollowAccount(testCalendar, followFrom(actorUri));
+
+        expect(await queuedTypes()).toEqual(['Accept']);
+        expect(followed).toHaveLength(1);
       });
     });
   });

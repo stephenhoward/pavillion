@@ -8,18 +8,19 @@ const logger = createLogger('activitypub');
 
 import { Account } from "@/common/model/account";
 import { Calendar } from "@/common/model/calendar";
-import { FollowingCalendar, FollowerCalendar } from "@/common/model/follow";
-import { ActivityPubActivity } from "@/server/activitypub/model/base";
+import { FollowingCalendar, FollowerCalendar, BlockedActor } from "@/common/model/follow";
+import { ActivityPubActivity, ActivityPubActor } from "@/server/activitypub/model/base";
 import FollowActivity from "@/server/activitypub/model/action/follow";
 import AnnounceActivity from "@/server/activitypub/model/action/announce";
-import { FollowingCalendarEntity, FollowerCalendarEntity, SharedEventEntity, RepostDismissalEntity } from "@/server/activitypub/entity/activitypub";
+import { FollowingCalendarEntity, FollowerCalendarEntity, SharedEventEntity, RepostDismissalEntity, BlockedActorEntity } from "@/server/activitypub/entity/activitypub";
 import { CalendarActorEntity, CalendarActor } from "@/server/activitypub/entity/calendar_actor";
 import { EventObjectEntity } from "@/server/activitypub/entity/event_object";
 import RemoteCalendarService from "@/server/activitypub/service/remote_calendar";
 import UndoActivity from "../model/action/undo";
+import RejectActivity from "@/server/activitypub/model/action/reject";
 import db from "@/server/common/entity/db";
 import CalendarInterface from "@/server/calendar/interface";
-import { actorUriToIdentifier } from "@/server/activitypub/helper/actor-uri";
+import { actorUriToIdentifier, canonicalActorUri } from "@/server/activitypub/helper/actor-uri";
 import { addToOutbox as addToOutboxHelper } from "@/server/activitypub/helper/outbox";
 import { findOrCreateLocalEventObject } from "@/server/activitypub/helper/local-event-object";
 import { sanitizePeerPageUrl } from "@/server/activitypub/helper/url-sanitizer";
@@ -31,6 +32,7 @@ import {
   InvalidRemoteCalendarIdentifierError,
   InvalidSharedEventUrlError,
   FollowRelationshipNotFoundError,
+  BlockedActorNotFoundError,
   RemoteCalendarNotFoundError,
   RemoteDomainUnreachableError,
   ActivityPubNotSupportedError,
@@ -44,6 +46,29 @@ import { ActivityPubCalendarUnfollowedPayload, ActivityPubEventRepostedPayload }
 import { ACTOR_PROFILE_MAX_BYTES } from '@/server/activitypub/helper/fetch-limits';
 import { federationRequestBounds } from '@/server/activitypub/helper/request-bounds';
 
+/** The most blocked actors one page lists. */
+const MAX_BLOCKED_ACTORS_PAGE_SIZE = 100;
+
+/** A follow of a local calendar, as removed by a block. */
+interface RemovableFollow {
+  /** Id of the follower row. */
+  followerId: string;
+  /** The followed local calendar. */
+  calendar: Calendar;
+  /** The follower's actor URI as stored: the address the peer knows itself by. */
+  actorUri: string;
+}
+
+/** One page of blocked actors, newest first. */
+export interface BlockedActorListResult {
+  blockedActors: BlockedActor[];
+  pagination: {
+    currentPage: number;
+    totalPages: number;
+    totalCount: number;
+    limit: number;
+  };
+}
 
 class ActivityPubService {
   calendarService: CalendarInterface;
@@ -609,6 +634,163 @@ class ActivityPubService {
         entity.calendar_id,
       );
     });
+  }
+
+  /**
+   * Removes a follower of a calendar and refuses its later Follows. The
+   * follower is told with a Reject of its Follow.
+   *
+   * @param account - The account blocking the follower
+   * @param calendar - The followed calendar
+   * @param followerId - Id of the follower relationship
+   * @returns The block, and whether this call created it
+   * @throws {InsufficientCalendarPermissionsError} If the account may not modify the calendar
+   * @throws {FollowRelationshipNotFoundError} If the calendar has no such follower
+   */
+  async blockFollower(
+    account: Account,
+    calendar: Calendar,
+    followerId: string,
+  ): Promise<{ blockedActor: BlockedActor; created: boolean }> {
+    await this.assertCanModifyCalendar(account, calendar);
+
+    const follower = await FollowerCalendarEntity.findOne({
+      where: { id: followerId, calendar_id: calendar.id },
+      include: [{ model: CalendarActorEntity, as: 'calendarActor' }],
+    });
+    const actorUri = follower?.calendarActor?.actor_uri;
+    const canonicalUri = actorUri ? canonicalActorUri(actorUri) : null;
+    if (!actorUri || !canonicalUri) {
+      throw new FollowRelationshipNotFoundError();
+    }
+
+    return this.blockActor(canonicalUri, calendar.id, [{ followerId, calendar, actorUri }]);
+  }
+
+  /**
+   * Lists the actors a calendar has blocked, newest first. Instance-wide
+   * blocks are not included.
+   *
+   * @param account - The account asking
+   * @param calendar - The calendar whose blocks to list
+   * @param page - Page number, from 1
+   * @param pageSize - Blocks per page, at most 100
+   * @throws {InsufficientCalendarPermissionsError} If the account may not modify the calendar
+   */
+  async listBlockedFollowers(
+    account: Account,
+    calendar: Calendar,
+    page: number = 1,
+    pageSize: number = 20,
+  ): Promise<BlockedActorListResult> {
+    await this.assertCanModifyCalendar(account, calendar);
+    return this.listBlockedActors(calendar.id, page, pageSize);
+  }
+
+  /**
+   * Lifts a calendar's block of an actor. Nothing is sent and no follow is
+   * restored: the actor has to follow again.
+   *
+   * @param account - The account lifting the block
+   * @param calendar - The calendar that blocked the actor
+   * @param blockId - Id of the block
+   * @throws {InsufficientCalendarPermissionsError} If the account may not modify the calendar
+   * @throws {BlockedActorNotFoundError} If the calendar has no such block; an
+   *   instance-wide block is not the calendar's
+   */
+  async unblockFollower(account: Account, calendar: Calendar, blockId: string): Promise<void> {
+    await this.assertCanModifyCalendar(account, calendar);
+
+    // PostgreSQL errors on comparing a UUID column to any other text.
+    const removed = looksLikeUuid(blockId)
+      ? await BlockedActorEntity.destroy({ where: { id: blockId, calendar_id: calendar.id } })
+      : 0;
+    if (removed === 0) {
+      throw new BlockedActorNotFoundError();
+    }
+
+    logger.info({ calendarId: calendar.id, blockId }, 'Unblocked a follower');
+  }
+
+  private async assertCanModifyCalendar(account: Account, calendar: Calendar): Promise<void> {
+    if (!(await this.calendarService.userCanModifyCalendar(account, calendar))) {
+      throw new InsufficientCalendarPermissionsError('User does not have permission to modify calendar: ' + calendar.id);
+    }
+  }
+
+  /**
+   * Stores a block and deletes the follows it ends in one transaction, then
+   * queues one Reject(Follow) for each follow this call deleted.
+   *
+   * The Rejects wait for the commit: one sent for a block that rolled back
+   * would make the peer drop a follow we keep.
+   *
+   * @param canonicalUri - The actor to block, in canonical form
+   * @param calendarId - The blocking calendar, or null for the whole instance
+   * @param follows - The actor's follows that the block ends
+   */
+  private async blockActor(
+    canonicalUri: string,
+    calendarId: string | null,
+    follows: RemovableFollow[],
+  ): Promise<{ blockedActor: BlockedActor; created: boolean }> {
+    const { block, created, removed } = await db.transaction(async (transaction) => {
+      const [block, created] = await BlockedActorEntity.findOrCreate({
+        where: { actor_uri: canonicalUri, calendar_id: calendarId },
+        transaction,
+      });
+
+      const removed: RemovableFollow[] = [];
+      for (const follow of follows) {
+        // Zero when a concurrent call deleted the row first; that call
+        // sends the Reject.
+        const deleted = await FollowerCalendarEntity.destroy({ where: { id: follow.followerId }, transaction });
+        if (deleted > 0) {
+          removed.push(follow);
+        }
+      }
+      return { block, created, removed };
+    });
+
+    for (const { calendar, actorUri } of removed) {
+      // Peers match a Reject(Follow) by the Follow's actor and object. The
+      // follower row stores no Follow id, so none is sent.
+      const calendarActorUrl = ActivityPubActor.actorUrl(calendar);
+      await this.addToOutbox(calendar, new RejectActivity(calendarActorUrl, {
+        type: 'Follow',
+        actor: actorUri,
+        object: calendarActorUrl,
+      }));
+    }
+
+    logger.info({ calendarId, blockId: block.id, created, removedFollows: removed.length }, 'Blocked an actor from following');
+    return { blockedActor: block.toModel(), created };
+  }
+
+  /** One page of the blocks of a calendar, or of the instance when null. */
+  private async listBlockedActors(
+    calendarId: string | null,
+    page: number,
+    pageSize: number,
+  ): Promise<BlockedActorListResult> {
+    const currentPage = Math.max(1, page);
+    const limit = Math.min(MAX_BLOCKED_ACTORS_PAGE_SIZE, Math.max(1, pageSize));
+
+    const { rows, count } = await BlockedActorEntity.findAndCountAll({
+      where: { calendar_id: calendarId },
+      order: [['createdAt', 'DESC'], ['id', 'DESC']],
+      limit,
+      offset: (currentPage - 1) * limit,
+    });
+    return {
+      blockedActors: rows.map(row => row.toModel()),
+      pagination: {
+        currentPage,
+        totalPages: Math.ceil(count / limit),
+        totalCount: count,
+        limit,
+      },
+    };
   }
 
   /**

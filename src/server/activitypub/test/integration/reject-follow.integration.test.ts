@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import config from 'config';
 import sinon from 'sinon';
 import { v4 as uuidv4 } from 'uuid';
 import { EventEmitter } from 'events';
@@ -15,6 +16,7 @@ import {
   ActivityPubInboxMessageEntity,
   FollowingCalendarEntity,
 } from '@/server/activitypub/entity/activitypub';
+import RejectActivity from '@/server/activitypub/model/action/reject';
 import { CalendarActorEntity } from '@/server/activitypub/entity/calendar_actor';
 import { CalendarEntity } from '@/server/calendar/entity/calendar';
 import CalendarInterface from '@/server/calendar/interface';
@@ -127,6 +129,39 @@ describe('Inbound Reject of a Follow (integration)', () => {
     expect(row.processed_status).toBe('ok');
     expect(await countFollows()).toBe(0);
     expect(unfollowed).toHaveLength(1);
+  });
+
+  it('removes the follow of a calendar on this instance, and emits unfollowed', async () => {
+    const followedCalendarId = uuidv4();
+    const followedUri = `https://${config.get<string>('domain')}/calendars/followed-here`;
+    await CalendarEntity.create({
+      id: followedCalendarId,
+      url_name: 'followed-here',
+      account_id: uuidv4(),
+      languages: 'en',
+    });
+    const followedActor = await CalendarActorEntity.create({
+      id: uuidv4(),
+      actor_type: 'local',
+      calendar_id: followedCalendarId,
+      actor_uri: followedUri,
+      private_key: null,
+    });
+    await FollowingCalendarEntity.create({
+      id: `${LOCAL_ACTOR_URI}/follows/${uuidv4()}`,
+      calendar_actor_id: followedActor.id,
+      calendar_id: LOCAL_CALENDAR_ID,
+    });
+
+    // The form a block sends: the embedded Follow carries no id.
+    await inboxService.handleLocalActivityDispatch(
+      new Calendar(LOCAL_CALENDAR_ID, 'reject-follow'),
+      new RejectActivity(followedUri, { type: 'Follow', actor: LOCAL_ACTOR_URI, object: followedUri }),
+    );
+
+    expect(await FollowingCalendarEntity.count({ where: { calendar_actor_id: followedActor.id } })).toBe(0);
+    expect(await countFollows()).toBe(1);
+    expect(unfollowed).toEqual([{ calendarId: LOCAL_CALENDAR_ID, sourceActorUri: followedUri }]);
   });
 
   it('leaves no row behind that would block a re-follow', async () => {

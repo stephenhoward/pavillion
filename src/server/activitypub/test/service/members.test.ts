@@ -6,18 +6,26 @@ import { Account } from '@/common/model/account';
 import ActivityPubService from '@/server/activitypub/service/members';
 import { Calendar } from '@/common/model/calendar';
 import { CalendarEvent } from '@/common/model/events';
-import { FollowingCalendarEntity } from '@/server/activitypub/entity/activitypub';
+import {
+  ActivityPubOutboxMessageEntity,
+  BlockedActorEntity,
+  FollowerCalendarEntity,
+  FollowingCalendarEntity,
+} from '@/server/activitypub/entity/activitypub';
 import { CalendarActorEntity, CalendarActor } from '@/server/activitypub/entity/calendar_actor';
 import {
   InvalidRemoteCalendarIdentifierError,
   AlreadyFollowingError,
   FollowRelationshipNotFoundError,
+  BlockedActorNotFoundError,
 } from '@/common/exceptions/activitypub';
 import { InsufficientCalendarPermissionsError } from '@/common/exceptions/calendar';
 import { setupActivityPubSchema, teardownActivityPubSchema, getOrCreateRemoteCalendarActor } from '@/server/common/test/helpers/database';
 import { CalendarEntity } from '@/server/calendar/entity/calendar';
 import CalendarInterface from '@/server/calendar/interface';
 import { SharedEventEntity, RepostDismissalEntity } from '@/server/activitypub/entity/activitypub';
+import { isActorBlocked } from '@/server/activitypub/helper/blocked-actor';
+import { ActivityPubActor } from '@/server/activitypub/model/base';
 import db from '@/server/common/entity/db';
 import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
 
@@ -1394,5 +1402,209 @@ describe("ActivityPubService - autoRepostNotOpen on a follow", () => {
     const [follow] = await service.getFollowing(CALENDAR_B);
     expect(follow.autoRepostOriginals).toBe(false);
     expect(follow.autoRepostNotOpen).toBe(false);
+  });
+});
+
+describe("ActivityPubService - blocking followers", () => {
+  const CALENDAR_A = Calendar.fromObject({ id: '11111111-1111-4111-8111-111111111111', urlName: 'calendar-a' });
+  const CALENDAR_B = Calendar.fromObject({ id: '22222222-2222-4222-8222-222222222222', urlName: 'calendar-b' });
+  const UNKNOWN_ID = '99999999-9999-4999-8999-999999999999';
+  // Stored as the peer sent it, which is not the canonical form.
+  const STORED_URI = 'https://Remote.example.com:443/calendars/RemoteCal';
+  const CANONICAL_URI = 'https://remote.example.com/calendars/RemoteCal';
+
+  const account = Account.fromObject({ id: 'editor-account-id' });
+  let sandbox: sinon.SinonSandbox;
+  let service: ActivityPubService;
+  let canModify: sinon.SinonStub;
+
+  beforeEach(async () => {
+    await setupActivityPubSchema();
+    sandbox = sinon.createSandbox();
+    const eventBus = new EventEmitter();
+    service = new ActivityPubService(eventBus, new CalendarInterface(eventBus));
+    canModify = sandbox.stub(service.calendarService, 'userCanModifyCalendar').resolves(true);
+    for (const calendar of [CALENDAR_A, CALENDAR_B]) {
+      await CalendarEntity.create({ id: calendar.id, url_name: calendar.urlName, languages: 'en' });
+      await addFollower(calendar, `follower-${calendar.urlName}`);
+    }
+  });
+
+  afterEach(async () => {
+    sandbox.restore();
+    await teardownActivityPubSchema();
+  });
+
+  async function addFollower(calendar: Calendar, id: string) {
+    const actor = await getOrCreateRemoteCalendarActor(STORED_URI);
+    await FollowerCalendarEntity.create({ id, calendar_id: calendar.id, calendar_actor_id: actor.id });
+  }
+
+  const outboxRows = () => ActivityPubOutboxMessageEntity.findAll();
+
+  describe('blockFollower', () => {
+    it('stores the canonical actor, deletes the follow and queues one Reject', async () => {
+      const { blockedActor, created } = await service.blockFollower(account, CALENDAR_A, 'follower-calendar-a');
+
+      expect(created).toBe(true);
+      expect(blockedActor.actorUri).toBe(CANONICAL_URI);
+      expect(blockedActor.calendarId).toBe(CALENDAR_A.id);
+      expect(blockedActor.createdAt).toBeInstanceOf(Date);
+      expect(await BlockedActorEntity.count()).toBe(1);
+
+      const followers = await FollowerCalendarEntity.findAll();
+      expect(followers.map(f => f.id)).toEqual(['follower-calendar-b']);
+
+      const rows = await outboxRows();
+      expect(rows).toHaveLength(1);
+      expect(rows[0].type).toBe('Reject');
+      expect(rows[0].calendar_id).toBe(CALENDAR_A.id);
+      expect(rows[0].is_public).toBe(false);
+    });
+
+    it('sends a Reject naming only the follow, with the actor as the peer knows itself', async () => {
+      await service.blockFollower(account, CALENDAR_A, 'follower-calendar-a');
+
+      const [row] = await outboxRows();
+      const message = row.message as Record<string, any>;
+      const calendarUrl = ActivityPubActor.actorUrl(CALENDAR_A);
+      expect(message.actor).toBe(calendarUrl);
+      expect(message.object).toEqual({ type: 'Follow', actor: STORED_URI, object: calendarUrl });
+      expect(message).not.toHaveProperty('summary');
+      expect(message).not.toHaveProperty('content');
+      expect(JSON.stringify(message)).not.toContain(account.id);
+    });
+
+    it('keeps the follow and queues nothing when the transaction rolls back', async () => {
+      sandbox.stub(FollowerCalendarEntity, 'destroy').rejects(new Error('write failed'));
+
+      await expect(service.blockFollower(account, CALENDAR_A, 'follower-calendar-a')).rejects.toThrow('write failed');
+
+      expect(await BlockedActorEntity.count()).toBe(0);
+      expect(await FollowerCalendarEntity.count({ where: { calendar_id: CALENDAR_A.id } })).toBe(1);
+      expect(await outboxRows()).toHaveLength(0);
+    });
+
+    it('reuses the block for a follow that survived it, and rejects that follow', async () => {
+      const first = await service.blockFollower(account, CALENDAR_A, 'follower-calendar-a');
+      await addFollower(CALENDAR_A, 'follower-from-a-race');
+
+      const second = await service.blockFollower(account, CALENDAR_A, 'follower-from-a-race');
+
+      expect(second.created).toBe(false);
+      expect(second.blockedActor.id).toBe(first.blockedActor.id);
+      expect(await BlockedActorEntity.count()).toBe(1);
+      expect(await FollowerCalendarEntity.count({ where: { calendar_id: CALENDAR_A.id } })).toBe(0);
+      expect(await outboxRows()).toHaveLength(2);
+    });
+
+    it('queues no Reject for a follow another call already deleted', async () => {
+      sandbox.stub(FollowerCalendarEntity, 'destroy').resolves(0);
+
+      await service.blockFollower(account, CALENDAR_A, 'follower-calendar-a');
+
+      expect(await outboxRows()).toHaveLength(0);
+    });
+
+    it("refuses another calendar's follower id", async () => {
+      await expect(service.blockFollower(account, CALENDAR_A, 'follower-calendar-b'))
+        .rejects.toThrow(FollowRelationshipNotFoundError);
+
+      expect(await BlockedActorEntity.count()).toBe(0);
+      expect(await FollowerCalendarEntity.count()).toBe(2);
+    });
+  });
+
+  describe('listBlockedFollowers', () => {
+    async function addBlocks(count: number, calendarId: string | null = CALENDAR_A.id) {
+      await BlockedActorEntity.bulkCreate(Array.from({ length: count }, (_, i) => ({
+        actor_uri: `https://remote.example.com/calendars/blocked-${i}`,
+        calendar_id: calendarId,
+        createdAt: new Date(Date.UTC(2026, 0, 1, 0, i)),
+      })));
+    }
+
+    it("pages the calendar's own blocks, newest first, with the total", async () => {
+      await addBlocks(3);
+      await addBlocks(1, CALENDAR_B.id);
+      await addBlocks(1, null);
+
+      const first = await service.listBlockedFollowers(account, CALENDAR_A, 1, 2);
+      const second = await service.listBlockedFollowers(account, CALENDAR_A, 2, 2);
+
+      expect(first.blockedActors.map(b => b.actorIdentifier))
+        .toEqual(['blocked-2@remote.example.com', 'blocked-1@remote.example.com']);
+      expect(first.pagination).toEqual({ currentPage: 1, totalPages: 2, totalCount: 3, limit: 2 });
+      expect(second.blockedActors.map(b => b.actorIdentifier)).toEqual(['blocked-0@remote.example.com']);
+    });
+
+    it('caps a page at 100 blocks', async () => {
+      await addBlocks(101);
+
+      const { blockedActors, pagination } = await service.listBlockedFollowers(account, CALENDAR_A, 1, 500);
+
+      expect(blockedActors).toHaveLength(100);
+      expect(pagination).toEqual({ currentPage: 1, totalPages: 2, totalCount: 101, limit: 100 });
+    });
+  });
+
+  describe('unblockFollower', () => {
+    it('deletes only that block and queues nothing', async () => {
+      const { blockedActor } = await service.blockFollower(account, CALENDAR_A, 'follower-calendar-a');
+      const other = await BlockedActorEntity.create({ actor_uri: CANONICAL_URI, calendar_id: CALENDAR_B.id });
+      const queuedBefore = (await outboxRows()).length;
+
+      await service.unblockFollower(account, CALENDAR_A, blockedActor.id);
+
+      expect((await BlockedActorEntity.findAll()).map(b => b.id)).toEqual([other.id]);
+      expect(await FollowerCalendarEntity.count({ where: { calendar_id: CALENDAR_A.id } })).toBe(0);
+      expect(await outboxRows()).toHaveLength(queuedBefore);
+    });
+
+    it.each([
+      ["another calendar's block", CALENDAR_B.id],
+      ['an instance-wide block', null],
+    ])('refuses the id of %s', async (_, calendarId) => {
+      const block = await BlockedActorEntity.create({ actor_uri: CANONICAL_URI, calendar_id: calendarId });
+
+      await expect(service.unblockFollower(account, CALENDAR_A, block.id)).rejects.toThrow(BlockedActorNotFoundError);
+
+      expect(await BlockedActorEntity.count()).toBe(1);
+    });
+
+    it.each([UNKNOWN_ID, 'not-a-uuid'])('refuses the unknown id %s', async (id) => {
+      await expect(service.unblockFollower(account, CALENDAR_A, id)).rejects.toThrow(BlockedActorNotFoundError);
+    });
+
+    it.each(['owner', 'instance-wide'])('leaves the actor blocked by the other scope when the %s block goes', async (scope) => {
+      const { blockedActor } = await service.blockFollower(account, CALENDAR_A, 'follower-calendar-a');
+      const instanceWide = await BlockedActorEntity.create({ actor_uri: CANONICAL_URI, calendar_id: null });
+
+      if (scope === 'owner') {
+        await service.unblockFollower(account, CALENDAR_A, blockedActor.id);
+      }
+      else {
+        await instanceWide.destroy();
+      }
+
+      expect(await BlockedActorEntity.count()).toBe(1);
+      expect(await isActorBlocked(CALENDAR_A.id, STORED_URI)).toBe(true);
+    });
+  });
+
+  it('refuses an account that may not modify the calendar, changing nothing', async () => {
+    const block = await BlockedActorEntity.create({ actor_uri: CANONICAL_URI, calendar_id: CALENDAR_A.id });
+    canModify.resolves(false);
+
+    await expect(service.blockFollower(account, CALENDAR_A, 'follower-calendar-a'))
+      .rejects.toThrow(InsufficientCalendarPermissionsError);
+    await expect(service.listBlockedFollowers(account, CALENDAR_A))
+      .rejects.toThrow(InsufficientCalendarPermissionsError);
+    await expect(service.unblockFollower(account, CALENDAR_A, block.id))
+      .rejects.toThrow(InsufficientCalendarPermissionsError);
+
+    expect(await BlockedActorEntity.count()).toBe(1);
+    expect(await FollowerCalendarEntity.count()).toBe(2);
+    expect(await outboxRows()).toHaveLength(0);
   });
 });
