@@ -236,6 +236,8 @@ describe('ActivityPub Repost Policy API Routes', () => {
       const [_calendar, _followId, originals, reposts] = updateStub.firstCall.args;
       expect(originals).toBe(true);
       expect(reposts).toBe(false);
+      // Absent from the request: passed on as absent, not defaulted to false
+      expect(updateStub.firstCall.args[4]).toBeUndefined();
     });
   });
 });

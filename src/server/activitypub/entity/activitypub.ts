@@ -229,6 +229,14 @@ class FollowingCalendarEntity extends BaseFollowEntity {
   })
   declare auto_repost_reposts: boolean;
 
+  /** Whether to also auto-repost events that are not open to the public. */
+  @Column({
+    type: DataType.BOOLEAN,
+    defaultValue: false,
+    allowNull: false,
+  })
+  declare auto_repost_not_open: boolean;
+
   toModel(): FollowingCalendar {
     return new FollowingCalendar(
       this.id,
@@ -236,6 +244,8 @@ class FollowingCalendarEntity extends BaseFollowEntity {
       this.calendar_id,
       this.auto_repost_originals,
       this.auto_repost_reposts,
+      '', // calendarActorUuid: only getFollowing fills it in
+      this.auto_repost_not_open,
     );
   }
 }

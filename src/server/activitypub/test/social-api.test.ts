@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import sinon from 'sinon';
+import { EventEmitter } from 'events';
 import express, { Application, Request, Response, NextFunction } from 'express';
 import request from 'supertest';
 import { v4 as uuidv4 } from 'uuid';
@@ -184,5 +185,96 @@ describe('ActivityPub Social API - Unfollow Endpoint', () => {
       expect(response.status).toBe(200);
       expect(response.text).toBe('Unfollowed');
     });
+  });
+});
+
+describe('ActivityPub Social API - PATCH /social/follows/:id autoRepostNotOpen', () => {
+  const account = new Account('account-123', 'test@example.com');
+  const calendarA = new Calendar('11111111-1111-4111-8111-111111111111', 'calendar-a');
+  const calendarB = new Calendar('22222222-2222-4222-8222-222222222222', 'calendar-b');
+
+  let app: Application;
+
+  beforeEach(async () => {
+    await setupActivityPubSchema();
+
+    // The account edits calendar A only.
+    const calendarAPI = {
+      getCalendar: async (id: string) => [calendarA, calendarB].find(calendar => calendar.id === id) ?? null,
+      userCanModifyCalendar: async (_account: Account, calendar: Calendar) => calendar.id === calendarA.id,
+    };
+    const routes = new ActivityPubMemberRoutes(new ActivityPubInterface(new EventEmitter()), calendarAPI as any);
+
+    app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+      req.user = account;
+      next();
+    });
+    app.patch('/social/follows/:id', routes.requireCalendarId.bind(routes), routes.updateFollowPolicy.bind(routes));
+
+    const actor = await getOrCreateRemoteCalendarActor('https://remote.example.com/calendars/remotecal');
+    for (const calendar of [calendarA, calendarB]) {
+      await CalendarEntity.create({ id: calendar.id, url_name: calendar.urlName, languages: 'en' });
+      await FollowingCalendarEntity.create({
+        id: `follow-${calendar.urlName}`,
+        calendar_id: calendar.id,
+        calendar_actor_id: actor.id,
+        auto_repost_originals: true,
+      });
+    }
+  });
+
+  afterEach(async () => {
+    await teardownActivityPubSchema();
+  });
+
+  const patchFollow = (followId: string, calendar: Calendar, settings: Record<string, unknown>) =>
+    request(app).patch(`/social/follows/${followId}`).send({ calendarId: calendar.id, ...settings });
+
+  const storedSettings = async (followId: string) => {
+    const follow = await FollowingCalendarEntity.findByPk(followId);
+    return [follow!.auto_repost_originals, follow!.auto_repost_reposts, follow!.auto_repost_not_open];
+  };
+
+  it('saves the switch and returns it', async () => {
+    const response = await patchFollow('follow-calendar-a', calendarA, { autoRepostOriginals: true, autoRepostNotOpen: true });
+
+    expect(response.status).toBe(200);
+    expect(response.body.autoRepostNotOpen).toBe(true);
+    expect(await storedSettings('follow-calendar-a')).toEqual([true, false, true]);
+  });
+
+  it('leaves the switch on when a request omits it', async () => {
+    await patchFollow('follow-calendar-a', calendarA, { autoRepostOriginals: true, autoRepostNotOpen: true });
+
+    const response = await patchFollow('follow-calendar-a', calendarA, { autoRepostOriginals: true, autoRepostReposts: true });
+
+    expect(response.status).toBe(200);
+    expect(response.body.autoRepostNotOpen).toBe(true);
+    expect(await storedSettings('follow-calendar-a')).toEqual([true, true, true]);
+  });
+
+  it.each([['a string', 'true'], ['a number', 1], ['null', null]])('refuses %s with a 400 and writes nothing', async (_label, value) => {
+    const response = await patchFollow('follow-calendar-a', calendarA, {
+      autoRepostOriginals: true,
+      autoRepostReposts: true,
+      autoRepostNotOpen: value,
+    });
+
+    expect(response.status).toBe(400);
+    expect(response.body.errorName).toBe('ValidationError');
+    expect(await storedSettings('follow-calendar-a')).toEqual([true, false, false]);
+  });
+
+  it("cannot change another calendar's follow", async () => {
+    const settings = { autoRepostOriginals: true, autoRepostReposts: true, autoRepostNotOpen: true };
+
+    const throughOwnCalendar = await patchFollow('follow-calendar-b', calendarA, settings);
+    const throughOtherCalendar = await patchFollow('follow-calendar-b', calendarB, settings);
+
+    expect(throughOwnCalendar.status).toBe(404);
+    expect(throughOtherCalendar.status).toBe(403);
+    expect(await storedSettings('follow-calendar-b')).toEqual([true, false, false]);
   });
 });

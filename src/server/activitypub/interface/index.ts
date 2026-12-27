@@ -380,8 +380,9 @@ export default class ActivityPubInterface {
     followId: string,
     autoRepostOriginals: boolean,
     autoRepostReposts: boolean,
+    autoRepostNotOpen?: boolean,
   ): Promise<void> {
-    return this.memberService.updateFollowPolicy(calendar, followId, autoRepostOriginals, autoRepostReposts);
+    return this.memberService.updateFollowPolicy(calendar, followId, autoRepostOriginals, autoRepostReposts, autoRepostNotOpen);
   }
 
   async lookupRemoteCalendar(identifier: string): Promise<{

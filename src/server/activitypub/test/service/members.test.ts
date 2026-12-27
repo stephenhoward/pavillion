@@ -11,9 +11,11 @@ import { CalendarActorEntity, CalendarActor } from '@/server/activitypub/entity/
 import {
   InvalidRemoteCalendarIdentifierError,
   AlreadyFollowingError,
+  FollowRelationshipNotFoundError,
 } from '@/common/exceptions/activitypub';
 import { InsufficientCalendarPermissionsError } from '@/common/exceptions/calendar';
-import { setupActivityPubSchema, teardownActivityPubSchema } from '@/server/common/test/helpers/database';
+import { setupActivityPubSchema, teardownActivityPubSchema, getOrCreateRemoteCalendarActor } from '@/server/common/test/helpers/database';
+import { CalendarEntity } from '@/server/calendar/entity/calendar';
 import CalendarInterface from '@/server/calendar/interface';
 import { SharedEventEntity, RepostDismissalEntity } from '@/server/activitypub/entity/activitypub';
 import db from '@/server/common/entity/db';
@@ -1319,5 +1321,78 @@ describe("ActivityPubService - shareEvent with injected CalendarInterface", () =
     expect(assignStub.calledOnce).toBe(true);
     expect(assignStub.firstCall.args[0]).toBe('local-event-uuid');
     expect(assignStub.firstCall.args[1]).toEqual(categoryIds);
+  });
+});
+
+describe("ActivityPubService - autoRepostNotOpen on a follow", () => {
+  const CALENDAR_A = Calendar.fromObject({ id: '11111111-1111-4111-8111-111111111111', urlName: 'calendar-a' });
+  const CALENDAR_B = Calendar.fromObject({ id: '22222222-2222-4222-8222-222222222222', urlName: 'calendar-b' });
+
+  let service: ActivityPubService;
+  let actor: CalendarActorEntity;
+
+  beforeEach(async () => {
+    await setupActivityPubSchema();
+    const eventBus = new EventEmitter();
+    service = new ActivityPubService(eventBus, new CalendarInterface(eventBus));
+
+    actor = await getOrCreateRemoteCalendarActor('https://remote.example.com/calendars/remotecal');
+    for (const calendar of [CALENDAR_A, CALENDAR_B]) {
+      await CalendarEntity.create({ id: calendar.id, url_name: calendar.urlName, languages: 'en' });
+      await FollowingCalendarEntity.create({
+        id: `follow-${calendar.urlName}`,
+        calendar_id: calendar.id,
+        calendar_actor_id: actor.id,
+      });
+    }
+  });
+
+  afterEach(async () => {
+    await teardownActivityPubSchema();
+  });
+
+  it('is off for a new follow', async () => {
+    const [follow] = await service.getFollowing(CALENDAR_A);
+
+    expect(follow.autoRepostNotOpen).toBe(false);
+  });
+
+  it('is stored, and returned by getFollowing beside the actor uuid', async () => {
+    await service.updateFollowPolicy(CALENDAR_A, 'follow-calendar-a', true, false, true);
+
+    const [follow] = await service.getFollowing(CALENDAR_A);
+    expect(follow.autoRepostNotOpen).toBe(true);
+    expect(follow.calendarActorUuid).toBe(actor.id);
+  });
+
+  it('is returned by the entity toModel without landing in calendarActorUuid', async () => {
+    await service.updateFollowPolicy(CALENDAR_A, 'follow-calendar-a', true, false, true);
+
+    const model = (await FollowingCalendarEntity.findByPk('follow-calendar-a'))!.toModel();
+    expect(model.autoRepostNotOpen).toBe(true);
+    expect(model.calendarActorUuid).toBe('');
+  });
+
+  it('is left unchanged when omitted, and can be switched off again', async () => {
+    await service.updateFollowPolicy(CALENDAR_A, 'follow-calendar-a', true, false, true);
+
+    await service.updateFollowPolicy(CALENDAR_A, 'follow-calendar-a', true, true);
+    const [omitted] = await service.getFollowing(CALENDAR_A);
+    expect(omitted.autoRepostReposts).toBe(true);
+    expect(omitted.autoRepostNotOpen).toBe(true);
+
+    await service.updateFollowPolicy(CALENDAR_A, 'follow-calendar-a', true, true, false);
+    const [switchedOff] = await service.getFollowing(CALENDAR_A);
+    expect(switchedOff.autoRepostNotOpen).toBe(false);
+  });
+
+  it("does not change another calendar's follow", async () => {
+    await expect(
+      service.updateFollowPolicy(CALENDAR_A, 'follow-calendar-b', true, false, true),
+    ).rejects.toThrow(FollowRelationshipNotFoundError);
+
+    const [follow] = await service.getFollowing(CALENDAR_B);
+    expect(follow.autoRepostOriginals).toBe(false);
+    expect(follow.autoRepostNotOpen).toBe(false);
   });
 });

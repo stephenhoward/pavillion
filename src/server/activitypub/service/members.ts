@@ -604,6 +604,7 @@ class ActivityPubService {
         entity.auto_repost_originals,
         entity.auto_repost_reposts,
         entity.calendar_actor_id,
+        entity.auto_repost_not_open,
       );
     });
   }
@@ -698,12 +699,15 @@ class ActivityPubService {
    * @param followId The ID of the follow relationship to update
    * @param autoRepostOriginals Whether to auto-repost original events
    * @param autoRepostReposts Whether to auto-repost shared events
+   * @param autoRepostNotOpen Whether to also auto-repost events that are not
+   *   open to the public; omitted leaves the stored value unchanged
    */
   async updateFollowPolicy(
     calendar: Calendar,
     followId: string,
     autoRepostOriginals: boolean,
     autoRepostReposts: boolean,
+    autoRepostNotOpen?: boolean,
   ): Promise<void> {
     // Validate policy settings
     ActivityPubService.validateRepostPolicySettings(autoRepostOriginals, autoRepostReposts);
@@ -721,6 +725,9 @@ class ActivityPubService {
 
     followEntity.auto_repost_originals = autoRepostOriginals;
     followEntity.auto_repost_reposts = autoRepostReposts;
+    if (autoRepostNotOpen !== undefined) {
+      followEntity.auto_repost_not_open = autoRepostNotOpen;
+    }
     await followEntity.save();
   }
 

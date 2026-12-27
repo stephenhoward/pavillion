@@ -9,6 +9,8 @@ import AccountService from '@/server/accounts/service/account';
 import CalendarInterface from '@/server/calendar/interface';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
+import { FollowingCalendarEntity } from '@/server/activitypub/entity/activitypub';
+import { getOrCreateRemoteCalendarActor } from '@/server/common/test/helpers/database';
 
 describe('Calendar Actor Endpoints', () => {
   let account: Account;
@@ -87,6 +89,40 @@ describe('Calendar Actor Endpoints', () => {
         .expect(200);
 
       expect(response.headers['content-type']).toContain('application/activity+json');
+    });
+  });
+
+  describe('autoRepostNotOpen disclosure', () => {
+    beforeAll(async () => {
+      const actor = await getOrCreateRemoteCalendarActor('https://remote.example.com/calendars/remotecal');
+      await FollowingCalendarEntity.create({
+        id: 'follow-not-open',
+        calendar_id: calendar.id,
+        calendar_actor_id: actor.id,
+        auto_repost_not_open: true,
+      });
+    });
+
+    it('should be returned to an editor and refused to an anonymous caller', async () => {
+      const url = `/api/v1/social/follows?calendarId=${calendar.id}`;
+      const authKey = await env.login('calendaractortest@pavillion.dev', 'testpassword');
+
+      const editorResponse = await env.authGet(authKey, url);
+      expect(editorResponse.status).toBe(200);
+      expect(editorResponse.body[0].autoRepostNotOpen).toBe(true);
+
+      const anonymousResponse = await request(env.app).get(url);
+      expect(anonymousResponse.status).toBe(401);
+    });
+
+    it.each([
+      ['the actor document', '/calendars/test-calendar'],
+      ['the public API', '/api/public/v1/calendar/test-calendar'],
+    ])('should be absent from %s', async (_label, url) => {
+      const response = await request(env.app).get(url).expect(200);
+
+      expect(response.text).toContain('test-calendar');
+      expect(response.text).not.toMatch(/autoRepostNotOpen|auto_repost_not_open/);
     });
   });
 
