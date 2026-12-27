@@ -5,7 +5,7 @@ import { EventSeries } from '@/common/model/event_series';
 import { EventSeriesContent } from '@/common/model/event_series_content';
 import { EventCategory } from '@/common/model/event_category';
 import { EventCategoryContent } from '@/common/model/event_category_content';
-import { CalendarEvent, CalendarEventContent, EVENT_STATUS_VALUES } from '@/common/model/events';
+import { CalendarEvent, CalendarEventContent, EVENT_AUDIENCE_VALUES, EVENT_STATUS_VALUES } from '@/common/model/events';
 import { EventLocation, EventLocationContent, EventLocationSpace, EventLocationSpaceContent } from '@/common/model/location';
 import {
   PUBLIC_CONTENT_FIELDS,
@@ -19,8 +19,9 @@ import {
  * The public projections allow-list per-language content fields. These tests
  * pin that every field a content model emits today is still served (so the
  * allow-list and the model cannot drift apart silently), and that a key the
- * allow-list does not name never reaches the output. The event's status is
- * pinned here too.
+ * allow-list does not name never reaches the output. The event's status and
+ * audience are pinned here too, as is the absence of the calendar's default
+ * audience.
  */
 describe('public content projection', () => {
   const full = {
@@ -82,6 +83,21 @@ describe('public content projection', () => {
     event.status = status;
 
     expect(toPublicEventObject(event.toObject()).status).toBe(status);
+  });
+
+  it.each(EVENT_AUDIENCE_VALUES)('serves the audience of an event whose audience is %s', (audience) => {
+    const event = new CalendarEvent('e1', 'c1');
+    event.audience = audience;
+
+    expect(toPublicEventObject(event.toObject()).audience).toBe(audience);
+  });
+
+  it('never serves the default audience a calendar gives its new events', () => {
+    const calendar = new Calendar('c1', 'cal');
+    calendar.defaultEventAudience = 'not_open';
+
+    expect(calendar.toObject()).toHaveProperty('defaultEventAudience', 'not_open');
+    expect(toPublicCalendarObject(calendar)).not.toHaveProperty('defaultEventAudience');
   });
 
   it('drops a content key the allow-list does not name, at every level', () => {

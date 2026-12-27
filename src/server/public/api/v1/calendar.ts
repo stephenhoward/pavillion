@@ -173,11 +173,11 @@ export function toPublicCategoryObject(category: EventCategory | Record<string, 
  * privacy boundary is a property of the audience (Tier 1 anonymous public).
  *
  * Event root allow-list:
- *   id, date, status, repostStatus, isRepost (deprecated; derived here from
- *   repostStatus for wire-contract stability), sourceCalendar, mediaFocalPointX,
- *   mediaFocalPointY, mediaZoom, eventSourceUrl, externalUrl, urlPrompt,
- *   isRecurring, recurrenceSummary, singleOccurrenceStart, content, plus
- *   projected location, space, media, series, categories.
+ *   id, date, status, audience (a label, never access control), repostStatus,
+ *   isRepost (deprecated; derived here from repostStatus for wire-contract
+ *   stability), sourceCalendar, mediaFocalPointX, mediaFocalPointY, mediaZoom,
+ *   eventSourceUrl, externalUrl, urlPrompt, isRecurring, recurrenceSummary,
+ *   singleOccurrenceStart, content, plus projected location, space, media, series, categories.
  *
  * Dropped from the event root: calendarId, locationId, spaceId, mediaId
  * (internal FKs), schedules (cancellation / hide-from-public metadata),
@@ -254,6 +254,7 @@ export function toPublicEventObject(eventObj: Record<string, any>): Record<strin
     id: eventObj.id,
     date: eventObj.date,
     status: eventObj.status,
+    audience: eventObj.audience,
     repostStatus: eventObj.repostStatus,
     // Deprecated wire field retained for external public-API consumers.
     // CalendarEvent no longer carries isRepost; derive it here so the
