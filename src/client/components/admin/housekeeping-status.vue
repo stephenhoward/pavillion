@@ -225,6 +225,15 @@ onMounted(() => {
           <div v-else class="info-card-empty">{{ t("no_backups") }}</div>
         </div>
 
+        <!-- Off-host Copy (only shown when the copy is configured) -->
+        <div v-if="status.offsiteCopy" class="info-card">
+          <div class="info-card-label">{{ t("offsite_copy") }}</div>
+          <div v-if="status.offsiteCopy.date" class="info-card-value">
+            {{ formatAbsoluteTime(status.offsiteCopy.date) }}
+          </div>
+          <div v-else class="info-card-empty">{{ t("no_offsite_copy_yet") }}</div>
+        </div>
+
         <!-- Last Restore Drill -->
         <div class="info-card">
           <div class="info-card-label">{{ t("last_restore_drill") }}</div>

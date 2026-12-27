@@ -268,6 +268,8 @@
     "disk_unavailable": "Disk monitoring not configured",
     "disk_usage_used": "used",
     "disk_measured": "Measured {{when}}",
+    "offsite_copy": "Off-host copy",
+    "no_offsite_copy_yet": "No off-host copy has succeeded yet",
     "last_restore_drill": "Last restore drill",
     "no_drill_passed": "No restore drill has passed yet",
     "drill_checks_skipped": "Some checks were skipped"

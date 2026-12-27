@@ -20,6 +20,7 @@ const status = {
   lastBackup: null,
   nextBackup: null,
   lastSuccessfulDrill: null,
+  offsiteCopy: null,
   diskUsage: {
     percentageUsed: 62.5,
     totalBytes: String(100 * GIB),
@@ -156,6 +157,65 @@ describe('HousekeepingStatus', () => {
 
       expect(card.find('b').exists()).toBe(false);
       expect(card.find('.info-card-meta').text()).toBe('<b>evil</b>.sql.gz');
+    });
+  });
+
+  describe('off-host copy card', () => {
+    const copyDate = '2026-01-13T02:05:00.000Z';
+
+    function mockCopy(offsiteCopy: { date: string | null } | null) {
+      vi.mocked(axios.get).mockResolvedValue({ data: { ...status, offsiteCopy } });
+    }
+
+    function cardLabels(wrapper: Awaited<ReturnType<typeof mountExpanded>>) {
+      return wrapper.findAll('.info-grid .info-card-label').map(l => l.text());
+    }
+
+    function copyCard(wrapper: Awaited<ReturnType<typeof mountExpanded>>) {
+      const card = wrapper.findAll('.info-card')
+        .find(c => c.find('.info-card-label').text() === 'Off-host copy');
+      expect(card).toBeDefined();
+      return card!;
+    }
+
+    it('is absent when no off-host copy is configured', async () => {
+      mockCopy(null);
+
+      const wrapper = await mountExpanded();
+
+      expect(cardLabels(wrapper)).toEqual([
+        'Last Backup', 'Last restore drill', 'Next Backup', 'Retention Policy',
+      ]);
+    });
+
+    it('shows when the last copy succeeded', async () => {
+      mockCopy({ date: copyDate });
+
+      const card = copyCard(await mountExpanded());
+
+      expect(card.find('.info-card-value').text()).toBe(
+        DateTime.fromISO(copyDate).toLocaleString(DateTime.DATETIME_MED),
+      );
+      expect(card.find('.info-card-empty').exists()).toBe(false);
+    });
+
+    it('says no copy has succeeded yet when it is configured but has no date', async () => {
+      mockCopy({ date: null });
+
+      const card = copyCard(await mountExpanded());
+
+      expect(card.find('.info-card-empty').text()).toBe('No off-host copy has succeeded yet');
+      expect(card.find('.info-card-value').exists()).toBe(false);
+    });
+
+    it('sits directly after the last backup card', async () => {
+      mockCopy({ date: copyDate });
+
+      const wrapper = await mountExpanded();
+
+      expect(cardLabels(wrapper)).toEqual([
+        'Last Backup', 'Off-host copy', 'Last restore drill', 'Next Backup', 'Retention Policy',
+      ]);
     });
   });
 });
