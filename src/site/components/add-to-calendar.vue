@@ -60,8 +60,8 @@ function handleDownload() {
   cursor: pointer;
   transition: $public-transition-fast;
 
-  // A cancelled occurrence does not call for the accent, and the label stays
-  // readable whatever accent is configured.
+  // At rest, a cancelled occurrence's label drops the accent and stays readable
+  // whatever accent is configured. Hover still paints the accent.
   &.is-cancelled {
     color: var(--pav-text-primary);
   }

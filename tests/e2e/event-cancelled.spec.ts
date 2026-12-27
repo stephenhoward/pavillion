@@ -37,8 +37,8 @@ const NARROW = { width: 320, height: 640 };
 /** Wide enough for the list, week and month views (VIEWS_BY_TIER). */
 const WIDE = { width: 1280, height: 900 };
 
-/** Medium width: the month grid at close to its narrowest cells. */
-const MEDIUM = { width: 680, height: 900 };
+/** Medium width: the month grid at its narrowest, a 600px calendar. */
+const MEDIUM = { width: 648, height: 900 };
 
 /**
  * The key that moves focus to the next button. On macOS, WebKit's plain Tab
@@ -155,6 +155,9 @@ async function expectChipReadsCancelled(chip: Locator): Promise<void> {
   await expect(chip.getByText(EVENT_TITLE)).toHaveCSS('text-decoration-line', 'line-through');
   await expect(chip.getByText('Cancelled', { exact: true })).toHaveCSS('text-decoration-line', 'none');
   await expect(chip.locator('.event-time')).toHaveCSS('text-decoration-line', 'none');
+  // A strike on the chip would be painted across its children, yet they would
+  // still compute to none.
+  await expect(chip).toHaveCSS('text-decoration-line', 'none');
 }
 
 /** The whole page has no WCAG 2.1 AA violations, reported as "rule: targets". */
