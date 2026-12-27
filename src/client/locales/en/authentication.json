@@ -62,7 +62,7 @@
     "password_too_short": "Password must be at least {{min}} characters",
     "password_needs_variety": "Password must include at least two of: letters, numbers, special characters",
     "RateLimitError": "Too many requests. Please try again later.",
-    "PasswordResetError": "Unable to reset password. The code may be invalid or expired."
+    "PasswordResetError": "Unable to reset password. The link may be invalid or expired."
   },
   "session_expired": {
     "title": "Session expired",

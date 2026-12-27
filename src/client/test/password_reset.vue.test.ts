@@ -75,7 +75,11 @@ describe('password_reset.vue link check', () => {
   });
 
   it('says a refused link is invalid or expired and links to request a new one', async () => {
-    sandbox.stub(axios, 'get').resolves({ status: 200, data: { valid: false } });
+    // The server refuses a code with a 200 that carries no `valid`.
+    sandbox.stub(axios, 'get').resolves({
+      status: 200,
+      data: { error: 'Invalid or expired password reset code', errorName: 'InvalidPasswordResetCodeError' },
+    });
     const { wrapper } = await mountPasswordReset(realAuthn());
     await flushPromises();
 
@@ -158,13 +162,55 @@ describe('password_reset.vue setting the password', () => {
     expect(copy.password_not_changed).toMatch(/password was not changed/);
     expect((wrapper.find('#new-password').element as HTMLInputElement).value).toBe(VALID_PASSWORD);
     expect((wrapper.find('#confirm-password').element as HTMLInputElement).value).toBe(VALID_PASSWORD);
-    expect(wrapper.find('#new-password').attributes('aria-describedby')).toBe('reset-password-error');
+    for (const field of ['#new-password', '#confirm-password']) {
+      expect(wrapper.find(field).attributes('aria-describedby')).toBe('reset-password-error');
+      expect(wrapper.find(field).attributes('aria-invalid')).toBe('false');
+    }
     expect(push).not.toHaveBeenCalled();
 
     await wrapper.find('form').trigger('submit');
     await flushPromises();
     expect(post.callCount).toBe(2);
+    expect(post.secondCall.args[1]).toEqual({ password: VALID_PASSWORD });
     expect(push).toHaveBeenCalledWith('/auth/login');
+  });
+
+  it('sends one request for two submits while it is pending, and allows another try after a failure', async () => {
+    let fail: (error: unknown) => void = () => {};
+    const setToken = vi.fn()
+      .mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }))
+      .mockResolvedValue({});
+    const { wrapper } = await mountPasswordReset({
+      check_password_reset_token: async () => ({ valid: true }),
+      use_password_reset_token: setToken,
+    });
+    await flushPromises();
+
+    await submitPasswords(wrapper);
+    await wrapper.find('form').trigger('submit');
+    expect(setToken).toHaveBeenCalledTimes(1);
+
+    fail(noResponse());
+    await flushPromises();
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+    expect(setToken).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores a submit after the password is set, while the page is still changing', async () => {
+    const setToken = vi.fn().mockResolvedValue({});
+    const { wrapper, push } = await mountPasswordReset({
+      check_password_reset_token: async () => ({ valid: true }),
+      use_password_reset_token: setToken,
+    });
+    await flushPromises();
+    push.mockReturnValue(new Promise(() => {}));
+
+    await submitPasswords(wrapper);
+    await submitPasswords(wrapper);
+
+    expect(setToken).toHaveBeenCalledTimes(1);
+    expect(wrapper.find('#reset-password-error').text()).toBe('');
   });
 
   it('replaces an earlier field error with the failure message', async () => {
@@ -175,6 +221,8 @@ describe('password_reset.vue setting the password', () => {
     await flushPromises();
     await wrapper.find('#new-password').setValue('abc');
     await wrapper.find('#new-password').trigger('blur');
+    expect(wrapper.find('#reset-password-error').text()).toContain('at least');
+    expect(wrapper.find('#new-password').attributes('aria-invalid')).toBe('true');
 
     await submitPasswords(wrapper);
 
@@ -192,6 +240,8 @@ describe('password_reset.vue setting the password', () => {
     const alert = wrapper.find('[role="alert"]');
     expect(alert.attributes('id')).toBe('reset-password-error');
     expect(alert.text()).toBe(copy.bad_password_match);
+    expect(wrapper.find('#new-password').attributes('aria-invalid')).toBe('true');
+    expect(wrapper.find('#confirm-password').attributes('aria-invalid')).toBe('true');
     expect(wrapper.find('#new-password').attributes('aria-describedby')).toBe('reset-password-error');
     expect(wrapper.find('#confirm-password').attributes('aria-describedby')).toBe('reset-password-error');
   });

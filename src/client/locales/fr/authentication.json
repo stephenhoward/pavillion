@@ -47,8 +47,8 @@
     "check_failed": "La vérification n'a pas pu être effectuée. Il s'agit peut-être d'un problème de connexion. Réessayez dans un instant.",
     "try_again": "Réessayer",
     "new_account_password_title": "Bienvenue sur votre nouveau compte",
-    "code_validated_title": "Code valide",
-    "set_password_prompt": "Veuillez définir un nouveau mot de passe",
+    "code_validated_title": "Réinitialisez votre mot de passe",
+    "set_password_prompt": "Entrez votre nouveau mot de passe ci-dessous.",
     "registration_new_password": "Veuillez définir un mot de passe",
     "password_placeholder": "mot de passe",
     "password2_placeholder": "confirmer le mot de passe",
@@ -62,7 +62,7 @@
     "password_too_short": "Le mot de passe doit contenir au moins {{min}} caractères",
     "password_needs_variety": "Le mot de passe doit inclure au moins deux types parmi : lettres, chiffres, caractères spéciaux",
     "RateLimitError": "Trop de demandes. Veuillez réessayer plus tard.",
-    "PasswordResetError": "Impossible de réinitialiser le mot de passe. Le code peut être invalide ou expiré."
+    "PasswordResetError": "Impossible de réinitialiser le mot de passe. Le lien est peut-être invalide ou expiré."
   },
   "session_expired": {
     "title": "Session expirée",

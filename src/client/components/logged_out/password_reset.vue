@@ -47,7 +47,7 @@
         class="auth-field"
         :placeholder="t('password_placeholder')"
         v-model="state.password"
-        :aria-invalid="(state.passwordError || state.form_error) ? 'true' : 'false'"
+        :aria-invalid="entryInvalid ? 'true' : 'false'"
         :aria-describedby="(state.passwordError || state.form_error) ? 'reset-password-error' : undefined"
         @blur="validatePasswordField"
         autocomplete="new-password"
@@ -61,7 +61,7 @@
         class="auth-field"
         :placeholder="t('password2_placeholder')"
         v-model="state.password2"
-        :aria-invalid="(state.passwordError || state.form_error) ? 'true' : 'false'"
+        :aria-invalid="entryInvalid ? 'true' : 'false'"
         :aria-describedby="(state.passwordError || state.form_error) ? 'reset-password-error' : undefined"
         autocomplete="new-password"
         required
@@ -97,7 +97,7 @@
 </style>
 
 <script setup lang="ts">
-import { inject, nextTick, onBeforeMount, reactive, ref } from 'vue';
+import { computed, inject, nextTick, onBeforeMount, reactive, ref } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useTranslation } from 'i18next-vue';
 import { MIN_PASSWORD_LENGTH, validatePassword } from '@/common/validation/password';
@@ -124,6 +124,16 @@ const KNOWN_ERROR_KEYS = [
   'unknown_error',
 ];
 
+// The errors about what was typed. Only these mark the fields invalid; a
+// refused or dropped request says nothing about the entries.
+const ENTRY_ERROR_KEYS = [
+  'missing_password',
+  'missing_password2',
+  'bad_password_match',
+  'password_too_short',
+  'password_needs_variety',
+];
+
 // Server errorName values this page shows a message for.
 const ERROR_NAME_KEYS = {
   RateLimitError: 'RateLimitError',
@@ -144,7 +154,10 @@ const state = reactive({
   password2: '',
   form_error: '',
   passwordError: '',
+  submitting: false,
 });
+
+const entryInvalid = computed(() => !!state.passwordError || ENTRY_ERROR_KEYS.includes(state.form_error));
 
 // Heading of whichever result view is showing. Focus moves here when the check
 // settles, so a screen reader announces what replaced the loading message.
@@ -207,6 +220,9 @@ function translateError(errorKey: string) {
 }
 
 async function setPassword() {
+  if (state.submitting) {
+    return;
+  }
   if ( ! state.password.length ) {
     state.form_error = 'missing_password';
   }
@@ -226,6 +242,7 @@ async function setPassword() {
 
     state.form_error = '';
     state.passwordError = '';
+    state.submitting = true;
     try {
       await authn.use_password_reset_token(state.reset_code, state.password);
       router.push('/auth/login');
@@ -233,6 +250,9 @@ async function setPassword() {
     catch (error: any) {
       const fallback = error?.response?.status === 429 ? 'RateLimitError' : 'password_not_changed';
       state.form_error = errorNameKey(error, ERROR_NAME_KEYS, fallback);
+      // Released only on failure: once the password is set the link is used, so
+      // a submit before the page changes would wrongly report a failure.
+      state.submitting = false;
     }
   }
 }

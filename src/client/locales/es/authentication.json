@@ -47,8 +47,8 @@
     "check_failed": "No se pudo completar la comprobación. Puede ser un problema de conexión. Intenta de nuevo en un momento.",
     "try_again": "Intentar de nuevo",
     "new_account_password_title": "Bienvenido a tu nueva cuenta",
-    "code_validated_title": "Código Válido",
-    "set_password_prompt": "Por favor establece una nueva contraseña",
+    "code_validated_title": "Restablece tu contraseña",
+    "set_password_prompt": "Ingresa tu nueva contraseña a continuación.",
     "registration_new_password": "Por favor establece una contraseña",
     "password_placeholder": "contraseña",
     "password2_placeholder": "confirmar contraseña",
@@ -62,7 +62,7 @@
     "password_too_short": "La contraseña debe tener al menos {{min}} caracteres",
     "password_needs_variety": "La contraseña debe incluir al menos dos de: letras, números, caracteres especiales",
     "RateLimitError": "Demasiadas solicitudes. Por favor intenta de nuevo más tarde.",
-    "PasswordResetError": "No se pudo restablecer la contraseña. El código puede ser inválido o haber expirado."
+    "PasswordResetError": "No se pudo restablecer la contraseña. Es posible que el enlace no sea válido o haya expirado."
   },
   "session_expired": {
     "title": "Sesión expirada",

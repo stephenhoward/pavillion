@@ -95,6 +95,7 @@ describe('Password Reset Error Handling Security', () => {
         }],
         ['a legacy response with only error', { response: { data: { error: 'token_expired' } } }],
         ['a thrown string that is a real key', 'missing_password'],
+        ['an unrecognized error format', { someRandomProperty: 'value' }],
       ])('shows the password-not-changed copy for %s', async (_label, rejection) => {
         const wrapper = await submitFailedReset(rejection);
         const alert = wrapper.find('[role="alert"]');
@@ -252,32 +253,6 @@ describe('Password Reset Error Handling Security', () => {
       await wrapper.vm.$nextTick();
 
       // Should handle string error
-      expect(wrapper.find('[role="alert"]').exists()).toBe(true);
-      expect((wrapper.vm as any).state.form_error).toBeTruthy();
-    });
-
-    it('should show the password-not-changed message for unrecognized error formats', async () => {
-      // Completely unknown error format
-      const unknownError = {
-        someRandomProperty: 'value',
-      };
-
-      const useTokenMock = vi.fn().mockRejectedValue(unknownError);
-      const { wrapper, router } = await mountPasswordReset({
-        check_password_reset_token: vi.fn().mockResolvedValue({ valid: true }),
-        use_password_reset_token: useTokenMock,
-      });
-
-      await wrapper.find('#new-password').setValue('unknownErr1');
-      await wrapper.find('#confirm-password').setValue('unknownErr1');
-      await wrapper.vm.$nextTick();
-
-      sandbox.stub(router, 'push');
-
-      await wrapper.find('form').trigger('submit.prevent');
-      await wrapper.vm.$nextTick();
-
-      // Should default to the password-not-changed message
       expect(wrapper.find('[role="alert"]').exists()).toBe(true);
       expect((wrapper.vm as any).state.form_error).toBeTruthy();
     });
