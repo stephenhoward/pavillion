@@ -217,8 +217,11 @@
     "no_occurrences_after": "No occurrences after {{month}}",
     "start_from_today_button": "Start from today",
     "loading": "Loading…",
-    "single_cancel_button": "Cancel this event",
-    "single_cancelled_status": "This event is cancelled",
-    "single_restore_button": "Restore"
+    "event_cancel_button": "Cancel event",
+    "event_restore_button": "Restore event",
+    "event_cancelled_status": "This event is cancelled. Calendars that follow yours have been told.",
+    "event_cancelled_toast": "This event is cancelled. Calendars that follow yours have been told.",
+    "event_restored_status": "This event is back on. Calendars that follow yours have been told.",
+    "event_restored_toast": "This event is back on. Calendars that follow yours have been told."
   }
 }

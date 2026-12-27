@@ -4,7 +4,7 @@ import { createRouter, createWebHistory, Router } from 'vue-router';
 import { createPinia, setActivePinia, Pinia } from 'pinia';
 import { nextTick } from 'vue';
 import EditEventView from '@/client/components/logged_in/calendar/edit_event.vue';
-import SingleEventCancelControl from '@/client/components/logged_in/calendar/SingleEventCancelControl.vue';
+import EventStatusControl from '@/client/components/logged_in/calendar/EventStatusControl.vue';
 import { CalendarEvent } from '@/common/model/events';
 import { Calendar } from '@/common/model/calendar';
 import { EventLocation } from '@/common/model/location';
@@ -32,10 +32,11 @@ const createEventModelObject = (
   // `CalendarEvent.fromObject`. We skip going through the live model to keep
   // the test simple and avoid calling toObject() on plain contents.
   //
-  // Gating reasons over POSITIVE (non-exclusion) schedules:
-  //   single   -> one positive schedule, no frequency  -> SingleEventCancelControl
-  //   recurring -> one positive schedule with frequency -> EventCancellationsPanel
-  //   multiple  -> 2+ positive one-off schedules        -> EventCancellationsPanel
+  // EventStatusControl shows for every kind. The panel trigger is gated on
+  // POSITIVE (non-exclusion) schedules:
+  //   single    -> one positive schedule, no frequency   -> no trigger
+  //   recurring -> one positive schedule with frequency  -> trigger
+  //   multiple  -> 2+ positive one-off schedules         -> trigger
   let schedules: Array<Record<string, unknown>>;
   switch (opts.kind) {
     case 'recurring':
@@ -197,7 +198,7 @@ describe('EditEventView - Cancellations Panel Trigger', () => {
         LocationPickerModal: true,
         CreateLocationForm: true,
         EventCancellationsPanel: true,
-        SingleEventCancelControl: true,
+        EventStatusControl: true,
       },
     });
 
@@ -206,6 +207,16 @@ describe('EditEventView - Cancellations Panel Trigger', () => {
     await nextTick();
 
     return wrapper;
+  };
+
+  const expectControlAboveTrigger = (wrapper: any) => {
+    const control = wrapper.findComponent(EventStatusControl);
+    const trigger = wrapper.find('[data-testid="cancellations-trigger"]');
+    expect(control.exists()).toBe(true);
+    expect(trigger.exists()).toBe(true);
+    expect(
+      control.element.compareDocumentPosition(trigger.element) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   };
 
   beforeEach(() => {
@@ -221,45 +232,64 @@ describe('EditEventView - Cancellations Panel Trigger', () => {
   it('renders neither cancel control in create mode (unsaved event has no id)', async () => {
     // Create mode: route /event with no eventId and no model fetch. The
     // event service's initEvent builds a brand-new event with one default
-    // non-recurring schedule but no id, so neither the single-occurrence
+    // non-recurring schedule but no id, so neither the whole-event
     // control nor the multi-occurrence trigger should render.
     const wrapper = await mountEditEventView('/event');
 
-    expect(wrapper.findComponent(SingleEventCancelControl).exists()).toBe(false);
+    expect(wrapper.findComponent(EventStatusControl).exists()).toBe(false);
     expect(wrapper.find('[data-testid="cancellations-trigger"]').exists()).toBe(false);
   });
 
-  it('renders SingleEventCancelControl (not the panel trigger) for a single non-recurring event', async () => {
+  it('renders EventStatusControl and no panel trigger for a single non-recurring event', async () => {
     const testId = '00000000-0000-0000-0000-000000000001';
     mockGetModel.mockResolvedValueOnce(createEventModelObject(testId, { kind: 'single' }));
 
     const wrapper = await mountEditEventView(`/event/${testId}`, { eventId: testId });
 
-    // One positive schedule with no frequency -> single-occurrence branch.
-    expect(wrapper.findComponent(SingleEventCancelControl).exists()).toBe(true);
+    expect(wrapper.findComponent(EventStatusControl).exists()).toBe(true);
     // The multi-occurrence cancellations-panel trigger must NOT render.
     expect(wrapper.find('[data-testid="cancellations-trigger"]').exists()).toBe(false);
   });
 
-  it('renders the panel trigger (not SingleEventCancelControl) for an event with multiple one-off occurrences', async () => {
+  it('renders EventStatusControl above the panel trigger for an event with multiple one-off occurrences', async () => {
     const testId = '00000000-0000-0000-0000-000000000004';
     mockGetModel.mockResolvedValueOnce(createEventModelObject(testId, { kind: 'multiple' }));
 
     const wrapper = await mountEditEventView(`/event/${testId}`, { eventId: testId });
 
-    // 2+ positive schedules -> multi-occurrence branch.
-    expect(wrapper.find('[data-testid="cancellations-trigger"]').exists()).toBe(true);
-    expect(wrapper.findComponent(SingleEventCancelControl).exists()).toBe(false);
+    expectControlAboveTrigger(wrapper);
   });
 
-  it('shows the trigger (not SingleEventCancelControl) when the event has a recurring schedule', async () => {
+  it('renders EventStatusControl above the panel trigger when the event has a recurring schedule', async () => {
     const testId = '00000000-0000-0000-0000-000000000002';
     mockGetModel.mockResolvedValueOnce(createEventModelObject(testId, { kind: 'recurring' }));
 
     const wrapper = await mountEditEventView(`/event/${testId}`, { eventId: testId });
-    const trigger = wrapper.find('[data-testid="cancellations-trigger"]');
-    expect(trigger.exists()).toBe(true);
-    expect(wrapper.findComponent(SingleEventCancelControl).exists()).toBe(false);
+    expectControlAboveTrigger(wrapper);
+  });
+
+  it('takes only the status from the control, keeping unsaved edits and the dirty state', async () => {
+    const testId = '00000000-0000-0000-0000-000000000005';
+    mockGetModel.mockResolvedValueOnce(createEventModelObject(testId, { kind: 'single' }));
+
+    const wrapper = await mountEditEventView(`/event/${testId}`, { eventId: testId });
+    const vm = wrapper.vm as any;
+    await vi.waitFor(() => expect(vm.snapshotReady).toBe(true));
+    const control = wrapper.findComponent(EventStatusControl);
+
+    control.vm.$emit('status-change', 'cancelled');
+    await nextTick();
+    vm.checkDirtyState();
+    expect((control.props('event') as CalendarEvent).status).toBe('cancelled');
+    expect(vm.isDirty).toBe(false);
+
+    await wrapper.find('#event-name-en').setValue('Unsaved title');
+    control.vm.$emit('status-change', 'scheduled');
+    await nextTick();
+    vm.checkDirtyState();
+    expect((control.props('event') as CalendarEvent).status).toBe('scheduled');
+    expect((wrapper.find('#event-name-en').element as HTMLInputElement).value).toBe('Unsaved title');
+    expect(vm.isDirty).toBe(true);
   });
 
   it('renders the EventCancellationsPanel when the trigger is clicked', async () => {

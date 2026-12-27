@@ -7,7 +7,7 @@ import { DateTime, Settings } from 'luxon';
 import { mountComponent } from '@/client/test/lib/vue';
 import EventsTab from '@/client/components/logged_in/calendar-content/events-tab.vue';
 import { useEventStore } from '@/client/stores/eventStore';
-import { CalendarEvent, CalendarEventContent, CalendarEventSchedule } from '@/common/model/events';
+import { CalendarEvent, CalendarEventContent, CalendarEventSchedule, type EventStatus } from '@/common/model/events';
 import { Calendar } from '@/common/model/calendar';
 
 const mockToast = {
@@ -74,16 +74,15 @@ const routes: RouteRecordRaw[] = [
 type ScheduleSpec = { isExclusion: boolean; hideFromPublic: boolean };
 
 /**
- * Builds a CalendarEvent with optional schedules and an optional synthetic
- * `isCancelled` flag. The cancelled pill is gated on `event.isCancelled`
- * (a field that represents whole-event cancellation). Per-occurrence
+ * Builds a CalendarEvent with optional schedules and an optional whole-event
+ * status, which is what the cancelled pill is gated on. Per-occurrence
  * exclusions (isExclusion schedules) must NOT trigger the pill — cancelling
  * individual occurrences of a recurring event leaves the event itself active.
  */
 const createEvent = (
   id: string,
   name: string,
-  opts: { isCancelled?: boolean; schedules?: ScheduleSpec[] } = {},
+  opts: { status?: EventStatus; schedules?: ScheduleSpec[] } = {},
 ) => {
   const event = new CalendarEvent();
   event.id = id;
@@ -103,11 +102,7 @@ const createEvent = (
     });
   }
 
-  // `isCancelled` is not a declared field on CalendarEvent; it is read
-  // defensively by the template so that when the server eventually populates
-  // a whole-event cancellation flag the pill will appear. Attach via `as any`
-  // to match that runtime shape.
-  (event as any).isCancelled = opts.isCancelled ?? false;
+  event.status = opts.status ?? 'scheduled';
 
   return event;
 };
@@ -170,7 +165,7 @@ describe('EventsTab - Cancelled Pill', () => {
     vi.restoreAllMocks();
   });
 
-  it('does not render the cancelled pill for events where isCancelled is false', async () => {
+  it('does not render the cancelled pill for events whose status is scheduled', async () => {
     const events = [
       createEvent('event-1', 'Active Event'),
       createEvent('event-2', 'Another Active Event'),
@@ -182,10 +177,10 @@ describe('EventsTab - Cancelled Pill', () => {
     expect(pills).toHaveLength(0);
   });
 
-  it('renders the cancelled pill only for events where isCancelled is true', async () => {
+  it('renders the cancelled pill only for events whose status is cancelled', async () => {
     const events = [
       createEvent('event-1', 'Active Event'),
-      createEvent('event-2', 'Cancelled Event', { isCancelled: true }),
+      createEvent('event-2', 'Cancelled Event', { status: 'cancelled' }),
       createEvent('event-3', 'Another Active Event'),
     ];
 
@@ -202,9 +197,9 @@ describe('EventsTab - Cancelled Pill', () => {
 
   it('renders a pill for each cancelled event when multiple are cancelled', async () => {
     const events = [
-      createEvent('event-1', 'Cancelled A', { isCancelled: true }),
+      createEvent('event-1', 'Cancelled A', { status: 'cancelled' }),
       createEvent('event-2', 'Active'),
-      createEvent('event-3', 'Cancelled B', { isCancelled: true }),
+      createEvent('event-3', 'Cancelled B', { status: 'cancelled' }),
     ];
 
     const wrapper = await mountEventsTab(events);

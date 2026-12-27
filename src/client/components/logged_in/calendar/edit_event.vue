@@ -1050,16 +1050,18 @@ form {
                 </p>
               </div>
 
-              <!-- Single (non-recurring) event: inline cancel/restore control -->
-              <SingleEventCancelControl
-                v-if="isSingleOccurrenceEvent"
+              <!-- Any saved event: cancel or restore the whole event. Only the
+                   status is taken back, so unsaved edits are kept. -->
+              <EventStatusControl
+                v-if="isPersistedEvent"
                 :event="editorState.event"
+                @status-change="editorState.event.status = $event"
               />
 
               <!-- Multi-occurrence event (recurring or multiple one-offs):
                    cancellations panel trigger -->
               <div
-                v-else-if="hasMultipleOccurrences"
+                v-if="hasMultipleOccurrences"
                 class="cancellations-trigger-wrapper"
               >
                 <button
@@ -1179,7 +1181,7 @@ import EventRecurrenceView from './event_recurrence.vue';
 import { browserTimezone, formatTimezone, timezoneOptions } from './event-zones';
 import { eventHasNoDates } from './recurrence-occurrences';
 import EventCancellationsPanel from './EventCancellationsPanel.vue';
-import SingleEventCancelControl from './SingleEventCancelControl.vue';
+import EventStatusControl from './EventStatusControl.vue';
 import languagePicker from '@/client/components/common/language-picker.vue';
 import ImageUpload from '@/client/components/common/media/image-upload.vue';
 import ImageWorkspace from '@/client/components/common/media/image-workspace.vue';
@@ -1388,28 +1390,16 @@ const hasNoDates = computed(() => eventHasNoDates(positiveSchedules.value, event
 
 /**
  * Whether the event has been persisted (has a server-assigned id). The cancel
- * and cancellations UI both read occurrence state from the backend by event id,
- * so they are only meaningful for a saved event. In create mode the event has
+ * and cancellations UI both act on the backend's copy by event id, so they are
+ * only meaningful for a saved event. In create mode the event has
  * no id and neither control should render.
  */
 const isPersistedEvent = computed(() => Boolean(editorState.event?.id));
 
 /**
- * A single (non-recurring) event: exactly one positive schedule with no
- * frequency, which materializes exactly one occurrence. These get the inline
- * SingleEventCancelControl rather than the multi-occurrence panel.
- */
-const isSingleOccurrenceEvent = computed(() => {
-  if (!isPersistedEvent.value) return false;
-  const positive = positiveSchedules.value;
-  if (positive.length !== 1) return false;
-  return positive[0].frequency === null || positive[0].frequency === undefined;
-});
-
-/**
  * A multi-occurrence event: a recurring schedule OR multiple positive
- * (one-off) schedules. These keep the existing cancellations panel, which
- * already expands rdates across all occurrences.
+ * (one-off) schedules. These also get the cancellations panel, which manages
+ * single dates and expands rdates across all occurrences.
  */
 const hasMultipleOccurrences = computed(() => {
   if (!isPersistedEvent.value) return false;

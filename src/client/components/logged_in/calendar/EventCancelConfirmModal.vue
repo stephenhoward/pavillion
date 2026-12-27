@@ -9,19 +9,15 @@ import Sheet from '@/client/components/common/sheet.vue';
  *
  * Sheet-based confirmation dialog shown when a calendar owner cancels one
  * date of an event, or the whole event. Presents the cancellation copy plus,
- * for a single date, a "Hide from public" checkbox, and emits the owner's choice back to the
- * consumer. This component is intentionally dumb: no service or store
- * calls happen here — the consumer wires the `confirm` event to the
- * actual cancellation action.
+ * for a single date, a "Hide from public" checkbox, and emits the owner's
+ * choice back to the consumer. This component is intentionally dumb: no
+ * service or store calls happen here — the consumer wires the `confirm` event
+ * to the actual cancellation action.
  *
  * Props:
  * @prop {'date' | 'event'} scope - What is being cancelled. 'event' uses the
- *   whole-event copy, ignores date and allowHide, never shows the "Hide from
- *   public" toggle and always emits hideFromPublic:false. Defaults to 'date'.
- * @prop {boolean} allowHide - When false, the "Hide from public" toggle is
- *   suppressed and confirm always emits hideFromPublic:false. Used by the
- *   single-event cancel control where cancellation is show-as-cancelled only.
- *   Defaults to true so the recurring-instance flow is unchanged.
+ *   whole-event copy, ignores date, never shows the "Hide from public" toggle
+ *   and always emits hideFromPublic:false. Defaults to 'date'.
  * @prop {string} date - Formatted date being cancelled; named in the heading
  *   so the owner sees exactly which date the choice applies to.
  *
@@ -34,12 +30,10 @@ import Sheet from '@/client/components/common/sheet.vue';
 const props = withDefaults(
   defineProps<{
     scope?: 'date' | 'event';
-    allowHide?: boolean;
     date?: string;
   }>(),
   {
     scope: 'date',
-    allowHide: true,
     date: '',
   },
 );
@@ -70,7 +64,7 @@ const copy = computed(() => {
   };
 });
 
-const showHideToggle = computed(() => props.scope === 'date' && props.allowHide);
+const showHideToggle = computed(() => props.scope === 'date');
 const hideFromPublic = ref(false);
 const hideToggleId = useId();
 const hideDescriptionId = useId();
@@ -122,7 +116,7 @@ function onSheetClose() {
           {{ copy.keep }}
         </PillButton>
         <PillButton
-          variant="primary"
+          :variant="props.scope === 'event' ? 'danger' : 'primary'"
           data-testid="confirm-submit"
           @click="onSubmit"
         >
@@ -182,6 +176,7 @@ function onSheetClose() {
 
 .confirm-footer {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--pav-space-sm);
   justify-content: flex-end;
   padding-top: var(--pav-space-md);
