@@ -9,6 +9,8 @@ class FollowingCalendar extends PrimaryModel {
   calendarId: string;
   autoRepostOriginals: boolean;
   autoRepostReposts: boolean;
+  /** Whether to also auto-repost events that are not open to the public. */
+  autoRepostNotOpen: boolean;
 
   constructor(
     id: string,
@@ -17,6 +19,7 @@ class FollowingCalendar extends PrimaryModel {
     autoRepostOriginals: boolean = false,
     autoRepostReposts: boolean = false,
     calendarActorUuid: string = '',
+    autoRepostNotOpen: boolean = false,
   ) {
     super(id);
     this.calendarActorId = calendarActorId;
@@ -24,6 +27,7 @@ class FollowingCalendar extends PrimaryModel {
     this.calendarId = calendarId;
     this.autoRepostOriginals = autoRepostOriginals;
     this.autoRepostReposts = autoRepostReposts;
+    this.autoRepostNotOpen = autoRepostNotOpen;
   }
 
   toObject(): Record<string, any> {
@@ -34,6 +38,7 @@ class FollowingCalendar extends PrimaryModel {
       calendarId: this.calendarId,
       autoRepostOriginals: this.autoRepostOriginals,
       autoRepostReposts: this.autoRepostReposts,
+      autoRepostNotOpen: this.autoRepostNotOpen,
     };
   }
 
@@ -45,6 +50,7 @@ class FollowingCalendar extends PrimaryModel {
       obj.autoRepostOriginals ?? false,
       obj.autoRepostReposts ?? false,
       obj.calendarActorUuid ?? '',
+      obj.autoRepostNotOpen ?? false,
     );
   }
 }

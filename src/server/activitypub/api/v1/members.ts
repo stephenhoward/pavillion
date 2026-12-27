@@ -225,10 +225,16 @@ export default class ActivityPubMemberRoutes {
     const followId = req.params.id;
     const autoRepostOriginals = req.body.autoRepostOriginals ?? false;
     const autoRepostReposts = req.body.autoRepostReposts ?? false;
+    // No default: a client that does not send it must not switch it off
+    const autoRepostNotOpen = req.body.autoRepostNotOpen;
 
     try {
       // Validate types - protocol-specific format check
-      if (typeof autoRepostOriginals !== 'boolean' || typeof autoRepostReposts !== 'boolean') {
+      if (
+        typeof autoRepostOriginals !== 'boolean'
+        || typeof autoRepostReposts !== 'boolean'
+        || (autoRepostNotOpen !== undefined && typeof autoRepostNotOpen !== 'boolean')
+      ) {
         throw new ValidationError('Invalid repost policy settings: expected boolean values');
       }
 
@@ -243,7 +249,7 @@ export default class ActivityPubMemberRoutes {
         return;
       }
 
-      await this.service.updateFollowPolicy(calendar, followId, autoRepostOriginals, autoRepostReposts);
+      await this.service.updateFollowPolicy(calendar, followId, autoRepostOriginals, autoRepostReposts, autoRepostNotOpen);
 
       // Fetch and return updated relationship
       const follows = await this.service.getFollowing(calendar);

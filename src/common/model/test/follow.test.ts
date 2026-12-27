@@ -156,6 +156,28 @@ describe('FollowingCalendar Model', () => {
     });
   });
 
+  describe('autoRepostNotOpen', () => {
+
+    it('should be off by default, in the constructor and in fromObject()', () => {
+      expect(new FollowingCalendar('follow-12', 'a@b.com', 'cal-1').autoRepostNotOpen).toBe(false);
+      expect(FollowingCalendar.fromObject({
+        id: 'follow-12',
+        calendarActorId: 'a@b.com',
+        calendarId: 'cal-1',
+      }).autoRepostNotOpen).toBe(false);
+    });
+
+    it('should survive a toObject()/fromObject() round trip beside calendarActorUuid', () => {
+      const follow = new FollowingCalendar('follow-13', 'a@b.com', 'cal-1', true, false, 'uuid-1', true);
+
+      const restored = FollowingCalendar.fromObject(follow.toObject());
+
+      expect(restored).toEqual(follow);
+      expect(restored.autoRepostNotOpen).toBe(true);
+      expect(restored.calendarActorUuid).toBe('uuid-1');
+    });
+  });
+
   describe('validation rules', () => {
 
     it('should validate that autoRepostReposts cannot be true if autoRepostOriginals is false', () => {
