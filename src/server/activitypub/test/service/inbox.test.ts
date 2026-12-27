@@ -22,9 +22,10 @@ import { EventEmitter } from 'events';
 
 import { Calendar } from '@/common/model/calendar';
 import ProcessInboxService from '@/server/activitypub/service/inbox';
-import { ActivityPubInboxMessageEntity, ActivityPubOutboxMessageEntity, FollowerCalendarEntity, FollowingCalendarEntity, SharedEventEntity } from '@/server/activitypub/entity/activitypub';
+import { ActivityPubInboxMessageEntity, ActivityPubOutboxMessageEntity, BlockedActorEntity, FollowerCalendarEntity, FollowingCalendarEntity, SharedEventEntity } from '@/server/activitypub/entity/activitypub';
 import CalendarInterface from '@/server/calendar/interface';
 import ModerationInterface from '@/server/moderation/interface';
+import { CalendarActorEntity } from '@/server/activitypub/entity/calendar_actor';
 import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
 import { ActivityPubActor, AS_PUBLIC } from '@/server/activitypub/model/base';
 
@@ -259,6 +260,10 @@ describe('processInboxMessage', () => {
       updatedAt: new Date(),
     };
     sandbox.stub(testService.remoteCalendarService, 'findOrCreateByActorUri').resolves(mockRemoteCalendar);
+
+    // The sender is not blocked
+    sandbox.stub(BlockedActorEntity, 'count').resolves(0 as any);
+    sandbox.stub(CalendarActorEntity, 'findByPk').resolves(null);
 
     // Mock FollowerCalendarEntity to simulate no existing follower
     const _findOneStub = sandbox.stub(FollowerCalendarEntity, 'findOne').resolves(null);

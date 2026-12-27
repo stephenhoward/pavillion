@@ -1,12 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import sinon from 'sinon';
+import { Transaction } from 'sequelize';
 import { v4 as uuidv4 } from 'uuid';
 import config from 'config';
 
-const { warnMock, errorMock } = vi.hoisted(() => ({ warnMock: vi.fn(), errorMock: vi.fn() }));
+const { infoMock, warnMock, errorMock } = vi.hoisted(() => ({ infoMock: vi.fn(), warnMock: vi.fn(), errorMock: vi.fn() }));
 
 // The inbox service's logger is created at module scope and not exported, so
-// its warnings and errors are observed by wrapping the 'activitypub' child logger.
+// its info lines, warnings and errors are observed by wrapping the 'activitypub' child logger.
 vi.mock('@/server/common/helper/logger', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/server/common/helper/logger')>();
   return {
@@ -17,6 +18,7 @@ vi.mock('@/server/common/helper/logger', async (importOriginal) => {
         return real;
       }
       const wrapped = Object.create(real);
+      wrapped.info = infoMock;
       wrapped.warn = warnMock;
       wrapped.error = errorMock;
       return wrapped;
@@ -28,7 +30,7 @@ import ProcessInboxService from '@/server/activitypub/service/inbox';
 import * as remoteFetch from '@/server/activitypub/helper/remote-fetch';
 import * as rejectionLogger from '@/server/activitypub/helper/rejection-logger';
 import * as localEventObject from '@/server/activitypub/helper/local-event-object';
-import { FollowerCalendarEntity, FollowingCalendarEntity, ActivityPubInboxMessageEntity, ActivityPubOutboxMessageEntity, EventActivityEntity, SharedEventEntity, RepostDismissalEntity } from '@/server/activitypub/entity/activitypub';
+import { BlockedActorEntity, FollowerCalendarEntity, FollowingCalendarEntity, ActivityPubInboxMessageEntity, ActivityPubOutboxMessageEntity, EventActivityEntity, SharedEventEntity, RepostDismissalEntity } from '@/server/activitypub/entity/activitypub';
 import { CalendarActorEntity } from '@/server/activitypub/entity/calendar_actor';
 import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
 import FollowActivity from '@/server/activitypub/model/action/follow';
@@ -45,7 +47,7 @@ import { EventNotFoundError } from '@/common/exceptions/calendar';
 import { CalendarEntity } from '@/server/calendar/entity/calendar';
 import { EventEmitter } from 'events';
 import CalendarInterface from '@/server/calendar/interface';
-import { setupActivityPubSchema, teardownActivityPubSchema } from '@/server/common/test/helpers/database';
+import { failNextCommit, setupActivityPubSchema, teardownActivityPubSchema } from '@/server/common/test/helpers/database';
 
 // Private members these tests stub; a rename fails under `tsc` instead of at runtime.
 type InboxInternals = {
@@ -355,6 +357,162 @@ describe('ProcessInboxService - Follow Activity Processing', () => {
         expect((accepts[0].message as any).object.id).toBe(follow.id);
         expect((accepts[0].message as any).object.actor).toBe(actorUri);
         expect(followed).toEqual([]);
+      });
+    });
+
+    it('answers nothing when its transaction fails to commit', async () => {
+      const actorUri = 'https://remote.instance/calendars/remote-calendar';
+      // Resolved up front: findOrCreate would take the failing transaction.
+      const actor = await inboxService.remoteCalendarService.findOrCreateByActorUri(actorUri);
+      sandbox.stub(inboxService.remoteCalendarService, 'findOrCreateByActorUri').resolves(actor);
+      // SQLite shares one connection, so an outbox row written inside the
+      // transaction would roll back too; the emitted event still shows it.
+      const emitted = sandbox.spy(eventBus, 'emit');
+      failNextCommit(sandbox);
+
+      await expect(inboxService.processFollowAccount(testCalendar, new FollowActivity(actorUri, ActivityPubActor.actorUrl(testCalendar))))
+        .rejects.toThrow('commit failed');
+
+      expect(emitted.called).toBe(false);
+      expect(await ActivityPubOutboxMessageEntity.count()).toBe(0);
+      expect(await FollowerCalendarEntity.count()).toBe(0);
+    });
+
+    describe('from a blocked actor', () => {
+      const BLOCKED_URI = 'https://remote.instance/calendars/blocked';
+      let followed: unknown[];
+
+      const block = (calendarId: string | null) =>
+        BlockedActorEntity.create({ actor_uri: BLOCKED_URI, calendar_id: calendarId });
+      const followFrom = (actorUri: string) =>
+        new FollowActivity(actorUri, ActivityPubActor.actorUrl(testCalendar));
+      const queuedTypes = async () => (await ActivityPubOutboxMessageEntity.findAll()).map(row => row.type);
+
+      beforeEach(() => {
+        followed = [];
+        eventBus.on('activitypub:calendar:followed', (payload) => followed.push(payload));
+      });
+
+      const followerRow = async () => {
+        const actor = await CalendarActorEntity.create({
+          id: uuidv4(),
+          actor_type: 'remote',
+          calendar_id: null,
+          actor_uri: BLOCKED_URI,
+          remote_domain: 'remote.instance',
+          private_key: null,
+        });
+        return FollowerCalendarEntity.create({ id: uuidv4(), calendar_actor_id: actor.id, calendar_id: testCalendar.id });
+      };
+
+      // The leftover row is what makes the re-Accept branch reachable.
+      it("a blocked actor's Follow never reaches the re-Accept, even while a follower row remains", async () => {
+        await followerRow();
+        await block(testCalendar.id);
+
+        await inboxService.processFollowAccount(testCalendar, followFrom(BLOCKED_URI));
+
+        expect(await queuedTypes()).toEqual(['Reject']);
+        expect(await FollowerCalendarEntity.count()).toBe(1);
+        expect(await CalendarActorEntity.count()).toBe(1);
+        expect(followed).toEqual([]);
+      });
+
+      it('is rejected and stores nothing', async () => {
+        await block(testCalendar.id);
+        const follow = followFrom(BLOCKED_URI);
+
+        await inboxService.processFollowAccount(testCalendar, follow);
+
+        const rows = await ActivityPubOutboxMessageEntity.findAll();
+        expect(rows).toHaveLength(1);
+        expect(rows[0].type).toBe('Reject');
+        expect(rows[0].is_public).toBe(false);
+        expect((rows[0].message as any).object).toEqual({
+          id: follow.id,
+          type: 'Follow',
+          actor: BLOCKED_URI,
+          object: ActivityPubActor.actorUrl(testCalendar),
+        });
+        expect(await FollowerCalendarEntity.count()).toBe(0);
+        expect(await CalendarActorEntity.count()).toBe(0);
+        expect(followed).toEqual([]);
+      });
+
+      it('is rejected when the block lands after the first check', async () => {
+        const remoteCalendars = inboxService.remoteCalendarService;
+        const findOrCreate = remoteCalendars.findOrCreateByActorUri.bind(remoteCalendars);
+        sandbox.stub(remoteCalendars, 'findOrCreateByActorUri').callsFake(async (actorUri) => {
+          const actor = await findOrCreate(actorUri);
+          await block(testCalendar.id);
+          return actor;
+        });
+
+        await inboxService.processFollowAccount(testCalendar, followFrom(BLOCKED_URI));
+
+        expect(await queuedTypes()).toEqual(['Reject']);
+        expect(await FollowerCalendarEntity.count()).toBe(0);
+        expect(followed).toEqual([]);
+      });
+
+      // SQLite ignores row locks, so this checks the request and its order only.
+      it("is checked again after locking the follower's actor row", async () => {
+        const findActor = sandbox.spy(CalendarActorEntity, 'findByPk');
+        const checkBlocks = sandbox.spy(BlockedActorEntity, 'count');
+        const storeFollower = sandbox.spy(FollowerCalendarEntity, 'create');
+
+        await inboxService.processFollowAccount(testCalendar, followFrom(BLOCKED_URI));
+
+        const actor = await CalendarActorEntity.findOne({ where: { actor_uri: BLOCKED_URI } });
+        const locking = findActor.getCalls().filter(call => call.args[1]?.lock === Transaction.LOCK.NO_KEY_UPDATE);
+        expect(locking.map(call => call.args[0])).toEqual([actor!.id]);
+        const transaction = locking[0].args[1]?.transaction;
+        expect(transaction).toBeTruthy();
+        expect(checkBlocks.callCount).toBe(2);
+        expect(checkBlocks.secondCall.args[0]?.transaction).toBe(transaction);
+        expect(locking[0].calledBefore(checkBlocks.secondCall)).toBe(true);
+        expect(storeFollower.callCount).toBe(1);
+        expect(storeFollower.firstCall.args[1]?.transaction).toBe(transaction);
+      });
+
+      it('is not named in any log line above debug', async () => {
+        await block(testCalendar.id);
+        for (const mock of [infoMock, warnMock, errorMock]) {
+          mock.mockClear();
+        }
+
+        await inboxService.processFollowAccount(testCalendar, followFrom(BLOCKED_URI));
+
+        const logged = [infoMock, warnMock, errorMock].flatMap(mock => mock.mock.calls);
+        expect(logged).toHaveLength(1);
+        expect(JSON.stringify(logged)).not.toContain('remote.instance');
+      });
+
+      it.each([
+        ['an instance-wide block', BLOCKED_URI],
+        ['a different host case', 'https://REMOTE.instance/calendars/blocked'],
+        ['an explicit default port', 'https://remote.instance:443/calendars/blocked'],
+      ])('is rejected for %s', async (_, actorUri) => {
+        await block(null);
+
+        await inboxService.processFollowAccount(testCalendar, followFrom(actorUri));
+
+        expect(await queuedTypes()).toEqual(['Reject']);
+        expect(await FollowerCalendarEntity.count()).toBe(0);
+      });
+
+      it.each([
+        ["only another calendar blocked it", BLOCKED_URI],
+        ['the blocked actor is another one on its host', 'https://remote.instance/calendars/other'],
+      ])('is accepted when %s', async (_, actorUri) => {
+        const otherCalendarId = uuidv4();
+        await CalendarEntity.create({ id: otherCalendarId, url_name: 'other', account_id: uuidv4(), languages: 'en' });
+        await block(actorUri === BLOCKED_URI ? otherCalendarId : testCalendar.id);
+
+        await inboxService.processFollowAccount(testCalendar, followFrom(actorUri));
+
+        expect(await queuedTypes()).toEqual(['Accept']);
+        expect(followed).toHaveLength(1);
       });
     });
   });

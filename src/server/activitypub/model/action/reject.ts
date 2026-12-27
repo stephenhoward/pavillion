@@ -3,7 +3,8 @@ import { ActivityPubActivity } from '@/server/activitypub/model/base';
 
 /**
  * Represents a Reject activity in ActivityPub protocol.
- * Received when a peer refuses (or revokes) a Follow we sent.
+ * Received when a peer refuses (or revokes) a Follow we sent. Sent when a
+ * calendar here blocks a follower, or refuses a Follow from a blocked actor.
  */
 class RejectActivity extends ActivityPubActivity {
 

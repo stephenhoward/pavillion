@@ -1520,6 +1520,43 @@ describe('processOutboxMessage — explicit `to` honoring and per-type local dis
     expect(postStub.called, 'Accept: HTTP POST must not be used for local recipient').toBe(false);
   });
 
+  it.each([
+    { kind: 'remote', followerUri: 'https://remote.federation.test/calendars/follower' },
+    { kind: 'local', followerUri: 'https://local.federation.test/calendars/follower' },
+  ])('Reject: goes only to the $kind actor of the embedded Follow, never to followers', async ({ kind, followerUri }) => {
+    const message = ActivityPubOutboxMessageEntity.build({
+      calendar_id: TEST_CALENDAR_ID,
+      type: 'Reject',
+      message: {
+        '@context': 'https://www.w3.org/ns/activitystreams',
+        type: 'Reject',
+        actor: LOCAL_ACTOR_URL,
+        id: `${LOCAL_ACTOR_URL}/rejects/reject-1`,
+        object: { type: 'Follow', actor: followerUri, object: LOCAL_ACTOR_URL },
+      },
+    });
+
+    resolveLocalStub.resolves(kind === 'local' ? Calendar.fromObject({ id: 'local-cal-reject' }) : null);
+    sandbox.stub(service.calendarService, 'getCalendar').resolves(Calendar.fromObject({ id: TEST_CALENDAR_ID }));
+    const postStub = sandbox.stub(axios, 'post').resolves();
+    const updateStub = sandbox.stub(ActivityPubOutboxMessageEntity.prototype, 'update');
+    const getRecipientsStub = sandbox.stub(service, 'getRecipients');
+    const resolveStub = sandbox.stub(service, 'resolveInboxUrl').resolves(REMOTE_INBOX_URL);
+    stubSigning(service, sandbox);
+
+    await service.processOutboxMessage(message);
+
+    const dispatchStub = mockInbox.handleLocalActivityDispatch as sinon.SinonStub;
+    expect(getRecipientsStub.called).toBe(false);
+    expect(resolveLocalStub.calledOnceWith(followerUri)).toBe(true);
+    expect(dispatchStub.callCount).toBe(kind === 'local' ? 1 : 0);
+    expect(postStub.callCount).toBe(kind === 'remote' ? 1 : 0);
+    if (kind === 'remote') {
+      expect(resolveStub.calledOnceWith(followerUri)).toBe(true);
+    }
+    expect(updateStub.firstCall.args[0]['processed_status']).toBe('ok');
+  });
+
   it('Ignore: resolves the delivery recipient from the embedded Join actor and POSTs to it', async () => {
     // FEP-8a8e Join reply. The Ignore embeds the original Join; the Join's
     // `actor` (the sender) is the sole delivery recipient. This exercises the

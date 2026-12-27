@@ -38,6 +38,14 @@ class RemoteCalendarNotFoundError extends Error {
   }
 }
 
+class BlockedActorNotFoundError extends Error {
+  constructor(message?: string) {
+    super(message || 'Blocked actor not found');
+    this.name = 'BlockedActorNotFoundError';
+    Object.setPrototypeOf(this, BlockedActorNotFoundError.prototype);
+  }
+}
+
 // WebFinger/Federation Errors
 
 class RemoteDomainUnreachableError extends Error {
@@ -98,6 +106,7 @@ export {
   InvalidSharedEventUrlError,
   FollowRelationshipNotFoundError,
   RemoteCalendarNotFoundError,
+  BlockedActorNotFoundError,
   RemoteDomainUnreachableError,
   ActivityPubNotSupportedError,
   RemoteProfileFetchError,
