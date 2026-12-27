@@ -139,7 +139,7 @@ describe('HousekeepingStatus', () => {
       expect(meta).toEqual([drill.backupFilename, 'Some checks were skipped']);
     });
 
-    it('sits directly after the last backup card', async () => {
+    it('sits directly after the last backup card when no off-host copy is configured', async () => {
       mockDrill(drill);
 
       const wrapper = await mountExpanded();
