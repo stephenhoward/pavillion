@@ -6,9 +6,11 @@ import { DateTime } from 'luxon';
 import { Calendar } from '@/common/model/calendar';
 import { CalendarEvent, CalendarEventContent, CalendarEventSchedule } from '@/common/model/events';
 import { EventLocation } from '@/common/model/location';
+import { AS_PUBLIC } from '@/server/activitypub/model/base';
 import { NoteObject } from '@/server/activitypub/model/object/note';
 
 const domain = config.get<string>('domain');
+const followersUrl = `https://${domain}/calendars/mycal/followers`;
 
 describe('NoteObject', () => {
 
@@ -121,6 +123,25 @@ describe('NoteObject', () => {
 
       expect(result.content).toContain(base.startDate!.toISO()!);
       expect(result.content).not.toContain(cancellation.startDate!.toISO()!);
+    });
+
+  });
+
+  describe('toActivityPubObject() — audience', () => {
+
+    it.each([
+      { audience: 'open' as const, to: [AS_PUBLIC], cc: [followersUrl] },
+      { audience: 'not_open' as const, to: [followersUrl], cc: [AS_PUBLIC] },
+    ])('addresses the Note of a $audience event, without a label', ({ audience, to, cc }) => {
+      const event = new CalendarEvent('event-uuid', 'cal-uuid');
+      event.audience = audience;
+
+      const result = new NoteObject(new Calendar('cal-uuid', 'mycal'), event).toActivityPubObject();
+
+      expect(result.to).toEqual(to);
+      expect(result.cc).toEqual(cc);
+      expect(result).not.toHaveProperty('sc:audience');
+      expect(result).not.toHaveProperty('audience');
     });
 
   });

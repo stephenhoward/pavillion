@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import config from 'config';
 import { Calendar } from '@/common/model/calendar';
-import { ActivityPubActor } from '@/server/activitypub/model/base';
+import { ActivityPubActor, quietAddressing } from '@/server/activitypub/model/base';
 import CreateActivity from '@/server/activitypub/model/action/create';
 import DeleteActivity from '@/server/activitypub/model/action/delete';
 import UpdateActivity from '@/server/activitypub/model/action/update';
@@ -456,7 +456,7 @@ describe('Activity Model fromObject Null Checks', () => {
       expect(serialized['@context']).toEqual([
         'https://www.w3.org/ns/activitystreams',
         'https://w3id.org/fep/8a8e',
-        { pavillion: 'https://pavillion.social/ns/activitypub#' },
+        { pavillion: 'https://pavillion.social/ns/activitypub#', sc: 'http://schema.org#' },
       ]);
 
       // The embedded Follow is reduced to its identity reference
@@ -598,7 +598,7 @@ describe('Activity Model fromObject Null Checks', () => {
       expect(serialized['@context']).toEqual([
         'https://www.w3.org/ns/activitystreams',
         'https://w3id.org/fep/8a8e',
-        { pavillion: 'https://pavillion.social/ns/activitypub#' },
+        { pavillion: 'https://pavillion.social/ns/activitypub#', sc: 'http://schema.org#' },
       ]);
     });
     // The persisted inbox row is the whole outcome of an inbound Ignore, so
@@ -850,6 +850,35 @@ describe('ActivityPubActivity.addressPublic', () => {
     expect(serialized.to).toEqual([PUBLIC_URI]);
     expect(serialized.cc).toEqual(['https://example.com/calendars/cal/followers']);
     expect(serialized.published).toBeInstanceOf(Date);
+  });
+});
+
+describe('quietAddressing', () => {
+  it('puts the followers collection in to and as:Public in cc', () => {
+    expect(quietAddressing('https://example.com/calendars/cal/followers')).toEqual({
+      to: ['https://example.com/calendars/cal/followers'],
+      cc: [PUBLIC_URI],
+    });
+  });
+});
+
+describe('ActivityPubActivity.addressForAudience', () => {
+  const followersUrl = 'https://example.com/calendars/cal/followers';
+
+  it.each([
+    { audience: 'open' as const, to: [PUBLIC_URI], cc: [followersUrl] },
+    { audience: 'not_open' as const, to: [followersUrl], cc: [PUBLIC_URI] },
+  ])('addresses an activity for a $audience event and stamps published', ({ audience, to, cc }) => {
+    const activity = new DeleteActivity(
+      'https://example.com/calendars/cal',
+      'https://example.com/calendars/cal/events/abc',
+    );
+
+    expect(activity.addressForAudience(followersUrl, audience)).toBe(activity);
+
+    expect(activity.to).toEqual(to);
+    expect(activity.cc).toEqual(cc);
+    expect(activity.published).toBeInstanceOf(Date);
   });
 });
 

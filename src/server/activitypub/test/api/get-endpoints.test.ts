@@ -91,7 +91,7 @@ describe('GET /calendars/:urlname/events/:eventid', () => {
     expect(result['@context']).toEqual([
       'https://www.w3.org/ns/activitystreams',
       'https://w3id.org/fep/8a8e',
-      { pavillion: 'https://pavillion.social/ns/activitypub#' },
+      { pavillion: 'https://pavillion.social/ns/activitypub#', sc: 'http://schema.org#' },
     ]);
     // Verify pavillion extensions are present
     expect(result['pavillion:content']).toBeDefined();
@@ -283,7 +283,7 @@ describe('GET /calendars/:urlname/events/:eventid/note', () => {
     expect(result['@context']).toEqual([
       'https://www.w3.org/ns/activitystreams',
       'https://w3id.org/fep/8a8e',
-      { pavillion: 'https://pavillion.social/ns/activitypub#' },
+      { pavillion: 'https://pavillion.social/ns/activitypub#', sc: 'http://schema.org#' },
     ]);
   });
 
@@ -416,7 +416,7 @@ describe('GET /calendars/:urlname/series/:seriesid', () => {
     expect(result['@context']).toEqual([
       'https://www.w3.org/ns/activitystreams',
       'https://w3id.org/fep/8a8e',
-      { pavillion: 'https://pavillion.social/ns/activitypub#' },
+      { pavillion: 'https://pavillion.social/ns/activitypub#', sc: 'http://schema.org#' },
     ]);
     expect(result['pavillion:content']).toBeDefined();
   });
@@ -497,7 +497,7 @@ describe('GET /calendars/:urlname/series (collection)', () => {
     expect(result['@context']).toEqual([
       'https://www.w3.org/ns/activitystreams',
       'https://w3id.org/fep/8a8e',
-      { pavillion: 'https://pavillion.social/ns/activitypub#' },
+      { pavillion: 'https://pavillion.social/ns/activitypub#', sc: 'http://schema.org#' },
     ]);
 
     // Verify items are serialized via toActivityPubObject, not raw instances

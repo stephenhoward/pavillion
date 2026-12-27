@@ -21,9 +21,11 @@ import { EventSeries } from '@/common/model/event_series';
 import { EventSeriesContent } from '@/common/model/event_series_content';
 import { EventLocation, EventLocationContent, EventLocationSpace, EventLocationSpaceContent } from '@/common/model/location';
 import { Media } from '@/common/model/media';
+import { AS_PUBLIC } from '@/server/activitypub/model/base';
 import { EventObject } from '@/server/activitypub/model/object/event';
 
 const domain = config.get<string>('domain');
+const followersUrl = `https://${domain}/calendars/mycal/followers`;
 
 describe('EventObject', () => {
 
@@ -199,6 +201,21 @@ describe('EventObject', () => {
   });
 
   describe('toActivityPubObject()', () => {
+
+    it.each([
+      { audience: 'open' as const, to: [AS_PUBLIC], cc: [followersUrl] },
+      { audience: 'not_open' as const, to: [followersUrl], cc: [AS_PUBLIC] },
+    ])('addresses and labels a $audience event', ({ audience, to, cc }) => {
+      const event = new CalendarEvent('event-uuid', 'cal-uuid');
+      event.audience = audience;
+
+      const result = new EventObject(new Calendar('cal-uuid', 'mycal'), event).toActivityPubObject();
+
+      expect(result.to).toEqual(to);
+      expect(result.cc).toEqual(cc);
+      expect(result['sc:audience']).toEqual({ type: 'sc:Audience', 'sc:audienceType': audience });
+      expect(result).not.toHaveProperty('audience');
+    });
 
     it('should serialize a basic event with standard AS properties', () => {
       const calendar = new Calendar('calendar-uuid', 'mycal');

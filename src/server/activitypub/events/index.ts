@@ -16,6 +16,7 @@ import ActivityPubInterface from '../interface';
 import CreateActivity from '../model/action/create';
 import UpdateActivity from '../model/action/update';
 import DeleteActivity from '../model/action/delete';
+import { ActivityPubActor } from '../model/base';
 import { EventObject } from '../model/object/event';
 import { NoteObject } from '../model/object/note';
 import { ActivityPubOutboxMessageEntity, ActivityPubInboxMessageEntity } from '@/server/activitypub/entity/activitypub';
@@ -34,7 +35,7 @@ import { Account } from '@/common/model/account';
 import { logError } from '@/server/common/helper/error-logger';
 import { guardEventHandler, type HandlerOutcome } from '@/server/common/helper/guard-event-handler';
 import { Calendar } from '@/common/model/calendar';
-import type { EventStatus } from '@/common/model/events';
+import type { CalendarEvent } from '@/common/model/events';
 import { createLogger } from '@/server/common/helper/logger';
 
 const logger = createLogger('activitypub');
@@ -218,24 +219,26 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
   }
 
   /**
-   * The stored status of the event a Create or Update handler is about to
-   * federate, or null when the event has been deleted since it was emitted.
+   * The stored status and audience of the event a Create or Update handler is
+   * about to federate, or null when the event has been deleted since it was
+   * emitted.
    *
    * The payload's copy can be older than the row. An edit emits the event as
-   * it read it before its transaction, so a cancel committed meanwhile is
-   * missing from it; and on PostgreSQL the handler can wait behind
-   * {@link MAX_CONCURRENT_EVENT_HANDLERS} for the length of a backlog.
+   * it read it before its transaction, so a cancel or an audience change
+   * committed meanwhile is missing from it; and on PostgreSQL the handler can
+   * wait behind {@link MAX_CONCURRENT_EVENT_HANDLERS} for the length of a
+   * backlog.
    *
    * The read and the outbox writes that follow are not atomic: a delete or
    * cancel committed between them still lets one older Create or Update
    * through.
    */
-  private async currentStatus(eventId: string): Promise<EventStatus | null> {
-    const status = await this.calendarInterface.getEventStatus(eventId);
-    if (status === null) {
+  private async currentState(eventId: string): Promise<Pick<CalendarEvent, 'status' | 'audience'> | null> {
+    const state = await this.calendarInterface.getStoredEventState(eventId);
+    if (state === null) {
       logger.debug({ eventId }, '[ActivityPub] Event deleted before its lifecycle handler ran; not federating');
     }
-    return status;
+    return state;
   }
 
   /**
@@ -246,18 +249,19 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
    * remote create would trigger an outbound Create back to federation,
    * creating a loop. Mirrors the handleEventUpdated guard. Also returns
    * without writing when the event was deleted before this handler ran
-   * (see {@link currentStatus}).
+   * (see {@link currentState}).
    */
   private async handleEventCreated(payload: ActivityPubEventCreatedPayload): Promise<void> {
     if (!payload.calendar) {
       return;
     }
-    const status = await this.currentStatus(payload.event.id);
-    if (status === null) {
+    const state = await this.currentState(payload.event.id);
+    if (state === null) {
       return;
     }
 
     const actorUrl = await this.service.actorUrl(payload.calendar);
+    const followersUrl = ActivityPubActor.followersUrl(payload.calendar);
     const eventUrl = EventObject.eventUrl(payload.calendar, payload.event);
 
     // Ensure the AP identity for this event exists before dispatching.
@@ -300,8 +304,8 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
       payload.calendar,
       new CreateActivity(
         actorUrl,
-        new EventObject(payload.calendar, payload.event, status),
-      ).addressPublic(`${actorUrl}/followers`),
+        new EventObject(payload.calendar, payload.event, state),
+      ).addressForAudience(followersUrl, state.audience),
     );
 
     // Paired Create(Note) emission for Mastodon-class peers that ignore
@@ -311,8 +315,8 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
       payload.calendar,
       new CreateActivity(
         actorUrl,
-        new NoteObject(payload.calendar, payload.event),
-      ).addressPublic(`${actorUrl}/followers`),
+        new NoteObject(payload.calendar, payload.event, { audience: state.audience }),
+      ).addressForAudience(followersUrl, state.audience),
     );
   }
 
@@ -323,24 +327,25 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
    * Without this guard, processing a remote update would trigger an outbound
    * Update back to federation, creating an infinite loop. Also returns
    * without writing when the event was deleted before this handler ran
-   * (see {@link currentStatus}).
+   * (see {@link currentState}).
    */
   private async handleEventUpdated(payload: ActivityPubEventUpdatedPayload): Promise<void> {
     if (!payload.calendar) {
       return;
     }
-    const status = await this.currentStatus(payload.event.id);
-    if (status === null) {
+    const state = await this.currentState(payload.event.id);
+    if (state === null) {
       return;
     }
 
     const actorUrl = await this.service.actorUrl(payload.calendar);
+    const followersUrl = ActivityPubActor.followersUrl(payload.calendar);
     await this.service.addToOutbox(
       payload.calendar,
       new UpdateActivity(
         actorUrl,
-        new EventObject(payload.calendar, payload.event, status),
-      ).addressPublic(`${actorUrl}/followers`),
+        new EventObject(payload.calendar, payload.event, state),
+      ).addressForAudience(followersUrl, state.audience),
     );
 
     // Paired Update(Note) emission so Mastodon-class peers see edits reflected
@@ -349,19 +354,20 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
       payload.calendar,
       new UpdateActivity(
         actorUrl,
-        new NoteObject(payload.calendar, payload.event),
-      ).addressPublic(`${actorUrl}/followers`),
+        new NoteObject(payload.calendar, payload.event, { audience: state.audience }),
+      ).addressForAudience(followersUrl, state.audience),
     );
   }
 
   private async handleEventDeleted(payload: ActivityPubEventDeletedPayload): Promise<void> {
     const actorUrl = await this.service.actorUrl(payload.calendar);
+    const followersUrl = ActivityPubActor.followersUrl(payload.calendar);
     await this.service.addToOutbox(
       payload.calendar,
       new DeleteActivity(
         actorUrl,
         EventObject.eventUrl(payload.calendar, payload.event),
-      ).addressPublic(`${actorUrl}/followers`),
+      ).addressForAudience(followersUrl, payload.event.audience),
     );
 
     // Paired Delete(Note) emission. Uses the Note IRI string form because
@@ -372,7 +378,7 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
       new DeleteActivity(
         actorUrl,
         NoteObject.noteUrl(payload.calendar, payload.event),
-      ).addressPublic(`${actorUrl}/followers`),
+      ).addressForAudience(followersUrl, payload.event.audience),
     );
   }
 
