@@ -4,7 +4,7 @@ import { DateTime } from 'luxon';
 import i18next from 'i18next';
 import { createPinia, setActivePinia } from 'pinia';
 import { useEventEditor } from '@/client/composables/useEventEditor';
-import { CalendarEvent, CalendarEventSchedule, EventFrequency } from '@/common/model/events';
+import { CalendarEvent, CalendarEventSchedule, EVENT_AUDIENCE_VALUES, EventFrequency } from '@/common/model/events';
 import { Calendar } from '@/common/model/calendar';
 import { EventCategory } from '@/common/model/event_category';
 import { EventLocation } from '@/common/model/location';
@@ -250,6 +250,39 @@ describe('useEventEditor', () => {
       expect(state.event?.content('fr')).toBeDefined();
     });
 
+    it.each(EVENT_AUDIENCE_VALUES)('should start a new event on the calendar default audience %s', async (audience) => {
+      const calendar = new Calendar('cal-1', 'test-calendar');
+      calendar.defaultEventAudience = audience;
+
+      sandbox.stub(CalendarService.prototype, 'loadCalendars').resolves([calendar]);
+
+      const { state, initializeEvent } = useEventEditor();
+
+      await initializeEvent();
+
+      expect(state.event?.audience).toBe(audience);
+    });
+
+    it('should keep the audience when the calendar changes later, and save it', async () => {
+      const calendar1 = new Calendar('cal-1', 'calendar-1');
+      calendar1.defaultEventAudience = 'not_open';
+      const calendar2 = new Calendar('cal-2', 'calendar-2');
+
+      sandbox.stub(CalendarService.prototype, 'loadCalendars').resolves([calendar1, calendar2]);
+      const saveStub = sandbox.stub(EventService.prototype, 'saveEvent').resolves(new CalendarEvent('event-123', 'cal-2'));
+
+      const { state, initializeEvent, saveEvent } = useEventEditor();
+
+      await initializeEvent();
+      state.event!.calendarId = 'cal-2';
+      state.event!.content('en').name = 'Test Event';
+      state.event!.schedules[0].startDate = DateTime.now();
+      await saveEvent((key: string) => key);
+
+      expect(saveStub.firstCall.args[0].calendarId).toBe('cal-2');
+      expect(saveStub.firstCall.args[0].audience).toBe('not_open');
+    });
+
     it('should redirect to calendars when no calendars available', async () => {
       sandbox.stub(CalendarService.prototype, 'loadCalendars').resolves([]);
 
@@ -280,6 +313,23 @@ describe('useEventEditor', () => {
       expect(state.event).not.toBeNull();
       expect(state.event?.id).toBe('event-123');
       expect(state.event?.content('en').name).toBe('Test Event');
+    });
+
+    it.each(EVENT_AUDIENCE_VALUES)('should keep the stored audience %s whatever the calendar default', async (audience) => {
+      const calendar = new Calendar('cal-1', 'test-calendar');
+      calendar.defaultEventAudience = audience === 'open' ? 'not_open' : 'open';
+      const event = new CalendarEvent('event-123', 'cal-1');
+      event.audience = audience;
+
+      sandbox.stub(CalendarService.prototype, 'loadCalendars').resolves([calendar]);
+      sandbox.stub(ModelService, 'getModel').resolves(event.toObject());
+      sandbox.stub(CategoryService.prototype, 'getEventCategories').resolves([]);
+
+      const { state, initializeEvent } = useEventEditor();
+
+      await initializeEvent('event-123');
+
+      expect(state.event?.audience).toBe(audience);
     });
 
     it('should load event categories in edit mode', async () => {
@@ -479,6 +529,31 @@ describe('useEventEditor', () => {
 
       expect(state.event!.schedules).toHaveLength(1);
       expect(state.event!.schedules.every(s => !s.isExclusion)).toBe(true);
+    });
+  });
+
+  describe('Audience of a duplicate', () => {
+    it('should keep the source event audience over the calendar default', async () => {
+      mockRoute.query.from = 'source-event-123';
+      const actual = await vi.importActual<typeof import('@/client/composables/useEventDuplication')>('@/client/composables/useEventDuplication');
+      mockStripEventForDuplication.mockImplementationOnce(actual.useEventDuplication().stripEventForDuplication);
+
+      const calendar = new Calendar('cal-1', 'test-calendar');
+      calendar.defaultEventAudience = 'open';
+      const sourceEvent = new CalendarEvent('source-event-123', 'cal-1');
+      sourceEvent.content('en').name = 'Members Meeting';
+      sourceEvent.audience = 'not_open';
+
+      sandbox.stub(CalendarService.prototype, 'loadCalendars').resolves([calendar]);
+      sandbox.stub(ModelService, 'getModel').resolves(sourceEvent.toObject());
+      sandbox.stub(CategoryService.prototype, 'getEventCategories').resolves([]);
+
+      const { state, initializeEvent } = useEventEditor();
+
+      await initializeEvent();
+
+      expect(state.event!.id).not.toBe('source-event-123');
+      expect(state.event!.audience).toBe('not_open');
     });
   });
 

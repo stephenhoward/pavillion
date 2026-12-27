@@ -20,6 +20,8 @@
  *     build error. Promoting the `.field-*` primitives to standalone global
  *     classes would remove this coupling for it and for any future shared
  *     component; see the follow-up bead.
+ *   - common/audience-radio-group.vue — the same arrangement, for its
+ *     `.field-help` line.
  *
  * The `.form-group` / `.form-input` / `.form-textarea` system used by
  * `admin/settings.vue` and `common/create-location-form.vue` is intentionally

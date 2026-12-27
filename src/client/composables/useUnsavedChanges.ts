@@ -39,6 +39,7 @@ export function useUnsavedChanges() {
     // Create a serializable snapshot of the event data
     return JSON.stringify({
       calendarId: event.calendarId,
+      audience: event.audience,
       contents: contentEntries,
       location: event.location ? {
         name: event.location.name || '',

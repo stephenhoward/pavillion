@@ -196,6 +196,7 @@ export function useEventEditor(defaultLanguage: string = 'en') {
     event.addSchedule();
     if (calendar) {
       event.calendarId = calendar.id;
+      event.audience = calendar.defaultEventAudience;
     }
     // Pre-populate default language content to avoid triggering dirty state when template renders
     event.content(defaultLanguage);
