@@ -211,6 +211,13 @@ describe('Event Duplication System', () => {
       expect(duplicatedEvent.categories[0].content('en').name).toBe('Test Category');
     });
 
+    it('should keep the source event audience', () => {
+      const originalEvent = createFullTestEvent();
+      originalEvent.audience = 'not_open';
+
+      expect(EventService.prepareEventForDuplication(originalEvent).audience).toBe('not_open');
+    });
+
     it('should handle event with minimal data', () => {
       const originalEvent = new CalendarEvent('event-id', 'calendar-id');
       const duplicatedEvent = EventService.prepareEventForDuplication(originalEvent);

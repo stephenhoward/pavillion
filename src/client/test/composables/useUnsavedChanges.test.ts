@@ -134,6 +134,16 @@ describe('useUnsavedChanges', () => {
       expect(isDirty).toBe(true);
     });
 
+    it('should include audience in snapshot', async () => {
+      await composable.initializeSnapshot(mockEvent, [], null);
+
+      mockEvent.audience = 'not_open';
+      expect(composable.checkDirtyState(mockEvent, [], null)).toBe(true);
+
+      mockEvent.audience = 'open';
+      expect(composable.checkDirtyState(mockEvent, [], null)).toBe(false);
+    });
+
     it('should include categories in snapshot (sorted)', async () => {
       const selectedCategories = ['cat-3', 'cat-1', 'cat-2'];
 

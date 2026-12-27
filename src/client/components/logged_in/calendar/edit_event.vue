@@ -198,7 +198,11 @@ form {
   gap: 0.75rem;
 }
 
-.section-header {
+/*
+ * :deep() on the header and card lets AudienceRadioGroup, which renders its own
+ * heading and options, take the same look through its class props.
+ */
+.editor-section :deep(.section-header) {
   margin: 0;
   padding: 0;
   font-size: 0.75rem;
@@ -212,7 +216,7 @@ form {
   }
 }
 
-.section-card {
+.editor-section :deep(.section-card) {
   background: white;
   border: 1px solid var(--pav-color-stone-200);
   border-radius: 0.5rem;
@@ -831,6 +835,16 @@ form {
             </div>
           </section>
 
+          <!-- AUDIENCE Section -->
+          <section class="editor-section">
+            <AudienceRadioGroup
+              v-model="editorState.event.audience"
+              :legend="t('audience_section')"
+              heading-class="section-header"
+              options-class="section-card"
+            />
+          </section>
+
           <!-- LOCATION Section -->
           <section class="editor-section">
             <h2 class="section-header">{{ t('location_section') }}</h2>
@@ -1180,6 +1194,7 @@ import { browserTimezone, formatTimezone, timezoneOptions } from './event-zones'
 import { eventHasNoDates } from './recurrence-occurrences';
 import EventCancellationsPanel from './EventCancellationsPanel.vue';
 import SingleEventCancelControl from './SingleEventCancelControl.vue';
+import AudienceRadioGroup from '@/client/components/common/audience-radio-group.vue';
 import languagePicker from '@/client/components/common/language-picker.vue';
 import ImageUpload from '@/client/components/common/media/image-upload.vue';
 import ImageWorkspace from '@/client/components/common/media/image-workspace.vue';
@@ -1729,6 +1744,16 @@ watch(
     }
   },
   { deep: true },
+);
+
+// Also watch the audience answer
+watch(
+  () => editorState.event?.audience,
+  () => {
+    if (snapshotReady.value && editorState.event) {
+      isDirty.value = checkDirtyState(editorState.event, selectedCategories.value, mediaId.value);
+    }
+  },
 );
 
 // Also watch schedule changes

@@ -207,6 +207,31 @@ describe('Unsaved Changes Detection', () => {
     });
   });
 
+  describe('audience question', () => {
+    it('starts on the calendar default, and changing only the answer sets isDirty', async () => {
+      const calendar = new Calendar('testCalendarId', 'testName');
+      calendar.addContent({ language: 'en', name: 'Test Calendar', description: '' });
+      calendar.defaultEventAudience = 'not_open';
+
+      const { wrapper } = await mountEditorOnRoute('/event', [calendar]);
+      currentWrapper = wrapper;
+      const vm = wrapper.vm as any;
+      await waitForSnapshotReady(vm);
+
+      const openRadio = wrapper.find<HTMLInputElement>('input[type="radio"][value="open"]');
+      const notOpenRadio = wrapper.find<HTMLInputElement>('input[type="radio"][value="not_open"]');
+      expect(notOpenRadio.element.checked).toBe(true);
+      expect(vm.isDirty).toBe(false);
+
+      // No manual checkDirtyState() here: the editor's own watcher must notice.
+      await openRadio.setValue();
+      await nextTick();
+
+      expect(vm.state.event.audience).toBe('open');
+      expect(vm.isDirty).toBe(true);
+    });
+  });
+
   describe('Confirmation dialog behavior', () => {
     it('showUnsavedChangesDialog should be false initially', async () => {
       const calendar = new Calendar('testCalendarId', 'testName');
