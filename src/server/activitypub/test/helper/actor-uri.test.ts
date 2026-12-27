@@ -338,6 +338,21 @@ describe('canonicalActorUri', () => {
     expect(canonicalActorUri('https://remote.example/users/alice/')).toBe('https://remote.example/users/alice/');
   });
 
+  it('should drop one trailing dot from the host and keep the port', () => {
+    expect(canonicalActorUri('https://remote.example./users/alice')).toBe('https://remote.example/users/alice');
+    expect(canonicalActorUri('https://remote.example.:8443/users/alice')).toBe('https://remote.example:8443/users/alice');
+  });
+
+  it('should give an IDN host and its punycode form one result', () => {
+    expect(canonicalActorUri('https://bücher.example/users/alice')).toBe('https://xn--bcher-kva.example/users/alice');
+    expect(canonicalActorUri('https://xn--bcher-kva.example/users/alice')).toBe('https://xn--bcher-kva.example/users/alice');
+  });
+
+  it('should keep a percent-encoded path distinct from its decoded form', () => {
+    expect(canonicalActorUri('https://remote.example/users/%61lice')).toBe('https://remote.example/users/%61lice');
+    expect(canonicalActorUri('https://remote.example/users/alice')).toBe('https://remote.example/users/alice');
+  });
+
   it('should return its own output unchanged', () => {
     const canonical = canonicalActorUri('HTTPS://Remote.example:443/users/Zoë?a=B#c');
 
@@ -350,6 +365,9 @@ describe('canonicalActorUri', () => {
     ['a string that is not a URL', 'not-a-url'],
     ['plain HTTP on a remote host', 'http://remote.example/users/alice'],
     ['another protocol', 'ftp://remote.example/users/alice'],
+    ['a username and password', 'https://user:secret@remote.example/users/alice'],
+    ['a username alone', 'https://user@remote.example/users/alice'],
+    ['a password alone', 'https://:secret@remote.example/users/alice'],
   ])('should return null for %s', (_label, uri) => {
     expect(canonicalActorUri(uri)).toBeNull();
   });

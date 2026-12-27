@@ -270,7 +270,20 @@ describe('BlockedActorEntity', () => {
     expect(model.actorUri).toBe(actorUri);
     expect(model.actorIdentifier).toBe('events@remote.example');
     expect(model.calendarId).toBe(calendarId);
-    expect(model.createdAt).toBeInstanceOf(Date);
+    expect(created.createdAt).toBeInstanceOf(Date);
+    expect(model.createdAt).toEqual(created.createdAt);
+  });
+
+  it('stores a calendar block from the model under that calendar', async () => {
+    const id = uuidv4();
+    await BlockedActorEntity.fromModel(
+      new BlockedActor(id, actorUri, 'events@remote.example', calendarId, new Date()),
+    ).save();
+
+    const stored = await BlockedActorEntity.findByPk(id);
+
+    expect(stored!.actor_uri).toBe(actorUri);
+    expect(stored!.calendar_id).toBe(calendarId);
   });
 
   it('stores an instance-wide block from the model with a null calendar', async () => {

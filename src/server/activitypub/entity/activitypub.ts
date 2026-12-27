@@ -1,4 +1,4 @@
-import { Model, Table, Column, PrimaryKey, BelongsTo, DataType, ForeignKey, Index } from 'sequelize-typescript';
+import { Model, Table, Column, PrimaryKey, BelongsTo, DataType, ForeignKey, Index, CreatedAt } from 'sequelize-typescript';
 
 import { event_activity } from '@/common/model/events';
 import { FollowingCalendar, FollowerCalendar, BlockedActor } from '@/common/model/follow';
@@ -386,6 +386,7 @@ class BlockedActorEntity extends Model {
   declare calendar_id: string | null;
 
   /** When the actor was blocked. */
+  @CreatedAt
   declare createdAt: Date;
 
   @BelongsTo(() => CalendarEntity, { foreignKey: 'calendar_id', onDelete: 'CASCADE' })
