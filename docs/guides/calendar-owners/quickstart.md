@@ -82,7 +82,7 @@ Categories are how visitors filter your public page (`Show only Sports events`) 
 
 **Date & time.** Set the start and end. For this first event, pick a date within the next week or two so it shows up immediately on the public page you're about to share — you can always add further-out events afterwards. Leave it as a single occurrence for now — no recurrence rules. If your event repeats on a schedule, recurrence handles that, but it's easier to learn the editor on a one-off first.
 
-When the form is filled in, click <Btn>Save Changes</Btn> in the page header. The event is now published — Pavillion doesn't have a draft state. If you change your mind, you can edit, cancel, or delete it from the events list.
+When the form is filled in, click <Btn>Save Changes</Btn> in the page header. The event is now published — Pavillion doesn't have a draft state. If you change your mind, you can delete it from the events list, or open it in the editor to change it or [cancel it](./cancel-event).
 
 ## Step 5: See what visitors see
 

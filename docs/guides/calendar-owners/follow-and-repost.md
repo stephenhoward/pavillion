@@ -56,6 +56,8 @@ The button on that event in your feed now reads **Reposted**, in green. To unpub
 
 Publishing by hand is the right pace when you want editorial control over what lands on your calendar. You see a steady stream of incoming events, you decide which ones serve your community, and pick those.
 
+If the calendar that owns an event you reposted cancels it, the event shows as **Cancelled** on your public page too. A calendar on another instance that has the event only through a repost, without following the calendar that owns it, isn't told about the cancellation. [What other calendars see](./cancel-event#what-other-calendars-see) has the details.
+
 ## Let rules publish for you
 
 If the calendar you're connected to posts the kind of events you'd publish almost every time anyway, you can let a rule do it for you. From the **Following** tab, find the connection's row and use the toggles in its right-hand column. There are two, in nesting order:
@@ -90,7 +92,7 @@ If you want your events on your town's community calendar, that calendar has to 
 
 So send the curator your calendar's public address, in the form `calendar-name@domain.example`, and ask them to follow it. See [Find calendars worth connecting to](#find-calendars-worth-connecting-to) for how addresses work.
 
-The <Btn>Inbox</Btn> in the main navigation tells you when a calendar follows yours and when one of your events is reposted. A change you make to an event reaches the calendars that reposted it. The curator decides what their calendar lists, and if they unpost one of your events, it stays unposted.
+The <Btn>Inbox</Btn> in the main navigation tells you when a calendar follows yours and when one of your events is reposted. A change you make to an event, including cancelling it, reaches the calendars that follow yours and reposted it. The curator decides what their calendar lists, and if they unpost one of your events, it stays unposted.
 
 ## Aggregation vs. curation: a framing decision
 

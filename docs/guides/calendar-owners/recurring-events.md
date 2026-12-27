@@ -57,8 +57,8 @@ For a recurring event, the editor shows a <Btn>Manage cancellations</Btn> button
 
 To cancel one occurrence, find its card and click <Btn>Cancel</Btn>. A confirmation titled with the date (**Cancel {date}?**, with the occurrence's date filled in) opens, with one decision to consider — a **Hide from public** toggle:
 
-- **Off (the default): show as cancelled.** The occurrence stays on the calendar. Visitors and any calendar reposting from yours still see it, but it's marked **Cancelled**. This is the right choice for an event that *was* announced and that people might be planning to attend — this lets them know the meeting they had on their calendar isn't happening.
-- **On: hide from public.** The occurrence is removed from the public page and from any calendar reposting from yours. This is the right choice for occurrences that haven't been visible long enough for anyone to be planning around them — for example, a brand-new recurring event where you want to skip an upcoming holiday week before the public page has had time to surface the schedule.
+- **Off (the default): show as cancelled.** The occurrence stays on the calendar. Visitors to your calendar, and to calendars that follow yours and reposted the event, still see it, but it's marked **Cancelled**. This is the right choice for an event that *was* announced and that people might be planning to attend — this lets them know the meeting they had on their calendar isn't happening.
+- **On: hide from public.** The occurrence is removed from your public page and from calendars that follow yours and reposted the event. This is the right choice for occurrences that haven't been visible long enough for anyone to be planning around them — for example, a brand-new recurring event where you want to skip an upcoming holiday week before the public page has had time to surface the schedule.
 
 Confirm with <Btn>Cancel this date</Btn>, or click <Btn>Keep it</Btn> to back out. The cancellation takes effect right away, even if you leave the editor without saving. The card now shows a **Cancelled** or **Hidden** badge, and its button changes to <Btn>Restore</Btn>. If you change your mind, click <Btn>Restore</Btn> to bring the occurrence back; that's immediate, no confirmation needed.
 
@@ -70,10 +70,10 @@ If the event will happen but at a different time or place, you don't want a bare
 
 When a recurring program runs its course — the eight-week class wraps, the seasonal series ends — wind it down by setting an end on the schedule rather than deleting the event. Click <Btn>Edit recurrence</Btn> on the schedule. In the **ends** section, switch from *never* to either *after [N] occurrences* or *on [date]*. Click <Btn>Done</Btn> and save the event.
 
-Past occurrences stay on the calendar as history. No new dates appear after the end. People who attended in the past — and any calendar that reposted from yours — see the same record they always did.
+Past occurrences stay on the calendar as history. No new dates appear after the end. People who attended in the past, and calendars that follow yours and reposted the event, see the same record they always did.
 
 ::: tip <Lightbulb /> A note on shortening the end of a recurrence.
-If you set the end date earlier than what's already been published, occurrences past that new end date disappear from the public page and from reposting calendars. People who had those occurrences on their personal calendar may end up confused. If the recurrence is being shortened because plans changed, consider cancelling the affected occurrences with a "show as cancelled" instead — visitors get to see *that* the dates were dropped rather than have them quietly vanish.
+If you set the end date earlier than what's already been published, occurrences past that new end date disappear from your public page and from calendars that follow yours and reposted the event. People who had those occurrences on their personal calendar may end up confused. If the recurrence is being shortened because plans changed, consider cancelling the affected occurrences with a "show as cancelled" instead — visitors get to see *that* the dates were dropped rather than have them quietly vanish.
 :::
 
 ## When recurrence isn't the right tool
