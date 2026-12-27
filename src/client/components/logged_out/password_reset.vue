@@ -1,46 +1,31 @@
 <template>
-  <!-- Code Entry Step -->
-  <form
-    v-if="!state.codeValidated"
-    class="welcome-card"
-    @submit.prevent="submitResetCode"
-    novalidate
-  >
-    <h3>{{ t('check_email_title') }}</h3>
-    <p class="instructions">{{ t('check_email') }} {{ state.email }}.</p>
+  <!-- Check in flight -->
+  <div v-if="state.status === 'checking'" class="welcome-card">
+    <p class="confirm-message" role="status" aria-live="polite">{{ t('checking') }}</p>
+  </div>
 
-    <ErrorAlert id="reset-code-error" :error="state.form_error ? translateError(state.form_error) : ''" />
-
-    <div class="form-stack">
-      <label for="reset-code" class="sr-only">{{ t('reset_code') }}</label>
-      <input
-        type="text"
-        id="reset-code"
-        class="auth-field"
-        :placeholder="t('reset_code')"
-        v-model="state.reset_code"
-        :aria-invalid="state.form_error ? 'true' : 'false'"
-        :aria-describedby="state.form_error ? 'reset-code-error' : undefined"
-        autocomplete="one-time-code"
-        required
-      />
-
-      <button
-        class="btn btn--pill btn--primary"
-        type="submit"
-        :aria-describedby="state.form_error ? 'reset-code-error' : undefined"
-      >
-        {{ t('reset_button') }}
-      </button>
-    </div>
+  <!-- Refused link, or no code in the address -->
+  <div v-else-if="state.status === 'invalid'" class="welcome-card">
+    <h3 ref="resultHeading" tabindex="-1">{{ t('invalid_link_title') }}</h3>
+    <p class="instructions" role="alert">{{ t('invalid_link') }}</p>
 
     <router-link
       class="forgot"
-      :to="{ name: 'login', query: { email: state.email }}"
+      :to="{ name: 'forgot_password' }"
     >
-      {{ t("login_link") }}
+      {{ t('request_new_link') }}
     </router-link>
-  </form>
+  </div>
+
+  <!-- Check could not be completed: says nothing about the link itself -->
+  <div v-else-if="state.status === 'check_failed'" class="welcome-card">
+    <h3 ref="resultHeading" tabindex="-1">{{ t('check_failed_title') }}</h3>
+    <p class="instructions" role="alert">{{ t('check_failed') }}</p>
+
+    <button type="button" class="btn btn--pill btn--primary" @click="checkResetCode">
+      {{ t('try_again') }}
+    </button>
+  </div>
 
   <!-- Password Entry Step -->
   <form
@@ -49,7 +34,7 @@
     @submit.prevent="setPassword"
     novalidate
   >
-    <h3>{{ state.isRegistration ? t('new_account_password_title') : t('code_validated_title') }}</h3>
+    <h3 ref="resultHeading" tabindex="-1">{{ state.isRegistration ? t('new_account_password_title') : t('code_validated_title') }}</h3>
     <p class="instructions">{{ state.isRegistration ? t('registration_new_password') : t('set_password_prompt') }}</p>
 
     <ErrorAlert id="reset-password-error" :error="state.passwordError ? translateError(state.passwordError) : (state.form_error ? translateError(state.form_error) : '')" />
@@ -112,7 +97,7 @@
 </style>
 
 <script setup lang="ts">
-import { reactive, onBeforeMount, inject } from 'vue';
+import { inject, nextTick, onBeforeMount, reactive, ref } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useTranslation } from 'i18next-vue';
 import { MIN_PASSWORD_LENGTH, validatePassword } from '@/common/validation/password';
@@ -128,7 +113,6 @@ const authn = inject('authn');
 
 // The only error keys this page may show; anything else becomes unknown_error.
 const KNOWN_ERROR_KEYS = [
-  'bad_token',
   'missing_password',
   'missing_password2',
   'bad_password_match',
@@ -136,6 +120,7 @@ const KNOWN_ERROR_KEYS = [
   'password_needs_variety',
   'RateLimitError',
   'PasswordResetError',
+  'password_not_changed',
   'unknown_error',
 ];
 
@@ -147,10 +132,13 @@ const ERROR_NAME_KEYS = {
   password_needs_variety: 'password_needs_variety',
 };
 
+type ResetStatus = 'checking' | 'invalid' | 'check_failed' | 'ready';
+
+const resetCode = typeof route.query.code === 'string' ? route.query.code : '';
+
 const state = reactive({
-  reset_code: typeof route.query.code === 'string' ? route.query.code : '',
-  email: typeof route.query.email === 'string' ? route.query.email : '',
-  codeValidated: false,
+  reset_code: resetCode,
+  status: (resetCode ? 'checking' : 'invalid') as ResetStatus,
   isRegistration: false,
   password: '',
   password2: '',
@@ -158,28 +146,39 @@ const state = reactive({
   passwordError: '',
 });
 
+// Heading of whichever result view is showing. Focus moves here when the check
+// settles, so a screen reader announces what replaced the loading message.
+const resultHeading = ref<HTMLElement | null>(null);
+
 onBeforeMount(async () => {
   if (state.reset_code) {
-    await submitResetCode();
+    await checkResetCode();
   }
 });
 
-async function submitResetCode() {
-  state.form_error = '';
+/**
+ * Checks the link's code with the server. Only an answer without `valid` makes
+ * the link invalid; a check that throws says nothing about the link.
+ */
+async function checkResetCode() {
+  state.status = 'checking';
   try {
     const response = await authn.check_password_reset_token(state.reset_code);
 
-    if (response && response.valid) {
-      state.codeValidated = true;
+    if (response?.valid === true) {
       state.isRegistration = response.isNewAccount || false;
+      state.status = 'ready';
     }
     else {
-      state.form_error = 'bad_token';
+      state.status = 'invalid';
     }
   }
   catch {
-    state.form_error = 'unknown_error';
+    // Not logged: the request URL carries the reset code.
+    state.status = 'check_failed';
   }
+  await nextTick();
+  resultHeading.value?.focus();
 }
 
 /**
@@ -226,13 +225,14 @@ async function setPassword() {
     }
 
     state.form_error = '';
+    state.passwordError = '';
     try {
       await authn.use_password_reset_token(state.reset_code, state.password);
       router.push('/auth/login');
     }
     catch (error: any) {
-      const key = errorNameKey(error, ERROR_NAME_KEYS);
-      state.form_error = key === 'unknown_error' && error?.response?.status === 429 ? 'RateLimitError' : key;
+      const fallback = error?.response?.status === 429 ? 'RateLimitError' : 'password_not_changed';
+      state.form_error = errorNameKey(error, ERROR_NAME_KEYS, fallback);
     }
   }
 }

@@ -133,14 +133,16 @@ describe('Password Validation Integration', () => {
   });
 
   describe('password_reset.vue password validation', () => {
-    const mountPasswordReset = (authnMock?: any) => {
+    const mountPasswordReset = async (authnMock?: any) => {
       const router: Router = createRouter({
         history: createMemoryHistory(),
         routes: routes,
       });
+      await router.push('/reset-password?code=valid-code');
+      await router.isReady();
 
       const defaultAuthn = {
-        check_password_reset_token: vi.fn().mockResolvedValue(true),
+        check_password_reset_token: vi.fn().mockResolvedValue({ valid: true }),
         use_password_reset_token: vi.fn().mockResolvedValue({}),
       };
 
@@ -150,20 +152,16 @@ describe('Password Validation Integration', () => {
         },
       });
 
+      await flushPromises();
+
       return { wrapper, router, authn: authnMock || defaultAuthn };
     };
 
     it('should show error for passwords that are too short', async () => {
-      const { wrapper } = mountPasswordReset({
-        check_password_reset_token: vi.fn().mockResolvedValue(true),
+      const { wrapper } = await mountPasswordReset({
+        check_password_reset_token: vi.fn().mockResolvedValue({ valid: true }),
         use_password_reset_token: vi.fn(),
       });
-
-      await wrapper.vm.$nextTick();
-
-      // Set state to show password form
-      (wrapper.vm as any).state.codeValidated = true;
-      await wrapper.vm.$nextTick();
 
       // Enter a short password
       await wrapper.find('#new-password').setValue('short1!');
@@ -180,16 +178,10 @@ describe('Password Validation Integration', () => {
     });
 
     it('should show error for passwords lacking character variety', async () => {
-      const { wrapper } = mountPasswordReset({
-        check_password_reset_token: vi.fn().mockResolvedValue(true),
+      const { wrapper } = await mountPasswordReset({
+        check_password_reset_token: vi.fn().mockResolvedValue({ valid: true }),
         use_password_reset_token: vi.fn(),
       });
-
-      await wrapper.vm.$nextTick();
-
-      // Set state to show password form
-      (wrapper.vm as any).state.codeValidated = true;
-      await wrapper.vm.$nextTick();
 
       // Enter a password with only numbers
       await wrapper.find('#new-password').setValue('12345678');
@@ -207,17 +199,10 @@ describe('Password Validation Integration', () => {
 
     it('should accept valid passwords', async () => {
       const useTokenMock = vi.fn().mockResolvedValue({});
-      const { wrapper, router } = mountPasswordReset({
-        check_password_reset_token: vi.fn().mockResolvedValue(true),
+      const { wrapper, router } = await mountPasswordReset({
+        check_password_reset_token: vi.fn().mockResolvedValue({ valid: true }),
         use_password_reset_token: useTokenMock,
       });
-
-      await wrapper.vm.$nextTick();
-
-      // Set state to show password form with a code
-      (wrapper.vm as any).state.codeValidated = true;
-      (wrapper.vm as any).state.reset_code = 'valid-code';
-      await wrapper.vm.$nextTick();
 
       // Enter a valid password
       await wrapper.find('#new-password').setValue('password123');

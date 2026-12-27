@@ -99,13 +99,11 @@ describe('Enter in the last password field calls the service once', () => {
       use_password_reset_token,
     };
     const router = makeRouter();
-    await router.push('/reset');
+    await router.push('/reset?code=good-code');
     await router.isReady();
     const wrapper = mountComponent(PasswordReset, router, { provide: { authn } });
-
-    await wrapper.find('input#reset-code').setValue('good-code');
-    await wrapper.find('form').trigger('submit.prevent');
     await flushPromises();
+
     await wrapper.find('input#new-password').setValue(PASSWORD);
     await wrapper.find('input#confirm-password').setValue(PASSWORD);
     await pressEnter(wrapper, 'input#confirm-password');
