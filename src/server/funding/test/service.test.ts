@@ -2075,6 +2075,98 @@ describe('FundingService', () => {
       });
     });
 
+    describe('calendarIdsWithoutFundingAccess', () => {
+      it.each([
+        { name: 'an administrator\'s calendar', isAdmin: true, hasGrant: false, plan: null, allowed: true },
+        { name: 'a grant', isAdmin: false, hasGrant: true, plan: null, allowed: true },
+        { name: 'an active plan', isAdmin: false, hasGrant: false, plan: {}, allowed: true },
+        {
+          name: 'a plan past its access boundary',
+          isAdmin: false,
+          hasGrant: false,
+          plan: { current_period_end: new Date(Date.now() - 30 * DAY) },
+          allowed: false,
+        },
+        { name: 'no cover', isAdmin: false, hasGrant: false, plan: null, allowed: false },
+      ])('should agree with the gate for $name', async ({ isAdmin, hasGrant, plan, allowed }) => {
+        stubFundingEnabled(true);
+        stubOwnerIsAdmin(isAdmin);
+        stubGrant(hasGrant);
+        stubAllocation(plan);
+
+        expect(await service.checkFundingAccess(calendarId, feature)).toBe(allowed);
+        expect(await service.calendarIdsWithoutFundingAccess([calendarId], feature))
+          .toEqual(allowed ? [] : [calendarId]);
+      });
+
+      it('should return exactly the uncovered ids, reading the settings once', async () => {
+        const [uncoveredFirst, covered, uncoveredLast] = [uuidv4(), uuidv4(), uuidv4()];
+        const settingsStub = stubFundingEnabled(true);
+        stubOwnerIsAdmin(false);
+        sandbox.stub(ComplimentaryGrantEntity, 'findOne').callsFake(async (options?: any) => (
+          options.where.calendar_id === covered ? { calendar_id: covered } as any : null
+        ));
+        stubAllocation(null);
+
+        const ids = await service.calendarIdsWithoutFundingAccess(
+          [uncoveredFirst, covered, uncoveredLast],
+          feature,
+        );
+
+        expect(ids).toEqual([uncoveredFirst, uncoveredLast]);
+        expect(settingsStub.callCount).toBe(1);
+      });
+
+      it('should return nothing, without any per-calendar read, when funding is off', async () => {
+        stubFundingEnabled(false);
+        const adminStub = stubOwnerIsAdmin(false);
+        const grantStub = stubGrant(false);
+        const allocationStub = stubAllocation(null);
+
+        const ids = await service.calendarIdsWithoutFundingAccess([calendarId, uuidv4()], feature);
+
+        expect(ids).toEqual([]);
+        expect(mockCalendarInterface.getCalendarOwnerAccountId.called).toBe(false);
+        expect(adminStub.called).toBe(false);
+        expect(grantStub.called).toBe(false);
+        expect(allocationStub.called).toBe(false);
+      });
+
+      it.each([
+        ['a list of calendars', () => [calendarId]],
+        ['an empty list', () => []],
+      ])('should raise the indeterminate error for %s when the settings cannot be read', async (_label, ids) => {
+        sandbox.stub(FundingSettingsEntity, 'findOne').rejects(new Error('DB error'));
+
+        await expect(service.calendarIdsWithoutFundingAccess(ids(), feature))
+          .rejects.toThrow(FundingAccessIndeterminateError);
+      });
+
+      it.each(['grant', 'plan'])('should raise the indeterminate error when one calendar has an unreadable %s', async (unreadable) => {
+        const unreadableId = uuidv4();
+        const readSource = (source: string) => async (options?: any) => {
+          if (source === unreadable && options.where.calendar_id === unreadableId) {
+            throw new Error('DB error');
+          }
+          return null;
+        };
+        stubFundingEnabled(true);
+        stubOwnerIsAdmin(false);
+        sandbox.stub(ComplimentaryGrantEntity, 'findOne').callsFake(readSource('grant'));
+        sandbox.stub(CalendarFundingPlanEntity, 'findOne').callsFake(readSource('plan'));
+
+        await expect(service.calendarIdsWithoutFundingAccess([calendarId, unreadableId, uuidv4()], feature))
+          .rejects.toThrow(FundingAccessIndeterminateError);
+      });
+
+      it.each([true, false])('should reject an unregistered feature key when funding enabled is %s', async (enabled) => {
+        stubFundingEnabled(enabled);
+
+        await expect(service.calendarIdsWithoutFundingAccess([], 'made_up_feature' as any))
+          .rejects.toThrow(ValidationError);
+      });
+    });
+
     describe('parity with the legacy status vocabularies', () => {
       /**
        * Builds the funding plan a resubscribe leaves behind, by driving a real

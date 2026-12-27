@@ -109,6 +109,35 @@ export default class FundingInterface {
   }
 
   /**
+   * List which of the given calendars have no access to a funding-gated
+   * feature: exactly the ids for which {@link checkFundingAccess} answers
+   * `false`. Only ids cross the domain boundary.
+   *
+   * Like checkFundingAccess, this answers a funding question and is NOT an
+   * authorization check: compose it only after the caller's right to see these
+   * calendars has been established.
+   *
+   * A thrown {@link FundingAccessIndeterminateError} is a server fault, never
+   * "not covered": let it surface as a server error. No partial list is ever
+   * returned.
+   *
+   * @param calendarIds - Calendars the feature would be used on
+   * @param feature - Key from FUNDING_GATED_FEATURES naming the gated feature
+   * @returns The ids that are determinately not covered; empty when funding is
+   *   not enabled on the instance
+   * @throws ValidationError if feature is not a registered funding-gated
+   *   feature, or if funding is enabled and an id is not a UUID
+   * @throws FundingAccessIndeterminateError if the instance funding settings,
+   *   or the answer for any one calendar, could not be determined
+   */
+  async calendarIdsWithoutFundingAccess(
+    calendarIds: string[],
+    feature: FundingGatedFeature,
+  ): Promise<string[]> {
+    return this.fundingService.calendarIdsWithoutFundingAccess(calendarIds, feature);
+  }
+
+  /**
    * Get the funding-plan status for a set of calendars in bulk.
    *
    * Returns enum values only — no funding entities cross the domain boundary.

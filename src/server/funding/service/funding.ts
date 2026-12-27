@@ -1001,6 +1001,8 @@ export default class FundingService {
    *
    *  - {@link checkFundingAccess} — the gate. The only one that decides
    *    whether a feature may be used.
+   *  - {@link calendarIdsWithoutFundingAccess} — the gate asked of a list:
+   *    which of these calendars it refuses a feature.
    *  - this method — the display status of one calendar, for its owner.
    *  - {@link getPlanStatusForCalendars} — a separate bulk vocabulary
    *    ('subscribed' | 'grant' | 'none') for admin listings, deliberately not
@@ -3169,6 +3171,53 @@ export default class FundingService {
     );
 
     return this.checkFundingAccessWithSettings(calendarId, feature, settings);
+  }
+
+  /**
+   * List which of the given calendars the gate refuses for a feature.
+   *
+   * Returns exactly the ids for which {@link checkFundingAccess} answers
+   * `false`, in the order given. The answer is all or nothing: if any one
+   * calendar cannot be decided the whole call throws, because a partial list
+   * would report our own fault as a calendar that is, or is not, covered.
+   *
+   * @param calendarIds - Calendars the feature would be used on
+   * @param feature - Key from FUNDING_GATED_FEATURES naming the gated feature
+   * @returns The ids that are determinately not covered; empty when funding is
+   *   not enabled on the instance
+   * @throws ValidationError if feature is not a registered funding-gated
+   *   feature, or if funding is enabled and an id is not a UUID
+   * @throws FundingAccessIndeterminateError if the instance funding settings
+   *   could not be read, or if any calendar has a source of cover that could
+   *   not be read and no other source allows
+   */
+  async calendarIdsWithoutFundingAccess(
+    calendarIds: string[],
+    feature: FundingGatedFeature,
+  ): Promise<string[]> {
+    if (!Object.prototype.hasOwnProperty.call(FUNDING_GATED_FEATURES, feature)) {
+      throw new ValidationError('Unknown funding-gated feature');
+    }
+
+    const settings = await this.settingsForFundingDecision(
+      'calendarIdsWithoutFundingAccess: instance funding settings unreadable',
+    );
+
+    if (!settings.enabled) {
+      return [];
+    }
+
+    // One calendar at a time: each costs several reads, and running a whole
+    // instance's calendars in parallel could exhaust the connection pool, whose
+    // timeout would then look like an unreadable source and fail the call.
+    const withoutAccess: string[] = [];
+    for (const calendarId of calendarIds) {
+      if (!await this.checkFundingAccessWithSettings(calendarId, feature, settings)) {
+        withoutAccess.push(calendarId);
+      }
+    }
+
+    return withoutAccess;
   }
 
   /**
