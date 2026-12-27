@@ -201,6 +201,7 @@ describe('Editor Behavior - Route-Based', () => {
       const sectionHeaders = wrapper.findAll('h2.section-header').map((h) => h.text());
       expect(sectionHeaders).toEqual([
         'Detalles del evento',
+        '¿Quién puede asistir?',
         'Ubicación',
         'Enlace externo',
         'Imagen del evento',
