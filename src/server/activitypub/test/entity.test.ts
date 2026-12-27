@@ -1,4 +1,5 @@
 import { describe, it, expect, assertType, beforeEach } from 'vitest';
+import { UniqueConstraintError } from 'sequelize';
 import { v4 as uuidv4 } from 'uuid';
 
 import CreateActivity from '@/server/activitypub/model/action/create';
@@ -10,7 +11,9 @@ import UndoActivity from '@/server/activitypub/model/action/undo';
 import {
   ActivityPubInboxMessageEntity,
   RepostDismissalEntity,
+  BlockedActorEntity,
 } from '@/server/activitypub/entity/activitypub';
+import { BlockedActor } from '@/common/model/follow';
 import { CalendarActorEntity, type CalendarActor } from '@/server/activitypub/entity/calendar_actor';
 import { EventEntity } from '@/server/calendar/entity/event';
 import { CalendarEntity } from '@/server/calendar/entity/calendar';
@@ -238,5 +241,69 @@ describe('RepostDismissalEntity', () => {
 
     const after = await RepostDismissalEntity.count({ where: { event_id: eventId } });
     expect(after).toBe(0);
+  });
+});
+
+describe('BlockedActorEntity', () => {
+  const actorUri = 'https://remote.example/calendars/events';
+  let calendarId: string;
+
+  beforeEach(async () => {
+    await db.sync({ force: true });
+    await db.query('PRAGMA foreign_keys = ON');
+
+    calendarId = uuidv4();
+    await CalendarEntity.create({
+      id: calendarId,
+      url_name: 'blocking_cal',
+      languages: 'en',
+    });
+  });
+
+  it('maps a stored calendar block to the model, deriving the identifier', async () => {
+    const created = await BlockedActorEntity.create({ actor_uri: actorUri, calendar_id: calendarId });
+
+    const model = (await BlockedActorEntity.findByPk(created.id))!.toModel();
+
+    expect(model).toBeInstanceOf(BlockedActor);
+    expect(model.id).toBe(created.id);
+    expect(model.actorUri).toBe(actorUri);
+    expect(model.actorIdentifier).toBe('events@remote.example');
+    expect(model.calendarId).toBe(calendarId);
+    expect(model.createdAt).toBeInstanceOf(Date);
+  });
+
+  it('stores an instance-wide block from the model with a null calendar', async () => {
+    const id = uuidv4();
+    await BlockedActorEntity.fromModel(
+      new BlockedActor(id, actorUri, 'events@remote.example', null, new Date()),
+    ).save();
+
+    const stored = await BlockedActorEntity.findByPk(id);
+
+    expect(stored!.actor_uri).toBe(actorUri);
+    expect(stored!.toModel().calendarId).toBeNull();
+  });
+
+  it('holds one row per scope in a synced schema, as the migration does', async () => {
+    await BlockedActorEntity.create({ actor_uri: actorUri, calendar_id: calendarId });
+    await BlockedActorEntity.create({ actor_uri: actorUri, calendar_id: null });
+
+    await expect(
+      BlockedActorEntity.create({ actor_uri: actorUri, calendar_id: calendarId }),
+    ).rejects.toThrow(UniqueConstraintError);
+    await expect(
+      BlockedActorEntity.create({ actor_uri: actorUri, calendar_id: null }),
+    ).rejects.toThrow(UniqueConstraintError);
+  });
+
+  it('removes a calendar\'s blocks with the calendar and keeps instance-wide ones', async () => {
+    await BlockedActorEntity.create({ actor_uri: actorUri, calendar_id: calendarId });
+    const instanceWide = await BlockedActorEntity.create({ actor_uri: actorUri, calendar_id: null });
+
+    await CalendarEntity.destroy({ where: { id: calendarId } });
+
+    const remaining = await BlockedActorEntity.findAll();
+    expect(remaining.map((row) => row.id)).toEqual([instanceWide.id]);
   });
 });

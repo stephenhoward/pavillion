@@ -1,11 +1,12 @@
 import { Model, Table, Column, PrimaryKey, BelongsTo, DataType, ForeignKey, Index } from 'sequelize-typescript';
 
 import { event_activity } from '@/common/model/events';
-import { FollowingCalendar, FollowerCalendar } from '@/common/model/follow';
+import { FollowingCalendar, FollowerCalendar, BlockedActor } from '@/common/model/follow';
 import db from '@/server/common/entity/db';
 import { CalendarEntity } from '@/server/calendar/entity/calendar';
 import { EventEntity } from '@/server/calendar/entity/event';
 import { CalendarActorEntity } from '@/server/activitypub/entity/calendar_actor';
+import { actorUriToIdentifier } from '@/server/activitypub/helper/actor-uri';
 import { ActivityPubActivity } from '@/server/activitypub/model/base';
 import CreateActivity from '@/server/activitypub/model/action/create';
 import UpdateActivity from '@/server/activitypub/model/action/update';
@@ -341,6 +342,76 @@ class RepostDismissalEntity extends Model {
 }
 
 /**
+ * An actor refused as a follower: by one calendar, or by the whole instance
+ * where calendar_id is null. The two scopes are independent rows, so undoing
+ * one leaves the other in force.
+ *
+ * A row is kept until the block is undone or its calendar is deleted
+ * (cascade). Which account blocked is deliberately not recorded.
+ */
+@Table({
+  tableName: 'ap_blocked_actor',
+  indexes: [
+    {
+      unique: true,
+      fields: ['calendar_id', 'actor_uri'],
+      name: 'idx_ap_blocked_actor_calendar_actor',
+    },
+    {
+      // NULLs compare as distinct, so the index above does not hold
+      // instance-wide rows to one per actor.
+      unique: true,
+      fields: ['actor_uri'],
+      where: { calendar_id: null },
+      name: 'idx_ap_blocked_actor_instance_wide',
+    },
+  ],
+})
+class BlockedActorEntity extends Model {
+
+  @PrimaryKey
+  @Column({
+    type: DataType.UUID,
+    defaultValue: DataType.UUIDV4,
+    allowNull: false,
+  })
+  declare id: string;
+
+  /** Canonical form only: pass every value through `canonicalActorUri`. */
+  @Column({ type: DataType.STRING, allowNull: false })
+  declare actor_uri: string;
+
+  @ForeignKey(() => CalendarEntity)
+  @Column({ type: DataType.UUID, allowNull: true })
+  declare calendar_id: string | null;
+
+  /** When the actor was blocked. */
+  declare createdAt: Date;
+
+  @BelongsTo(() => CalendarEntity, { foreignKey: 'calendar_id', onDelete: 'CASCADE' })
+  declare calendar: CalendarEntity;
+
+  toModel(): BlockedActor {
+    return new BlockedActor(
+      this.id,
+      this.actor_uri,
+      actorUriToIdentifier(this.actor_uri),
+      this.calendar_id,
+      this.createdAt,
+    );
+  }
+
+  /** `createdAt` is left out: Sequelize sets it when the row is inserted. */
+  static fromModel(blockedActor: BlockedActor): BlockedActorEntity {
+    return BlockedActorEntity.build({
+      id: blockedActor.id,
+      actor_uri: blockedActor.actorUri,
+      calendar_id: blockedActor.calendarId,
+    });
+  }
+}
+
+/**
  * A list of activities (shares, etc) that other calendars have done to a calendar's
  * own events.
  *
@@ -372,6 +443,7 @@ db.addModels([
   FollowerCalendarEntity,
   SharedEventEntity,
   RepostDismissalEntity,
+  BlockedActorEntity,
   EventActivityEntity,
 ]);
 
@@ -383,5 +455,6 @@ export {
   FollowerCalendarEntity,
   SharedEventEntity,
   RepostDismissalEntity,
+  BlockedActorEntity,
   EventActivityEntity,
 };

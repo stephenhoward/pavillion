@@ -85,4 +85,52 @@ class FollowerCalendar extends PrimaryModel {
   }
 }
 
-export { FollowingCalendar, FollowerCalendar };
+/**
+ * Model representing an ActivityPub actor that may not follow a calendar, or
+ * any calendar on the instance
+ */
+class BlockedActor extends PrimaryModel {
+  /** The actor's URI in canonical form. */
+  actorUri: string;
+  /** Readable form of the URI: name@domain for a calendar, else the URI. */
+  actorIdentifier: string;
+  /** The calendar that blocked the actor; null when the block is instance-wide. */
+  calendarId: string | null;
+  createdAt: Date;
+
+  constructor(
+    id: string,
+    actorUri: string,
+    actorIdentifier: string,
+    calendarId: string | null,
+    createdAt: Date,
+  ) {
+    super(id);
+    this.actorUri = actorUri;
+    this.actorIdentifier = actorIdentifier;
+    this.calendarId = calendarId;
+    this.createdAt = createdAt;
+  }
+
+  toObject(): Record<string, any> {
+    return {
+      id: this.id,
+      actorUri: this.actorUri,
+      actorIdentifier: this.actorIdentifier,
+      calendarId: this.calendarId,
+      createdAt: this.createdAt,
+    };
+  }
+
+  static fromObject(obj: Record<string, any>): BlockedActor {
+    return new BlockedActor(
+      obj.id,
+      obj.actorUri,
+      obj.actorIdentifier,
+      obj.calendarId ?? null,
+      new Date(obj.createdAt),
+    );
+  }
+}
+
+export { FollowingCalendar, FollowerCalendar, BlockedActor };

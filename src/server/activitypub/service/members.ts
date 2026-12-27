@@ -19,6 +19,7 @@ import RemoteCalendarService from "@/server/activitypub/service/remote_calendar"
 import UndoActivity from "../model/action/undo";
 import db from "@/server/common/entity/db";
 import CalendarInterface from "@/server/calendar/interface";
+import { actorUriToIdentifier } from "@/server/activitypub/helper/actor-uri";
 import { addToOutbox as addToOutboxHelper } from "@/server/activitypub/helper/outbox";
 import { findOrCreateLocalEventObject } from "@/server/activitypub/helper/local-event-object";
 import { sanitizePeerPageUrl } from "@/server/activitypub/helper/url-sanitizer";
@@ -42,30 +43,6 @@ import { InsufficientCalendarPermissionsError } from '@/common/exceptions/calend
 import { ActivityPubCalendarUnfollowedPayload, ActivityPubEventRepostedPayload } from '@/server/activitypub/events/types';
 import { ACTOR_PROFILE_MAX_BYTES } from '@/server/activitypub/helper/fetch-limits';
 import { federationRequestBounds } from '@/server/activitypub/helper/request-bounds';
-
-/**
- * Converts an ActivityPub actor URI to a human-readable calendar@domain format.
- * Example: https://alpha.federation.local/calendars/my_calendar -> my_calendar@alpha.federation.local
- *
- * @param actorUri The full ActivityPub actor URI
- * @returns The calendar identifier in calendar@domain format, or the original URI if parsing fails
- */
-function actorUriToIdentifier(actorUri: string): string {
-  try {
-    const url = new URL(actorUri);
-    const domain = url.hostname;
-    // Extract calendar name from path (e.g., /calendars/my_calendar -> my_calendar)
-    const pathParts = url.pathname.split('/').filter(part => part.length > 0);
-    if (pathParts.length >= 2 && pathParts[0] === 'calendars') {
-      return `${pathParts[1]}@${domain}`;
-    }
-    // Fallback: return the full URI if we can't parse it
-    return actorUri;
-  }
-  catch {
-    return actorUri;
-  }
-}
 
 
 class ActivityPubService {
