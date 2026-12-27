@@ -261,7 +261,6 @@ function navigateToDetail(event: MouseEvent): void {
         v-if="isCancelled"
         class="cancelled-badge"
         data-testid="cancelled-badge"
-        role="status"
       >
         <CalendarX
           :size="14"

@@ -180,7 +180,7 @@ const safePrompt = computed<UrlPrompt | null>(() => {
   </div>
 
   <!-- Cancelled badge -->
-  <div v-if="isCancelled" class="cancelled-badge" role="status">
+  <div v-if="isCancelled" class="cancelled-badge">
     <CalendarX :size="14" aria-hidden="true" />
     <span>{{ t('event_cancelled') }}</span>
   </div>
