@@ -402,11 +402,12 @@ describe('Outbound activities of an event, by audience', () => {
     // The same-instance follower received all six and processed them, whatever
     // the audience, except Delete(Event): the shared event row is already gone
     // when it is dispatched, so its handler throws (an open event's does too).
+    // That is a known bug, pinned here so that fixing it updates this test.
     const inboxRows = await ActivityPubInboxMessageEntity.findAll({ where: { calendar_id: follower.id } });
     const inboxStatus = new Map(inboxRows.map(row => [row.id, row.processed_status]));
     expect([...inboxStatus.keys()].sort()).toStrictEqual(sourceOutbox.map(([, row]) => row.id).sort());
-    for (const [label, row] of sourceOutbox.filter(([label]) => label !== 'Delete(Event)')) {
-      expect(inboxStatus.get(row.id), label).toBe('ok');
+    for (const [label, row] of sourceOutbox) {
+      expect(inboxStatus.get(row.id), label).toBe(label === 'Delete(Event)' ? 'error' : 'ok');
     }
   });
 });
