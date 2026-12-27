@@ -345,8 +345,12 @@ export default class CalendarInterface {
    * List all local calendars for admin visibility with pagination and filtering.
    * Delegates to CalendarService; see service docs for full filter/sort semantics.
    *
-   * @param filters - Search, sort, pagination, and report-filter options
+   * @param filters - Search, sort and pagination options, plus the
+   *   hasOpenReports and embeddedWithoutCover filters
    * @returns Paginated envelope of AdminCalendarRow DTOs
+   * @throws ValidationError on invalid sortBy or sortDir values
+   * @throws FundingAccessIndeterminateError if embeddedWithoutCover is set and
+   *   a calendar's cover could not be read
    */
   async listAllCalendarsForAdmin(filters: AdminCalendarListFilters = {}): Promise<AdminCalendarListResult> {
     return this.calendarService.listAllCalendarsForAdmin(filters);

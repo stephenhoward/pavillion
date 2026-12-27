@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import sinon from 'sinon';
 import request from 'supertest';
 import express, { Application } from 'express';
@@ -11,6 +11,23 @@ import AdminCalendarRouteHandlers from '@/server/calendar/api/v1/admin';
 import CalendarInterface from '@/server/calendar/interface';
 import ExpressHelper from '@/server/common/helper/express';
 import type { AdminCalendarListResult, AdminCalendarRow } from '@/server/calendar/service/calendar';
+
+const { logCalls } = vi.hoisted(() => ({ logCalls: [] as unknown[][] }));
+
+vi.mock('@/server/common/helper/logger', () => {
+  const record = (level: string) => (...args: unknown[]) => { logCalls.push([level, ...args]); };
+  const stub: Record<string, unknown> = {
+    trace: record('trace'),
+    debug: record('debug'),
+    info: record('info'),
+    warn: record('warn'),
+    error: record('error'),
+    fatal: record('fatal'),
+    level: 'silent',
+  };
+  stub.child = () => stub;
+  return { createLogger: () => stub, default: stub };
+});
 
 /**
  * Integration-style tests for AdminCalendarRouteHandlers.
@@ -150,6 +167,7 @@ describe('Admin Calendars API - GET /api/v1/admin/calendars', () => {
           totalCount: 0,
           limit: 20,
         },
+        embeddedWithoutCoverCount: 0,
       };
       listStub.resolves(mockResult);
 
@@ -183,6 +201,7 @@ describe('Admin Calendars API - GET /api/v1/admin/calendars', () => {
         lastActivityAt: new Date('2026-04-01T12:00:00Z'),
         fundingStatus: 'subscribed',
         openReportCount: 2,
+        widgetAllowedDomain: 'embeds.example.com',
       };
       listStub.resolves({
         items: [decoratedRow],
@@ -192,6 +211,7 @@ describe('Admin Calendars API - GET /api/v1/admin/calendars', () => {
           totalCount: 1,
           limit: 20,
         },
+        embeddedWithoutCoverCount: 1,
       });
 
       const app = buildAuthApp(buildAdmin());
@@ -211,6 +231,8 @@ describe('Admin Calendars API - GET /api/v1/admin/calendars', () => {
       expect(row.upcomingEventCount).toBe(3);
       expect(row.fundingStatus).toBe('subscribed');
       expect(row.openReportCount).toBe(2);
+      expect(row.widgetAllowedDomain).toBe('embeds.example.com');
+      expect(response.body.embeddedWithoutCoverCount).toBe(1);
     });
 
     it('does not expose the owner email on any row', async () => {
@@ -224,6 +246,7 @@ describe('Admin Calendars API - GET /api/v1/admin/calendars', () => {
           lastActivityAt: null,
           fundingStatus: 'none',
           openReportCount: 0,
+          widgetAllowedDomain: null,
         },
         {
           id: 'cal-2',
@@ -234,11 +257,13 @@ describe('Admin Calendars API - GET /api/v1/admin/calendars', () => {
           lastActivityAt: new Date('2026-03-15T10:00:00Z'),
           fundingStatus: 'grant',
           openReportCount: 1,
+          widgetAllowedDomain: null,
         },
       ];
       listStub.resolves({
         items: rows,
         pagination: { currentPage: 1, totalPages: 1, totalCount: 2, limit: 20 },
+        embeddedWithoutCoverCount: 0,
       });
 
       const app = buildAuthApp(buildAdmin());
@@ -258,6 +283,7 @@ describe('Admin Calendars API - GET /api/v1/admin/calendars', () => {
       listStub.resolves({
         items: [],
         pagination: { currentPage: 2, totalPages: 0, totalCount: 0, limit: 10 },
+        embeddedWithoutCoverCount: 0,
       });
 
       const app = buildAuthApp(buildAdmin());
@@ -281,6 +307,66 @@ describe('Admin Calendars API - GET /api/v1/admin/calendars', () => {
       expect(filters.sortDir).toBe('asc');
       expect(filters.page).toBe(2);
       expect(filters.limit).toBe(10);
+    });
+
+    it.each([
+      ['true', true],
+      ['1', true],
+      ['false', false],
+      [undefined, false],
+    ])('parses embeddedWithoutCover=%s as %s', async (value, expected) => {
+      listStub.resolves({
+        items: [],
+        pagination: { currentPage: 1, totalPages: 0, totalCount: 0, limit: 20 },
+        embeddedWithoutCoverCount: 0,
+      });
+
+      await request(buildAuthApp(buildAdmin()))
+        .get('/api/v1/admin/calendars')
+        .query(value === undefined ? {} : { embeddedWithoutCover: value });
+
+      expect(listStub.firstCall.args[0].embeddedWithoutCover).toBe(expected);
+    });
+  });
+
+  describe('request logging', () => {
+    it('logs flags and paging only, never the search text or an embed domain', async () => {
+      const row: AdminCalendarRow = {
+        id: 'cal-1',
+        urlName: 'cal-one',
+        title: 'Cal One',
+        owner: { accountId: 'owner-1', displayName: 'Owner One' },
+        upcomingEventCount: 0,
+        lastActivityAt: null,
+        fundingStatus: 'none',
+        openReportCount: 0,
+        widgetAllowedDomain: 'embeds.example.com',
+      };
+      listStub.resolves({
+        items: [row],
+        pagination: { currentPage: 1, totalPages: 1, totalCount: 1, limit: 20 },
+        embeddedWithoutCoverCount: 1,
+      });
+      logCalls.length = 0;
+
+      await request(buildAuthApp(buildAdmin()))
+        .get('/api/v1/admin/calendars')
+        .query({ search: 'private words', embeddedWithoutCover: 'true' });
+
+      // The whole log of the request, so any added field or line fails here.
+      expect(logCalls).toEqual([[
+        'info',
+        {
+          hasSearch: true,
+          hasOpenReports: false,
+          embeddedWithoutCover: true,
+          sortBy: undefined,
+          sortDir: undefined,
+          page: 1,
+          limit: 20,
+        },
+        'Admin calendars list request',
+      ]]);
     });
   });
 

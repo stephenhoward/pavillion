@@ -42,17 +42,22 @@ export default class AdminCalendarRouteHandlers {
   async listCalendars(req: Request, res: Response): Promise<void> {
     const search = typeof req.query.search === 'string' ? req.query.search : undefined;
     const hasOpenReports = req.query.hasOpenReports === 'true' || req.query.hasOpenReports === '1';
+    const embeddedWithoutCover = req.query.embeddedWithoutCover === 'true' || req.query.embeddedWithoutCover === '1';
     const sortBy = typeof req.query.sortBy === 'string' ? req.query.sortBy : undefined;
     const sortDir = typeof req.query.sortDir === 'string' ? req.query.sortDir : undefined;
     const page = parseInt(req.query.page as string) || 1;
     const limit = parseInt(req.query.limit as string) || 20;
 
-    logger.info({ hasSearch: !!search, hasOpenReports, sortBy, sortDir, page, limit }, 'Admin calendars list request');
+    logger.info(
+      { hasSearch: !!search, hasOpenReports, embeddedWithoutCover, sortBy, sortDir, page, limit },
+      'Admin calendars list request',
+    );
 
     try {
       const filters: AdminCalendarListFilters = {
         search,
         hasOpenReports,
+        embeddedWithoutCover,
         sortBy: sortBy as AdminCalendarListFilters['sortBy'],
         sortDir: sortDir as AdminCalendarListFilters['sortDir'],
         page,
