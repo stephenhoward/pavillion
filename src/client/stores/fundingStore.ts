@@ -12,11 +12,10 @@ import type { FundingGatedFeature, FundingStatus } from '@/common/model/funding-
  * distinction is what keeps a funding state we could not read from being
  * displayed as an uncovered one.
  *
- * A cached `false` is the narrower claim "no source produced an allow". The
- * server contributes `false` for a source it could not read as well as for one
- * that answered no (see FundingService.readAccessSource), so a grant-covered
- * calendar on an instance with an unreadable grant table lands here as `false`
- * too. Nothing on the wire separates the two.
+ * A cached `false` is determinate: the server read every source of cover and
+ * none allows. When it could not read one and no other source allows, it
+ * answers with a server error instead (see FundingService.checkFundingAccess),
+ * so no decision is cached.
  */
 export interface CalendarFundingCache {
   /**

@@ -1027,12 +1027,11 @@ describe('FundingService - Calendar Funding Plan Methods', () => {
     });
 
     /**
-     * The display failure never becomes an access answer in either direction:
-     * with no allow from any readable source the gate closes on its own
-     * terms, and the status stays indeterminate rather than being inferred
-     * as `not_covered` from the closed gate.
+     * With no allow from any readable source, an unreadable one leaves the
+     * gate without an answer. The summary rejects rather than telling the
+     * owner of a calendar that may be covered that it is not.
      */
-    it('should not turn a display-only read failure into a gate answer', async () => {
+    it.each(['grant', 'funding plan'])('should raise the indeterminate error when the %s cannot be read and nothing else allows', async (unreadable) => {
       const calendarId = uuidv4();
       const accountId = uuidv4();
 
@@ -1040,14 +1039,14 @@ describe('FundingService - Calendar Funding Plan Methods', () => {
       mockCalendarInterface.getCalendarOwnerAccountId.withArgs(calendarId).resolves(accountId);
 
       mockAccountsInterface.accountIsAdmin.withArgs(accountId).resolves(false);
-      sandbox.stub(ComplimentaryGrantEntity, 'findOne').rejects(new Error('grant table unreadable'));
-      sandbox.stub(CalendarFundingPlanEntity, 'findOne').resolves(null);
+      const grantLookup = sandbox.stub(ComplimentaryGrantEntity, 'findOne').resolves(null);
+      const planLookup = sandbox.stub(CalendarFundingPlanEntity, 'findOne').resolves(null);
+      (unreadable === 'grant' ? grantLookup : planLookup).rejects(new Error('table unreadable'));
       stubFundingEnabled(true);
 
-      const summary = await service.getCalendarFundingSummary(accountId, calendarId);
-
-      expect(summary.features.widget_embedding).toBe(false);
-      expect(summary.status).toBeNull();
+      await expect(
+        service.getCalendarFundingSummary(accountId, calendarId),
+      ).rejects.toThrow(FundingAccessIndeterminateError);
     });
 
     /**

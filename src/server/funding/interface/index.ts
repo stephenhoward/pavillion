@@ -80,10 +80,13 @@ export default class FundingInterface {
    * AFTER authentication, ownership and existence checks have run.
    *
    * Three outcomes, not two: `true` opens the gate, `false` is a determinate
-   * "this calendar is not covered" that may be answered commercially, and a
-   * thrown {@link FundingAccessIndeterminateError} is a denial caused by an
-   * unreadable instance funding state — a server-side failure that must
-   * surface as a server error, never as 402 / SubscriptionRequiredError.
+   * "this calendar is not covered" (every source was read and none allows)
+   * that may be answered commercially, and a thrown
+   * {@link FundingAccessIndeterminateError} is a denial caused by unreadable
+   * instance funding settings, or by an unreadable source of cover (admin
+   * role, grant, plan) when no other source allows — a server-side failure
+   * that must surface as a server error, never as 402 /
+   * SubscriptionRequiredError.
    *
    * Consumers get that mapping for free by doing the obvious thing: throw
    * {@link SubscriptionRequiredError} on a determinate `false` and let the
@@ -98,7 +101,8 @@ export default class FundingInterface {
    * @returns True if the gate is open for this calendar, false if this
    *   calendar is determinately not covered
    * @throws FundingAccessIndeterminateError if the instance funding settings
-   *   could not be read
+   *   could not be read, or if a source of cover could not be read and no
+   *   other source allows
    */
   async checkFundingAccess(calendarId: string, feature: FundingGatedFeature): Promise<boolean> {
     return this.fundingService.checkFundingAccess(calendarId, feature);

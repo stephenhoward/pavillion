@@ -1942,7 +1942,7 @@ describe('FundingService', () => {
           .rejects.toMatchObject({ name: 'FundingAccessIndeterminateError' });
       });
 
-      it('should close the gate rather than exempt an admin when no calendar interface is wired', async () => {
+      it('should raise the indeterminate error rather than exempt an admin when no calendar interface is wired', async () => {
         const unwiredService = new FundingService(eventBus);
         stubFundingEnabled(true);
         stubOwnerIsAdmin(true);
@@ -1951,10 +1951,9 @@ describe('FundingService', () => {
 
         // A construction-order guard, not a production path: the owner really
         // may be an admin, but with no calendar domain injected this source
-        // cannot answer, and an unanswerable source never grants.
-        const allowed = await unwiredService.checkFundingAccess(calendarId, feature);
-
-        expect(allowed).toBe(false);
+        // cannot answer. That neither grants nor proves "not covered".
+        await expect(unwiredService.checkFundingAccess(calendarId, feature))
+          .rejects.toThrow(FundingAccessIndeterminateError);
       });
 
       it('should open the gate on a determinate grant when the owner admin-role lookup fails', async () => {
@@ -1991,37 +1990,44 @@ describe('FundingService', () => {
         expect(allocationStub.called).toBe(true);
       });
 
-      it('should close the gate when the grant lookup fails and there is no plan allocation', async () => {
+      it('should raise the indeterminate error when the owner admin-role lookup fails and nothing else covers the calendar', async () => {
+        stubFundingEnabled(true);
+        mockAccountsInterface.accountIsAdmin.rejects(new Error('DB error'));
+        stubGrant(false);
+        stubAllocation(null);
+
+        await expect(service.checkFundingAccess(calendarId, feature))
+          .rejects.toThrow(FundingAccessIndeterminateError);
+      });
+
+      it('should raise the indeterminate error when the grant lookup fails and there is no plan allocation', async () => {
         stubFundingEnabled(true);
         stubOwnerIsAdmin(false);
         sandbox.stub(ComplimentaryGrantEntity, 'findOne').rejects(new Error('DB error'));
         stubAllocation(null);
 
-        const allowed = await service.checkFundingAccess(calendarId, feature);
-
-        expect(allowed).toBe(false);
+        await expect(service.checkFundingAccess(calendarId, feature))
+          .rejects.toThrow(FundingAccessIndeterminateError);
       });
 
-      it('should close the gate when the funding plan lookup fails', async () => {
+      it('should raise the indeterminate error when the funding plan lookup fails', async () => {
         stubFundingEnabled(true);
         stubOwnerIsAdmin(false);
         stubGrant(false);
         sandbox.stub(CalendarFundingPlanEntity, 'findOne').rejects(new Error('DB error'));
 
-        const allowed = await service.checkFundingAccess(calendarId, feature);
-
-        expect(allowed).toBe(false);
+        await expect(service.checkFundingAccess(calendarId, feature))
+          .rejects.toThrow(FundingAccessIndeterminateError);
       });
 
-      it('should close the gate when every funding read fails', async () => {
+      it('should raise the indeterminate error when every funding read fails', async () => {
         stubFundingEnabled(true);
         mockAccountsInterface.accountIsAdmin.rejects(new Error('DB error'));
         sandbox.stub(ComplimentaryGrantEntity, 'findOne').rejects(new Error('DB error'));
         sandbox.stub(CalendarFundingPlanEntity, 'findOne').rejects(new Error('DB error'));
 
-        const allowed = await service.checkFundingAccess(calendarId, feature);
-
-        expect(allowed).toBe(false);
+        await expect(service.checkFundingAccess(calendarId, feature))
+          .rejects.toThrow(FundingAccessIndeterminateError);
       });
     });
 

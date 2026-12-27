@@ -28,6 +28,7 @@ import { CalendarFundingPlanEntity } from '@/server/funding/entity/calendar_fund
  * - Funding enabled + no funding plan → 402 error
  * - Funding enabled + active funding plan → success
  * - Funding enabled + expired funding plan → 402 error
+ * - Funding enabled + unreadable source of cover → 500 error, never 402
  * - Funding disabled → always success (free instance mode)
  * - Admin-owned calendars exempt regardless of plan
  * - Security audit scenarios
@@ -410,6 +411,25 @@ describe('Funding Gating Integration Tests', () => {
       expect(response.body.feature).toBe('widget_embedding');
     });
 
+    it('should return 500, not 402, when the funding plan cannot be read and nothing else covers the calendar', async () => {
+      await enableFunding();
+
+      const planLookup = vi.spyOn(CalendarFundingPlanEntity, 'findOne')
+        .mockRejectedValue(new Error('DB error'));
+
+      try {
+        const response = await request(env.app)
+          .get(`/api/widget/v1/calendars/${uncoveredCalendar.urlName}`)
+          .set('Origin', 'https://example.com');
+
+        expect(response.status).toBe(500);
+        expect(planLookup).toHaveBeenCalled();
+      }
+      finally {
+        planLookup.mockRestore();
+      }
+    });
+
     it('should return 200 when funding enabled and calendar owner has a funding plan', async () => {
       await enableFunding();
       await createActiveFundingPlan(supporterAccount.id, coveredCalendar.id);
@@ -683,8 +703,9 @@ describe('Funding Gating Integration Tests', () => {
       // because the wiring under test is the pair of back-references
       // established in beforeAll (setCalendarInterface and
       // setAccountsInterface); the Express app wires its own interfaces in
-      // server.ts. Drop either one and isCalendarOwnerAdmin stops resolving,
-      // so this uncovered calendar is refused.
+      // server.ts. Without the accounts interface the owner reads as a
+      // non-admin and this uncovered calendar is refused; without the calendar
+      // interface the owner is unreadable and the gate throws.
       await expect(
         fundingInterface.checkFundingAccess(adminCalendar.id, 'widget_embedding'),
       ).resolves.toBe(true);
