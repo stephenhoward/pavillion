@@ -398,15 +398,11 @@ function navigateToDetail(event: MouseEvent): void {
     filter: grayscale(0.6);
   }
 
-  .card-content {
-    opacity: 0.7;
-
-    // Forced colors paint the text in the user's system ink; the dim would
-    // undo the contrast they chose. The strike-through and badge still mark
-    // the card cancelled.
-    @media (forced-colors: active) {
-      opacity: 1;
-    }
+  // The text recedes by ink, not opacity: a dimmed secondary ink falls below
+  // the 4.5:1 contrast minimum.
+  .event-time,
+  .event-title-link:not(:hover) {
+    color: var(--pav-text-secondary);
   }
 
   .event-title-link {

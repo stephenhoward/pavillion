@@ -181,7 +181,7 @@ const eventTime = (instance: CalendarEventInstance) =>
     background: var(--pav-surface-secondary);
 
     .day-number {
-      color: var(--pav-text-muted);
+      color: var(--pav-text-secondary);
     }
   }
 
@@ -229,6 +229,8 @@ const eventTime = (instance: CalendarEventInstance) =>
 
   .event-cancelled {
     flex-shrink: 0;
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
     font-weight: 600;
     color: var(--pav-text-primary);
   }
