@@ -587,7 +587,10 @@ export default class AuthenticationService {
    *
    * @param {string} token - Password reset token to validate
    * @returns {Promise<{valid: boolean, isNewAccount?: boolean}>} Token validation result
-   * @throws Will throw an error if token is null or empty or request fails
+   *   ({ valid: false } only when the server answered and did not accept the token)
+   * @throws {EmptyValueError} if token is null or empty
+   * @throws an error naming the status on a non-2xx answer, or the original error
+   *   if the request got no response
    */
   async check_password_reset_token( token: string ): Promise<{valid: boolean, isNewAccount?: boolean}> {
 
@@ -612,7 +615,7 @@ export default class AuthenticationService {
           throw new Error(`Request failed with status ${axiosError.response.status}`);
         }
       }
-      return { valid: false };
+      throw error;
     }
   }
 
