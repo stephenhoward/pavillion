@@ -148,16 +148,6 @@ describe('Logout', () => {
 //     await test_basic_axios_roundtrip(axios_post,'reset_password',['email']);
 // });
 
-// test( 'check_password_reset_token', async () => {
-
-//     await test_basic_axios_roundtrip(axios_get,'check_password_reset_token',['token']);
-// });
-
-// test( 'use_password_reset_token', async () => {
-
-//     await test_basic_axios_roundtrip(axios_post,'use_password_reset_token',['token','password']);
-// });
-
 describe('Token Setting', () => {
   it( '_set_token', () => {
 
@@ -298,6 +288,48 @@ describe('accept_invitation', () => {
     await authentication.accept_invitation('../auth/x?y', 'Password-1!', 'invitee@example.com');
 
     expect(axios_post.firstCall.args[0]).toBe('/api/v1/invitations/..%2Fauth%2Fx%3Fy');
+  });
+});
+
+describe('check_password_reset_token', () => {
+  it('returns valid with isNewAccount for a 200 answer with valid: true', async () => {
+    const authentication = makeAuth();
+    const axios_get = sandbox.stub(axios, 'get').resolves({ status: 200, data: { valid: true, isNewAccount: true } });
+
+    const result = await authentication.check_password_reset_token('code-1');
+
+    expect(result).toEqual({ valid: true, isNewAccount: true });
+    expect(axios_get.firstCall.args[0]).toBe('/api/auth/v1/reset-password/code-1');
+  });
+
+  it('returns valid: false for a 200 answer without valid: true', async () => {
+    const authentication = makeAuth();
+    sandbox.stub(axios, 'get').resolves({
+      status: 200,
+      data: { error: 'invalid code', errorName: 'InvalidPasswordResetCodeError' },
+    });
+
+    await expect(authentication.check_password_reset_token('code-1')).resolves.toEqual({ valid: false });
+  });
+
+  it('throws the HTTP status on a non-2xx response', async () => {
+    const authentication = makeAuth();
+    const error = new axios.AxiosError('Server error', 'ERR_BAD_RESPONSE', undefined, undefined, {
+      status: 500, data: {}, statusText: '', headers: {}, config: {} as any,
+    });
+    sandbox.stub(axios, 'get').rejects(error);
+
+    await expect(authentication.check_password_reset_token('code-1')).rejects.toThrow('Request failed with status 500');
+  });
+
+  it.each([
+    ['an axios error with no response', new axios.AxiosError('Network Error', 'ERR_NETWORK')],
+    ['a non-axios error', new Error('boom')],
+  ])('rejects with the original error for %s', async (_label, error) => {
+    const authentication = makeAuth();
+    sandbox.stub(axios, 'get').rejects(error);
+
+    await expect(authentication.check_password_reset_token('code-1')).rejects.toBe(error);
   });
 });
 
