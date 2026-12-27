@@ -1001,6 +1001,8 @@ export default class FundingService {
    *
    *  - {@link checkFundingAccess} — the gate. The only one that decides
    *    whether a feature may be used.
+   *  - {@link calendarIdsWithoutFundingAccess} — the gate asked of a list:
+   *    which of these calendars it refuses a feature.
    *  - this method — the display status of one calendar, for its owner.
    *  - {@link getPlanStatusForCalendars} — a separate bulk vocabulary
    *    ('subscribed' | 'grant' | 'none') for admin listings, deliberately not
@@ -3172,6 +3174,53 @@ export default class FundingService {
   }
 
   /**
+   * List which of the given calendars the gate refuses for a feature.
+   *
+   * Returns exactly the ids for which {@link checkFundingAccess} answers
+   * `false`, in the order given. The answer is all or nothing: if any one
+   * calendar cannot be decided the whole call throws, because a partial list
+   * would report our own fault as a calendar that is, or is not, covered.
+   *
+   * @param calendarIds - Calendars the feature would be used on
+   * @param feature - Key from FUNDING_GATED_FEATURES naming the gated feature
+   * @returns The ids that are determinately not covered; empty when funding is
+   *   not enabled on the instance
+   * @throws ValidationError if feature is not a registered funding-gated
+   *   feature, or if funding is enabled and an id is not a UUID
+   * @throws FundingAccessIndeterminateError if the instance funding settings
+   *   could not be read, or if any calendar has a source of cover that could
+   *   not be read and no other source allows
+   */
+  async calendarIdsWithoutFundingAccess(
+    calendarIds: string[],
+    feature: FundingGatedFeature,
+  ): Promise<string[]> {
+    if (!Object.prototype.hasOwnProperty.call(FUNDING_GATED_FEATURES, feature)) {
+      throw new ValidationError('Unknown funding-gated feature');
+    }
+
+    const settings = await this.settingsForFundingDecision(
+      'calendarIdsWithoutFundingAccess: instance funding settings unreadable',
+    );
+
+    if (!settings.enabled) {
+      return [];
+    }
+
+    // One calendar at a time: each costs several reads, and running a whole
+    // instance's calendars in parallel could exhaust the connection pool, whose
+    // timeout would then look like an unreadable source and fail the call.
+    const withoutAccess: string[] = [];
+    for (const calendarId of calendarIds) {
+      if (!await this.checkFundingAccessWithSettings(calendarId, feature, settings)) {
+        withoutAccess.push(calendarId);
+      }
+    }
+
+    return withoutAccess;
+  }
+
+  /**
    * The gate logic behind {@link checkFundingAccess}, taking the instance
    * funding settings as a parameter instead of reading them itself.
    *
@@ -3179,12 +3228,16 @@ export default class FundingService {
    * decision in the same request — {@link getCalendarFundingSummary}, which
    * also reads it for {@link resolveFundingStatus} — can read it once and
    * pass it to both instead of this method reading its own copy per feature
-   * checked. Input validation stays in the public method (run before the
-   * settings read there, matching this gate's pre-refactor order) as well as
-   * here, since {@link getCalendarFundingSummary} calls this method directly
-   * with a calendarId it has already validated and feature keys drawn from
-   * the registry itself — but a defensive check costs nothing and keeps this
-   * method safe to call on its own.
+   * checked. {@link calendarIdsWithoutFundingAccess} does the same across a
+   * list of calendars.
+   *
+   * Input validation stays in the public method (run before the settings read
+   * there, matching this gate's pre-refactor order) as well as here. The
+   * calendarId check here is not redundant: calendarIdsWithoutFundingAccess
+   * does not validate its ids and relies on it to reject one that is not a
+   * UUID. For getCalendarFundingSummary, which has already validated its
+   * calendarId and draws its feature keys from the registry, the checks are
+   * only defensive.
    *
    * @param calendarId - Calendar the feature would be used on
    * @param feature - Key from FUNDING_GATED_FEATURES naming the gated feature
