@@ -2077,7 +2077,7 @@ class ProcessInboxService {
     // (hideFromPublic on schedules). For the Person-actor path (remote editor),
     // this prevents non-origin editors from forging cancellation state. For
     // the calendar-actor path, domain-of-origin is already enforced above
-    // (line 1324), but passing actorUri here is harmless and makes the origin
+    // in this method, but passing actorUri here is harmless and makes the origin
     // invariant explicit at the parse boundary.
     // A Person actor gets no verified origin, so it cannot set the event's
     // status (see processCreateEvent). For a calendar actor the attributed_to

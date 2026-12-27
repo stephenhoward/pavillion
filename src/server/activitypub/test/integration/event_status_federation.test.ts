@@ -297,6 +297,20 @@ describe('Inbound eventStatus (integration, real DB)', () => {
     );
   }
 
+  /** Stores an activity from the origin's calendar as an authenticated inbox row. */
+  async function receiveRow(type: 'Create' | 'Update', object: Record<string, unknown>, time: string): Promise<void> {
+    const id = `${ORIGIN}/activities/${uuidv4()}`;
+    await ActivityPubInboxMessageEntity.create({
+      id,
+      type,
+      calendar_id: calendar.id,
+      message_time: new Date(time),
+      auth_source: 'http_signature',
+      auth_origin: ORIGIN,
+      message: { id, type, actor: OWNER_ACTOR, to: [ActivityPubActor.actorUrl(calendar)], object },
+    });
+  }
+
   /** `isCancelled` of each occurrence of the event the calendar lists. */
   async function listedCancellations(eventId: string): Promise<boolean[]> {
     const instances = await calendarInterface.listEventInstancesWithFilters(calendar);
@@ -453,7 +467,7 @@ describe('Inbound eventStatus (integration, real DB)', () => {
       expect(await storedStatus(await announce(OWNER_ACTOR))).toBe('cancelled');
     });
 
-    it('stores the event scheduled when its attributedTo also names another host', async () => {
+    it('stores the event scheduled when its attributedTo is a list, even one naming the origin', async () => {
       const apId = await announce([OWNER_ACTOR, `${OTHER_ORIGIN}/calendars/sharer`]);
       expect(await storedStatus(apId)).toBe('scheduled');
     });
@@ -464,6 +478,16 @@ describe('Inbound eventStatus (integration, real DB)', () => {
     });
   });
 
+  it('stores a Create as cancelled using its inbox row\'s verified origin', async () => {
+    const apId = `${OWNER_ACTOR}/events/${uuidv4()}`;
+    sandbox.stub(inboxService, 'actorOwnsObject').resolves(true);
+    await receiveRow('Create', wireEvent(apId, { eventStatus: 'EventCancelled' }), '2026-01-01T00:00:00Z');
+
+    await inboxService.processInboxMessages();
+
+    expect(await storedStatus(apId)).toBe('cancelled');
+  });
+
   it('drains a cancel and then a restore in message_time order, using each row\'s verified origin', async () => {
     const apId = await repostedEvent();
     const statuses: string[] = [];
@@ -471,24 +495,8 @@ describe('Inbound eventStatus (integration, real DB)', () => {
     eventBus.on('eventUpdated', recordStatus);
 
     // The restore is written first, so insertion order would end cancelled.
-    for (const [eventStatus, time] of [
-      ['EventScheduled', '2026-01-02T00:00:00Z'],
-      ['EventCancelled', '2026-01-01T00:00:00Z'],
-    ]) {
-      const id = `${ORIGIN}/activities/${uuidv4()}`;
-      await ActivityPubInboxMessageEntity.create({
-        id,
-        type: 'Update',
-        calendar_id: calendar.id,
-        message_time: new Date(time),
-        auth_source: 'http_signature',
-        auth_origin: ORIGIN,
-        message: {
-          id, type: 'Update', actor: OWNER_ACTOR, to: [ActivityPubActor.actorUrl(calendar)],
-          object: wireEvent(apId, { eventStatus }),
-        },
-      });
-    }
+    await receiveRow('Update', wireEvent(apId, { eventStatus: 'EventScheduled' }), '2026-01-02T00:00:00Z');
+    await receiveRow('Update', wireEvent(apId, { eventStatus: 'EventCancelled' }), '2026-01-01T00:00:00Z');
 
     await inboxService.processInboxMessages();
     eventBus.off('eventUpdated', recordStatus);
