@@ -1,4 +1,4 @@
-import { Op } from 'sequelize';
+import { Op, type Transaction } from 'sequelize';
 
 import { BlockedActorEntity } from '@/server/activitypub/entity/activitypub';
 import { canonicalActorUri } from '@/server/activitypub/helper/actor-uri';
@@ -13,8 +13,13 @@ import { canonicalActorUri } from '@/server/activitypub/helper/actor-uri';
  *
  * @param calendarId - The calendar the actor wants to follow
  * @param actorUri - The actor's URI, as received
+ * @param transaction - The transaction to read in, if any
  */
-export async function isActorBlocked(calendarId: string, actorUri: string): Promise<boolean> {
+export async function isActorBlocked(
+  calendarId: string,
+  actorUri: string,
+  transaction?: Transaction,
+): Promise<boolean> {
   const canonicalUri = canonicalActorUri(actorUri);
   if (!canonicalUri) {
     return false;
@@ -25,6 +30,7 @@ export async function isActorBlocked(calendarId: string, actorUri: string): Prom
       actor_uri: canonicalUri,
       calendar_id: { [Op.or]: [calendarId, null] },
     },
+    transaction,
   });
   return blocks > 0;
 }

@@ -131,9 +131,11 @@ describe('Inbound Reject of a Follow (integration)', () => {
     expect(unfollowed).toHaveLength(1);
   });
 
-  it('removes the follow of a calendar on this instance, and emits unfollowed', async () => {
+  const LOCAL_FOLLOWED_URI = `https://${config.get<string>('domain')}/calendars/followed-here`;
+
+  /** Has the calendar follow another calendar on this instance. */
+  async function followLocalCalendar(): Promise<{ actorId: string; followId: string }> {
     const followedCalendarId = uuidv4();
-    const followedUri = `https://${config.get<string>('domain')}/calendars/followed-here`;
     await CalendarEntity.create({
       id: followedCalendarId,
       url_name: 'followed-here',
@@ -144,24 +146,41 @@ describe('Inbound Reject of a Follow (integration)', () => {
       id: uuidv4(),
       actor_type: 'local',
       calendar_id: followedCalendarId,
-      actor_uri: followedUri,
+      actor_uri: LOCAL_FOLLOWED_URI,
       private_key: null,
     });
+    const followId = `${LOCAL_ACTOR_URI}/follows/${uuidv4()}`;
     await FollowingCalendarEntity.create({
-      id: `${LOCAL_ACTOR_URI}/follows/${uuidv4()}`,
+      id: followId,
       calendar_actor_id: followedActor.id,
       calendar_id: LOCAL_CALENDAR_ID,
     });
+    return { actorId: followedActor.id, followId };
+  }
+
+  it('removes the follow of a calendar on this instance, and emits unfollowed', async () => {
+    const { actorId } = await followLocalCalendar();
 
     // The form a block sends: the embedded Follow carries no id.
     await inboxService.handleLocalActivityDispatch(
       new Calendar(LOCAL_CALENDAR_ID, 'reject-follow'),
-      new RejectActivity(followedUri, { type: 'Follow', actor: LOCAL_ACTOR_URI, object: followedUri }),
+      new RejectActivity(LOCAL_FOLLOWED_URI, { type: 'Follow', actor: LOCAL_ACTOR_URI, object: LOCAL_FOLLOWED_URI }),
     );
 
-    expect(await FollowingCalendarEntity.count({ where: { calendar_actor_id: followedActor.id } })).toBe(0);
+    expect(await FollowingCalendarEntity.count({ where: { calendar_actor_id: actorId } })).toBe(0);
     expect(await countFollows()).toBe(1);
-    expect(unfollowed).toEqual([{ calendarId: LOCAL_CALENDAR_ID, sourceActorUri: followedUri }]);
+    expect(unfollowed).toEqual([{ calendarId: LOCAL_CALENDAR_ID, sourceActorUri: LOCAL_FOLLOWED_URI }]);
+  });
+
+  it.each(['embedded Follow', 'Follow id'])("keeps the follow of a calendar on this instance when a remote sender's Reject names it by %s", async (form) => {
+    const { actorId, followId } = await followLocalCalendar();
+
+    await deliverReject(REMOTE_ACTOR_URI, form === 'Follow id'
+      ? followId
+      : { id: followId, type: 'Follow', actor: LOCAL_ACTOR_URI, object: LOCAL_FOLLOWED_URI });
+
+    expect(await FollowingCalendarEntity.count({ where: { calendar_actor_id: actorId } })).toBe(1);
+    expect(unfollowed).toEqual([]);
   });
 
   it('leaves no row behind that would block a re-follow', async () => {

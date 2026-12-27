@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import sinon from 'sinon';
+import { Transaction } from 'sequelize';
 import { v4 as uuidv4 } from 'uuid';
 import config from 'config';
 
@@ -374,7 +375,32 @@ describe('ProcessInboxService - Follow Activity Processing', () => {
         eventBus.on('activitypub:calendar:followed', (payload) => followed.push(payload));
       });
 
-      it("a blocked actor's Follow never reaches the re-Accept: it is rejected and stores nothing", async () => {
+      const followerRow = async () => {
+        const actor = await CalendarActorEntity.create({
+          id: uuidv4(),
+          actor_type: 'remote',
+          calendar_id: null,
+          actor_uri: BLOCKED_URI,
+          remote_domain: 'remote.instance',
+          private_key: null,
+        });
+        return FollowerCalendarEntity.create({ id: uuidv4(), calendar_actor_id: actor.id, calendar_id: testCalendar.id });
+      };
+
+      // The leftover row is what makes the re-Accept branch reachable.
+      it("a blocked actor's Follow never reaches the re-Accept, even while a follower row remains", async () => {
+        await followerRow();
+        await block(testCalendar.id);
+
+        await inboxService.processFollowAccount(testCalendar, followFrom(BLOCKED_URI));
+
+        expect(await queuedTypes()).toEqual(['Reject']);
+        expect(await FollowerCalendarEntity.count()).toBe(1);
+        expect(await CalendarActorEntity.count()).toBe(1);
+        expect(followed).toEqual([]);
+      });
+
+      it('is rejected and stores nothing', async () => {
         await block(testCalendar.id);
         const follow = followFrom(BLOCKED_URI);
 
@@ -395,6 +421,39 @@ describe('ProcessInboxService - Follow Activity Processing', () => {
         expect(followed).toEqual([]);
       });
 
+      it('is rejected when the block lands after the first check', async () => {
+        const remoteCalendars = inboxService.remoteCalendarService;
+        const findOrCreate = remoteCalendars.findOrCreateByActorUri.bind(remoteCalendars);
+        sandbox.stub(remoteCalendars, 'findOrCreateByActorUri').callsFake(async (actorUri) => {
+          const actor = await findOrCreate(actorUri);
+          await block(testCalendar.id);
+          return actor;
+        });
+
+        await inboxService.processFollowAccount(testCalendar, followFrom(BLOCKED_URI));
+
+        expect(await queuedTypes()).toEqual(['Reject']);
+        expect(await FollowerCalendarEntity.count()).toBe(0);
+        expect(followed).toEqual([]);
+      });
+
+      // SQLite ignores row locks, so this checks the request and its order only.
+      it("is checked again after locking the follower's actor row", async () => {
+        const findActor = sandbox.spy(CalendarActorEntity, 'findByPk');
+        const checkBlocks = sandbox.spy(BlockedActorEntity, 'count');
+
+        await inboxService.processFollowAccount(testCalendar, followFrom(BLOCKED_URI));
+
+        const actor = await CalendarActorEntity.findOne({ where: { actor_uri: BLOCKED_URI } });
+        const locking = findActor.getCalls().filter(call => call.args[1]?.lock === Transaction.LOCK.UPDATE);
+        expect(locking.map(call => call.args[0])).toEqual([actor!.id]);
+        const transaction = locking[0].args[1]?.transaction;
+        expect(transaction).toBeTruthy();
+        expect(checkBlocks.callCount).toBe(2);
+        expect(checkBlocks.secondCall.args[0]?.transaction).toBe(transaction);
+        expect(locking[0].calledBefore(checkBlocks.secondCall)).toBe(true);
+      });
+
       it('is not named in any log line above debug', async () => {
         await block(testCalendar.id);
         for (const mock of [infoMock, warnMock, errorMock]) {
@@ -406,23 +465,6 @@ describe('ProcessInboxService - Follow Activity Processing', () => {
         const logged = [infoMock, warnMock, errorMock].flatMap(mock => mock.mock.calls);
         expect(logged).toHaveLength(1);
         expect(JSON.stringify(logged)).not.toContain('remote.instance');
-      });
-
-      it('is rejected, not re-accepted, even while a follower row remains', async () => {
-        await block(testCalendar.id);
-        const actor = await CalendarActorEntity.create({
-          id: uuidv4(),
-          actor_type: 'remote',
-          calendar_id: null,
-          actor_uri: BLOCKED_URI,
-          remote_domain: 'remote.instance',
-          private_key: null,
-        });
-        await FollowerCalendarEntity.create({ id: uuidv4(), calendar_actor_id: actor.id, calendar_id: testCalendar.id });
-
-        await inboxService.processFollowAccount(testCalendar, followFrom(BLOCKED_URI));
-
-        expect(await queuedTypes()).toEqual(['Reject']);
       });
 
       it.each([

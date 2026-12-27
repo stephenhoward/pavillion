@@ -1,6 +1,29 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import sinon from 'sinon';
+import { Transaction } from 'sequelize';
 import { EventEmitter } from 'events';
+
+const { infoMock, warnMock, errorMock } = vi.hoisted(() => ({ infoMock: vi.fn(), warnMock: vi.fn(), errorMock: vi.fn() }));
+
+// The service's logger is created at module scope and not exported, so its
+// lines above debug are observed by wrapping the 'activitypub' child logger.
+vi.mock('@/server/common/helper/logger', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/server/common/helper/logger')>();
+  return {
+    ...actual,
+    createLogger: (domain: string) => {
+      const real = actual.createLogger(domain);
+      if (domain !== 'activitypub') {
+        return real;
+      }
+      const wrapped = Object.create(real);
+      wrapped.info = infoMock;
+      wrapped.warn = warnMock;
+      wrapped.error = errorMock;
+      return wrapped;
+    },
+  };
+});
 
 import { Account } from '@/common/model/account';
 import ActivityPubService from '@/server/activitypub/service/members';
@@ -1417,11 +1440,12 @@ describe("ActivityPubService - blocking followers", () => {
   let sandbox: sinon.SinonSandbox;
   let service: ActivityPubService;
   let canModify: sinon.SinonStub;
+  let eventBus: EventEmitter;
 
   beforeEach(async () => {
     await setupActivityPubSchema();
     sandbox = sinon.createSandbox();
-    const eventBus = new EventEmitter();
+    eventBus = new EventEmitter();
     service = new ActivityPubService(eventBus, new CalendarInterface(eventBus));
     canModify = sandbox.stub(service.calendarService, 'userCanModifyCalendar').resolves(true);
     for (const calendar of [CALENDAR_A, CALENDAR_B]) {
@@ -1435,8 +1459,8 @@ describe("ActivityPubService - blocking followers", () => {
     await teardownActivityPubSchema();
   });
 
-  async function addFollower(calendar: Calendar, id: string) {
-    const actor = await getOrCreateRemoteCalendarActor(STORED_URI);
+  async function addFollower(calendar: Calendar, id: string, actorUri: string = STORED_URI) {
+    const actor = await getOrCreateRemoteCalendarActor(actorUri);
     await FollowerCalendarEntity.create({ id, calendar_id: calendar.id, calendar_actor_id: actor.id });
   }
 
@@ -1476,13 +1500,73 @@ describe("ActivityPubService - blocking followers", () => {
     });
 
     it('keeps the follow and queues nothing when the transaction rolls back', async () => {
-      sandbox.stub(FollowerCalendarEntity, 'destroy').rejects(new Error('write failed'));
+      const queued = sandbox.spy(service, 'addToOutbox');
+      const emitted = sandbox.spy(eventBus, 'emit');
+      // Fails once the callback has done all its work, as a failed commit does,
+      // so a Reject queued inside the transaction would show here.
+      // Only the first call is the block's; findOrCreate opens its own inside.
+      const transaction = db.transaction.bind(db) as (callback: (t: Transaction) => Promise<unknown>) => Promise<unknown>;
+      const transactionStub = sandbox.stub(db, 'transaction');
+      transactionStub.callThrough();
+      transactionStub.onFirstCall().callsFake(((callback: (t: Transaction) => Promise<unknown>) =>
+        transaction(async (t) => {
+          await callback(t);
+          throw new Error('commit failed');
+        })) as any);
 
-      await expect(service.blockFollower(account, CALENDAR_A, 'follower-calendar-a')).rejects.toThrow('write failed');
+      await expect(service.blockFollower(account, CALENDAR_A, 'follower-calendar-a')).rejects.toThrow('commit failed');
 
+      expect(queued.called).toBe(false);
+      expect(emitted.called).toBe(false);
+      expect(await outboxRows()).toHaveLength(0);
       expect(await BlockedActorEntity.count()).toBe(0);
       expect(await FollowerCalendarEntity.count({ where: { calendar_id: CALENDAR_A.id } })).toBe(1);
-      expect(await outboxRows()).toHaveLength(0);
+    });
+
+    it('ends every follow the actor has with the calendar, with one Reject per stored actor URI', async () => {
+      const otherForm = 'https://remote.example.com./calendars/RemoteCal';
+      await addFollower(CALENDAR_A, 'duplicate-row');
+      await addFollower(CALENDAR_A, 'other-form', otherForm);
+      await addFollower(CALENDAR_A, 'other-actor', 'https://remote.example.com/calendars/another');
+
+      await service.blockFollower(account, CALENDAR_A, 'follower-calendar-a');
+
+      const followers = await FollowerCalendarEntity.findAll();
+      expect(followers.map(f => f.id).sort()).toEqual(['follower-calendar-b', 'other-actor']);
+      const rejected = (await outboxRows()).map(row => (row.message as any).object.actor);
+      expect(rejected.sort()).toEqual([STORED_URI, otherForm].sort());
+    });
+
+    it('ends the follow of a calendar on this instance', async () => {
+      const actorUri = ActivityPubActor.actorUrl(CALENDAR_B);
+      const actor = await CalendarActorEntity.create({
+        actor_type: 'local', calendar_id: CALENDAR_B.id, actor_uri: actorUri, private_key: null,
+      });
+      await FollowerCalendarEntity.create({ id: 'local-follower', calendar_id: CALENDAR_A.id, calendar_actor_id: actor.id });
+
+      await service.blockFollower(account, CALENDAR_A, 'local-follower');
+
+      expect(await FollowerCalendarEntity.findByPk('local-follower')).toBeNull();
+      expect((await outboxRows()).map(row => (row.message as any).object.actor)).toEqual([actorUri]);
+    });
+
+    // SQLite ignores row locks, so this checks the request and its order only.
+    it("locks only the actor's rows, by id, before it stores the block", async () => {
+      await addFollower(CALENDAR_A, 'other-form', 'https://remote.example.com./calendars/RemoteCal');
+      await addFollower(CALENDAR_A, 'other-actor', 'https://remote.example.com/calendars/another');
+      const findActors = sandbox.spy(CalendarActorEntity, 'findAll');
+      const storeBlock = sandbox.spy(BlockedActorEntity, 'findOrCreate');
+
+      await service.blockFollower(account, CALENDAR_A, 'follower-calendar-a');
+
+      const locking = findActors.getCalls().filter(call => call.args[0]?.lock === Transaction.LOCK.UPDATE);
+      expect(locking).toHaveLength(1);
+      expect(locking[0].args[0]?.transaction).toBeTruthy();
+      expect(locking[0].args[0]?.order).toEqual([['id', 'ASC']]);
+      const locked = await locking[0].returnValue as CalendarActorEntity[];
+      expect(locked.map(actor => actor.actor_uri).sort())
+        .toEqual([STORED_URI, 'https://remote.example.com./calendars/RemoteCal'].sort());
+      expect(locking[0].calledBefore(storeBlock.firstCall)).toBe(true);
     });
 
     it('reuses the block for a follow that survived it, and rejects that follow', async () => {
@@ -1546,6 +1630,30 @@ describe("ActivityPubService - blocking followers", () => {
       expect(blockedActors).toHaveLength(100);
       expect(pagination).toEqual({ currentPage: 1, totalPages: 2, totalCount: 101, limit: 100 });
     });
+
+    it('lists 20 blocks from the first page by default', async () => {
+      await addBlocks(21);
+
+      const { blockedActors, pagination } = await service.listBlockedFollowers(account, CALENDAR_A);
+
+      expect(blockedActors).toHaveLength(20);
+      expect(pagination).toEqual({ currentPage: 1, totalPages: 2, totalCount: 21, limit: 20 });
+    });
+
+    it.each([
+      { page: NaN, pageSize: NaN, currentPage: 1, limit: 20 },
+      { page: Infinity, pageSize: Infinity, currentPage: 1, limit: 20 },
+      { page: 0, pageSize: 0, currentPage: 1, limit: 1 },
+      { page: -3, pageSize: -3, currentPage: 1, limit: 1 },
+      { page: 2.7, pageSize: 1.5, currentPage: 2, limit: 1 },
+    ])('reads page $page of size $pageSize as page $currentPage of size $limit', async ({ page, pageSize, currentPage, limit }) => {
+      await addBlocks(2);
+
+      const { blockedActors, pagination } = await service.listBlockedFollowers(account, CALENDAR_A, page, pageSize);
+
+      expect(pagination).toMatchObject({ currentPage, limit });
+      expect(blockedActors).toHaveLength(Math.min(2, limit));
+    });
   });
 
   describe('unblockFollower', () => {
@@ -1572,7 +1680,7 @@ describe("ActivityPubService - blocking followers", () => {
       expect(await BlockedActorEntity.count()).toBe(1);
     });
 
-    it.each([UNKNOWN_ID, 'not-a-uuid'])('refuses the unknown id %s', async (id) => {
+    it.each([UNKNOWN_ID, 'not-a-uuid', '99999999-9999-1999-8999-999999999999'])('refuses the unknown id %s', async (id) => {
       await expect(service.unblockFollower(account, CALENDAR_A, id)).rejects.toThrow(BlockedActorNotFoundError);
     });
 
@@ -1590,6 +1698,22 @@ describe("ActivityPubService - blocking followers", () => {
       expect(await BlockedActorEntity.count()).toBe(1);
       expect(await isActorBlocked(CALENDAR_A.id, STORED_URI)).toBe(true);
     });
+  });
+
+  it('names neither the actor nor the account in any log line above debug', async () => {
+    for (const mock of [infoMock, warnMock, errorMock]) {
+      mock.mockClear();
+    }
+
+    const { blockedActor } = await service.blockFollower(account, CALENDAR_A, 'follower-calendar-a');
+    await service.unblockFollower(account, CALENDAR_A, blockedActor.id);
+
+    const calls = [infoMock, warnMock, errorMock].flatMap(mock => mock.mock.calls);
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+    const logged = JSON.stringify(calls).toLowerCase();
+    for (const secret of ['remote.example.com', 'remotecal', account.id]) {
+      expect(logged).not.toContain(secret);
+    }
   });
 
   it('refuses an account that may not modify the calendar, changing nothing', async () => {

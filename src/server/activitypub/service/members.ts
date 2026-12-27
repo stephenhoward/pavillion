@@ -1,4 +1,5 @@
 import { EventEmitter } from "events";
+import { Op, Transaction } from 'sequelize';
 import config from 'config';
 import axios from 'axios';
 
@@ -25,7 +26,7 @@ import { addToOutbox as addToOutboxHelper } from "@/server/activitypub/helper/ou
 import { findOrCreateLocalEventObject } from "@/server/activitypub/helper/local-event-object";
 import { sanitizePeerPageUrl } from "@/server/activitypub/helper/url-sanitizer";
 import { validateUrlNotPrivate } from "@/server/common/helper/ip-validation";
-import { looksLikeUuid } from "@/server/common/helper/uuid";
+import { isValidUuidV4, looksLikeUuid } from "@/server/common/helper/uuid";
 import { PUBLIC_KEY_FETCH_TIMEOUT_MS } from "@/server/common/constants";
 import { isResolvableCalendarUrlName } from "@/common/validation/calendarUrlName";
 import {
@@ -49,14 +50,13 @@ import { federationRequestBounds } from '@/server/activitypub/helper/request-bou
 /** The most blocked actors one page lists. */
 const MAX_BLOCKED_ACTORS_PAGE_SIZE = 100;
 
-/** A follow of a local calendar, as removed by a block. */
-interface RemovableFollow {
-  /** Id of the follower row. */
-  followerId: string;
-  /** The followed local calendar. */
-  calendar: Calendar;
-  /** The follower's actor URI as stored: the address the peer knows itself by. */
-  actorUri: string;
+/** How many blocked actors a page lists unless asked otherwise. */
+const DEFAULT_BLOCKED_ACTORS_PAGE_SIZE = 20;
+
+/** Truncates a paging value to an integer of at least 1, or the fallback when it has none. */
+function toPagingInteger(value: number, fallback: number): number {
+  const integer = Math.trunc(value);
+  return Number.isSafeInteger(integer) ? Math.max(1, integer) : fallback;
 }
 
 /** One page of blocked actors, newest first. */
@@ -637,8 +637,9 @@ class ActivityPubService {
   }
 
   /**
-   * Removes a follower of a calendar and refuses its later Follows. The
-   * follower is told with a Reject of its Follow.
+   * Removes a follower of a calendar and refuses its later Follows. Every
+   * follow the actor has with the calendar ends, not only the named one, and
+   * the follower is told with a Reject.
    *
    * @param account - The account blocking the follower
    * @param calendar - The followed calendar
@@ -660,11 +661,11 @@ class ActivityPubService {
     });
     const actorUri = follower?.calendarActor?.actor_uri;
     const canonicalUri = actorUri ? canonicalActorUri(actorUri) : null;
-    if (!actorUri || !canonicalUri) {
+    if (!canonicalUri) {
       throw new FollowRelationshipNotFoundError();
     }
 
-    return this.blockActor(canonicalUri, calendar.id, [{ followerId, calendar, actorUri }]);
+    return this.blockActor(canonicalUri, calendar);
   }
 
   /**
@@ -673,15 +674,15 @@ class ActivityPubService {
    *
    * @param account - The account asking
    * @param calendar - The calendar whose blocks to list
-   * @param page - Page number, from 1
-   * @param pageSize - Blocks per page, at most 100
+   * @param page - Page number, from 1. A value that is not a number means 1
+   * @param pageSize - Blocks per page, 1 to 100. A value that is not a number means 20
    * @throws {InsufficientCalendarPermissionsError} If the account may not modify the calendar
    */
   async listBlockedFollowers(
     account: Account,
     calendar: Calendar,
     page: number = 1,
-    pageSize: number = 20,
+    pageSize: number = DEFAULT_BLOCKED_ACTORS_PAGE_SIZE,
   ): Promise<BlockedActorListResult> {
     await this.assertCanModifyCalendar(account, calendar);
     return this.listBlockedActors(calendar.id, page, pageSize);
@@ -702,7 +703,7 @@ class ActivityPubService {
     await this.assertCanModifyCalendar(account, calendar);
 
     // PostgreSQL errors on comparing a UUID column to any other text.
-    const removed = looksLikeUuid(blockId)
+    const removed = isValidUuidV4(blockId)
       ? await BlockedActorEntity.destroy({ where: { id: blockId, calendar_id: calendar.id } })
       : 0;
     if (removed === 0) {
@@ -719,44 +720,80 @@ class ActivityPubService {
   }
 
   /**
-   * Stores a block and deletes the follows it ends in one transaction, then
-   * queues one Reject(Follow) for each follow this call deleted.
+   * Stores a block and deletes every follow it ends in one transaction, then
+   * queues one Reject(Follow) per calendar and stored actor URI this call
+   * removed.
+   *
+   * The actor can hold several follower rows, since stored URIs that differ
+   * only in form (a trailing dot on the host, say) are separate actor rows. A
+   * block ends them all.
    *
    * The Rejects wait for the commit: one sent for a block that rolled back
    * would make the peer drop a follow we keep.
    *
    * @param canonicalUri - The actor to block, in canonical form
-   * @param calendarId - The blocking calendar, or null for the whole instance
-   * @param follows - The actor's follows that the block ends
+   * @param calendar - The blocking calendar, or null for the whole instance
    */
   private async blockActor(
     canonicalUri: string,
-    calendarId: string | null,
-    follows: RemovableFollow[],
+    calendar: Calendar | null,
   ): Promise<{ blockedActor: BlockedActor; created: boolean }> {
+    const calendarId = calendar?.id ?? null;
+
+    // The canonical form is not stored, so SQL narrows to the actors that could
+    // match (local actors have no remote_domain) and isSameActor decides.
+    const host = new URL(canonicalUri).hostname;
+    const couldBeActor = { [Op.or]: [{ remote_domain: [host, `${host}.`] }, { actor_type: 'local' }] };
+    const isSameActor = (actor: CalendarActorEntity) => canonicalActorUri(actor.actor_uri) === canonicalUri;
+
     const { block, created, removed } = await db.transaction(async (transaction) => {
+      // Locked before the block is stored, to serialize with an inbound Follow
+      // that is already past its first check: processFollowAccount takes the
+      // same lock before it checks again and stores the follower. Ordered so
+      // two blocks cannot deadlock. SQLite ignores the lock.
+      const candidates = await CalendarActorEntity.findAll({ attributes: ['id', 'actor_uri'], where: couldBeActor, transaction });
+      await CalendarActorEntity.findAll({
+        where: { id: candidates.filter(isSameActor).map(actor => actor.id) },
+        order: [['id', 'ASC']],
+        lock: Transaction.LOCK.UPDATE,
+        transaction,
+      });
+
       const [block, created] = await BlockedActorEntity.findOrCreate({
         where: { actor_uri: canonicalUri, calendar_id: calendarId },
         transaction,
       });
 
-      const removed: RemovableFollow[] = [];
-      for (const follow of follows) {
-        // Zero when a concurrent call deleted the row first; that call
-        // sends the Reject.
-        const deleted = await FollowerCalendarEntity.destroy({ where: { id: follow.followerId }, transaction });
+      const followers = await FollowerCalendarEntity.findAll({
+        where: calendarId ? { calendar_id: calendarId } : {},
+        include: [{ model: CalendarActorEntity, as: 'calendarActor', where: couldBeActor, required: true }],
+        transaction,
+      });
+      // Keyed by calendar and actor, so duplicate rows get one Reject.
+      const removed = new Map<string, { calendarId: string; actorUri: string }>();
+      for (const follower of followers.filter(row => isSameActor(row.calendarActor))) {
+        // Zero when an Undo deleted the row first: nothing is left to reject.
+        const deleted = await FollowerCalendarEntity.destroy({ where: { id: follower.id }, transaction });
         if (deleted > 0) {
-          removed.push(follow);
+          removed.set(`${follower.calendar_id} ${follower.calendar_actor_id}`, {
+            calendarId: follower.calendar_id,
+            actorUri: follower.calendarActor.actor_uri,
+          });
         }
       }
-      return { block, created, removed };
+      return { block, created, removed: [...removed.values()] };
     });
 
-    for (const { calendar, actorUri } of removed) {
+    for (const { calendarId: followedId, actorUri } of removed) {
+      const followed = calendar ?? await this.calendarService.getCalendar(followedId);
+      if (!followed) {
+        continue;
+      }
       // Peers match a Reject(Follow) by the Follow's actor and object. The
-      // follower row stores no Follow id, so none is sent.
-      const calendarActorUrl = ActivityPubActor.actorUrl(calendar);
-      await this.addToOutbox(calendar, new RejectActivity(calendarActorUrl, {
+      // follower row stores no Follow id, so none is sent. The actor is the
+      // stored URI: the one the peer knows itself by.
+      const calendarActorUrl = ActivityPubActor.actorUrl(followed);
+      await this.addToOutbox(followed, new RejectActivity(calendarActorUrl, {
         type: 'Follow',
         actor: actorUri,
         object: calendarActorUrl,
@@ -773,8 +810,11 @@ class ActivityPubService {
     page: number,
     pageSize: number,
   ): Promise<BlockedActorListResult> {
-    const currentPage = Math.max(1, page);
-    const limit = Math.min(MAX_BLOCKED_ACTORS_PAGE_SIZE, Math.max(1, pageSize));
+    const currentPage = toPagingInteger(page, 1);
+    const limit = Math.min(
+      MAX_BLOCKED_ACTORS_PAGE_SIZE,
+      toPagingInteger(pageSize, DEFAULT_BLOCKED_ACTORS_PAGE_SIZE),
+    );
 
     const { rows, count } = await BlockedActorEntity.findAndCountAll({
       where: { calendar_id: calendarId },

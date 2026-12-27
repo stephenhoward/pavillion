@@ -22,7 +22,9 @@ import IgnoreActivity from "@/server/activitypub/model/action/ignore";
 import AnnounceActivity from "@/server/activitypub/model/action/announce";
 import UndoActivity from "@/server/activitypub/model/action/undo";
 import { ActivityPubInboxMessageEntity, ActivityPubOutboxMessageEntity, EventActivityEntity, FollowerCalendarEntity, FollowingCalendarEntity, RepostDismissalEntity, SharedEventEntity } from "@/server/activitypub/entity/activitypub";
+import { CalendarActorEntity } from "@/server/activitypub/entity/calendar_actor";
 import { EventObjectEntity } from "@/server/activitypub/entity/event_object";
+import db from "@/server/common/entity/db";
 import RemoteCalendarService from "@/server/activitypub/service/remote_calendar";
 import { ActivityPubEventRepostedPayload, ActivityPubFollowAcceptedPayload } from "@/server/activitypub/events/types";
 import { EventObject } from "@/server/activitypub/model/object/event";
@@ -42,7 +44,7 @@ import { isPubliclyAddressed as isActivityPubliclyAddressed } from "@/server/act
 import { fetchRemoteObject } from "@/server/activitypub/helper/remote-fetch";
 import { findOrCreateLocalEventObject } from "@/server/activitypub/helper/local-event-object";
 import { parseInboundFepCategories, resolveFepCategoriesToLocalIds } from "@/server/activitypub/helper/fep_category_map";
-import { Op, UniqueConstraintError } from "sequelize";
+import { Op, Transaction, UniqueConstraintError } from "sequelize";
 import config from "config";
 
 /** Options for {@link ProcessInboxService.processInboxMessages}. */
@@ -2502,9 +2504,7 @@ class ProcessInboxService {
     // Ahead of everything else, the re-Accept below included: a refused Follow
     // stores no actor and no follower, and its sender is logged at debug only.
     if (await isActorBlocked(calendar.id, message.actor)) {
-      await this.queueReject(calendar, message);
-      logger.info({ calendarId: calendar.id }, 'Refused a Follow from a blocked actor');
-      logger.debug({ calendarId: calendar.id, actorUri: message.actor }, 'Blocked actor tried to follow');
+      await this.refuseBlockedFollow(calendar, message);
       return;
     }
 
@@ -2513,30 +2513,48 @@ class ProcessInboxService {
     // Get or create CalendarActorEntity for the follower
     const remoteCalendar = await this.remoteCalendarService.findOrCreateByActorUri(message.actor);
 
-    let existingFollow = await FollowerCalendarEntity.findOne({
-      where: {
-        calendar_actor_id: remoteCalendar.id,
-        calendar_id: calendar.id,
-      },
-    });
+    const outcome = await db.transaction(async (transaction) => {
+      // A block may have been stored since the check above, and it cannot
+      // delete a follower row that does not exist yet. Blocking locks this same
+      // actor row, so either the block sees the row created here, or the second
+      // check sees the block. That needs READ COMMITTED, PostgreSQL's default:
+      // the check must read what committed while this waited for the lock.
+      // SQLite ignores the lock.
+      await CalendarActorEntity.findByPk(remoteCalendar.id, { transaction, lock: Transaction.LOCK.UPDATE });
+      if (await isActorBlocked(calendar.id, message.actor, transaction)) {
+        return 'blocked';
+      }
 
-    if (!existingFollow) {
-      logger.info(`Creating new follower relationship for ${message.actor}`);
+      const existingFollow = await FollowerCalendarEntity.findOne({
+        where: {
+          calendar_actor_id: remoteCalendar.id,
+          calendar_id: calendar.id,
+        },
+        transaction,
+      });
+      if (existingFollow) {
+        return 'existing';
+      }
 
-      // Create the follower relationship
       await FollowerCalendarEntity.create({
         id: uuidv4(),
         calendar_actor_id: remoteCalendar.id,
         calendar_id: calendar.id,
-      });
+      }, { transaction });
+      return 'created';
+    });
 
-      logger.info(`Follower relationship created successfully`);
-
-      logger.info(`Queueing Accept activity to ${message.actor}`);
+    // Replies and the notification wait for the commit: a rolled-back Follow
+    // must not be answered.
+    if (outcome === 'blocked') {
+      await this.refuseBlockedFollow(calendar, message);
+    }
+    else if (outcome === 'created') {
+      logger.info(`Follower relationship created for ${message.actor}`);
 
       await this.queueAccept(calendar, message);
 
-      logger.info(`Accept activity queued for delivery`);
+      logger.info(`Accept activity queued for delivery to ${message.actor}`);
 
       // Emit domain event for notification system (fire-and-forget)
       this.eventBus.emit('activitypub:calendar:followed', {
@@ -2558,6 +2576,13 @@ class ProcessInboxService {
 
       logger.info({ calendarId: calendar.id, activityId: message.id }, 'Re-accepted Follow from an existing follower');
     }
+  }
+
+  /** Answers a blocked actor's Follow with a Reject. Its URI is logged at debug only. */
+  private async refuseBlockedFollow(calendar: Calendar, message: FollowActivity): Promise<void> {
+    await this.queueReject(calendar, message);
+    logger.info({ calendarId: calendar.id }, 'Refused a Follow from a blocked actor');
+    logger.debug({ calendarId: calendar.id, actorUri: message.actor }, 'Blocked actor tried to follow');
   }
 
   /**
