@@ -3330,6 +3330,7 @@ describe('ProcessInboxService - remote-editor envelope', () => {
     locationId: 'local-location-id',
     spaceId: 'local-space-id',
     repostStatus: 'auto',
+    status: 'cancelled',
     space: { id: 'local-space-id' },
     externalUrl: 'javascript:alert(1)',
     urlPrompt: 'tickets',
@@ -3345,7 +3346,7 @@ describe('ProcessInboxService - remote-editor envelope', () => {
 
   const DROPPED_KEYS = [
     'media', 'mediaId', 'mediaFocalPointX', 'mediaZoom', 'series', 'categories',
-    'locationId', 'spaceId', 'repostStatus', 'space',
+    'locationId', 'spaceId', 'repostStatus', 'status', 'space',
   ];
 
   beforeEach(async () => {
