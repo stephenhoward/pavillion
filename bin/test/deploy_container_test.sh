@@ -12,8 +12,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib.sh"
 
 DOCKER_SOCKET=/var/run/docker.sock
-# busybox 1.37, by digest and not from Docker Hub, whose pulls are rate-limited.
-BASE_IMAGE=public.ecr.aws/docker/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+# busybox 1.37, by digest, so every registry below serves the same image. They
+# are tried in order, because any of them may rate-limit a shared CI address.
+BASE_IMAGE=library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+BASE_REGISTRIES=(mirror.gcr.io docker.io public.ecr.aws/docker)
 
 echo "deploy_container_test.sh"
 
@@ -46,15 +48,27 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The 1001 group is named because busybox has no passwd entry for uid 1001,
-# which would otherwise run with group 0.
-if ! build_output=$(docker build -t "$TEST_IMAGE" - 2>&1 <<EOF
-FROM ${BASE_IMAGE}
+# build_test_image: build TEST_IMAGE from the first registry that serves the
+# base image. The 1001 group is named because busybox has no passwd entry for
+# uid 1001, which would otherwise run with group 0.
+build_test_image() {
+  local registry output
+  for registry in "${BASE_REGISTRIES[@]}"; do
+    if output=$(docker build -t "$TEST_IMAGE" - 2>&1 <<EOF
+FROM ${registry}/${BASE_IMAGE}
 USER 1001:1001
 EOF
-); then
-  echo "$build_output"
-  fail "could not build the test image"
+    ); then
+      return 0
+    fi
+    echo "$output"
+    echo "  could not build the test image from ${registry}"
+  done
+  return 1
+}
+
+if ! build_test_image; then
+  fail "could not build the test image from any registry"
   report_results
 fi
 
