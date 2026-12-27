@@ -3228,12 +3228,16 @@ export default class FundingService {
    * decision in the same request — {@link getCalendarFundingSummary}, which
    * also reads it for {@link resolveFundingStatus} — can read it once and
    * pass it to both instead of this method reading its own copy per feature
-   * checked. Input validation stays in the public method (run before the
-   * settings read there, matching this gate's pre-refactor order) as well as
-   * here, since {@link getCalendarFundingSummary} calls this method directly
-   * with a calendarId it has already validated and feature keys drawn from
-   * the registry itself — but a defensive check costs nothing and keeps this
-   * method safe to call on its own.
+   * checked. {@link calendarIdsWithoutFundingAccess} does the same across a
+   * list of calendars.
+   *
+   * Input validation stays in the public method (run before the settings read
+   * there, matching this gate's pre-refactor order) as well as here. The
+   * calendarId check here is not redundant: calendarIdsWithoutFundingAccess
+   * does not validate its ids and relies on it to reject one that is not a
+   * UUID. For getCalendarFundingSummary, which has already validated its
+   * calendarId and draws its feature keys from the registry, the checks are
+   * only defensive.
    *
    * @param calendarId - Calendar the feature would be used on
    * @param feature - Key from FUNDING_GATED_FEATURES naming the gated feature

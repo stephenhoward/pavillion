@@ -2165,6 +2165,22 @@ describe('FundingService', () => {
         await expect(service.calendarIdsWithoutFundingAccess([], 'made_up_feature' as any))
           .rejects.toThrow(ValidationError);
       });
+
+      it('should reject an id that is not a UUID when funding is on', async () => {
+        stubFundingEnabled(true);
+        stubOwnerIsAdmin(false);
+        stubGrant(false);
+        stubAllocation(null);
+
+        await expect(service.calendarIdsWithoutFundingAccess([calendarId, 'not-a-uuid'], feature))
+          .rejects.toThrow(ValidationError);
+      });
+
+      it('should return nothing for an id that is not a UUID when funding is off', async () => {
+        stubFundingEnabled(false);
+
+        expect(await service.calendarIdsWithoutFundingAccess(['not-a-uuid'], feature)).toEqual([]);
+      });
     });
 
     describe('parity with the legacy status vocabularies', () => {
