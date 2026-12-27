@@ -3,6 +3,8 @@ import {
   parseActorUri,
   isPersonActorUri,
   isCalendarActorUri,
+  canonicalActorUri,
+  actorUriToIdentifier,
   InvalidActorUriError,
 } from '@/server/activitypub/helper/actor-uri';
 
@@ -310,5 +312,74 @@ describe('isCalendarActorUri', () => {
   it('should return false for null/undefined', () => {
     expect(isCalendarActorUri(null as any)).toBe(false);
     expect(isCalendarActorUri(undefined as any)).toBe(false);
+  });
+});
+
+describe('canonicalActorUri', () => {
+  it('should lowercase the scheme and host but not the path', () => {
+    expect(canonicalActorUri('HTTPS://Remote.EXAMPLE/users/Alice')).toBe('https://remote.example/users/Alice');
+  });
+
+  it('should drop the default port and keep any other', () => {
+    expect(canonicalActorUri('https://remote.example:443/users/alice')).toBe('https://remote.example/users/alice');
+    expect(canonicalActorUri('https://remote.example:8443/users/alice')).toBe('https://remote.example:8443/users/alice');
+  });
+
+  it('should drop the fragment, including an empty one', () => {
+    expect(canonicalActorUri('https://remote.example/users/alice#main-key')).toBe('https://remote.example/users/alice');
+    expect(canonicalActorUri('https://remote.example/users/alice#')).toBe('https://remote.example/users/alice');
+  });
+
+  it('should keep the query and its case', () => {
+    expect(canonicalActorUri('https://remote.example/actor?id=Alice#x')).toBe('https://remote.example/actor?id=Alice');
+  });
+
+  it('should keep a trailing slash, which names a different path', () => {
+    expect(canonicalActorUri('https://remote.example/users/alice/')).toBe('https://remote.example/users/alice/');
+  });
+
+  it('should drop one trailing dot from the host and keep the port', () => {
+    expect(canonicalActorUri('https://remote.example./users/alice')).toBe('https://remote.example/users/alice');
+    expect(canonicalActorUri('https://remote.example.:8443/users/alice')).toBe('https://remote.example:8443/users/alice');
+  });
+
+  it('should give an IDN host and its punycode form one result', () => {
+    expect(canonicalActorUri('https://bücher.example/users/alice')).toBe('https://xn--bcher-kva.example/users/alice');
+    expect(canonicalActorUri('https://xn--bcher-kva.example/users/alice')).toBe('https://xn--bcher-kva.example/users/alice');
+  });
+
+  it('should keep a percent-encoded path distinct from its decoded form', () => {
+    expect(canonicalActorUri('https://remote.example/users/%61lice')).toBe('https://remote.example/users/%61lice');
+    expect(canonicalActorUri('https://remote.example/users/alice')).toBe('https://remote.example/users/alice');
+  });
+
+  it('should return its own output unchanged', () => {
+    const canonical = canonicalActorUri('HTTPS://Remote.example:443/users/Zoë?a=B#c');
+
+    expect(canonical).not.toBeNull();
+    expect(canonicalActorUri(canonical!)).toBe(canonical);
+  });
+
+  it.each([
+    ['an empty string', ''],
+    ['a string that is not a URL', 'not-a-url'],
+    ['plain HTTP on a remote host', 'http://remote.example/users/alice'],
+    ['another protocol', 'ftp://remote.example/users/alice'],
+    ['a username and password', 'https://user:secret@remote.example/users/alice'],
+    ['a username alone', 'https://user@remote.example/users/alice'],
+    ['a password alone', 'https://:secret@remote.example/users/alice'],
+  ])('should return null for %s', (_label, uri) => {
+    expect(canonicalActorUri(uri)).toBeNull();
+  });
+});
+
+describe('actorUriToIdentifier', () => {
+  it('should turn a calendar actor URI into name@domain', () => {
+    expect(actorUriToIdentifier('https://remote.example/calendars/events')).toBe('events@remote.example');
+  });
+
+  it('should return any other value unchanged', () => {
+    expect(actorUriToIdentifier('https://remote.example/users/alice')).toBe('https://remote.example/users/alice');
+    expect(actorUriToIdentifier('not-a-url')).toBe('not-a-url');
   });
 });

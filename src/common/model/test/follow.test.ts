@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { FollowingCalendar } from '@/common/model/follow';
+import { FollowingCalendar, BlockedActor } from '@/common/model/follow';
 
 describe('FollowingCalendar Model', () => {
 
@@ -197,6 +197,41 @@ describe('FollowingCalendar Model', () => {
       // The validation should be enforced at the service layer,
       // but the model structure supports the business rule
       // by having separate boolean fields that can be validated
+    });
+  });
+});
+
+describe('BlockedActor Model', () => {
+  const createdAt = new Date('2026-01-02T03:04:05.000Z');
+
+  it.each([
+    ['a calendar block', 'calendar-123'],
+    ['an instance-wide block', null],
+  ])('should survive a round trip through JSON for %s', (_label, calendarId) => {
+    const blocked = new BlockedActor(
+      'block-1',
+      'https://remote.example/calendars/events',
+      'events@remote.example',
+      calendarId,
+      createdAt,
+    );
+
+    const restored = BlockedActor.fromObject(JSON.parse(JSON.stringify(blocked.toObject())));
+
+    expect(restored).toEqual(blocked);
+    expect(restored.calendarId).toBe(calendarId);
+    expect(restored.createdAt).toEqual(createdAt);
+  });
+
+  it('should serialize exactly the documented fields', () => {
+    const blocked = new BlockedActor('block-1', 'https://remote.example/users/alice', 'https://remote.example/users/alice', null, createdAt);
+
+    expect(blocked.toObject()).toEqual({
+      id: 'block-1',
+      actorUri: 'https://remote.example/users/alice',
+      actorIdentifier: 'https://remote.example/users/alice',
+      calendarId: null,
+      createdAt,
     });
   });
 });
