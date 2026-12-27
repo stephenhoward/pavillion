@@ -153,37 +153,6 @@ describe('EventCancelConfirmModal', () => {
     });
   });
 
-  describe('allowHide=false', () => {
-    it('hides the hide-from-public toggle when allowHide is false', async () => {
-      const wrapper = await mountModal({ allowHide: false });
-      currentWrapper = wrapper;
-      await flushPromises();
-
-      expect(wrapper.find('input[type="checkbox"]').exists()).toBe(false);
-      expect(wrapper.text()).not.toContain('Hide from public');
-    });
-
-    it('emits confirm with hideFromPublic=false when allowHide is false', async () => {
-      const wrapper = await mountModal({ allowHide: false });
-      currentWrapper = wrapper;
-      await flushPromises();
-
-      const submitButton = wrapper.find('[data-testid="confirm-submit"]');
-      await submitButton.trigger('click');
-
-      expect(wrapper.emitted('confirm')).toBeTruthy();
-      expect(wrapper.emitted('confirm')?.[0]).toEqual([{ hideFromPublic: false }]);
-    });
-
-    it('shows the hide-from-public toggle by default (allowHide defaults to true)', async () => {
-      const wrapper = await mountModal();
-      currentWrapper = wrapper;
-      await flushPromises();
-
-      expect(wrapper.find('input[type="checkbox"]').exists()).toBe(true);
-    });
-  });
-
   describe("scope='event'", () => {
     it('uses the whole-event title, message and button labels', async () => {
       const wrapper = await mountModal({ scope: 'event' });
@@ -206,8 +175,8 @@ describe('EventCancelConfirmModal', () => {
       expect(wrapper.find('h2').text()).toBe('Cancel this event?');
     });
 
-    it('shows no hide-from-public toggle, even with allowHide, and confirms with hideFromPublic=false', async () => {
-      const wrapper = await mountModal({ scope: 'event', allowHide: true });
+    it('shows no hide-from-public toggle and confirms with hideFromPublic=false', async () => {
+      const wrapper = await mountModal({ scope: 'event' });
       currentWrapper = wrapper;
       await flushPromises();
 

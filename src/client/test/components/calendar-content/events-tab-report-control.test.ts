@@ -6,7 +6,7 @@ import { setActivePinia, createPinia, Pinia } from 'pinia';
 import { mountComponent } from '@/client/test/lib/vue';
 import EventsTab from '@/client/components/logged_in/calendar-content/events-tab.vue';
 import { useEventStore } from '@/client/stores/eventStore';
-import { CalendarEvent, CalendarEventContent, CalendarEventSchedule } from '@/common/model/events';
+import { CalendarEvent, CalendarEventContent, CalendarEventSchedule, type EventStatus } from '@/common/model/events';
 import { Calendar } from '@/common/model/calendar';
 
 const mockToast = {
@@ -73,16 +73,15 @@ const routes: RouteRecordRaw[] = [
 type ScheduleSpec = { isExclusion: boolean; hideFromPublic: boolean };
 
 /**
- * Builds a CalendarEvent with optional schedules and an optional synthetic
- * `isCancelled` flag. The cancelled pill is gated on `event.isCancelled`
- * (a field that represents whole-event cancellation). Per-occurrence
+ * Builds a CalendarEvent with optional schedules and an optional whole-event
+ * status, which is what the cancelled pill is gated on. Per-occurrence
  * exclusions (isExclusion schedules) must NOT trigger the pill — cancelling
  * individual occurrences of a recurring event leaves the event itself active.
  */
 const createEvent = (
   id: string,
   name: string,
-  opts: { isCancelled?: boolean; schedules?: ScheduleSpec[]; repostStatus?: 'none' | 'manual' | 'auto' } = {},
+  opts: { status?: EventStatus; schedules?: ScheduleSpec[]; repostStatus?: 'none' | 'manual' | 'auto' } = {},
 ) => {
   const event = new CalendarEvent();
   event.id = id;
@@ -102,11 +101,7 @@ const createEvent = (
     });
   }
 
-  // `isCancelled` is not a declared field on CalendarEvent; it is read
-  // defensively by the template so that when the server eventually populates
-  // a whole-event cancellation flag the pill will appear. Attach via `as any`
-  // to match that runtime shape.
-  (event as any).isCancelled = opts.isCancelled ?? false;
+  event.status = opts.status ?? 'scheduled';
   event.repostStatus = opts.repostStatus ?? 'none';
 
   return event;

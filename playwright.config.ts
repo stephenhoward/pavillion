@@ -86,7 +86,7 @@ export default defineConfig({
     {
       name: 'webkit',
       use: { ...devices['iPhone 13'] },
-      testMatch: ['**/widget-embedding.spec.ts', '**/public-calendar.spec.ts', '**/calendar-export.spec.ts', '**/recurrence-editor-phone.spec.ts', '**/event-editor-phone.spec.ts', '**/calendar-settings-save.spec.ts'],
+      testMatch: ['**/widget-embedding.spec.ts', '**/public-calendar.spec.ts', '**/calendar-export.spec.ts', '**/recurrence-editor-phone.spec.ts', '**/event-editor-phone.spec.ts', '**/event-cancelled.spec.ts', '**/calendar-settings-save.spec.ts'],
     },
   ],
 

@@ -588,7 +588,7 @@ initializeFiltersFromURL();
               <div class="event-title-row">
                 <h3 :id="`event-title-${event.id}`">{{ localizedContent(event).name }}</h3>
                 <span
-                  v-if="event.isCancelled"
+                  v-if="event.status === 'cancelled'"
                   data-testid="event-cancelled-pill"
                   class="cancelled-pill"
                 >

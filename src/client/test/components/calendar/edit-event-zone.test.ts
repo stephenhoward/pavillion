@@ -124,7 +124,7 @@ const mountEditor = async (schedules?: Array<Record<string, unknown>>) => {
       CategorySelector: true,
       SeriesSelector: true,
       EventCancellationsPanel: true,
-      SingleEventCancelControl: true,
+      EventStatusControl: true,
     },
   });
 

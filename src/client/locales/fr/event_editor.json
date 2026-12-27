@@ -217,8 +217,11 @@
     "no_occurrences_after": "Aucune occurrence après {{month}}",
     "start_from_today_button": "Commencer à partir d'aujourd'hui",
     "loading": "Chargement…",
-    "single_cancel_button": "Annuler cet événement",
-    "single_cancelled_status": "Cet événement est annulé",
-    "single_restore_button": "Restaurer"
+    "event_cancel_button": "Annuler l'événement",
+    "event_restore_button": "Restaurer l'événement",
+    "event_cancelled_status": "Cet événement est annulé. Les calendriers qui suivent le vôtre en ont été informés.",
+    "event_cancelled_toast": "Cet événement est annulé. Les calendriers qui suivent le vôtre en ont été informés.",
+    "event_restored_status": "Cet événement est de nouveau maintenu. Les calendriers qui suivent le vôtre en ont été informés.",
+    "event_restored_toast": "Cet événement est de nouveau maintenu. Les calendriers qui suivent le vôtre en ont été informés."
   }
 }
