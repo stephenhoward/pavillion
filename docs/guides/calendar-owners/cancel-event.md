@@ -22,7 +22,7 @@ Deletion does none of these things. A deleted event is gone from your calendar a
 
 You cancel an event from its editor. Which control you want depends on whether you're calling off the whole event or one of its dates.
 
-**The whole event.** Every saved event has a <Btn>Cancel event</Btn> button below its dates, whether it happens once or repeats. Click it, and confirm with <Btn>Cancel event</Btn>, or click <Btn>Keep event</Btn> to back out. Every date of the event is then marked **Cancelled** on your public calendar. The change takes effect right away, even if you leave the editor without saving.
+**The whole event.** Every saved event has a <Btn>Cancel event</Btn> button below its dates, whether it happens once or repeats. Click it, and confirm with <Btn>Cancel event</Btn>, or click <Btn>Keep event</Btn> to back out. Every date on your public calendar is then marked **Cancelled**. Dates you had hidden from the public stay hidden. The change takes effect right away, even if you leave the editor without saving.
 
 The button changes to <Btn>Restore event</Btn>. If plans change again, click it and the event is back on, with no confirmation to go through. Any single dates you had cancelled separately stay cancelled.
 
@@ -37,9 +37,7 @@ After you confirm, the card shows a **Cancelled** or **Hidden** badge, and its b
 
 Cancelling the whole event has no **Hide from public** option. If the event shouldn't be on the page at all, [delete it](#when-deletion-is-the-right-tool).
 
-::: tip <Lightbulb /> A note on one-time events you cancelled before Cancel event covered the whole event.
-A one-time event you cancelled in an earlier version of Pavillion still shows as **Cancelled** to visitors, but its editor offers <Btn>Cancel event</Btn> as if it were going ahead. Click it to cancel the whole event. Calendars that follow yours are told, and <Btn>Restore event</Btn> then reverses the cancellation.
-:::
+**A one-time event you cancelled in an earlier version of Pavillion** needs cancelling once more. Its date is still marked **Cancelled** in your public calendar's listings, but a series page that includes the event, and a link to the event that doesn't name a date, show it without the badge. Open the event in the editor, where the button still reads <Btn>Cancel event</Btn>, and click it. The badge then shows in all of those places, calendars that follow yours are told, and <Btn>Restore event</Btn> reverses the cancellation if you need it to.
 
 ## What other calendars see
 
