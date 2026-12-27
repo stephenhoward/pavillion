@@ -4,9 +4,9 @@ import { DateTime } from 'luxon';
 import striptags from 'striptags';
 
 import { Calendar } from '@/common/model/calendar';
-import { CalendarEvent, CalendarEventSchedule, EventStatus, UrlPrompt, URL_PROMPT_VALUES } from '@/common/model/events';
+import { CalendarEvent, CalendarEventSchedule, EventAudience, EventStatus, UrlPrompt, URL_PROMPT_VALUES } from '@/common/model/events';
 import { EventLocation, EventLocationSpace } from '@/common/model/location';
-import { ActivityPubObject } from '@/server/activitypub/model/base';
+import { ActivityPubActor, ActivityPubObject, AS_PUBLIC, quietAddressing } from '@/server/activitypub/model/base';
 import { SeriesObject } from '@/server/activitypub/model/object/series';
 import { resolveEventStartTime } from '@/server/activitypub/model/object/start-time';
 import { createLogger } from '@/server/common/helper/logger';
@@ -162,6 +162,7 @@ class EventObject extends ActivityPubObject {
   private readonly _calendar: Calendar;
   private readonly _event: CalendarEvent;
   private readonly _status: EventStatus;
+  private readonly _audience: EventAudience;
 
   static eventUrl(calendar: Calendar, event: CalendarEvent|string ): string {
     let id = typeof event == 'string'
@@ -176,14 +177,15 @@ class EventObject extends ActivityPubObject {
   /**
    * @param calendar - The calendar that owns the event
    * @param event - The event to serialize
-   * @param status - The event's status, for a caller whose `event` may be an
-   *   older copy than the stored row
+   * @param state - The event's status and audience, for a caller whose `event`
+   *   may be an older copy than the stored row
    */
-  constructor( calendar: Calendar, event: CalendarEvent, status: EventStatus = event.status ) {
+  constructor( calendar: Calendar, event: CalendarEvent, state: Pick<CalendarEvent, 'status' | 'audience'> = event ) {
     super();
     this._calendar = calendar;
     this._event = event;
-    this._status = status;
+    this._status = state.status;
+    this._audience = state.audience;
     this.id = EventObject.eventUrl(calendar,event);
 
     // Set attributedTo to the calendar's actor URL
@@ -243,14 +245,21 @@ class EventObject extends ActivityPubObject {
     // Build startTime from the base schedule or fall back to the date field
     const startTime = resolveEventStartTime(event);
 
+    const followersUrl = ActivityPubActor.followersUrl(calendar);
+    const addressing = this._audience === 'not_open'
+      ? quietAddressing(followersUrl)
+      : { to: [AS_PUBLIC], cc: [followersUrl] };
+
     const result: Record<string, any> = {
       type: this.type,
       id: this.id,
       attributedTo: this.attributedTo,
       name,
       startTime,
-      to: ['https://www.w3.org/ns/activitystreams#Public'],
-      cc: [`https://${domain}/calendars/${calendar.urlName}/followers`],
+      ...addressing,
+      // Who the event is for, as the stored token. Always prefixed: a bare
+      // `audience` is an ActivityStreams addressing field.
+      'sc:audience': { type: 'sc:Audience', 'sc:audienceType': this._audience },
     };
 
     // published: when the event was originally created (AS 2.0 vocabulary)

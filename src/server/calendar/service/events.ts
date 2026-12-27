@@ -556,20 +556,23 @@ class EventService {
   }
 
   /**
-   * An event's stored whole-event status, by primary key, without loading its
+   * An event's stored status and audience, by primary key, without loading its
    * content, schedules, media or series.
    *
    * @param eventId - the event to read
-   * @returns the status, or null when the event does not exist
+   * @returns the status and audience, or null when the event does not exist
    */
-  async getEventStatus(eventId: string): Promise<EventStatus | null> {
+  async getStoredEventState(eventId: string): Promise<Pick<CalendarEvent, 'status' | 'audience'> | null> {
     const event = await EventEntity.findByPk(eventId, {
-      attributes: ['id', 'status'],
+      attributes: ['id', 'status', 'audience'],
     });
     if (!event) {
       return null;
     }
-    return EVENT_STATUS_VALUES.find(status => status === event.status) ?? 'scheduled';
+    return {
+      status: EVENT_STATUS_VALUES.find(status => status === event.status) ?? 'scheduled',
+      audience: isEventAudience(event.audience) ? event.audience : 'open',
+    };
   }
 
   /**

@@ -2,8 +2,8 @@ import config from 'config';
 import { encode } from 'he';
 
 import { Calendar } from '@/common/model/calendar';
-import { CalendarEvent } from '@/common/model/events';
-import { ActivityPubObject, ActivityPubActor } from '@/server/activitypub/model/base';
+import { CalendarEvent, EventAudience } from '@/common/model/events';
+import { ActivityPubObject, ActivityPubActor, AS_PUBLIC, quietAddressing } from '@/server/activitypub/model/base';
 import { EventObject } from '@/server/activitypub/model/object/event';
 import { resolveEventStartTime } from '@/server/activitypub/model/object/start-time';
 
@@ -33,6 +33,7 @@ class NoteObject extends ActivityPubObject {
   private readonly _calendar: Calendar;
   private readonly _event: CalendarEvent;
   private readonly _urlOverride: string | undefined;
+  private readonly _audience: EventAudience;
 
   /**
    * Builds the canonical Note IRI for an event. Always anchored on the
@@ -51,11 +52,19 @@ class NoteObject extends ActivityPubObject {
       : 'https://' + config.get('domain') + '/calendars/' + calendar.urlName + '/events/' + id + '/note';
   }
 
-  constructor(calendar: Calendar, event: CalendarEvent, options?: { urlOverride?: string }) {
+  /**
+   * @param calendar - The calendar the Note is attributed to
+   * @param event - The event the Note wraps
+   * @param options.urlOverride - Canonical IRI to link to, for a repost
+   * @param options.audience - The event's audience, for a caller whose `event`
+   *   may be an older copy than the stored row
+   */
+  constructor(calendar: Calendar, event: CalendarEvent, options?: { urlOverride?: string; audience?: EventAudience }) {
     super();
     this._calendar = calendar;
     this._event = event;
     this._urlOverride = options?.urlOverride;
+    this._audience = options?.audience ?? event.audience;
     this.id = NoteObject.noteUrl(calendar, event);
 
     // attributedTo is the calendar's actor URL — never an account IRI
@@ -78,7 +87,6 @@ class NoteObject extends ActivityPubObject {
    * anchor.
    */
   toActivityPubObject(): Record<string, any> {
-    const domain = config.get('domain');
     const event = this._event;
     const calendar = this._calendar;
 
@@ -132,14 +140,18 @@ class NoteObject extends ActivityPubObject {
 
     const locationName = event.location?.name ?? null;
 
+    const followersUrl = ActivityPubActor.followersUrl(calendar);
+    const addressing = this._audience === 'not_open'
+      ? quietAddressing(followersUrl)
+      : { to: [AS_PUBLIC], cc: [followersUrl] };
+
     const result: Record<string, any> = {
       type: this.type,
       id: this.id,
       attributedTo: this.attributedTo,
       name: encode(name),
       content: buildContent(name, locationName),
-      to: ['https://www.w3.org/ns/activitystreams#Public'],
-      cc: [`https://${domain}/calendars/${calendar.urlName}/followers`],
+      ...addressing,
     };
 
     // published: when the event was originally created (AS 2.0 vocabulary)

@@ -388,7 +388,7 @@ describe('follow accepted listener', () => {
 });
 
 describe('handleEventUpdated guard', () => {
-  let getEventStatusStub: sinon.SinonStub;
+  let storedStateStub: sinon.SinonStub;
   let service: ActivityPubInterface;
   let eventHandler: ActivityPubEventHandlers;
   let eventBus: EventEmitter;
@@ -399,7 +399,7 @@ describe('handleEventUpdated guard', () => {
     service = new ActivityPubInterface(eventBus);
     const calendarInterface = new CalendarInterface(eventBus);
     // The events these cases emit are not stored; report them as existing.
-    getEventStatusStub = sandbox.stub(calendarInterface, 'getEventStatus').resolves('scheduled');
+    storedStateStub = sandbox.stub(calendarInterface, 'getStoredEventState').resolves({ status: 'scheduled', audience: 'open' });
     eventHandler = new ActivityPubEventHandlers(service, calendarInterface, { publishJob: async () => {} } as any);
     eventHandler.install(eventBus);
   });
@@ -461,7 +461,7 @@ describe('handleEventUpdated guard', () => {
     // included) treat them as visible profile timeline activity rather than
     // private/addressless updates.
     expect(updateEvent.to).toEqual(['https://www.w3.org/ns/activitystreams#Public']);
-    expect(updateEvent.cc).toEqual(['https://example.com/calendars/my_calendar/followers']);
+    expect(updateEvent.cc).toEqual([ActivityPubActor.followersUrl(calendar)]);
     expect(updateEvent.published).toBeInstanceOf(Date);
 
     const noteCall = addToOutboxStub.getCall(1);
@@ -472,14 +472,14 @@ describe('handleEventUpdated guard', () => {
     expect(updateNote.type).toBe('Update');
     expect(updateNote.object.type).toBe('Note');
     expect(updateNote.to).toEqual(['https://www.w3.org/ns/activitystreams#Public']);
-    expect(updateNote.cc).toEqual(['https://example.com/calendars/my_calendar/followers']);
+    expect(updateNote.cc).toEqual([ActivityPubActor.followersUrl(calendar)]);
     expect(updateNote.published).toBeInstanceOf(Date);
   });
 
   it('sends the stored status when the emitted copy is older', async () => {
     const calendar = Calendar.fromObject({ id: 'local-calendar-id', urlName: 'my_calendar' });
     const event = CalendarEvent.fromObject({ id: 'local-event-id', status: 'scheduled' });
-    getEventStatusStub.resolves('cancelled');
+    storedStateStub.resolves({ status: 'cancelled', audience: 'open' });
     sandbox.stub(service, 'actorUrl').resolves('https://example.com/calendars/my_calendar');
     const addToOutboxStub = sandbox.stub(service, 'addToOutbox').resolves();
 
@@ -488,10 +488,28 @@ describe('handleEventUpdated guard', () => {
     const updateEvent = addToOutboxStub.getCall(0).args[1];
     expect((updateEvent.object as EventObject).toActivityPubObject().eventStatus).toBe('EventCancelled');
   });
+
+  it('sends the stored audience when the emitted copy is older', async () => {
+    const calendar = Calendar.fromObject({ id: 'local-calendar-id', urlName: 'my_calendar' });
+    const event = CalendarEvent.fromObject({ id: 'local-event-id', audience: 'open' });
+    storedStateStub.resolves({ status: 'scheduled', audience: 'not_open' });
+    sandbox.stub(service, 'actorUrl').resolves(ActivityPubActor.actorUrl(calendar));
+    const addToOutboxStub = sandbox.stub(service, 'addToOutbox').resolves();
+
+    await emitAndAwaitDispatch(eventBus, eventHandler, 'eventUpdated', { calendar, event });
+
+    const followersUrl = ActivityPubActor.followersUrl(calendar);
+    const [sentEvent, sentNote] = addToOutboxStub.getCalls().map(call => call.args[1].toObject());
+    for (const sent of [sentEvent, sentEvent.object, sentNote, sentNote.object]) {
+      expect(sent.to).toEqual([followersUrl]);
+      expect(sent.cc).toEqual(['https://www.w3.org/ns/activitystreams#Public']);
+    }
+    expect(sentEvent.object['sc:audience']['sc:audienceType']).toBe('not_open');
+  });
 });
 
 describe('handleEventCreated', () => {
-  let getEventStatusStub: sinon.SinonStub;
+  let storedStateStub: sinon.SinonStub;
   let service: ActivityPubInterface;
   let handlers: ActivityPubEventHandlers;
   let eventBus: EventEmitter;
@@ -504,7 +522,7 @@ describe('handleEventCreated', () => {
     service = new ActivityPubInterface(eventBus);
     const calendarInterface = new CalendarInterface(eventBus);
     // The events these cases emit are not stored; report them as existing.
-    getEventStatusStub = sandbox.stub(calendarInterface, 'getEventStatus').resolves('scheduled');
+    storedStateStub = sandbox.stub(calendarInterface, 'getStoredEventState').resolves({ status: 'scheduled', audience: 'open' });
     handlers = new ActivityPubEventHandlers(service, calendarInterface, { publishJob: async () => {} } as any);
     handlers.install(eventBus);
   });
@@ -517,7 +535,7 @@ describe('handleEventCreated', () => {
   it('sends the stored status when the emitted copy is older', async () => {
     const calendar = Calendar.fromObject({ id: uuidv4(), urlName: 'my_calendar' });
     const event = CalendarEvent.fromObject({ id: uuidv4(), status: 'scheduled' });
-    getEventStatusStub.resolves('cancelled');
+    storedStateStub.resolves({ status: 'cancelled', audience: 'open' });
     sandbox.stub(service, 'actorUrl').resolves(ActivityPubActor.actorUrl(calendar));
     const addToOutboxStub = sandbox.stub(service, 'addToOutbox').resolves();
 
@@ -525,6 +543,24 @@ describe('handleEventCreated', () => {
 
     const createEvent = addToOutboxStub.getCall(0).args[1];
     expect((createEvent.object as EventObject).toActivityPubObject().eventStatus).toBe('EventCancelled');
+  });
+
+  it('sends the stored audience when the emitted copy is older', async () => {
+    const calendar = Calendar.fromObject({ id: uuidv4(), urlName: 'my_calendar' });
+    const event = CalendarEvent.fromObject({ id: uuidv4(), audience: 'open' });
+    storedStateStub.resolves({ status: 'scheduled', audience: 'not_open' });
+    sandbox.stub(service, 'actorUrl').resolves(ActivityPubActor.actorUrl(calendar));
+    const addToOutboxStub = sandbox.stub(service, 'addToOutbox').resolves();
+
+    await (handlers as any)['handleEventCreated']({ calendar, event });
+
+    const followersUrl = ActivityPubActor.followersUrl(calendar);
+    const [sentEvent, sentNote] = addToOutboxStub.getCalls().map(call => call.args[1].toObject());
+    for (const sent of [sentEvent, sentEvent.object, sentNote, sentNote.object]) {
+      expect(sent.to).toEqual([followersUrl]);
+      expect(sent.cc).toEqual(['https://www.w3.org/ns/activitystreams#Public']);
+    }
+    expect(sentEvent.object['sc:audience']['sc:audienceType']).toBe('not_open');
   });
 
   it('creates an EventObjectEntity for the local event before dispatching paired Create(Event) + Create(Note)', async () => {

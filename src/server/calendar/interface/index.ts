@@ -1,5 +1,5 @@
 import { Calendar, DefaultDateRange } from '@/common/model/calendar';
-import { CalendarEvent, type EventStatus } from '@/common/model/events';
+import { CalendarEvent } from '@/common/model/events';
 import { Account } from '@/common/model/account';
 import { EventLocation } from '@/common/model/location';
 import { CalendarEditor } from '@/common/model/calendar_editor';
@@ -369,9 +369,9 @@ export default class CalendarInterface {
     return this.eventService.getEventById(eventId, displayCalendarId);
   }
 
-  /** Proxy — see EventService.getEventStatus for semantics. */
-  async getEventStatus(eventId: string): Promise<EventStatus | null> {
-    return this.eventService.getEventStatus(eventId);
+  /** Proxy — see EventService.getStoredEventState for semantics. */
+  async getStoredEventState(eventId: string): Promise<Pick<CalendarEvent, 'status' | 'audience'> | null> {
+    return this.eventService.getStoredEventState(eventId);
   }
 
   /** Proxy — see EventService.isEventVisibleOnCalendar for semantics. */

@@ -37,6 +37,7 @@ const cases: Case[] = [
   { name: 'to as:Public as a string', message: { actor, to: AS_PUBLIC }, helper: true, backfill: true },
   { name: 'cc-only as:Public', message: { actor, to: [], cc: [AS_PUBLIC] }, helper: true, backfill: true },
   { name: 'cc followers as a string', message: { actor, cc: followers }, helper: true, backfill: true },
+  { name: 'quiet: to followers, cc as:Public', message: { actor, to: [followers], cc: [AS_PUBLIC] }, helper: true, backfill: true },
   { name: 'followers-only Update', message: { actor, to: [followers] }, helper: true, backfill: true },
   { name: 'user actor addressed only to a remote calendar', message: { actor: userActor, to: [remoteCalendar] }, helper: false, backfill: false },
   { name: 'user actor addressed as:Public', message: { actor: userActor, to: [AS_PUBLIC], cc: [`${userActor}/followers`] }, helper: false, backfill: false },

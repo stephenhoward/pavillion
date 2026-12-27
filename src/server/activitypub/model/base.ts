@@ -1,5 +1,6 @@
 import config from 'config';
 import { Calendar } from '@/common/model/calendar';
+import type { EventAudience } from '@/common/model/events';
 
 const AS_PUBLIC = 'https://www.w3.org/ns/activitystreams#Public';
 
@@ -21,12 +22,21 @@ const AS_CONTEXT = 'https://www.w3.org/ns/activitystreams';
 const PAVILLION_NAMESPACE_IRI = 'https://pavillion.social/ns/activitypub#';
 
 /**
- * JSON-LD @context term object mapping the `pavillion` prefix to the Pavillion
- * vocabulary IRI. Declaring this inside the @context array lets JSON-LD-strict
- * peers expand the pavillion:* extension terms instead of silently dropping
- * them.
+ * schema.org vocabulary IRI behind the `sc` prefix. `http` and the trailing
+ * `#` are deliberate: this is the IRI Mobilizon and Gancio declare for `sc`.
  */
-const PAVILLION_CONTEXT_TERM: Record<string, string> = { pavillion: PAVILLION_NAMESPACE_IRI };
+const SCHEMA_ORG_NAMESPACE_IRI = 'http://schema.org#';
+
+/**
+ * JSON-LD @context term object mapping the `pavillion` prefix to the Pavillion
+ * vocabulary IRI and `sc` to schema.org's. Declaring them inside the @context
+ * array lets JSON-LD-strict peers expand the pavillion:* and sc:* terms instead
+ * of silently dropping them.
+ */
+const PAVILLION_CONTEXT_TERM: Record<string, string> = {
+  pavillion: PAVILLION_NAMESPACE_IRI,
+  sc: SCHEMA_ORG_NAMESPACE_IRI,
+};
 
 /**
  * FEP-8a8e event-extension context document IRI (https://w3id.org/fep/8a8e).
@@ -48,6 +58,15 @@ const FEP_8A8E_CONTEXT = 'https://w3id.org/fep/8a8e';
  * and FEP-8a8e terms but are not wrapped in an activity envelope.
  */
 const AP_CONTEXT: (string | Record<string, string>)[] = [AS_CONTEXT, FEP_8A8E_CONTEXT, PAVILLION_CONTEXT_TERM];
+
+/**
+ * Quiet addressing, for an event that is not open to the public: the followers
+ * collection in `to` and as:Public in `cc`. as:Public stays, so the activity
+ * remains public (DEC-024).
+ */
+function quietAddressing(followersUrl: string): { to: string[]; cc: string[] } {
+  return { to: [followersUrl], cc: [AS_PUBLIC] };
+}
 
 class ActivityPubActivity {
   // Spread AP_CONTEXT (single source of truth) into a fresh per-instance array
@@ -79,6 +98,19 @@ class ActivityPubActivity {
     this.to = [AS_PUBLIC];
     this.cc = [followersUrl];
     this.published = new Date();
+    return this;
+  }
+
+  /**
+   * Address this activity for an event's audience: {@link quietAddressing} for
+   * `not_open`, {@link addressPublic} otherwise. Sets published and returns
+   * this, as addressPublic does.
+   */
+  addressForAudience(followersUrl: string, audience: EventAudience): this {
+    this.addressPublic(followersUrl);
+    if (audience === 'not_open') {
+      Object.assign(this, quietAddressing(followersUrl));
+    }
     return this;
   }
 
@@ -152,6 +184,7 @@ export {
   ActivityPubActivity,
   ActivityPubActor,
   ActivityPubObject,
+  quietAddressing,
   AS_PUBLIC,
   AS_CONTEXT,
   AP_CONTEXT,
