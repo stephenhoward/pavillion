@@ -47,7 +47,7 @@ import { EventNotFoundError } from '@/common/exceptions/calendar';
 import { CalendarEntity } from '@/server/calendar/entity/calendar';
 import { EventEmitter } from 'events';
 import CalendarInterface from '@/server/calendar/interface';
-import { setupActivityPubSchema, teardownActivityPubSchema } from '@/server/common/test/helpers/database';
+import { failNextCommit, setupActivityPubSchema, teardownActivityPubSchema } from '@/server/common/test/helpers/database';
 
 // Private members these tests stub; a rename fails under `tsc` instead of at runtime.
 type InboxInternals = {
@@ -360,6 +360,24 @@ describe('ProcessInboxService - Follow Activity Processing', () => {
       });
     });
 
+    it('answers nothing when its transaction fails to commit', async () => {
+      const actorUri = 'https://remote.instance/calendars/remote-calendar';
+      // Resolved up front: findOrCreate would take the failing transaction.
+      const actor = await inboxService.remoteCalendarService.findOrCreateByActorUri(actorUri);
+      sandbox.stub(inboxService.remoteCalendarService, 'findOrCreateByActorUri').resolves(actor);
+      // SQLite shares one connection, so an outbox row written inside the
+      // transaction would roll back too; the emitted event still shows it.
+      const emitted = sandbox.spy(eventBus, 'emit');
+      failNextCommit(sandbox);
+
+      await expect(inboxService.processFollowAccount(testCalendar, new FollowActivity(actorUri, ActivityPubActor.actorUrl(testCalendar))))
+        .rejects.toThrow('commit failed');
+
+      expect(emitted.called).toBe(false);
+      expect(await ActivityPubOutboxMessageEntity.count()).toBe(0);
+      expect(await FollowerCalendarEntity.count()).toBe(0);
+    });
+
     describe('from a blocked actor', () => {
       const BLOCKED_URI = 'https://remote.instance/calendars/blocked';
       let followed: unknown[];
@@ -441,17 +459,20 @@ describe('ProcessInboxService - Follow Activity Processing', () => {
       it("is checked again after locking the follower's actor row", async () => {
         const findActor = sandbox.spy(CalendarActorEntity, 'findByPk');
         const checkBlocks = sandbox.spy(BlockedActorEntity, 'count');
+        const storeFollower = sandbox.spy(FollowerCalendarEntity, 'create');
 
         await inboxService.processFollowAccount(testCalendar, followFrom(BLOCKED_URI));
 
         const actor = await CalendarActorEntity.findOne({ where: { actor_uri: BLOCKED_URI } });
-        const locking = findActor.getCalls().filter(call => call.args[1]?.lock === Transaction.LOCK.UPDATE);
+        const locking = findActor.getCalls().filter(call => call.args[1]?.lock === Transaction.LOCK.NO_KEY_UPDATE);
         expect(locking.map(call => call.args[0])).toEqual([actor!.id]);
         const transaction = locking[0].args[1]?.transaction;
         expect(transaction).toBeTruthy();
         expect(checkBlocks.callCount).toBe(2);
         expect(checkBlocks.secondCall.args[0]?.transaction).toBe(transaction);
         expect(locking[0].calledBefore(checkBlocks.secondCall)).toBe(true);
+        expect(storeFollower.callCount).toBe(1);
+        expect(storeFollower.firstCall.args[1]?.transaction).toBe(transaction);
       });
 
       it('is not named in any log line above debug', async () => {

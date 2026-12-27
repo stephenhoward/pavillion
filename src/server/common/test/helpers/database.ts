@@ -19,6 +19,9 @@
  * This approach is ephemeral - tables are created fresh for each test.
  */
 
+import type { SinonSandbox } from 'sinon';
+import type { Transaction } from 'sequelize';
+
 import { FollowingCalendarEntity, SharedEventEntity } from '@/server/activitypub/entity/activitypub';
 import db from '@/server/common/entity/db';
 import { CalendarActorEntity } from '@/server/activitypub/entity/calendar_actor';
@@ -52,6 +55,24 @@ export async function teardownActivityPubSchema(): Promise<void> {
   // db.drop() orders drops by dependency, which per-model drop() cannot do
   // for the calendar/media cycle on PostgreSQL.
   await db.drop({ cascade: db.getDialect() === 'postgres' });
+}
+
+/**
+ * Makes the next `db.transaction` fail once its callback has done all its work,
+ * as a failed commit does, so anything sent from inside the callback shows.
+ * Later transactions run normally, including those `findOrCreate` opens.
+ *
+ * @param sandbox - The sandbox that restores `db.transaction`
+ */
+export function failNextCommit(sandbox: SinonSandbox): void {
+  const transaction = db.transaction.bind(db) as (callback: (t: Transaction) => Promise<unknown>) => Promise<unknown>;
+  const transactionStub = sandbox.stub(db, 'transaction');
+  transactionStub.callThrough();
+  transactionStub.onFirstCall().callsFake(((callback: (t: Transaction) => Promise<unknown>) =>
+    transaction(async (t) => {
+      await callback(t);
+      throw new Error('commit failed');
+    })) as any);
 }
 
 /**

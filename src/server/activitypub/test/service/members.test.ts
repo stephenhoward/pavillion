@@ -43,7 +43,7 @@ import {
   BlockedActorNotFoundError,
 } from '@/common/exceptions/activitypub';
 import { InsufficientCalendarPermissionsError } from '@/common/exceptions/calendar';
-import { setupActivityPubSchema, teardownActivityPubSchema, getOrCreateRemoteCalendarActor } from '@/server/common/test/helpers/database';
+import { setupActivityPubSchema, teardownActivityPubSchema, getOrCreateRemoteCalendarActor, failNextCommit } from '@/server/common/test/helpers/database';
 import { CalendarEntity } from '@/server/calendar/entity/calendar';
 import CalendarInterface from '@/server/calendar/interface';
 import { SharedEventEntity, RepostDismissalEntity } from '@/server/activitypub/entity/activitypub';
@@ -1502,17 +1502,7 @@ describe("ActivityPubService - blocking followers", () => {
     it('keeps the follow and queues nothing when the transaction rolls back', async () => {
       const queued = sandbox.spy(service, 'addToOutbox');
       const emitted = sandbox.spy(eventBus, 'emit');
-      // Fails once the callback has done all its work, as a failed commit does,
-      // so a Reject queued inside the transaction would show here.
-      // Only the first call is the block's; findOrCreate opens its own inside.
-      const transaction = db.transaction.bind(db) as (callback: (t: Transaction) => Promise<unknown>) => Promise<unknown>;
-      const transactionStub = sandbox.stub(db, 'transaction');
-      transactionStub.callThrough();
-      transactionStub.onFirstCall().callsFake(((callback: (t: Transaction) => Promise<unknown>) =>
-        transaction(async (t) => {
-          await callback(t);
-          throw new Error('commit failed');
-        })) as any);
+      failNextCommit(sandbox);
 
       await expect(service.blockFollower(account, CALENDAR_A, 'follower-calendar-a')).rejects.toThrow('commit failed');
 
@@ -1537,6 +1527,46 @@ describe("ActivityPubService - blocking followers", () => {
       expect(rejected.sort()).toEqual([STORED_URI, otherForm].sort());
     });
 
+    it.each([null, 'elsewhere.example.com'])('ends the named follow when its actor is stored with the remote_domain %s', async (remoteDomain) => {
+      await CalendarActorEntity.update({ remote_domain: remoteDomain }, { where: { actor_uri: STORED_URI } });
+
+      await service.blockFollower(account, CALENDAR_A, 'follower-calendar-a');
+
+      expect(await FollowerCalendarEntity.findByPk('follower-calendar-a')).toBeNull();
+      expect((await outboxRows()).map(row => (row.message as any).object.actor)).toEqual([STORED_URI]);
+    });
+
+    it('ends a follow under another form of the URI that is stored without a remote_domain', async () => {
+      const otherForm = 'https://remote.example.com./calendars/RemoteCal';
+      await addFollower(CALENDAR_A, 'other-form', otherForm);
+      await CalendarActorEntity.update({ remote_domain: null }, { where: { actor_uri: otherForm } });
+
+      await service.blockFollower(account, CALENDAR_A, 'follower-calendar-a');
+
+      expect(await FollowerCalendarEntity.count({ where: { calendar_id: CALENDAR_A.id } })).toBe(0);
+      expect(await outboxRows()).toHaveLength(2);
+    });
+
+    it('keeps the block and sends the other Rejects when one cannot be queued', async () => {
+      await addFollower(CALENDAR_A, 'other-form', 'https://remote.example.com./calendars/RemoteCal');
+      const queue = sandbox.stub(service, 'addToOutbox');
+      queue.callThrough();
+      queue.onFirstCall().rejects(new Error(`cannot store a Reject to ${STORED_URI}`));
+      errorMock.mockClear();
+
+      const { blockedActor, created } = await service.blockFollower(account, CALENDAR_A, 'follower-calendar-a');
+
+      expect(created).toBe(true);
+      expect(await BlockedActorEntity.count()).toBe(1);
+      expect(await FollowerCalendarEntity.count({ where: { calendar_id: CALENDAR_A.id } })).toBe(0);
+      expect(queue.callCount).toBe(2);
+      expect((await outboxRows()).map(row => row.id)).toEqual([queue.secondCall.args[1].id]);
+      expect(errorMock.mock.calls).toEqual([
+        [{ calendarId: CALENDAR_A.id, blockId: blockedActor.id }, expect.any(String)],
+      ]);
+      expect(errorMock.mock.calls[0][1].toLowerCase()).not.toContain('remote');
+    });
+
     it('ends the follow of a calendar on this instance', async () => {
       const actorUri = ActivityPubActor.actorUrl(CALENDAR_B);
       const actor = await CalendarActorEntity.create({
@@ -1551,22 +1581,27 @@ describe("ActivityPubService - blocking followers", () => {
     });
 
     // SQLite ignores row locks, so this checks the request and its order only.
-    it("locks only the actor's rows, by id, before it stores the block", async () => {
+    it("locks only the actor's rows, by id, before it stores the block and deletes the follows", async () => {
       await addFollower(CALENDAR_A, 'other-form', 'https://remote.example.com./calendars/RemoteCal');
       await addFollower(CALENDAR_A, 'other-actor', 'https://remote.example.com/calendars/another');
       const findActors = sandbox.spy(CalendarActorEntity, 'findAll');
       const storeBlock = sandbox.spy(BlockedActorEntity, 'findOrCreate');
+      const deleteFollows = sandbox.spy(FollowerCalendarEntity, 'destroy');
 
       await service.blockFollower(account, CALENDAR_A, 'follower-calendar-a');
 
-      const locking = findActors.getCalls().filter(call => call.args[0]?.lock === Transaction.LOCK.UPDATE);
+      const locking = findActors.getCalls().filter(call => call.args[0]?.lock === Transaction.LOCK.NO_KEY_UPDATE);
       expect(locking).toHaveLength(1);
-      expect(locking[0].args[0]?.transaction).toBeTruthy();
+      const transaction = locking[0].args[0]?.transaction;
+      expect(transaction).toBeTruthy();
       expect(locking[0].args[0]?.order).toEqual([['id', 'ASC']]);
       const locked = await locking[0].returnValue as CalendarActorEntity[];
       expect(locked.map(actor => actor.actor_uri).sort())
         .toEqual([STORED_URI, 'https://remote.example.com./calendars/RemoteCal'].sort());
       expect(locking[0].calledBefore(storeBlock.firstCall)).toBe(true);
+      expect(storeBlock.firstCall.args[0].transaction).toBe(transaction);
+      expect(deleteFollows.callCount).toBe(2);
+      expect(deleteFollows.getCalls().every(call => call.args[0]?.transaction === transaction)).toBe(true);
     });
 
     it('reuses the block for a follow that survived it, and rejects that follow', async () => {
@@ -1680,8 +1715,17 @@ describe("ActivityPubService - blocking followers", () => {
       expect(await BlockedActorEntity.count()).toBe(1);
     });
 
-    it.each([UNKNOWN_ID, 'not-a-uuid', '99999999-9999-1999-8999-999999999999'])('refuses the unknown id %s', async (id) => {
+    it.each([UNKNOWN_ID, 'not-a-uuid'])('refuses the unknown id %s', async (id) => {
       await expect(service.unblockFollower(account, CALENDAR_A, id)).rejects.toThrow(BlockedActorNotFoundError);
+    });
+
+    it('refuses an id that is not a v4 UUID, even if a block is stored under it', async () => {
+      const id = '99999999-9999-1999-8999-999999999999';
+      await BlockedActorEntity.create({ id, actor_uri: CANONICAL_URI, calendar_id: CALENDAR_A.id });
+
+      await expect(service.unblockFollower(account, CALENDAR_A, id)).rejects.toThrow(BlockedActorNotFoundError);
+
+      expect(await BlockedActorEntity.count({ where: { id } })).toBe(1);
     });
 
     it.each(['owner', 'instance-wide'])('leaves the actor blocked by the other scope when the %s block goes', async (scope) => {

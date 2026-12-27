@@ -2515,12 +2515,13 @@ class ProcessInboxService {
 
     const outcome = await db.transaction(async (transaction) => {
       // A block may have been stored since the check above, and it cannot
-      // delete a follower row that does not exist yet. Blocking locks this same
-      // actor row, so either the block sees the row created here, or the second
-      // check sees the block. That needs READ COMMITTED, PostgreSQL's default:
-      // the check must read what committed while this waited for the lock.
-      // SQLite ignores the lock.
-      await CalendarActorEntity.findByPk(remoteCalendar.id, { transaction, lock: Transaction.LOCK.UPDATE });
+      // delete a follower row that does not exist yet. Blocking locks the
+      // actor rows that exist when it starts. If this one did, either the block
+      // sees the follower created here, or the second check sees the block; an
+      // actor row first stored while the block runs is not covered. The second
+      // check needs READ COMMITTED, PostgreSQL's default: it must read what
+      // committed while this waited for the lock. SQLite ignores the lock.
+      await CalendarActorEntity.findByPk(remoteCalendar.id, { transaction, lock: Transaction.LOCK.NO_KEY_UPDATE });
       if (await isActorBlocked(calendar.id, message.actor, transaction)) {
         return 'blocked';
       }

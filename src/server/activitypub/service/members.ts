@@ -659,13 +659,13 @@ class ActivityPubService {
       where: { id: followerId, calendar_id: calendar.id },
       include: [{ model: CalendarActorEntity, as: 'calendarActor' }],
     });
-    const actorUri = follower?.calendarActor?.actor_uri;
-    const canonicalUri = actorUri ? canonicalActorUri(actorUri) : null;
-    if (!canonicalUri) {
+    const actor = follower?.calendarActor;
+    const canonicalUri = actor ? canonicalActorUri(actor.actor_uri) : null;
+    if (!actor || !canonicalUri) {
       throw new FollowRelationshipNotFoundError();
     }
 
-    return this.blockActor(canonicalUri, calendar);
+    return this.blockActor(canonicalUri, calendar, actor.id);
   }
 
   /**
@@ -733,29 +733,42 @@ class ActivityPubService {
    *
    * @param canonicalUri - The actor to block, in canonical form
    * @param calendar - The blocking calendar, or null for the whole instance
+   * @param knownActorId - Id of a stored actor known to be the one to block, if any
    */
   private async blockActor(
     canonicalUri: string,
     calendar: Calendar | null,
+    knownActorId?: string,
   ): Promise<{ blockedActor: BlockedActor; created: boolean }> {
     const calendarId = calendar?.id ?? null;
 
     // The canonical form is not stored, so SQL narrows to the actors that could
-    // match (local actors have no remote_domain) and isSameActor decides.
+    // match and isSameActor decides. remote_domain can be missing or out of
+    // step with the URI, so rows without one are read too, and so is the actor
+    // the caller already found.
     const host = new URL(canonicalUri).hostname;
-    const couldBeActor = { [Op.or]: [{ remote_domain: [host, `${host}.`] }, { actor_type: 'local' }] };
+    const couldBeActor = {
+      [Op.or]: [
+        { remote_domain: [host, `${host}.`] },
+        { remote_domain: null },
+        { actor_type: 'local' },
+        ...(knownActorId ? [{ id: knownActorId }] : []),
+      ],
+    };
     const isSameActor = (actor: CalendarActorEntity) => canonicalActorUri(actor.actor_uri) === canonicalUri;
 
     const { block, created, removed } = await db.transaction(async (transaction) => {
       // Locked before the block is stored, to serialize with an inbound Follow
       // that is already past its first check: processFollowAccount takes the
-      // same lock before it checks again and stores the follower. Ordered so
-      // two blocks cannot deadlock. SQLite ignores the lock.
+      // same lock before it checks again and stores the follower. This covers
+      // the actor rows that exist now: a form of the URI first stored while
+      // this runs is not locked, and its follow can outlive the block. Ordered
+      // so two blocks cannot deadlock. SQLite ignores the lock.
       const candidates = await CalendarActorEntity.findAll({ attributes: ['id', 'actor_uri'], where: couldBeActor, transaction });
       await CalendarActorEntity.findAll({
         where: { id: candidates.filter(isSameActor).map(actor => actor.id) },
         order: [['id', 'ASC']],
-        lock: Transaction.LOCK.UPDATE,
+        lock: Transaction.LOCK.NO_KEY_UPDATE,
         transaction,
       });
 
@@ -785,19 +798,27 @@ class ActivityPubService {
     });
 
     for (const { calendarId: followedId, actorUri } of removed) {
-      const followed = calendar ?? await this.calendarService.getCalendar(followedId);
-      if (!followed) {
-        continue;
+      // The block is stored, so a Reject that cannot be queued neither fails
+      // the call nor holds back the others.
+      try {
+        const followed = calendar ?? await this.calendarService.getCalendar(followedId);
+        if (!followed) {
+          continue;
+        }
+        // Peers match a Reject(Follow) by the Follow's actor and object. The
+        // follower row stores no Follow id, so none is sent. The actor is the
+        // stored URI: the one the peer knows itself by.
+        const calendarActorUrl = ActivityPubActor.actorUrl(followed);
+        await this.addToOutbox(followed, new RejectActivity(calendarActorUrl, {
+          type: 'Follow',
+          actor: actorUri,
+          object: calendarActorUrl,
+        }));
       }
-      // Peers match a Reject(Follow) by the Follow's actor and object. The
-      // follower row stores no Follow id, so none is sent. The actor is the
-      // stored URI: the one the peer knows itself by.
-      const calendarActorUrl = ActivityPubActor.actorUrl(followed);
-      await this.addToOutbox(followed, new RejectActivity(calendarActorUrl, {
-        type: 'Follow',
-        actor: actorUri,
-        object: calendarActorUrl,
-      }));
+      catch {
+        // The error is left out: its text could name the actor.
+        logger.error({ calendarId: followedId, blockId: block.id }, 'Could not queue the Reject for a follow a block removed');
+      }
     }
 
     logger.info({ calendarId, blockId: block.id, created, removedFollows: removed.length }, 'Blocked an actor from following');
