@@ -31,6 +31,7 @@ function handleDownload() {
   <button
     type="button"
     class="add-to-calendar-btn"
+    :class="{ 'is-cancelled': props.instance.isCancelled }"
     @click="handleDownload"
   >
     <CalendarPlus :size="16" aria-hidden="true" />
@@ -58,6 +59,12 @@ function handleDownload() {
   font-weight: $public-font-weight-medium;
   cursor: pointer;
   transition: $public-transition-fast;
+
+  // A cancelled occurrence does not call for the accent, and the label stays
+  // readable whatever accent is configured.
+  &.is-cancelled {
+    color: var(--pav-text-primary);
+  }
 
   &:hover {
     background-color: var(--pav-accent);

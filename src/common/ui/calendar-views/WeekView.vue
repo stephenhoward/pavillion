@@ -202,6 +202,8 @@ const eventTime = (instance: CalendarEventInstance) =>
 
   .event-cancelled {
     flex-shrink: 0;
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
     font-size: 0.75rem;
     font-weight: 600;
     color: var(--pav-text-primary);

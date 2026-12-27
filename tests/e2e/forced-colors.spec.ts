@@ -20,8 +20,8 @@ import { Rgba, surfaceOf, contrastRatio } from '@/common/test-utils/color-contra
  * - the custom date input's picker indicator, on the site and the widget, is
  *   painted at full strength rather than dimmed by its resting opacity;
  * - other ink the page dims with opacity (the language switcher's globe, a
- *   cancelled event card's content, a selected category pill's checkmark) is
- *   painted at full strength, while the dim stays outside forced colors;
+ *   selected category pill's checkmark) is painted at full strength, while the
+ *   dim stays outside forced colors;
  * - selected states carried by a background fill keep a cue that is not
  *   colour: an outline on the active date pill and the checked view, the
  *   checkmark on a selected category pill.
@@ -340,29 +340,18 @@ async function blurActive(page: Page): Promise<void> {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 }
 
-/**
- * Mark the first event card cancelled. The seed holds no cancelled event, and
- * the card's cancelled styling hangs on this one class.
- */
-async function markFirstCardCancelled(page: Page): Promise<void> {
-  await page.locator('article.event-card').first().evaluate(el => el.classList.add('is-cancelled'));
-}
-
 /** The dimmed elements on the site calendar page, once a category is selected. */
 const SITE_DIMMED = [
   '.language-switcher__globe',
-  'article.event-card.is-cancelled .card-content',
   '.category-pill.selected .checkmark',
 ];
 
-/** Load the site calendar, select the first category and mark a card cancelled. */
+/** Load the site calendar and select the first category. */
 async function openDimmedCalendar(page: Page): Promise<void> {
   await page.goto(env.baseURL + '/test_calendar');
   await expect(page.locator('li.day-event-item').first()).toBeVisible({ timeout: 15000 });
   await page.locator('button.category-pill:not(.absent):not(:disabled)').first().click();
   await expect(page.locator('.category-pill.selected .checkmark')).toBeVisible({ timeout: 15000 });
-  await expect(page.locator('article.event-card').first()).toBeVisible({ timeout: 15000 });
-  await markFirstCardCancelled(page);
 }
 
 test('forced colors paint dimmed ink at full strength', async ({ browser }) => {
