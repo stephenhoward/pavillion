@@ -21,7 +21,7 @@ import RejectActivity from "@/server/activitypub/model/action/reject";
 import IgnoreActivity from "@/server/activitypub/model/action/ignore";
 import AnnounceActivity from "@/server/activitypub/model/action/announce";
 import UndoActivity from "@/server/activitypub/model/action/undo";
-import { ActivityPubInboxMessageEntity, EventActivityEntity, FollowerCalendarEntity, FollowingCalendarEntity, RepostDismissalEntity, SharedEventEntity } from "@/server/activitypub/entity/activitypub";
+import { ActivityPubInboxMessageEntity, ActivityPubOutboxMessageEntity, EventActivityEntity, FollowerCalendarEntity, FollowingCalendarEntity, RepostDismissalEntity, SharedEventEntity } from "@/server/activitypub/entity/activitypub";
 import { EventObjectEntity } from "@/server/activitypub/entity/event_object";
 import RemoteCalendarService from "@/server/activitypub/service/remote_calendar";
 import { ActivityPubEventRepostedPayload, ActivityPubFollowAcceptedPayload } from "@/server/activitypub/events/types";
@@ -41,7 +41,7 @@ import { isPubliclyAddressed as isActivityPubliclyAddressed } from "@/server/act
 import { fetchRemoteObject } from "@/server/activitypub/helper/remote-fetch";
 import { findOrCreateLocalEventObject } from "@/server/activitypub/helper/local-event-object";
 import { parseInboundFepCategories, resolveFepCategoriesToLocalIds } from "@/server/activitypub/helper/fep_category_map";
-import { Op } from "sequelize";
+import { Op, UniqueConstraintError } from "sequelize";
 import config from "config";
 
 /** Options for {@link ProcessInboxService.processInboxMessages}. */
@@ -2152,6 +2152,22 @@ class ProcessInboxService {
    * - Delete from calendar actors (federated event sharing)
    * - Delete from Person actors (remote editors deleting events)
    *
+   * Every local recipient of a peer's Delete gets its own dispatch (DEC-013),
+   * but only the first finds the event. That dispatch therefore retracts the
+   * repost of every local calendar, not just the receiving one, before the
+   * event is destroyed; later recipients stop at the unknown-event guard.
+   *
+   * SECURITY: the retraction writes to other calendars' outboxes, so it runs
+   * only after the calendar-actor gates (not a local event, actor domain
+   * matches the object's, stored `attributed_to` is the actor). The only
+   * shares retracted are those of the event these gates just authenticated as
+   * owned by the deleting actor.
+   *
+   * If a calendar's retraction fails, the event is still deleted, honouring
+   * the origin, and the dispatch then throws so the inbox row ends `error`.
+   * Nothing retries that row: the failed calendar's share row is kept as the
+   * record of the Announce id still to be retracted.
+   *
    * @param {Calendar} calendar - The calendar context for the event
    * @param {DeleteActivity} message - The Delete activity message
    * @param {{ trustLocalOrigin?: boolean }} [_options] - Accepted for
@@ -2161,6 +2177,8 @@ class ProcessInboxService {
    *   can only 404), so the flag is currently unused here. Kept on the
    *   signature so all dispatchByType branches share the same shape.
    * @returns {Promise<void>}
+   * @throws {AggregateError} When the event was deleted but one or more
+   *   calendars' reposts could not be retracted
    */
   async processDeleteEvent(
     calendar: Calendar,
@@ -2244,6 +2262,10 @@ class ProcessInboxService {
     // Check if this is from a Person actor (remote editor) vs a calendar actor
     const isPersonActor = await this.isPersonActorUri(actorUri);
 
+    let retractionFailures: unknown[] = [];
+
+    // The Person-actor branch deletes a local event and retracts nothing;
+    // local reposts of a local event are not handled here (pv-kl4u).
     if (isPersonActor) {
       // Verify the Person is an authorized editor of this calendar
       const isAuthorizedEditor = await this.isAuthorizedRemoteEditor(calendar.id, actorUri);
@@ -2323,59 +2345,129 @@ class ProcessInboxService {
         });
         return;
       }
+
+      // Before the destroy: an interrupted dispatch that is run again still
+      // finds the event, and so the shares left to retract.
+      retractionFailures = await this.retractLocalShares(existingEvent, calendar);
     }
 
-    // Capture the SharedEventEntity row BEFORE the delete so we know whether
-    // this calendar had re-shared the event (existingEvent is guaranteed
-    // non-null by the `if (!existingEvent || !eventIdToDelete) return` guard
-    // above). Gate on current sharing state, NOT RepostDismissalEntity — see
-    // the rationale in processUpdateEvent. A source-initiated delete is not an
-    // owner unpost, so no RepostDismissalEntity is written; the share row is
-    // the only link to the Announce's id, which the Undo below retracts.
-    const share = await SharedEventEntity.findOne({
-      where: { event_id: eventIdToDelete, calendar_id: calendar.id },
-    });
-
-    await this.calendarInterface.deleteRemoteEvent(calendar, eventIdToDelete);
+    try {
+      await this.calendarInterface.deleteRemoteEvent(calendar, eventIdToDelete);
+    }
+    catch (error) {
+      if (!(error instanceof EventNotFoundError)) {
+        throw error;
+      }
+      // A concurrent dispatch to another recipient got here first.
+      logger.info({ eventId: eventIdToDelete, calendarId: calendar.id }, 'Event already deleted by another recipient\'s dispatch');
+    }
 
     // Also delete the EventObjectEntity record if it exists
     if (apObject) {
       await apObject.destroy();
     }
 
-    // Paired Delete(Note) cascade for inbox-originated deletes of a remote
-    // event THIS calendar has re-shared. Mirrors handleEventDeleted's Note IRI
-    // string form so the Delete(Note) IRI byte-matches the Create(Note) the
-    // cascade originally minted — a mismatch makes Mastodon silently no-op.
-    // Also retract the Announce itself: share.id is the Announce activity id,
-    // so Undo({share.id}) ({share.id}/undo) hides it from the public outbox.
-    // Unaddressed, as unshareEvent sends it; written directly rather than via
-    // unshareEvent so no RepostDismissalEntity is recorded (DEC-008).
-    if (share) {
-      const actorUrl = ActivityPubActor.actorUrl(calendar);
-      try {
-        await addToOutbox(
-          this.eventBus,
-          calendar,
-          new UndoActivity(actorUrl, share.id),
-        );
-        await addToOutbox(
-          this.eventBus,
-          calendar,
-          new DeleteActivity(
-            actorUrl,
-            NoteObject.noteUrl(calendar, existingEvent),
-          ).addressPublic(`${actorUrl}/followers`),
-        );
-      }
-      finally {
-        // Clean up the now-orphaned SharedEventEntity row even if addToOutbox
-        // throws — the event no longer exists, so the share row must not linger.
-        await share.destroy();
-      }
+    if (retractionFailures.length > 0) {
+      throw new AggregateError(
+        retractionFailures,
+        `Retraction failed for ${retractionFailures.length} reposting calendar(s)`,
+      );
     }
 
     logger.info(`Deleted event ${eventIdToDelete} from ${isPersonActor ? 'Person' : 'Calendar'} actor ${actorUri}`);
+  }
+
+  /**
+   * Retracts every local calendar's repost of a remote event its origin has
+   * deleted. Each share is withdrawn from the sharing calendar's own outbox
+   * and actor with an Undo of its Announce (`share.id` is the Announce id) and
+   * a Delete of its Note, and its row is then destroyed.
+   *
+   * SECURITY: call only once the calendar-actor gates in processDeleteEvent
+   * have passed. The only shares retracted are those of the event these gates
+   * just authenticated as owned by the deleting actor: the query is keyed on
+   * that event's id alone, and nothing in the payload widens it.
+   *
+   * A manual share gets the same Undo and Delete(Note) as an automatic one.
+   * Only auto-reposts mint a Note, but a Delete of a never-published Note is
+   * harmless to peers and makes its IRI answer 410.
+   *
+   * No RepostDismissalEntity is written: an origin's delete is not an owner's
+   * unpost (DEC-008).
+   *
+   * A share whose retraction fails keeps its row, and the rest are still
+   * retracted.
+   *
+   * @param event - The deleted event, already authenticated by the caller
+   * @param receivingCalendar - The calendar whose dispatch is running
+   * @returns The errors of the shares that could not be retracted; empty on success
+   */
+  private async retractLocalShares(event: CalendarEvent, receivingCalendar: Calendar): Promise<unknown[]> {
+    // Both retraction ids are deterministic ({share.id}/undo and
+    // {noteUrl}/delete), so an existing row with the same id is this same
+    // retraction, written by an interrupted or concurrent dispatch, and is
+    // left as it is. That holds only while no other path mints a Delete of a
+    // repost Note: if an unpost comes to emit one (pv-bvh2), a re-share
+    // followed by an origin delete would collide on {noteUrl}/delete and the
+    // second retraction would be silently skipped here.
+    const addToOutboxOnce = async (shareCalendar: Calendar, activity: ActivityPubActivity): Promise<void> => {
+      try {
+        await addToOutbox(this.eventBus, shareCalendar, activity);
+      }
+      catch (error) {
+        if (!(error instanceof UniqueConstraintError)) {
+          throw error;
+        }
+        const existing = await ActivityPubOutboxMessageEntity.findByPk(activity.id);
+        if (!existing) {
+          throw error;
+        }
+        const status = existing.processed_status?.split(':')[0];
+        if (status === 'error' || status === 'skipped') {
+          logger.warn({ calendarId: shareCalendar.id, status }, 'Existing repost retraction was never delivered');
+        }
+      }
+    };
+
+    const shares = await SharedEventEntity.findAll({ where: { event_id: event.id } });
+    const calendars = new Map<string, Calendar | null>([[receivingCalendar.id, receivingCalendar]]);
+    const failures: unknown[] = [];
+
+    for (const share of shares) {
+      try {
+        let shareCalendar = calendars.get(share.calendar_id);
+        if (shareCalendar === undefined) {
+          shareCalendar = await this.calendarInterface.getCalendar(share.calendar_id);
+          calendars.set(share.calendar_id, shareCalendar);
+        }
+
+        if (shareCalendar) {
+          const actorUrl = ActivityPubActor.actorUrl(shareCalendar);
+          // Unaddressed, as unshareEvent sends it.
+          await addToOutboxOnce(shareCalendar, new UndoActivity(actorUrl, share.id));
+          await addToOutboxOnce(
+            shareCalendar,
+            new DeleteActivity(actorUrl, NoteObject.noteUrl(shareCalendar, event))
+              .addressPublic(`${actorUrl}/followers`),
+          );
+        }
+        else {
+          // No actor is left to retract from.
+          logger.warn({ shareId: share.id, calendarId: share.calendar_id }, 'Dropping a repost whose calendar no longer exists');
+        }
+
+        await share.destroy();
+      }
+      catch (error) {
+        failures.push(error);
+        logger.error({
+          errorName: error instanceof Error ? error.constructor.name : typeof error,
+          calendarId: share.calendar_id,
+        }, 'Failed to retract a repost of a deleted event');
+      }
+    }
+
+    return failures;
   }
 
   /**
