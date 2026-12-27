@@ -1035,22 +1035,23 @@ export default class FundingService {
    *     consumer must not read `not_covered` here as "this calendar may not
    *     use feature X".
    *  2. Indeterminate reads. The gate throws FundingAccessIndeterminateError
-   *     rather than returning a denial it cannot substantiate. This method has
-   *     no third value, so it does not swallow the failure into `not_covered`
-   *     either: an unreadable settings row propagates as that same error class
-   *     and the endpoint answers 500. Reporting `not_covered` during our own
-   *     outage would invite an operator to pay to fix it.
+   *     rather than returning a denial it cannot substantiate, whether the
+   *     settings or a source of cover was unreadable. This method has no third
+   *     value, so it does not swallow the failure into `not_covered` either:
+   *     an unreadable settings row propagates as that same error class, an
+   *     unreadable source as whatever the read threw. Reporting `not_covered`
+   *     during our own outage would invite an operator to pay to fix it.
    *  3. Display-only read failures. The gate wraps each of its sources in
    *     readAccessSource so that a determinate allow beats an indeterminate
-   *     sibling read; this method leaves the same reads (grant table, plan
-   *     allocation) unguarded, for the reason in 2. So an unreadable grant
-   *     table with a healthy paid allocation is a case where the gate still
-   *     allows and this method throws. getCalendarFundingSummary therefore
-   *     takes the gate's answer first, in isolation, and withholds the status
-   *     (null) when this method fails — the display half degrades, the
-   *     access half does not. It does not wrap this method in
-   *     readAccessSource, which would reintroduce "unreadable displays as
-   *     unfunded".
+   *     sibling read, and throws only when no source allows; this method
+   *     leaves the same reads (grant table, plan allocation) unguarded, so a
+   *     failure in any read it reaches throws. An unreadable grant table with
+   *     a healthy paid allocation is therefore a case where the gate still
+   *     allows and this method throws. getCalendarFundingSummary takes the
+   *     gate's answer first, in isolation, and withholds the status (null)
+   *     when this method fails — the display half degrades, the access half
+   *     does not. When no source allows and one is unreadable, the gate has
+   *     thrown already and the summary rejects.
    *
    * The consequence for callers: use {@link getCalendarFundingSummary}'s
    * `features` — never this status — to decide what a calendar may do.
@@ -1166,8 +1167,9 @@ export default class FundingService {
    * @returns The calendar's coverage status (null if unreadable) and feature decisions
    * @throws ValidationError if accountId does not own the calendar
    * @throws FundingAccessIndeterminateError if the gate could not read the
-   *   instance funding settings — a server-side failure, never a "not
-   *   covered" answer
+   *   instance funding settings, or could not read a source of cover while no
+   *   other source allows — a server-side failure, never a "not covered"
+   *   answer
    */
   async getCalendarFundingSummary(accountId: string, calendarId: string): Promise<CalendarFundingSummary> {
     if (!isValidUUID(calendarId)) {
@@ -1201,9 +1203,8 @@ export default class FundingService {
     );
 
     // The display status is read in isolation: a failure here withholds the
-    // status (null) and never touches the decisions above. It is not run
-    // through readAccessSource — that would display an unreadable calendar
-    // as `not_covered`, which divergence 2 rejects.
+    // status (null) and never touches the decisions above. It is never
+    // reported as `not_covered`, which divergence 2 rejects.
     let status: FundingStatus | null;
     try {
       status = await this.resolveFundingStatus(calendarId, settings);
@@ -3086,9 +3087,9 @@ export default class FundingService {
    *     customer.subscription.deleted cannot grant access indefinitely.
    *  4. Funding is enabled but the answer is indeterminate (database error,
    *     credential decrypt failure, provider unreachable) -> CLOSED. "Cannot
-   *     tell" is not "has access". Where the indeterminate read is the
-   *     instance-level settings themselves, the closure is signalled by
-   *     throwing rather than returning false — see the return contract below.
+   *     tell" is not "has access", and it is not "not covered" either, so the
+   *     closure is signalled by throwing rather than returning false — see the
+   *     return contract below.
    *
    * Note the deliberate split in invariants 1 and 4: a *known* absence of
    * funding opens gates, an *unknown* funding state closes them.
@@ -3099,21 +3100,25 @@ export default class FundingService {
    * source", never a denial of what another source can still answer. A
    * complimentary-grant table that is unreadable must not deny a calendar with
    * a healthy paid allocation. The gate closes only when no source produced an
-   * allow.
+   * allow: by returning false if every source was read, by throwing if any was
+   * not.
    *
    * The return contract carries three outcomes, not two, because a denial from
    * this method is not always "not covered":
    *
    *  - `true`  — the gate is open.
-   *  - `false` — a determinate denial. This calendar is not covered on an
-   *    instance that does charge. Consumers may answer it commercially
-   *    (402 / SubscriptionRequiredError, an upsell prompt).
-   *  - throws {@link FundingAccessIndeterminateError} — the instance-level
-   *    funding state could not be read, so we cannot even say whether this
-   *    instance charges for anything. Still a denial, but a server-side one:
-   *    consumers must surface it as a server error and must NEVER answer it
-   *    with 402 / SubscriptionRequiredError, which would tell an operator to
-   *    buy something to fix our outage.
+   *  - `false` — a determinate denial. Every source was read and none allows:
+   *    this calendar is not covered on an instance that does charge. Consumers
+   *    may answer it commercially (402 / SubscriptionRequiredError, an upsell
+   *    prompt).
+   *  - throws {@link FundingAccessIndeterminateError} — either the instance
+   *    funding settings could not be read, so we cannot say whether this
+   *    instance charges for anything, or a source of cover (admin role, grant,
+   *    plan) could not be read and no other source allows, so we cannot say
+   *    whether this calendar is covered. Still a denial, but a server-side
+   *    one: consumers must surface it as a server error and must NEVER answer
+   *    it with 402 / SubscriptionRequiredError, which would tell an operator
+   *    to buy something to fix our outage.
    *
    * The distinction is thrown rather than returned deliberately: a bare
    * boolean cannot express it, and every consumer that forgets it produces the
@@ -3143,7 +3148,8 @@ export default class FundingService {
    * @throws ValidationError if calendarId is not a UUID or feature is not a
    *   registered funding-gated feature
    * @throws FundingAccessIndeterminateError if the instance funding settings
-   *   could not be read
+   *   could not be read, or if a source of cover could not be read and no
+   *   other source allows
    */
   async checkFundingAccess(calendarId: string, feature: FundingGatedFeature): Promise<boolean> {
     if (!isValidUUID(calendarId)) {
@@ -3187,6 +3193,8 @@ export default class FundingService {
    *   calendar is determinately not covered
    * @throws ValidationError if calendarId is not a UUID or feature is not a
    *   registered funding-gated feature
+   * @throws FundingAccessIndeterminateError if a source of cover could not be
+   *   read and no other source allows
    */
   private async checkFundingAccessWithSettings(
     calendarId: string,
@@ -3206,49 +3214,64 @@ export default class FundingService {
     }
 
     // Invariant 2: admin-owned calendars are exempt.
-    if (await this.readAccessSource(
+    const ownerIsAdmin = await this.readAccessSource(
       () => this.isCalendarOwnerAdmin(calendarId),
       'checkFundingAccess: calendar owner admin check unreadable',
-    )) {
+    );
+    if (ownerIsAdmin) {
       return true;
     }
 
     // Invariant 3: an active grant, or a plan allocation still inside its
     // access boundary.
-    if (await this.readAccessSource(
+    const hasGrant = await this.readAccessSource(
       () => this.hasActiveGrant(calendarId),
       'checkFundingAccess: complimentary grant lookup unreadable',
-    )) {
+    );
+    if (hasGrant) {
       return true;
     }
 
-    return this.readAccessSource(
+    const hasPlan = await this.readAccessSource(
       () => this.hasQualifyingFundingPlan(calendarId, settings.gracePeriodDays),
       'checkFundingAccess: funding plan lookup unreadable',
     );
+    if (hasPlan) {
+      return true;
+    }
+
+    // Invariant 4, calendar scope: no source allows, but one that could not be
+    // read might have, so this is not a determinate "not covered".
+    if (ownerIsAdmin === null || hasGrant === null || hasPlan === null) {
+      throw new FundingAccessIndeterminateError(
+        'A source of funding access could not be read',
+      );
+    }
+
+    return false;
   }
 
   /**
-   * Read one source of funding access, treating a failure as "this source
-   * cannot answer" rather than as a denial.
+   * Read one source of funding access, reporting a failure as "this source
+   * cannot answer" (null) rather than as a denial (false).
    *
    * Keeping each source independent is what implements the tie-break rule in
    * checkFundingAccess: an unreadable source contributes no allow, but it also
-   * never suppresses the allow a sibling source can still produce. With no
-   * allow from any source the gate closes, so a failure can only ever cost
-   * access it was not able to justify.
+   * never suppresses the allow a sibling source can still produce. Null is
+   * falsy, so a caller must test for it before treating "no allow" as "not
+   * covered".
    *
    * @param read - The access check to run
    * @param context - Log context describing which source failed
-   * @returns The check's answer, or false if it could not be read
+   * @returns The check's answer, or null if it could not be read
    */
-  private async readAccessSource(read: () => Promise<boolean>, context: string): Promise<boolean> {
+  private async readAccessSource(read: () => Promise<boolean>, context: string): Promise<boolean | null> {
     try {
       return await read();
     }
     catch (error) {
       logError(error, context);
-      return false;
+      return null;
     }
   }
 
@@ -3258,8 +3281,8 @@ export default class FundingService {
    * A missing CalendarInterface throws rather than answering false: "nobody
    * injected the calendar domain" is this source being unable to answer, not
    * an owner who turned out not to be an admin. Callers run this through
-   * readAccessSource, so the throw produces the same denial a false would have
-   * — with a logged reason instead of silence. Not a production path
+   * readAccessSource, which logs the throw and counts this source as
+   * unreadable. Not a production path
    * (server.ts wires the interface unconditionally); it guards construction
    * order in tests and future wiring.
    *

@@ -284,6 +284,12 @@ describe('Funding Plan System Integration Tests', () => {
      * provider gave up.
      */
     describe('grace measured from the failure, not the last write', () => {
+      // The gate reads the owner's admin role first; an unwired calendar domain
+      // is an unreadable source, not a "no". These calendars have no owner.
+      beforeEach(() => {
+        service.setCalendarInterface({ getCalendarOwnerAccountId: async () => null } as any);
+      });
+
       const writesToAPastDuePlan: Array<[string, (planId: string, providerConfigId: string) => Promise<void>]> = [
         ['a cancel followed by a resume', async (planId) => {
           sandbox.stub(ProviderFactory, 'getAdapter').returns({
@@ -1705,6 +1711,12 @@ describe('Funding Plan System Integration Tests', () => {
    * broken association alias must fail here.
    */
   describe('checkFundingAccess funding plan gate', () => {
+    // The gate reads the owner's admin role first; an unwired calendar domain
+    // is an unreadable source, not a "no". These calendars have no owner.
+    beforeEach(() => {
+      service.setCalendarInterface({ getCalendarOwnerAccountId: async () => null } as any);
+    });
+
     /**
      * Enable instance funding so the gate actually consults coverage.
      */

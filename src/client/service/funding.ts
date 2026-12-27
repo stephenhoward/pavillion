@@ -175,8 +175,9 @@ export type CalendarFundingSummaryResponse = Wire<CalendarFundingSummary>;
  * Recognition is deliberately narrow: only a 402 carrying
  * `errorName: 'SubscriptionRequiredError'` and a feature key that is in the
  * registry counts. Everything else — a 5xx above all — returns null, because
- * an unreadable instance funding state is *indeterminate*, not "not covered", and
- * must never be rendered as a closed gate.
+ * unreadable instance funding settings, or an unreadable source of cover when
+ * no other source allows, are *indeterminate*, not "not covered", and must
+ * never be rendered as a closed gate.
  *
  * The membership test is `Object.hasOwn` on a string, not `feature in
  * FUNDING_GATED_FEATURES`. `in` walks the prototype chain, so a response

@@ -13,16 +13,12 @@ import type { FundingGatedFeature, FundingStatus } from '@/common/model/funding-
  * neither of the others — an operator whose database hiccuped is not shown an
  * upsell.
  *
- * `denied` carries less than its name suggests. The wire only has two values,
- * and `false` there means "no source produced an allow", not "determinately
- * not covered": `FundingService.readAccessSource` on the server catches an
- * unreadable grants table or plan lookup, logs it, and contributes `false`
- * (only the instance-settings read throws). So a calendar genuinely covered by
- * a grant, on an instance whose grant table is momentarily unreadable, arrives
- * here as `denied`. That server-side tradeoff is deliberate — an unreadable
- * source can only ever cost access it could not justify — but it means the
- * client cannot recover the distinction, and `denied` is the weaker claim
- * "nothing we can see grants this".
+ * `denied` is a determinate answer: the server read every source of cover and
+ * none allows. When it could not read one and no other source allows, it
+ * answers with a server error instead of `false`
+ * (`FundingService.checkFundingAccess`). That is recorded as a load failure
+ * and changes no decision: a feature never decided stays `unknown`, and an
+ * earlier decision stays as it was.
  */
 export type FundingAccessState = 'unknown' | 'granted' | 'denied';
 

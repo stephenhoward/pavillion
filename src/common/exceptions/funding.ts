@@ -149,15 +149,18 @@ export class InvalidSessionIdError extends ValidationError {
 }
 
 /**
- * Thrown when a funding gate cannot establish whether the instance charges for
- * anything at all — the instance-level funding settings could not be read.
+ * Thrown when a funding gate cannot establish its answer: either the instance
+ * funding settings could not be read, so we cannot say whether the instance
+ * charges for anything at all, or a source of cover (the owner's admin role, a
+ * complimentary grant, a funding plan) could not be read and no other source
+ * allows, so we cannot say whether the calendar is covered.
  *
- * This is the one denial from checkFundingAccess that is NOT "this calendar is
- * not covered". It is our outage, not the caller's unpaid bill, and it must reach
- * the client as a server error. Answering it with 402 /
- * SubscriptionRequiredError would tell an operator whose instance never
- * enabled funding that their community owes money to fix our database
- * problem — the failure mode DEC-001 is most pointed about avoiding.
+ * Unlike a `false` from checkFundingAccess, this denial does NOT mean "this
+ * calendar is not covered". It is our outage, not the caller's unpaid bill, and
+ * it must reach the client as a server error. Answering it with 402 /
+ * SubscriptionRequiredError would tell a covered calendar's owner, or an
+ * operator whose instance never enabled funding, that they owe money to fix our
+ * database problem — the failure mode DEC-001 is most pointed about avoiding.
  *
  * The throw is still fail-closed: it denies access, it just refuses to blame
  * the caller for the denial. A consumer that wants to degrade some other way
