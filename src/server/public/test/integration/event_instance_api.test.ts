@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import request from 'supertest';
 import { EventEmitter } from 'events';
 import { DateTime } from 'luxon';
@@ -7,6 +7,7 @@ import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 import AccountService from '@/server/accounts/service/account';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
+import { EventEntity } from '@/server/calendar/entity/event';
 import { EventInstanceEntity } from '@/server/calendar/entity/event_instance';
 
 /**
@@ -464,6 +465,76 @@ describe('GET /api/public/v1/events/:eventId/instances/:startTime', () => {
         .filter((i: any) => eventIds.includes(i.event?.id))
         .map((i: any) => i.start);
       expect(starts).toEqual(expectedStarts);
+    });
+  });
+
+  /**
+   * The audience is a label, never access control (DEC-004): a not_open event
+   * reaches anonymous callers on every route an open one does. Each test reads
+   * the event as open, marks the same row not_open, and expects the second
+   * response to differ in the audience alone.
+   */
+  describe('a not_open event is served anonymously exactly as an open one', () => {
+    // Past-dated, so the lone instance is materialized at creation and listed.
+    const startIso = '2022-05-10T18:00:00Z';
+    const listUrl = '/api/public/v1/calendar/instancecal/events?startDate=2022-05-10&endDate=2022-05-10';
+    let eventId: string;
+
+    async function setAudience(audience: string): Promise<void> {
+      const [updated] = await EventEntity.update({ audience }, { where: { id: eventId } });
+      expect(updated).toBe(1);
+    }
+
+    beforeAll(async () => {
+      eventId = await createOneShotEvent(startIso, '2022-05-10T19:00:00Z', 'Audience Event');
+    });
+
+    beforeEach(async () => {
+      await setAudience('open');
+    });
+
+    it('on the calendar listing', async () => {
+      const open = await request(env.app).get(listUrl);
+      expect(open.status).toBe(200);
+      expect(open.body).toHaveLength(1);
+      expect(open.body[0].event).toMatchObject({ id: eventId, audience: 'open' });
+
+      await setAudience('not_open');
+
+      const notOpen = await request(env.app).get(listUrl);
+      expect(notOpen.status).toBe(200);
+      expect(notOpen.body).toEqual([
+        { ...open.body[0], event: { ...open.body[0].event, audience: 'not_open' } },
+      ]);
+    });
+
+    it('on the event detail endpoint', async () => {
+      const url = `/api/public/v1/events/${eventId}`;
+      const open = await request(env.app).get(url);
+      expect(open.status).toBe(200);
+      expect(open.body).toMatchObject({ id: eventId, audience: 'open' });
+
+      await setAudience('not_open');
+
+      const notOpen = await request(env.app).get(url);
+      expect(notOpen.status).toBe(200);
+      expect(notOpen.body).toEqual({ ...open.body, audience: 'not_open' });
+    });
+
+    it('on the instance detail endpoint', async () => {
+      const url = `/api/public/v1/events/${eventId}/instances/20220510-1800`;
+      const open = await request(env.app).get(url);
+      expect(open.status).toBe(200);
+      expect(open.body.event).toMatchObject({ id: eventId, audience: 'open' });
+
+      await setAudience('not_open');
+
+      const notOpen = await request(env.app).get(url);
+      expect(notOpen.status).toBe(200);
+      expect(notOpen.body).toEqual({
+        ...open.body,
+        event: { ...open.body.event, audience: 'not_open' },
+      });
     });
   });
 

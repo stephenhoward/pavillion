@@ -575,6 +575,7 @@ describe('Public API - toPublicEventObject shape contract', () => {
     // `extraKeys` names what a handler adds beside the projection, such as
     // getEvent's `sameDayOccurrenceStart`.
     expect(Object.keys(eventBody).sort()).toEqual([
+      'audience',
       'categories',
       'content',
       'date',
