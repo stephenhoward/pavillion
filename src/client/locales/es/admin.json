@@ -268,6 +268,8 @@
     "disk_unavailable": "Monitorización de disco no configurada",
     "disk_usage_used": "usado",
     "disk_measured": "Medido {{when}}",
+    "offsite_copy": "Copia fuera del servidor",
+    "no_offsite_copy_yet": "Aún no se ha completado ninguna copia fuera del servidor",
     "last_restore_drill": "Último simulacro de restauración",
     "no_drill_passed": "Aún no se ha superado ningún simulacro de restauración",
     "drill_checks_skipped": "Se omitieron algunas comprobaciones"
