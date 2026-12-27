@@ -421,7 +421,9 @@ describe('EventDetailBody', () => {
 
     it('renders the cancelled badge when instance.isCancelled is true', () => {
       const wrapper = mountBody({ instance: makeInstance({ isCancelled: true }) });
-      expect(wrapper.find('.cancelled-badge').exists()).toBe(true);
+      const badge = wrapper.find('.cancelled-badge');
+      expect(badge.exists()).toBe(true);
+      expect(badge.attributes('role')).toBeUndefined();
       wrapper.unmount();
     });
 

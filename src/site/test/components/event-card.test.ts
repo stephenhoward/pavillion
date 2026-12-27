@@ -731,6 +731,7 @@ describe('EventCard', () => {
       const badge = wrapper.find('.cancelled-badge');
       expect(badge.exists()).toBe(true);
       expect(badge.text()).toContain('Cancelled');
+      expect(badge.attributes('role')).toBeUndefined();
       wrapper.unmount();
     });
 

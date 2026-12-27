@@ -1283,7 +1283,7 @@ describe('event cancelled badge', () => {
     mockStatus = 'scheduled';
   });
 
-  it('should show the Cancelled badge as a status when the event is cancelled', async () => {
+  it('should show the Cancelled badge as static text when the event is cancelled', async () => {
     mockStatus = 'cancelled';
 
     wrapper = await mountEvent('/test_calendar/events/evt-1', (path) => path);
@@ -1291,7 +1291,7 @@ describe('event cancelled badge', () => {
     const badge = wrapper.find('.cancelled-badge');
     expect(badge.exists()).toBe(true);
     expect(badge.text()).toBe('Cancelled');
-    expect(badge.attributes('role')).toBe('status');
+    expect(badge.attributes('role')).toBeUndefined();
     expect(badge.find('svg').attributes('aria-hidden')).toBe('true');
   });
 
