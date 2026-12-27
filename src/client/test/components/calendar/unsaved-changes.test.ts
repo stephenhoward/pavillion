@@ -208,7 +208,7 @@ describe('Unsaved Changes Detection', () => {
   });
 
   describe('audience question', () => {
-    it('starts on the calendar default, and changing only the answer sets isDirty', async () => {
+    it('should start on the calendar default, and set isDirty when only the answer changes', async () => {
       const calendar = new Calendar('testCalendarId', 'testName');
       calendar.addContent({ language: 'en', name: 'Test Calendar', description: '' });
       calendar.defaultEventAudience = 'not_open';
@@ -220,6 +220,7 @@ describe('Unsaved Changes Detection', () => {
 
       const openRadio = wrapper.find<HTMLInputElement>('input[type="radio"][value="open"]');
       const notOpenRadio = wrapper.find<HTMLInputElement>('input[type="radio"][value="not_open"]');
+      expect(notOpenRadio.element.closest('fieldset')!.querySelector('legend')!.textContent).toContain('Who can attend?');
       expect(notOpenRadio.element.checked).toBe(true);
       expect(vm.isDirty).toBe(false);
 

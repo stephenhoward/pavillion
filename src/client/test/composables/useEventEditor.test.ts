@@ -532,6 +532,31 @@ describe('useEventEditor', () => {
     });
   });
 
+  describe('Audience of a duplicate', () => {
+    it('should keep the source event audience over the calendar default', async () => {
+      mockRoute.query.from = 'source-event-123';
+      const actual = await vi.importActual<typeof import('@/client/composables/useEventDuplication')>('@/client/composables/useEventDuplication');
+      mockStripEventForDuplication.mockImplementationOnce(actual.useEventDuplication().stripEventForDuplication);
+
+      const calendar = new Calendar('cal-1', 'test-calendar');
+      calendar.defaultEventAudience = 'open';
+      const sourceEvent = new CalendarEvent('source-event-123', 'cal-1');
+      sourceEvent.content('en').name = 'Members Meeting';
+      sourceEvent.audience = 'not_open';
+
+      sandbox.stub(CalendarService.prototype, 'loadCalendars').resolves([calendar]);
+      sandbox.stub(ModelService, 'getModel').resolves(sourceEvent.toObject());
+      sandbox.stub(CategoryService.prototype, 'getEventCategories').resolves([]);
+
+      const { state, initializeEvent } = useEventEditor();
+
+      await initializeEvent();
+
+      expect(state.event!.id).not.toBe('source-event-123');
+      expect(state.event!.audience).toBe('not_open');
+    });
+  });
+
   describe('Event Loading from API', () => {
     it('should load event successfully', async () => {
       const event = new CalendarEvent('event-123', 'cal-1');

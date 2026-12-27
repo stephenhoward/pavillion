@@ -65,7 +65,7 @@ describe('AudienceRadioGroup', () => {
     expect(group.emitted('update:modelValue')).toEqual([['not_open']]);
   });
 
-  it.each<EventAudience>(['open', 'not_open'])('shows the exact help line under the second option only when the value is %s', (value) => {
+  it.each<EventAudience>(['open', 'not_open'])('shows the exact help line under the second option only, with value %s', (value) => {
     const group = mountGroup(value);
 
     const helpLines = group.findAll('.field-help');

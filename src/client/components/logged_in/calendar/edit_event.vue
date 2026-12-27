@@ -1194,8 +1194,8 @@ import { browserTimezone, formatTimezone, timezoneOptions } from './event-zones'
 import { eventHasNoDates } from './recurrence-occurrences';
 import EventCancellationsPanel from './EventCancellationsPanel.vue';
 import SingleEventCancelControl from './SingleEventCancelControl.vue';
-import AudienceRadioGroup from '@/client/components/common/audience-radio-group.vue';
 import languagePicker from '@/client/components/common/language-picker.vue';
+import AudienceRadioGroup from '@/client/components/common/audience-radio-group.vue';
 import ImageUpload from '@/client/components/common/media/image-upload.vue';
 import ImageWorkspace from '@/client/components/common/media/image-workspace.vue';
 import ImageAltEditor from '@/client/components/common/media/ImageAltEditor.vue';
