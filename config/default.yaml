@@ -232,14 +232,15 @@ rateLimit:
     byAccount:
       windowMs: 60000  # 1 minute in milliseconds
       max: 60  # 60 notification list requests per account per minute
-  # POST and DELETE /api/v1/social/follows share this one bucket. A same-instance
-  # follow replays up to 1,000 of the followed calendar's outbox rows through
-  # local dispatch (catchUpLocalFollower), so follow/unfollow churn is bounded
-  # per account rather than per request.
+  # POST and DELETE /api/v1/social/follows, POST /api/v1/social/followers/:id/block
+  # and DELETE /api/v1/social/blocked-followers/:id share this one bucket. A
+  # same-instance follow replays up to 1,000 of the followed calendar's outbox
+  # rows through local dispatch (catchUpLocalFollower) and a block sends a
+  # Reject, so this churn is bounded per account rather than per request.
   calendarFollow:
     byAccount:
       windowMs: 900000  # 15 minutes in milliseconds
-      max: 30  # 30 follow or unfollow requests per account per 15 minutes
+      max: 30  # 30 follow, unfollow, block or unblock requests per account per 15 minutes
   # POST /api/v1/calendars/:calendarId/editors and
   # POST /api/v1/calendars/:calendarId/invitations/:invitationId/resend share
   # this bucket. Adding an editor emails an existing account and answers

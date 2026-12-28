@@ -51,7 +51,7 @@ import { federationRequestBounds } from '@/server/activitypub/helper/request-bou
 const MAX_BLOCKED_ACTORS_PAGE_SIZE = 100;
 
 /** How many blocked actors a page lists unless asked otherwise. */
-const DEFAULT_BLOCKED_ACTORS_PAGE_SIZE = 20;
+const DEFAULT_BLOCKED_ACTORS_PAGE_SIZE = 50;
 
 /** Truncates a paging value to an integer of at least 1, or the fallback when it has none. */
 function toPagingInteger(value: number, fallback: number): number {
@@ -675,7 +675,7 @@ class ActivityPubService {
    * @param account - The account asking
    * @param calendar - The calendar whose blocks to list
    * @param page - Page number, from 1. A value that is not a number means 1
-   * @param pageSize - Blocks per page, 1 to 100. A value that is not a number means 20
+   * @param pageSize - Blocks per page, 1 to 100. A value that is not a number means 50
    * @throws {InsufficientCalendarPermissionsError} If the account may not modify the calendar
    */
   async listBlockedFollowers(
