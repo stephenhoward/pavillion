@@ -16,13 +16,14 @@
  * server code.
  *
  * Every function works in an explicit zone (the input's own, or the caller's)
- * and never reads the process zone.
+ * and never reads the process zone. A date that is present but invalid (the
+ * editor holds one while a five-digit year is typed) reads as not entered.
  * Only `eventHasNoDates()` consults exclusions; the others ask about one rule.
  */
 import { RRule, Weekday } from 'rrule';
 import { DateTime } from 'luxon';
-import type { CalendarEventSchedule } from '@/common/model/events';
-import { hasUnreachableByDayOrdinal, parseByDayEntry } from '@/common/utils/recurrence-by-day';
+import type { CalendarEventSchedule, EventFrequency } from '@/common/model/events';
+import { dailyRuleNeverMatches, hasUnreachableByDayOrdinal, parseByDayEntry } from '@/common/utils/recurrence-by-day';
 
 /** The sheet's live recurrence state. */
 export interface RecurrenceOccurrenceInput {
@@ -42,7 +43,8 @@ export interface RecurrenceOccurrenceInput {
 /**
  * How a saved schedule's series ends: after a number of occurrences, or on a
  * date, where `last` is the rule's last actual occurrence on or before the
- * stored end (null when the rule produces none).
+ * stored end (null when the rule produces none), or the stored end itself for a
+ * series longer than SCHEDULE_END_WALK_LIMIT.
  */
 export type ScheduleEnd =
   | { kind: 'count'; count: number }
@@ -71,6 +73,11 @@ function ruleFrequency(frequency: string | null): number | undefined {
   return frequency ? FREQUENCY_MAP[frequency] : undefined;
 }
 
+/** Whether a date is present and readable. */
+function isEntered(date: DateTime | null | undefined): date is DateTime {
+  return !!date && date.isValid;
+}
+
 /**
  * A wall-clock time in `zone` carried in a Date's UTC fields, which rrule
  * steps. Same conversion as the server's `WallClockFrame.toFloating()`.
@@ -87,7 +94,11 @@ function fromFloating(date: Date, zone: string): DateTime {
   return DateTime.fromJSDate(date, { zone: 'utc' }).setZone(zone, { keepLocalTime: true });
 }
 
-/** BYDAY entries as rrule weekdays, skipping unparseable ones, as the server does. */
+/**
+ * BYDAY entries as rrule weekdays, skipping unparseable ones, as the server
+ * does. A zero ordinal is dropped, since rrule rejects it: daily and weekly
+ * rules ignore ordinals, and `neverMatches()` catches it on the others.
+ */
 function toWeekdays(byDay: readonly string[]): Weekday[] {
   return byDay.flatMap((entry) => {
     const parsed = parseByDayEntry(entry);
@@ -95,7 +106,7 @@ function toWeekdays(byDay: readonly string[]): Weekday[] {
       return [];
     }
     const weekday = Weekday.fromStr(parsed.dayCode);
-    return [parsed.ordinal !== null ? weekday.nth(parsed.ordinal) : weekday];
+    return [parsed.ordinal ? weekday.nth(parsed.ordinal) : weekday];
   });
 }
 
@@ -130,13 +141,28 @@ function buildRule(fields: RuleFields, zone: string): RRule | null {
 }
 
 /**
+ * True when no date can match the rule `fields` describe, expanded in `zone`.
+ * Check it before `buildRule()`: rrule would walk such a rule to year 9999,
+ * whatever its end or count, and no occurrence limit stops a walk that yields
+ * nothing.
+ */
+function neverMatches(fields: RuleFields, zone: string): boolean {
+  const frequency = fields.frequency as EventFrequency | null;
+  // The interval buildRule() expands by.
+  const interval = Number.isInteger(fields.interval) && fields.interval > 0 ? fields.interval : 1;
+  return hasUnreachableByDayOrdinal(frequency, fields.byDay)
+    || dailyRuleNeverMatches(frequency, interval, fields.byDay, fields.start.setZone(zone).weekday);
+}
+
+/**
  * True when the rule yields fewer than two occurrences.
  *
  * - No frequency, or no end: false.
  * - Ends after a count: true below 2.
  * - Ends on a date: expands with rrule up to that date at 00:00 in the
  *   schedule's zone (the until the server stores), counting rrule's own
- *   output — a start that BYDAY excludes is not an occurrence.
+ *   output — a start that BYDAY excludes is not an occurrence. A rule that
+ *   can never match a date has none.
  */
 export function hasFewerThanTwoOccurrences(input: RecurrenceOccurrenceInput): boolean {
   if (ruleFrequency(input.frequency) === undefined) {
@@ -146,7 +172,7 @@ export function hasFewerThanTwoOccurrences(input: RecurrenceOccurrenceInput): bo
   if (input.endType === 'after') {
     return input.count < 2;
   }
-  if (input.endType !== 'on' || !input.endDate || !input.startDate) {
+  if (input.endType !== 'on' || !input.endDate || !isEntered(input.startDate)) {
     return false;
   }
 
@@ -156,17 +182,28 @@ export function hasFewerThanTwoOccurrences(input: RecurrenceOccurrenceInput): bo
     return false;
   }
 
-  const rule = buildRule({
+  const fields: RuleFields = {
     frequency: input.frequency,
     interval: input.interval,
     byDay: input.byDay,
     start: input.startDate,
     until,
-  }, zone)!;
+  };
+  if (neverMatches(fields, zone)) {
+    return true;
+  }
+  const rule = buildRule(fields, zone)!;
 
   // Stop after two hits instead of expanding the whole rule.
   return rule.all((_date, i) => i < 2).length < 2;
 }
+
+/**
+ * How many occurrences `scheduleEnd()` walks looking for the last one before it
+ * stops and reports the stored end instead. About 13 years of a daily series is
+ * found exactly; no real event is likely to be longer.
+ */
+export const SCHEDULE_END_WALK_LIMIT = 5000;
 
 /**
  * How a saved schedule's series ends, expanded in `zone` — the event's base
@@ -181,7 +218,10 @@ export function hasFewerThanTwoOccurrences(input: RecurrenceOccurrenceInput): bo
  *   `zone`. The stored end itself is not reported: the sheet stores 00:00,
  *   which excludes that day's occurrence, while ICS imports store any time.
  *   `last` is null when the rule produces no occurrence, including a start-less
- *   schedule and an unreachable BYDAY ordinal.
+ *   schedule and a rule that can never match a date.
+ * - An end date more than SCHEDULE_END_WALK_LIMIT occurrences away: `last` is
+ *   the stored end, in `zone`. That can be later than the true last occurrence,
+ *   by up to the gap between two occurrences.
  * - Neither: null (open-ended).
  */
 export function scheduleEnd(schedule: CalendarEventSchedule, zone: string): ScheduleEnd | null {
@@ -192,23 +232,33 @@ export function scheduleEnd(schedule: CalendarEventSchedule, zone: string): Sche
   if (count > 0) {
     return { kind: 'count', count };
   }
-  if (!schedule.endDate) {
+  if (!isEntered(schedule.endDate)) {
     return null;
   }
-  // Checked before building: an unreachable ordinal walks rrule to year 9999,
-  // and a zero ordinal throws.
-  if (!schedule.startDate || hasUnreachableByDayOrdinal(schedule.frequency, schedule.byDay)) {
+  if (!isEntered(schedule.startDate)) {
     return { kind: 'until', last: null };
   }
 
-  const rule = buildRule({
+  const fields: RuleFields = {
     frequency: schedule.frequency,
     interval: schedule.interval,
     byDay: schedule.byDay,
     start: schedule.startDate,
     until: schedule.endDate,
-  }, zone)!;
-  const last = rule.before(toFloating(schedule.endDate, zone), true);
+  };
+  if (neverMatches(fields, zone)) {
+    return { kind: 'until', last: null };
+  }
+
+  let truncated = false;
+  const occurrences = buildRule(fields, zone)!.all((_date, i) => {
+    truncated = i >= SCHEDULE_END_WALK_LIMIT;
+    return !truncated;
+  });
+  if (truncated) {
+    return { kind: 'until', last: schedule.endDate.setZone(zone) };
+  }
+  const last = occurrences.at(-1);
   return { kind: 'until', last: last ? fromFloating(last, zone) : null };
 }
 
@@ -231,7 +281,7 @@ export const NO_DATES_WALK_LIMIT = 1000;
  *   are not consulted.
  * - A one-off yields its start; a recurring schedule yields its occurrences,
  *   walked up to the first one not hidden-cancelled or NO_DATES_WALK_LIMIT
- *   steps; an unreachable BYDAY ordinal yields none.
+ *   steps; a rule that can never match a date yields none.
  *
  * Known gap: the server turns a hidden cancellation that carries a frequency
  * into an exrule. Only single-date cancellations are matched here, so a
@@ -239,7 +289,7 @@ export const NO_DATES_WALK_LIMIT = 1000;
  * direction. The editor and imports write single-date cancellations only.
  */
 export function eventHasNoDates(schedules: CalendarEventSchedule[], zone: string): boolean {
-  const positives = schedules.filter((s) => !s.isExclusion && s.startDate);
+  const positives = schedules.filter((s) => !s.isExclusion && isEntered(s.startDate));
   if (!positives.length) {
     return false;
   }
@@ -256,21 +306,19 @@ export function eventHasNoDates(schedules: CalendarEventSchedule[], zone: string
 
 /** Whether one positive schedule yields a date that `hidden` does not cancel. */
 function scheduleHasDate(schedule: CalendarEventSchedule, hidden: Set<number>, zone: string): boolean {
-  // Checked before building: an unreachable ordinal walks rrule to year 9999,
-  // and a zero ordinal throws.
-  if (hasUnreachableByDayOrdinal(schedule.frequency, schedule.byDay)) {
-    return false;
-  }
-
   const start = schedule.startDate!;
-  const rule = buildRule({
+  const fields: RuleFields = {
     frequency: schedule.frequency,
     interval: schedule.interval,
     byDay: schedule.byDay,
     start,
-    until: schedule.endDate,
+    until: isEntered(schedule.endDate) ? schedule.endDate : null,
     count: schedule.count,
-  }, zone);
+  };
+  if (neverMatches(fields, zone)) {
+    return false;
+  }
+  const rule = buildRule(fields, zone);
   if (!rule) {
     return !hidden.has(start.toMillis());
   }

@@ -23,7 +23,10 @@ import { EventFrequency } from '@/common/model/events';
  */
 export type ByDayCode = 'MO' | 'TU' | 'WE' | 'TH' | 'FR' | 'SA' | 'SU';
 
-const VALID_DAY_CODES = new Set<string>(['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU']);
+/** The codes in ISO order, Monday first. */
+const DAY_CODES: readonly ByDayCode[] = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+
+const VALID_DAY_CODES = new Set<string>(DAY_CODES);
 
 /**
  * Pattern for a stored BYDAY entry: an optional signed integer ordinal
@@ -143,4 +146,30 @@ export function hasUnreachableByDayOrdinal(
     return parsed !== null && parsed.ordinal !== null
       && (parsed.ordinal === 0 || Math.abs(parsed.ordinal) > limit);
   });
+}
+
+/**
+ * Read-path check: is this a DAILY rule that can never land on one of its
+ * weekdays? An interval that is a multiple of 7 always lands on the start's own
+ * weekday, so a list without it matches nothing, and rrule then iterates to
+ * year 9999 looking for a date. Ordinals are ignored, as rrule ignores them on
+ * a DAILY rule, and so are unparsable tokens.
+ *
+ * @param frequency - The schedule's frequency, or null for a one-off
+ * @param interval - The interval the rule expands by
+ * @param byDay - The stored BYDAY list
+ * @param startWeekday - The start's ISO weekday (1 = Monday to 7 = Sunday), in
+ *   the zone the rule is expanded in
+ */
+export function dailyRuleNeverMatches(
+  frequency: EventFrequency | null,
+  interval: number,
+  byDay: readonly string[] | null | undefined,
+  startWeekday: number,
+): boolean {
+  if (frequency !== EventFrequency.DAILY || !byDay || !(interval > 0 && interval % 7 === 0)) {
+    return false;
+  }
+  const dayCodes = byDay.flatMap((entry) => parseByDayEntry(entry)?.dayCode ?? []);
+  return dayCodes.length > 0 && !dayCodes.includes(DAY_CODES[startWeekday - 1]);
 }
