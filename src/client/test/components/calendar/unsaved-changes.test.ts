@@ -9,7 +9,11 @@ import sinon from 'sinon';
 import { Calendar } from '@/common/model/calendar';
 import { mountComponent } from '@/client/test/lib/vue';
 import EditEvent from '@/client/components/logged_in/calendar/edit_event.vue';
+import CategorySelector from '@/client/components/logged_in/calendar/category-selector.vue';
+import LanguagePicker from '@/client/components/common/language-picker.vue';
+import LanguageTabSelector from '@/client/components/common/language-tab-selector.vue';
 import CalendarService from '@/client/service/calendar';
+import ModelService from '@/client/service/models';
 
 // Mock useCalendarStore
 vi.mock('@/client/stores/calendarStore', () => ({
@@ -43,11 +47,13 @@ vi.mock('@/client/composables/useEventDuplication', () => ({
   }),
 }));
 
+const { mockSaveEvent } = vi.hoisted(() => ({ mockSaveEvent: vi.fn() }));
+
 // Mock EventService
 vi.mock('@/client/service/event', () => ({
   default: vi.fn().mockImplementation(function () {
     return {
-      saveEvent: vi.fn().mockResolvedValue({ id: 'saved-event-id', calendarId: 'testCalendarId' }),
+      saveEvent: mockSaveEvent,
     };
   }),
 }));
@@ -123,6 +129,30 @@ const mountEditorOnRoute = async (routePath: string, calendars: Calendar[] = [])
   };
 };
 
+const testCalendar = () => {
+  const calendar = new Calendar('testCalendarId', 'testName');
+  calendar.addContent({ language: 'en', name: 'Test Calendar', description: '' });
+  return calendar;
+};
+
+/** A stored event as the API returns it. */
+const storedEvent = (overrides: Record<string, unknown> = {}) => ({
+  id: 'event-1',
+  calendarId: 'testCalendarId',
+  content: { en: { language: 'en', name: 'Stored Event', description: 'Stored' } },
+  schedules: [{
+    id: 'schedule-1',
+    start: '2030-06-01T10:00:00.000-07:00',
+    eventEndTime: '2030-06-01T12:00:00.000-07:00',
+    // Not the browser's zone, so a baseline taken before the event's zone
+    // is loaded would show.
+    timezone: 'America/Los_Angeles',
+  }],
+  location: {},
+  categories: [],
+  ...overrides,
+});
+
 describe('Unsaved Changes Detection', () => {
   let currentWrapper: any = null;
   let pinia: Pinia;
@@ -132,6 +162,7 @@ describe('Unsaved Changes Detection', () => {
     pinia = createPinia();
     setActivePinia(pinia);
     vi.clearAllMocks();
+    mockSaveEvent.mockResolvedValue({ id: 'saved-event-id', calendarId: 'testCalendarId' });
   });
 
   afterEach(async () => {
@@ -363,6 +394,95 @@ describe('Unsaved Changes Detection', () => {
 
       // No dialog should be shown because isDirty is false
       expect(vm.showUnsavedChangesDialog).toBe(false);
+    });
+  });
+
+  describe('what counts as unsaved', () => {
+    const mountReady = async (path: string, event?: Record<string, unknown>) => {
+      if (event) {
+        sinon.stub(ModelService, 'getModel').resolves(event);
+      }
+      const { wrapper } = await mountEditorOnRoute(path, [testCalendar()]);
+      currentWrapper = wrapper;
+      await waitForSnapshotReady(wrapper.vm);
+      return wrapper;
+    };
+
+    /** Clicks Back and reports whether the editor asked first. */
+    const asksOnBack = async (wrapper: any): Promise<boolean> => {
+      await wrapper.find('.back-button').trigger('click');
+      await nextTick();
+      return wrapper.vm.showUnsavedChangesDialog;
+    };
+
+    const failSave = async (wrapper: any) => {
+      sinon.stub(console, 'error');
+      mockSaveEvent.mockRejectedValueOnce(new Error('Network Error'));
+      await wrapper.find('form').trigger('submit');
+      await flushPromises();
+      expect(mockSaveEvent).toHaveBeenCalledOnce();
+    };
+
+    it('should ask before leaving when only an existing event\'s end time changes', async () => {
+      const wrapper = await mountReady('/event/event-1', storedEvent());
+      const schedule = (wrapper.vm as any).state.event.schedules[0];
+
+      schedule.eventEndTime = schedule.eventEndTime.plus({ hours: 1 });
+      await nextTick();
+
+      expect(await asksOnBack(wrapper)).toBe(true);
+    });
+
+    it.each([
+      ['new', '/event', undefined],
+      ['duplicated', '/event?from=event-1', storedEvent()],
+      ['existing', '/event/event-1', storedEvent()],
+    ])('should leave an untouched %s event without asking', async (_kind, path, event) => {
+      const wrapper = await mountReady(path, event);
+      (wrapper.vm as any).checkDirtyState();
+
+      expect(await asksOnBack(wrapper)).toBe(false);
+    });
+
+    it('should leave without asking when only an empty language tab was added', async () => {
+      const wrapper = await mountReady('/event/event-1', storedEvent());
+
+      wrapper.findComponent(LanguageTabSelector).vm.$emit('add-language');
+      await nextTick();
+      wrapper.findComponent(LanguagePicker).vm.$emit('select', 'es');
+      await nextTick();
+      expect((wrapper.vm as any).state.event.getLanguages()).toContain('es');
+
+      expect(await asksOnBack(wrapper)).toBe(false);
+    });
+
+    it('should ask before leaving when the selected categories change', async () => {
+      const wrapper = await mountReady('/event/event-1', storedEvent());
+
+      wrapper.findComponent(CategorySelector).vm.$emit('categories-changed', ['cat-1']);
+      await nextTick();
+
+      expect(await asksOnBack(wrapper)).toBe(true);
+    });
+
+    it('should leave without asking after a failed save that normalized an empty location', async () => {
+      const wrapper = await mountReady('/event/event-1', storedEvent());
+
+      await failSave(wrapper);
+      expect((wrapper.vm as any).state.event.location).toBeNull();
+
+      expect(await asksOnBack(wrapper)).toBe(false);
+    });
+
+    it('should leave without asking after a failed save of an event with an image', async () => {
+      const wrapper = await mountReady('/event/event-1', storedEvent({
+        media: { id: 'media-1', calendarId: 'testCalendarId', originalFilename: 'poster.png', status: 'approved' },
+      }));
+
+      await failSave(wrapper);
+      expect((wrapper.vm as any).state.event.mediaId).toBe('media-1');
+
+      expect(await asksOnBack(wrapper)).toBe(false);
     });
   });
 });

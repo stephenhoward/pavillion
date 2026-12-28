@@ -1220,7 +1220,7 @@ import { languageDisplayName } from '@/common/i18n/language-names';
 // Composables
 import { useEventEditor } from '@/client/composables/useEventEditor';
 import { useLocationManagement } from '@/client/composables/useLocationManagement';
-import { useUnsavedChanges } from '@/client/composables/useUnsavedChanges';
+import { createEventSnapshot, useUnsavedChanges } from '@/client/composables/useUnsavedChanges';
 import { useLanguageManagement } from '@/client/composables/useLanguageManagement';
 
 import { revealBelowHeader } from '@/client/composables/revealBelowHeader';
@@ -1681,7 +1681,7 @@ const handleSaveEvent = async () => {
   }
 
   await saveEvent(t, () => {
-    resetSnapshot(editorState.event, selectedCategories.value, mediaId.value);
+    resetSnapshot(snapshotInput.value);
   });
   // With no valid schedule, a partially typed time input is the likely
   // cause: its value reads as empty. Let each schedule editor mark any such
@@ -1713,70 +1713,32 @@ watch(() => editorState.err, async (newError) => {
   }
 }, { deep: true });
 
-// Watch for changes in event data and update dirty state
-// Watch the state object to catch changes to the event and its nested properties
-watch(
-  () => editorState.event?._content,
-  () => {
-    if (snapshotReady.value && editorState.event) {
-      isDirty.value = checkDirtyState(editorState.event, selectedCategories.value, mediaId.value);
-    }
+// Everything Save sends, compared with the baseline to find unsaved changes.
+// A plain watch on the serialized state sees every field, so a field added to
+// the editor's event needs no watcher of its own.
+const snapshotInput = computed(() => ({
+  event: editorState.event,
+  selectedCategories: selectedCategories.value,
+  mediaId: mediaId.value,
+  focalPoint: {
+    x: editorState.event?.mediaFocalPointX ?? 0.5,
+    y: editorState.event?.mediaFocalPointY ?? 0.5,
   },
-  { deep: true },
-);
+  zoom: editorState.event?.mediaZoom ?? 1.0,
+  seriesId: selectedSeriesId.value,
+  eventZone: eventZone.value,
+}));
+const currentSnapshot = computed(() => createEventSnapshot(snapshotInput.value));
 
-// Also watch location changes
-watch(
-  () => editorState.event?.location,
-  () => {
-    if (snapshotReady.value && editorState.event) {
-      isDirty.value = checkDirtyState(editorState.event, selectedCategories.value, mediaId.value);
-    }
-  },
-  { deep: true },
-);
+const updateDirtyState = () => {
+  isDirty.value = checkDirtyState(snapshotInput.value);
+};
 
-// Also watch the audience answer
-watch(
-  () => editorState.event?.audience,
-  () => {
-    if (snapshotReady.value && editorState.event) {
-      isDirty.value = checkDirtyState(editorState.event, selectedCategories.value, mediaId.value);
-    }
-  },
-);
-
-// Also watch schedule changes
-watch(
-  () => editorState.event?.schedules,
-  () => {
-    if (snapshotReady.value && editorState.event) {
-      isDirty.value = checkDirtyState(editorState.event, selectedCategories.value, mediaId.value);
-    }
-  },
-  { deep: true },
-);
-
-// Watch for changes in selected categories
-watch(
-  () => selectedCategories.value,
-  () => {
-    if (snapshotReady.value) {
-      isDirty.value = checkDirtyState(editorState.event, selectedCategories.value, mediaId.value);
-    }
-  },
-  { deep: true },
-);
-
-// Watch for changes in media
-watch(
-  () => mediaId.value,
-  () => {
-    if (snapshotReady.value) {
-      isDirty.value = checkDirtyState(editorState.event, selectedCategories.value, mediaId.value);
-    }
-  },
-);
+watch(currentSnapshot, () => {
+  if (snapshotReady.value) {
+    updateDirtyState();
+  }
+});
 
 /**
  * Initialize event editor and then take snapshot
@@ -1791,9 +1753,10 @@ onBeforeMount(async () => {
     t,
   );
 
-  // After event is loaded, take the initial snapshot
-  // initializeSnapshot already includes nextTick() waits internally
-  await initializeSnapshot(editorState.event, selectedCategories.value, mediaId.value);
+  // Let the event watcher set the loaded event's zone before it is read here;
+  // initializeSnapshot itself waits for the form to render.
+  await nextTick();
+  await initializeSnapshot(snapshotInput.value);
 });
 
 /**
@@ -1814,8 +1777,6 @@ defineExpose({
   confirmLeave,
   cancelLeave,
   // Expose checkDirtyState for manual triggering in tests
-  checkDirtyState: () => {
-    isDirty.value = checkDirtyState(editorState.event, selectedCategories.value, mediaId.value);
-  },
+  checkDirtyState: updateDirtyState,
 });
 </script>
