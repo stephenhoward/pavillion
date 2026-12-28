@@ -144,8 +144,6 @@ const storedEvent = (overrides: Record<string, unknown> = {}) => ({
     id: 'schedule-1',
     start: '2030-06-01T10:00:00.000-07:00',
     eventEndTime: '2030-06-01T12:00:00.000-07:00',
-    // Not the browser's zone, so a baseline taken before the event's zone
-    // is loaded would show.
     timezone: 'America/Los_Angeles',
   }],
   location: {},
@@ -434,11 +432,12 @@ describe('Unsaved Changes Detection', () => {
     });
 
     it.each([
-      ['new', '/event', undefined],
-      ['duplicated', '/event?from=event-1', storedEvent()],
-      ['existing', '/event/event-1', storedEvent()],
-    ])('should leave an untouched %s event without asking', async (_kind, path, event) => {
+      ['new', '/event', undefined, ''],
+      ['duplicated', '/event?from=event-1', storedEvent(), 'Stored Event'],
+      ['existing', '/event/event-1', storedEvent(), 'Stored Event'],
+    ])('should leave an untouched %s event without asking', async (_kind, path, event, name) => {
       const wrapper = await mountReady(path, event);
+      expect((wrapper.vm as any).state.event.content('en').name).toBe(name);
       (wrapper.vm as any).checkDirtyState();
 
       expect(await asksOnBack(wrapper)).toBe(false);
@@ -463,6 +462,22 @@ describe('Unsaved Changes Detection', () => {
       await nextTick();
 
       expect(await asksOnBack(wrapper)).toBe(true);
+    });
+
+    it('should leave without asking after a change is saved', async () => {
+      const wrapper = await mountReady('/event/event-1', storedEvent());
+      const vm = wrapper.vm as any;
+
+      await wrapper.find('#event-name-en').setValue('Renamed Event');
+      expect(vm.isDirty).toBe(true);
+
+      await wrapper.find('form').trigger('submit');
+      await flushPromises();
+      expect(mockSaveEvent).toHaveBeenCalledOnce();
+      expect(vm.state.err).toBe('');
+
+      expect(vm.isDirty).toBe(false);
+      expect(await asksOnBack(wrapper)).toBe(false);
     });
 
     it('should leave without asking after a failed save that normalized an empty location', async () => {
