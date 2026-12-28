@@ -173,3 +173,25 @@ export function dailyRuleNeverMatches(
   const dayCodes = byDay.flatMap((entry) => parseByDayEntry(entry)?.dayCode ?? []);
   return dayCodes.length > 0 && !dayCodes.includes(DAY_CODES[startWeekday - 1]);
 }
+
+/**
+ * Read-path check: is this a MONTHLY or YEARLY rule whose plain and ordinal
+ * weekdays have no day in common? rrule keeps only days that satisfy both kinds
+ * of entry, so `MO,1TU` matches nothing, and rrule then iterates to year 9999
+ * looking for a date. Unparsable tokens are ignored.
+ *
+ * @param frequency - The schedule's frequency, or null for a one-off
+ * @param byDay - The stored BYDAY list
+ */
+export function mixedByDayNeverMatches(
+  frequency: EventFrequency | null,
+  byDay: readonly string[] | null | undefined,
+): boolean {
+  if ((frequency !== EventFrequency.MONTHLY && frequency !== EventFrequency.YEARLY) || !byDay) {
+    return false;
+  }
+  const parsed = byDay.flatMap((entry) => parseByDayEntry(entry) ?? []);
+  const plain = new Set(parsed.filter((p) => p.ordinal === null).map((p) => p.dayCode));
+  const ordinal = parsed.filter((p) => p.ordinal !== null);
+  return plain.size > 0 && ordinal.length > 0 && !ordinal.some((p) => plain.has(p.dayCode));
+}

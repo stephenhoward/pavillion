@@ -180,6 +180,19 @@ describe('hasFewerThanTwoOccurrences', () => {
         expect(hasFewerThanTwoOccurrences(endsOn({ byDay }, '2026-03-17'))).toBe(false);
       }
     });
+
+    it.each(['0MO', '-0MO'])('ignores the zero ordinal of %s on a daily rule', (entry) => {
+      const daily = { frequency: 'daily', byDay: [entry] };
+      expect(hasFewerThanTwoOccurrences(endsOn(daily, '2026-03-16'))).toBe(true);
+      expect(hasFewerThanTwoOccurrences(endsOn(daily, '2026-03-17'))).toBe(false);
+    });
+
+    it('expands a monthly rule whose plain and ordinal entries share a weekday', () => {
+      // First Mondays from Tuesday 03-03: 04-06 and 05-04.
+      const firstMonday = { frequency: 'monthly', byDay: ['MO', '1MO'] };
+      expect(hasFewerThanTwoOccurrences(endsOn(firstMonday, '2026-05-04'))).toBe(true);
+      expect(hasFewerThanTwoOccurrences(endsOn(firstMonday, '2026-05-05'))).toBe(false);
+    });
   });
 
   it('warns for endType after with count 0, a state the sheet never shows (it keeps a minimum of 1)', () => {
@@ -352,6 +365,20 @@ describe('scheduleEnd', () => {
       expect(lastMillis(s)).toBe(start('2026-03-16T10:00').toMillis());
     }
   });
+
+  it.each(['0MO', '-0MO'])('ignores the zero ordinal of %s on a daily rule', (entry) => {
+    const s = schedule({ frequency: EventFrequency.DAILY, byDay: [entry], endDate: start('2026-03-18T00:00') });
+    expect(lastMillis(s)).toBe(start('2026-03-16T10:00').toMillis());
+  });
+
+  it('finds the last date of a monthly rule whose plain and ordinal entries share a weekday', () => {
+    const s = schedule({
+      frequency: EventFrequency.MONTHLY,
+      byDay: ['MO', '1MO'],
+      endDate: start('2026-05-31T00:00'),
+    });
+    expect(lastMillis(s)).toBe(start('2026-05-04T10:00').toMillis());
+  });
 });
 
 describe('eventHasNoDates', () => {
@@ -508,6 +535,17 @@ describe('eventHasNoDates', () => {
       expect(eventHasNoDates([positive({ byDay, endDate: start('2026-03-10T00:00') })], ZONE)).toBe(false);
     }
   });
+
+  it.each(['0MO', '-0MO'])('ignores the zero ordinal of %s on a daily rule', (entry) => {
+    const daily = { frequency: EventFrequency.DAILY, byDay: [entry] };
+    expect(eventHasNoDates([positive({ ...daily, endDate: start('2026-03-09T00:00') })], ZONE)).toBe(true);
+    expect(eventHasNoDates([positive({ ...daily, endDate: start('2026-03-10T00:00') })], ZONE)).toBe(false);
+  });
+
+  it('is false for a monthly rule whose plain and ordinal entries share a weekday', () => {
+    const s = positive({ frequency: EventFrequency.MONTHLY, byDay: ['MO', '1MO'], endDate: start('2026-04-07T00:00') });
+    expect(eventHasNoDates([s], ZONE)).toBe(false);
+  });
 });
 
 describe('rules that never match a date', () => {
@@ -521,9 +559,9 @@ describe('rules that never match a date', () => {
     const all = sandbox.spy(RRule.prototype, 'all');
     const before = sandbox.spy(RRule.prototype, 'before');
     const walks = () => all.callCount + before.callCount;
-    const saved = (byDay: string[]) => Object.assign(
+    const saved = (byDay: string[], frequency = EventFrequency.DAILY) => Object.assign(
       new CalendarEventSchedule('s1', start('2026-03-03T10:00')),
-      { ...NEVER_MATCHING, byDay, endDate: start('9999-12-31T00:00') },
+      { ...NEVER_MATCHING, frequency, byDay, endDate: start('9999-12-31T00:00') },
     );
 
     // Control: the same rule on its start's own weekday is expanded each time.
@@ -539,6 +577,13 @@ describe('rules that never match a date', () => {
     expect(hasFewerThanTwoOccurrences(endsOn({ frequency: 'monthly', byDay: ['6MO'] }, '9999-12-31'))).toBe(true);
     expect(scheduleEnd(saved(['MO']), ZONE)).toEqual({ kind: 'until', last: null });
     expect(eventHasNoDates([saved(['MO'])], ZONE)).toBe(true);
+    for (const frequency of [EventFrequency.MONTHLY, EventFrequency.YEARLY]) {
+      // A date would have to be both a Monday and a first Tuesday.
+      const byDay = ['MO', '1TU'];
+      expect(hasFewerThanTwoOccurrences(endsOn({ frequency, byDay }, '9999-12-31'))).toBe(true);
+      expect(scheduleEnd(saved(byDay, frequency), ZONE)).toEqual({ kind: 'until', last: null });
+      expect(eventHasNoDates([saved(byDay, frequency)], ZONE)).toBe(true);
+    }
     expect(walks()).toBe(0);
   });
 });

@@ -4,6 +4,7 @@ import {
   dailyRuleNeverMatches,
   findInvalidByDayEntry,
   hasUnreachableByDayOrdinal,
+  mixedByDayNeverMatches,
   parseByDayEntry,
 } from '@/common/utils/recurrence-by-day';
 import { EventFrequency } from '@/common/model/events';
@@ -171,5 +172,49 @@ describe('dailyRuleNeverMatches', () => {
 
     expect(dailyRuleNeverMatches(DAILY, 7, ['2MO'], WEDNESDAY)).toBe(true);
     expect(dailyRuleNeverMatches(DAILY, 7, ['2WE'], WEDNESDAY)).toBe(false);
+  });
+});
+
+describe('mixedByDayNeverMatches', () => {
+  const { DAILY, WEEKLY, MONTHLY, YEARLY } = EventFrequency;
+  const RRULE_FREQUENCY = {
+    [DAILY]: RRule.DAILY,
+    [WEEKLY]: RRule.WEEKLY,
+    [MONTHLY]: RRule.MONTHLY,
+    [YEARLY]: RRule.YEARLY,
+  };
+
+  it.each([
+    ['monthly, no weekday in common', MONTHLY, ['MO', '1TU'], true],
+    ['yearly, no weekday in common', YEARLY, ['MO', '1TU'], true],
+    ['monthly, several entries with none in common', MONTHLY, ['MO', 'WE', '1TU', '-1FR'], true],
+    ['monthly, the same weekday in both', MONTHLY, ['MO', '1MO'], false],
+    ['yearly, the same weekday in both', YEARLY, ['MO', '1MO'], false],
+    ['monthly, one ordinal entry of two in common', MONTHLY, ['MO', '1TU', '1MO'], false],
+    ['monthly, plain only', MONTHLY, ['MO', 'TU'], false],
+    ['monthly, ordinal only', MONTHLY, ['1MO', '1TU'], false],
+    ['monthly, no weekdays', MONTHLY, [], false],
+    ['weekly, no weekday in common', WEEKLY, ['MO', '1TU'], false],
+    ['daily, no weekday in common', DAILY, ['MO', '1TU'], false],
+  ])('%s, as rrule expands it', (_name, frequency, byDay, expected) => {
+    const dates = new RRule({
+      freq: RRULE_FREQUENCY[frequency],
+      byweekday: byDay.map((entry) => {
+        const { ordinal, dayCode } = parseByDayEntry(entry)!;
+        return ordinal ? RRule[dayCode].nth(ordinal) : RRule[dayCode];
+      }),
+      dtstart: new Date(Date.UTC(2026, 2, 3)),
+      until: new Date(Date.UTC(2028, 2, 3)),
+    }).all();
+    expect(dates.length === 0).toBe(expected);
+    expect(mixedByDayNeverMatches(frequency, byDay)).toBe(expected);
+  });
+
+  it('ignores unparsable tokens, absent weekdays and a one-off', () => {
+    expect(mixedByDayNeverMatches(MONTHLY, ['garbage', '1TU'])).toBe(false);
+    expect(mixedByDayNeverMatches(MONTHLY, ['garbage', 'MO', '1TU'])).toBe(true);
+    expect(mixedByDayNeverMatches(MONTHLY, null)).toBe(false);
+    expect(mixedByDayNeverMatches(MONTHLY, undefined)).toBe(false);
+    expect(mixedByDayNeverMatches(null, ['MO', '1TU'])).toBe(false);
   });
 });

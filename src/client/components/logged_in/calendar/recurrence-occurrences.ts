@@ -23,7 +23,12 @@
 import { RRule, Weekday } from 'rrule';
 import { DateTime } from 'luxon';
 import type { CalendarEventSchedule, EventFrequency } from '@/common/model/events';
-import { dailyRuleNeverMatches, hasUnreachableByDayOrdinal, parseByDayEntry } from '@/common/utils/recurrence-by-day';
+import {
+  dailyRuleNeverMatches,
+  hasUnreachableByDayOrdinal,
+  mixedByDayNeverMatches,
+  parseByDayEntry,
+} from '@/common/utils/recurrence-by-day';
 
 /** The sheet's live recurrence state. */
 export interface RecurrenceOccurrenceInput {
@@ -71,6 +76,11 @@ const FREQUENCY_MAP: Record<string, number> = {
 /** The rrule frequency for a stored frequency, or undefined when it has none. */
 function ruleFrequency(frequency: string | null): number | undefined {
   return frequency ? FREQUENCY_MAP[frequency] : undefined;
+}
+
+/** The interval a rule expands by: 1 unless the stored one is a positive integer. */
+function ruleInterval(interval: number): number {
+  return Number.isInteger(interval) && interval > 0 ? interval : 1;
 }
 
 /** Whether a date is present and readable. */
@@ -124,7 +134,7 @@ function buildRule(fields: RuleFields, zone: string): RRule | null {
 
   const options: Partial<ConstructorParameters<typeof RRule>[0]> = {
     freq,
-    interval: Number.isInteger(fields.interval) && fields.interval > 0 ? fields.interval : 1,
+    interval: ruleInterval(fields.interval),
     dtstart: toFloating(fields.start, zone),
   };
   if (fields.count) {
@@ -148,10 +158,10 @@ function buildRule(fields: RuleFields, zone: string): RRule | null {
  */
 function neverMatches(fields: RuleFields, zone: string): boolean {
   const frequency = fields.frequency as EventFrequency | null;
-  // The interval buildRule() expands by.
-  const interval = Number.isInteger(fields.interval) && fields.interval > 0 ? fields.interval : 1;
+  const startWeekday = fields.start.setZone(zone).weekday;
   return hasUnreachableByDayOrdinal(frequency, fields.byDay)
-    || dailyRuleNeverMatches(frequency, interval, fields.byDay, fields.start.setZone(zone).weekday);
+    || mixedByDayNeverMatches(frequency, fields.byDay)
+    || dailyRuleNeverMatches(frequency, ruleInterval(fields.interval), fields.byDay, startWeekday);
 }
 
 /**
