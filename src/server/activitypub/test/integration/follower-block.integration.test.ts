@@ -205,7 +205,7 @@ describe('Blocking a follower (integration)', () => {
       content: { en: { name: 'After the block', description: '' } },
       schedules: [{ start: '2030-05-08T18:00:00.000Z', eventEndTime: '2030-05-08T20:00:00.000Z', timezone: 'UTC' }],
     });
-    expect([200, 201]).toContain(created.status);
+    expect(created.status).toBe(201);
     // The Create of the event and its paired Note.
     await waitFor(
       async () => await ActivityPubOutboxMessageEntity.count({ where: { calendar_id: calendar.id, type: 'Create' } }) === 2,
@@ -324,6 +324,22 @@ describe('Blocking a follower (integration)', () => {
       calendarId: calendar.id,
       createdAt: '2026-01-01T00:00:00.000Z',
     }]);
+  });
+
+  it('answers 401 to a request with no token', async () => {
+    const actorUri = remoteActor('anonymous');
+    const followerId = await addFollower(actorUri);
+    const stored = await BlockedActorEntity.create({ actor_uri: remoteActor('anonymousblock'), calendar_id: calendar.id });
+
+    for (const response of [
+      await request(env.app).post(`/api/v1/social/followers/${followerId}/block`).send({ calendarId: calendar.id }),
+      await request(env.app).get(`/api/v1/social/blocked-followers?calendarId=${calendar.id}`),
+      await request(env.app).delete(`/api/v1/social/blocked-followers/${stored.id}?calendarId=${calendar.id}`),
+    ]) {
+      expect(response.status).toBe(401);
+    }
+    expect(await followersFrom(actorUri)).toHaveLength(1);
+    expect(await BlockedActorEntity.findByPk(stored.id)).not.toBeNull();
   });
 
   it('answers 403 to an account that cannot edit the calendar', async () => {
