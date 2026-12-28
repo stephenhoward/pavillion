@@ -44,6 +44,7 @@ describe('EventService.updateRemoteEvent — schedules (integration)', () => {
     calendarInterface.setActivityPubInterface({
       getSharedEventStatusMap: async () => new Map(),
       findCalendarActorByCalendarId: async () => null,
+      getEventSourceActors: async () => new Map(),
     } as never);
 
     const accountService = new AccountService(eventBus, new ConfigurationInterface(), new SetupInterface());
@@ -168,6 +169,17 @@ describe('EventService.updateRemoteEvent — schedules (integration)', () => {
       const remaining = (await rowsOf(id)).filter(row => row.is_exclusion);
       expect(remaining.map(row => row.start_date)).toEqual([at(9, 0, 2).toJSDate()]);
       expect(await rebuiltInstanceStarts(id)).toContain(at(9, 0, 1).toJSDate().toISOString());
+    });
+
+    it('has no instance left when an Update moves its only date and hides the new one', async () => {
+      const id = await seedRemoteCopy([oneOff(at(9), at(11))]);
+      expect(await rebuiltInstanceStarts(id)).toEqual([at(9).toJSDate().toISOString()]);
+      const oldRow = await EventInstanceEntity.findOne({ where: { event_id: id } });
+
+      await update(id, { schedules: [oneOff(at(10, 30), at(12, 30)), cancellation(at(10, 30), true)] });
+
+      expect(await rebuiltInstanceStarts(id)).toEqual([]);
+      expect(await calendarInterface.getEventInstanceWithDetails(oldRow!.id)).toBeNull();
     });
 
     it('leaves another event\'s rows alone when a payload id names them', async () => {
