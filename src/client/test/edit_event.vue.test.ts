@@ -682,12 +682,16 @@ describe('Location Integration', () => {
       postalCode: '97203',
     };
 
+    const newPlace = new EventLocation('loc-new', 'New Venue', '789 Elm St', 'Portland', 'OR', '97203');
+    locationServiceMocks.createLocation.mockResolvedValueOnce(newPlace);
+
     await createForm.vm.$emit('create-location', locationData);
     await nextTick();
     await flushPromises();
 
-    // Create form should close (location service mock returns empty object, so no locationId set)
+    // Create form should close, with the new place selected
     expect(wrapper.findComponent({ name: 'CreateLocationForm' }).exists()).toBe(false);
+    expect(wrapper.findComponent({ name: 'LocationDisplayCard' }).props('location')?.id).toBe('loc-new');
   });
 
   it('should return to picker when back-to-search clicked from create form', async () => {
