@@ -1666,18 +1666,18 @@ describe("ActivityPubService - blocking followers", () => {
       expect(pagination).toEqual({ currentPage: 1, totalPages: 2, totalCount: 101, limit: 100 });
     });
 
-    it('lists 20 blocks from the first page by default', async () => {
-      await addBlocks(21);
+    it('lists 50 blocks from the first page by default', async () => {
+      await addBlocks(51);
 
       const { blockedActors, pagination } = await service.listBlockedFollowers(account, CALENDAR_A);
 
-      expect(blockedActors).toHaveLength(20);
-      expect(pagination).toEqual({ currentPage: 1, totalPages: 2, totalCount: 21, limit: 20 });
+      expect(blockedActors).toHaveLength(50);
+      expect(pagination).toEqual({ currentPage: 1, totalPages: 2, totalCount: 51, limit: 50 });
     });
 
     it.each([
-      { page: NaN, pageSize: NaN, currentPage: 1, limit: 20 },
-      { page: Infinity, pageSize: Infinity, currentPage: 1, limit: 20 },
+      { page: NaN, pageSize: NaN, currentPage: 1, limit: 50 },
+      { page: Infinity, pageSize: Infinity, currentPage: 1, limit: 50 },
       { page: 0, pageSize: 0, currentPage: 1, limit: 1 },
       { page: -3, pageSize: -3, currentPage: 1, limit: 1 },
       { page: 2.7, pageSize: 1.5, currentPage: 2, limit: 1 },

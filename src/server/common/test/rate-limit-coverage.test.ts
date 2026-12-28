@@ -153,6 +153,10 @@ const HIGH_ABUSE_RISK_ROUTES: { method: string; path: string }[] = [
   // through local dispatch; one shared per-account limiter (limitCalendarFollowByAccount).
   { method: 'POST', path: '/api/v1/social/follows' },
   { method: 'DELETE', path: '/api/v1/social/follows/:id' },
+  // Block / unblock a follower — a block sends a Reject; same limiter and
+  // bucket as follow and unfollow.
+  { method: 'POST', path: '/api/v1/social/followers/:id/block' },
+  { method: 'DELETE', path: '/api/v1/social/blocked-followers/:id' },
   // Cancel / restore a whole event — each change sends an Update to every
   // follower; one shared per-account limiter (limitEventStatusChangeByAccount).
   { method: 'POST', path: '/api/v1/events/:eventId/cancel' },

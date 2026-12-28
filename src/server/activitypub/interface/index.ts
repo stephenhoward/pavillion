@@ -6,8 +6,8 @@ import { CalendarEvent } from '@/common/model/events';
 import { ActivityPubActivity } from '@/server/activitypub/model/base';
 import { WebFingerResponse } from '@/server/activitypub/model/webfinger';
 import { UserProfileResponse } from '@/server/activitypub/model/userprofile';
-import { FollowingCalendar, FollowerCalendar } from '@/common/model/follow';
-import ActivityPubMemberService from '@/server/activitypub/service/members';
+import { FollowingCalendar, FollowerCalendar, BlockedActor } from '@/common/model/follow';
+import ActivityPubMemberService, { type BlockedActorListResult } from '@/server/activitypub/service/members';
 import ActivityPubServerService, { EventSourceActor, InboxAuthContext, InboxRowInput } from '@/server/activitypub/service/server';
 import UserActorService from '@/server/activitypub/service/user_actor';
 import CalendarActorService from '@/server/activitypub/service/calendar_actor';
@@ -373,6 +373,56 @@ export default class ActivityPubInterface {
 
   async getFollowers(calendar: Calendar): Promise<FollowerCalendar[]> {
     return this.memberService.getFollowers(calendar);
+  }
+
+  /**
+   * Removes a follower of a calendar and refuses its later Follows.
+   *
+   * @param account - The account blocking the follower
+   * @param calendar - The followed calendar
+   * @param followerId - Id of the follower relationship
+   * @returns The block, and whether this call created it
+   * @throws {InsufficientCalendarPermissionsError} If the account may not modify the calendar
+   * @throws {FollowRelationshipNotFoundError} If the calendar has no such follower
+   */
+  async blockFollower(
+    account: Account,
+    calendar: Calendar,
+    followerId: string,
+  ): Promise<{ blockedActor: BlockedActor; created: boolean }> {
+    return this.memberService.blockFollower(account, calendar, followerId);
+  }
+
+  /**
+   * Lists the actors a calendar has blocked, newest first. Instance-wide
+   * blocks are not included.
+   *
+   * @param account - The account asking
+   * @param calendar - The calendar whose blocks to list
+   * @param page - Page number, from 1
+   * @param pageSize - Blocks per page, at most 100
+   * @throws {InsufficientCalendarPermissionsError} If the account may not modify the calendar
+   */
+  async listBlockedFollowers(
+    account: Account,
+    calendar: Calendar,
+    page?: number,
+    pageSize?: number,
+  ): Promise<BlockedActorListResult> {
+    return this.memberService.listBlockedFollowers(account, calendar, page, pageSize);
+  }
+
+  /**
+   * Lifts a calendar's block of an actor. The actor has to follow again.
+   *
+   * @param account - The account lifting the block
+   * @param calendar - The calendar that blocked the actor
+   * @param blockId - Id of the block
+   * @throws {InsufficientCalendarPermissionsError} If the account may not modify the calendar
+   * @throws {BlockedActorNotFoundError} If the calendar has no such block
+   */
+  async unblockFollower(account: Account, calendar: Calendar, blockId: string): Promise<void> {
+    return this.memberService.unblockFollower(account, calendar, blockId);
   }
 
   async updateFollowPolicy(

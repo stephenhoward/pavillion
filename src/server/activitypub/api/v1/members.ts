@@ -18,6 +18,7 @@ import {
   RemoteProfileFetchError,
   SelfFollowError,
   AlreadyFollowingError,
+  BlockedActorNotFoundError,
 } from '@/common/exceptions/activitypub';
 import { InsufficientCalendarPermissionsError } from '@/common/exceptions/calendar';
 
@@ -38,6 +39,9 @@ export default class ActivityPubMemberRoutes {
     router.patch('/social/follows/:id', ExpressHelper.loggedInOnly, this.requireCalendarId.bind(this), this.updateFollowPolicy.bind(this));
     router.delete('/social/follows/:id', ExpressHelper.loggedInOnly, limitCalendarFollowByAccount, this.requireCalendarIdQuery.bind(this), this.unfollowCalendar.bind(this));
     router.get('/social/followers', ExpressHelper.loggedInOnly, this.requireCalendarIdQuery.bind(this), this.getFollowers.bind(this));
+    router.post('/social/followers/:id/block', ExpressHelper.loggedInOnly, limitCalendarFollowByAccount, this.requireCalendarId.bind(this), this.blockFollower.bind(this));
+    router.get('/social/blocked-followers', ExpressHelper.loggedInOnly, this.requireCalendarIdQuery.bind(this), this.listBlockedFollowers.bind(this));
+    router.delete('/social/blocked-followers/:id', ExpressHelper.loggedInOnly, limitCalendarFollowByAccount, this.requireCalendarIdQuery.bind(this), this.unblockFollower.bind(this));
     router.get('/social/feed', ExpressHelper.loggedInOnly, this.requireCalendarIdQuery.bind(this), this.getFeed.bind(this));
     router.post('/social/shares', ExpressHelper.loggedInOnly, this.requireCalendarId.bind(this), this.shareEvent.bind(this));
     router.delete('/social/shares/:id', ExpressHelper.loggedInOnly, this.requireCalendarIdQuery.bind(this), this.unshareEvent.bind(this));
@@ -208,6 +212,97 @@ export default class ActivityPubMemberRoutes {
 
     const followers = await this.service.getFollowers(calendar);
     res.json(followers.map(follower => follower.toObject()));
+  }
+
+  /**
+   * Removes a follower and refuses its later Follows. Answers 201 with the new
+   * block, or 200 with the existing one when the actor was already blocked.
+   */
+  async blockFollower(req: Request, res: Response) {
+    const followerId = req.params.id;
+    if (!ExpressHelper.isValidUUID(followerId)) {
+      res.status(400).json({
+        error: 'Invalid follower ID format',
+        errorName: 'ValidationError',
+      });
+      return;
+    }
+
+    try {
+      const { blockedActor, created } = await this.service.blockFollower(req.user as Account, req.body.calendar, followerId);
+      res.status(created ? 201 : 200).json(blockedActor.toObject());
+    }
+    catch (error) {
+      this.sendFollowerBlockError(res, error, 'Error blocking follower');
+    }
+  }
+
+  /** Lists one page of the actors a calendar has blocked, newest first. */
+  async listBlockedFollowers(req: Request, res: Response) {
+    // A missing or non-numeric value parses to NaN, which the service reads
+    // as its default; the service also caps the page size.
+    const page = parseInt(req.query.page as string, 10);
+    const pageSize = parseInt(req.query.pageSize as string, 10);
+
+    try {
+      const { blockedActors, pagination } = await this.service.listBlockedFollowers(req.user as Account, (req as any).calendar, page, pageSize);
+      res.json({
+        blockedActors: blockedActors.map(blockedActor => blockedActor.toObject()),
+        pagination,
+      });
+    }
+    catch (error) {
+      this.sendFollowerBlockError(res, error, 'Error listing blocked followers');
+    }
+  }
+
+  /** Lifts a calendar's block. The actor has to follow again. */
+  async unblockFollower(req: Request, res: Response) {
+    const blockId = req.params.id;
+    if (!ExpressHelper.isValidUUID(blockId)) {
+      res.status(400).json({
+        error: 'Invalid block ID format',
+        errorName: 'ValidationError',
+      });
+      return;
+    }
+
+    try {
+      await this.service.unblockFollower(req.user as Account, (req as any).calendar, blockId);
+      res.status(204).send();
+    }
+    catch (error) {
+      this.sendFollowerBlockError(res, error, 'Error unblocking follower');
+    }
+  }
+
+  /** Answers an error from any of the three follower-block routes. */
+  private sendFollowerBlockError(res: Response, error: unknown, context: string): void {
+    if (error instanceof InsufficientCalendarPermissionsError) {
+      res.status(403).json({
+        error: error.message,
+        errorName: 'InsufficientCalendarPermissionsError',
+      });
+    }
+    else if (error instanceof FollowRelationshipNotFoundError) {
+      res.status(404).json({
+        error: error.message,
+        errorName: 'FollowRelationshipNotFoundError',
+      });
+    }
+    else if (error instanceof BlockedActorNotFoundError) {
+      res.status(404).json({
+        error: error.message,
+        errorName: 'BlockedActorNotFoundError',
+      });
+    }
+    else {
+      logError(error, context);
+      res.status(500).json({
+        error: 'An unexpected error occurred',
+        errorName: 'UnknownError',
+      });
+    }
   }
 
   async updateFollowPolicy(req: Request, res: Response) {
