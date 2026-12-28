@@ -3,7 +3,7 @@ import sinon from 'sinon';
 import { DateTime } from 'luxon';
 import i18next from 'i18next';
 import { createPinia, setActivePinia } from 'pinia';
-import { useEventEditor } from '@/client/composables/useEventEditor';
+import { normalizeEventForSave, useEventEditor } from '@/client/composables/useEventEditor';
 import { CalendarEvent, CalendarEventSchedule, EVENT_AUDIENCE_VALUES, EventFrequency } from '@/common/model/events';
 import { Calendar } from '@/common/model/calendar';
 import { EventCategory } from '@/common/model/event_category';
@@ -999,6 +999,52 @@ describe('useEventEditor', () => {
 
       const savedModel = saveStub.firstCall.args[0];
       expect(savedModel.location).toBeNull();
+    });
+  });
+
+  describe('Normalization Before Save', () => {
+    const createFilledEvent = (location: EventLocation): CalendarEvent => {
+      const event = new CalendarEvent('event-123', 'cal-1');
+      event.content('en').name = 'Test Event';
+      event.content('fr'); // a language with nothing entered
+      event.addSchedule();
+      event.schedules[0].startDate = DateTime.fromISO('2026-06-01T18:00:00', { zone: 'utc' });
+      event.mediaId = 'media-123';
+      event.locationId = 'location-123';
+      event.externalUrl = 'https://example.com/tickets';
+      event.location = location;
+      return event;
+    };
+
+    it('should turn an empty location into null', () => {
+      const event = createFilledEvent(new EventLocation());
+
+      normalizeEventForSave(event);
+
+      expect(event.location).toBeNull();
+    });
+
+    it.each([
+      ['only an id', new EventLocation('location-123')],
+      ['only a name', new EventLocation('', 'Town Hall')],
+    ])('should keep a location with %s', (_description, location) => {
+      const event = createFilledEvent(location);
+      const before = event.toObject();
+
+      normalizeEventForSave(event);
+
+      expect(event.location).toBe(location);
+      expect(event.toObject()).toEqual(before);
+    });
+
+    it('should leave every field other than the location unchanged', () => {
+      const event = createFilledEvent(new EventLocation());
+      const { location: _before, ...fieldsBefore } = event.toObject();
+
+      normalizeEventForSave(event);
+
+      const { location: _after, ...fieldsAfter } = event.toObject();
+      expect(fieldsAfter).toEqual(fieldsBefore);
     });
   });
 
