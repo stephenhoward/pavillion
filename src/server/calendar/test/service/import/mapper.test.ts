@@ -4,7 +4,6 @@ import type { VEvent, DateWithTimeZone } from 'node-ical';
 
 import {
   mapVEvent,
-  MAX_TITLE_LENGTH,
   MAX_EXTERNAL_UID_LENGTH,
   MAX_LOCATION_LENGTH,
 } from '@/server/calendar/service/import/mapper';
@@ -67,12 +66,10 @@ describe('ICS mapper: mapVEvent', () => {
       expect(out.content.name).toBe('Community BBQ');
     });
 
-    it('truncates SUMMARY exceeding MAX_TITLE_LENGTH to exactly 512 chars', () => {
-      const longTitle = 'A'.repeat(600);
-      const vevent = makeVEvent({ summary: longTitle });
+    it('cuts a 300-character SUMMARY to the 255 characters the title column holds', () => {
+      const vevent = makeVEvent({ summary: 'A'.repeat(300) });
       const out = mapVEvent({ vevent, calendarPrimaryLanguage: 'en' });
-      expect(out.content.name.length).toBe(MAX_TITLE_LENGTH);
-      expect(out.content.name).toBe('A'.repeat(MAX_TITLE_LENGTH));
+      expect(out.content.name).toBe('A'.repeat(255));
     });
 
     it('sets content.language to the provided calendarPrimaryLanguage', () => {
@@ -212,6 +209,26 @@ describe('ICS mapper: mapVEvent', () => {
     it('sets external_url to null when URL is empty string', () => {
       const vevent = makeVEvent({ url: '' });
       const out = mapVEvent({ vevent, calendarPrimaryLanguage: 'en' });
+      expect(out.external_url).toBeNull();
+    });
+
+    it.each([
+      ['https://example.com', 'https://example.com/'],
+      ['HTTP://Example.com/a b', 'http://example.com/a%20b'],
+    ])('maps %s to the form the event service stores', (url, stored) => {
+      const out = mapVEvent({ vevent: makeVEvent({ url }), calendarPrimaryLanguage: 'en' });
+      expect(out.external_url).toBe(stored);
+    });
+
+    it.each([
+      ['a webcal link', 'webcal://example.com/c.ics'],
+      ['a mailto link', 'mailto:someone@example.com'],
+      ['a link with no scheme', 'example.com/x'],
+      ['an unparseable link', 'https://'],
+      ['a link over 2,048 characters', `https://example.com/${'a'.repeat(2048)}`],
+      ['a link over 2,048 characters once encoded', `https://example.com/${'é'.repeat(1000)}`],
+    ])('sets external_url to null for %s', (_label, url) => {
+      const out = mapVEvent({ vevent: makeVEvent({ url }), calendarPrimaryLanguage: 'en' });
       expect(out.external_url).toBeNull();
     });
   });

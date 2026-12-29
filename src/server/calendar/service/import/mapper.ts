@@ -29,8 +29,10 @@ import {
   CalendarEventSchedule,
   EventFrequency,
 } from '@/common/model/events';
+import { InvalidExternalUrlError } from '@/common/exceptions/calendar';
 import { createLogger } from '@/server/common/helper/logger';
 import { EVENT_DESCRIPTION_MAX_LENGTH } from '@/server/calendar/service/description_limit';
+import { normalizeExternalUrl } from '@/server/calendar/service/external_url';
 
 const logger = createLogger('calendar.import.mapper');
 
@@ -38,8 +40,8 @@ const logger = createLogger('calendar.import.mapper');
 // Limits (truncate before storage to match backend column widths)
 // ---------------------------------------------------------------------------
 
-/** Max stored length of SUMMARY → content.name. */
-export const MAX_TITLE_LENGTH = 512;
+/** Max stored length of SUMMARY → content.name; event_content.name is VARCHAR(255). */
+export const MAX_TITLE_LENGTH = 255;
 /** Max stored length of external_uid (UID + optional RECURRENCE-ID disambiguator). */
 export const MAX_EXTERNAL_UID_LENGTH = 512;
 /** Max length of a LOCATION value *before* it is appended to description. */
@@ -88,8 +90,9 @@ export type MapperOutput = {
    */
   x_props: Record<string, unknown>;
   /**
-   * External URL attached to the event (from the ICS `URL` property). Null
-   * when absent.
+   * External URL attached to the event (from the ICS `URL` property), in the
+   * form the event service stores. Null when absent, or when the event service
+   * would refuse it.
    */
   external_url: string | null;
   /**
@@ -325,6 +328,33 @@ function collectXProps(vevent: VEvent): Record<string, unknown> {
   return out;
 }
 
+/**
+ * Returns the ICS `URL` value as the event service would store it, or null when
+ * the service would refuse it, so that a bad link costs the event its link and
+ * not the whole import.
+ *
+ * The scheme must be explicit: {@link normalizeExternalUrl} prepends `https://`
+ * to a value without `://`, which would turn `mailto:someone@example.com` into
+ * a web link. An ICS `URL` is always a full URI, so nothing valid is lost.
+ */
+function extractExternalUrl(vevent: VEvent): string | null {
+  const raw: unknown = unwrapParam(vevent.url);
+  if (typeof raw !== 'string' || !/^\s*https?:\/\//i.test(raw)) {
+    return null;
+  }
+  try {
+    // Encoding can push a link past the length limit, and the service
+    // normalizes the mapped value again, so the result has to pass as well.
+    return normalizeExternalUrl(normalizeExternalUrl(raw));
+  }
+  catch (error) {
+    if (error instanceof InvalidExternalUrlError) {
+      return null;
+    }
+    throw error;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
@@ -475,8 +505,7 @@ export function mapVEvent(input: MapperInput): MapperOutput {
 
   // --- URL -----------------------------------------------------------------
 
-  const urlRaw = unwrapParam(vevent.url);
-  const externalUrl = (typeof urlRaw === 'string' && urlRaw.length > 0) ? urlRaw : null;
+  const externalUrl = extractExternalUrl(vevent);
 
   // --- IMAGE ---------------------------------------------------------------
 

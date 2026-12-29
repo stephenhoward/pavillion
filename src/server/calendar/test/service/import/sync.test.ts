@@ -397,6 +397,19 @@ describe('SyncService', () => {
       expect(params).not.toHaveProperty('xProps');
     });
 
+    it.each([
+      ['buildEventParamsForCreate', buildEventParamsForCreate],
+      ['buildEventParamsForUpdate', buildEventParamsForUpdate],
+    ])('%s sends the link and its prompt together, or both as null', (_name, build) => {
+      const src = makeSourceEntity();
+      const withLink = build(src, buildFakeMapperOutput());
+      const withoutLink = build(src, { ...buildFakeMapperOutput(), external_url: null });
+
+      expect(withLink).toMatchObject({ externalUrl: 'https://example.test/page', urlPrompt: 'more_info' });
+      // toMatchObject fails on an absent key, which updateEvent reads as "leave alone".
+      expect(withoutLink).toMatchObject({ externalUrl: null, urlPrompt: null });
+    });
+
     it('buildEventParamsForCreate includes mediaId only when supplied', () => {
       const src = makeSourceEntity();
       const withMedia = buildEventParamsForCreate(src, buildFakeMapperOutput(), 'media-1') as Record<string, unknown>;
