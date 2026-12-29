@@ -22,7 +22,6 @@ import IgnoreActivity from "@/server/activitypub/model/action/ignore";
 import AnnounceActivity from "@/server/activitypub/model/action/announce";
 import UndoActivity from "@/server/activitypub/model/action/undo";
 import { ActivityPubInboxMessageEntity, ActivityPubOutboxMessageEntity, EventActivityEntity, FollowerCalendarEntity, FollowingCalendarEntity, RepostDismissalEntity, SharedEventEntity } from "@/server/activitypub/entity/activitypub";
-import { CalendarActorEntity } from "@/server/activitypub/entity/calendar_actor";
 import { EventObjectEntity } from "@/server/activitypub/entity/event_object";
 import db from "@/server/common/entity/db";
 import RemoteCalendarService from "@/server/activitypub/service/remote_calendar";

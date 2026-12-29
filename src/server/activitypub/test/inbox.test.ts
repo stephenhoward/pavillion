@@ -46,7 +46,6 @@ import { EventNotFoundError } from '@/common/exceptions/calendar';
 import { CalendarEntity } from '@/server/calendar/entity/calendar';
 import { EventEmitter } from 'events';
 import CalendarInterface from '@/server/calendar/interface';
-import { canonicalActorUri } from '@/server/activitypub/helper/actor-uri';
 import { failNextCommit, stubActorFollowLock, setupActivityPubSchema, teardownActivityPubSchema } from '@/server/common/test/helpers/database';
 
 // Private members these tests stub; a rename fails under `tsc` instead of at runtime.
@@ -462,11 +461,11 @@ describe('ProcessInboxService - Follow Activity Processing', () => {
         const checkBlocks = sandbox.spy(BlockedActorEntity, 'count');
         const storeFollower = sandbox.spy(FollowerCalendarEntity, 'create');
 
-        await inboxService.processFollowAccount(testCalendar, followFrom(BLOCKED_URI));
+        await inboxService.processFollowAccount(testCalendar, followFrom('https://Remote.Instance.:443/calendars/blocked'));
 
         expect(lock.callCount).toBe(1);
         const { bind, transaction } = lock.firstCall.args[1] as any;
-        expect(bind).toEqual([canonicalActorUri(BLOCKED_URI)]);
+        expect(bind).toEqual(['https://remote.instance/calendars/blocked']);
         expect(transaction).toBeTruthy();
         expect(checkBlocks.callCount).toBe(2);
         expect(checkBlocks.secondCall.args[0]?.transaction).toBe(transaction);

@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { inspect } from 'util';
 import sinon from 'sinon';
 import { EventEmitter } from 'events';
 
@@ -1701,17 +1702,45 @@ describe("ActivityPubService - blocking followers", () => {
       expect(await BlockedActorEntity.count()).toBe(0);
     });
 
-    it('names neither the actor nor its handle in a log line above debug', async () => {
-      for (const mock of [infoMock, warnMock, errorMock]) {
-        mock.mockClear();
+    describe('log lines above debug', () => {
+      const HANDLE = 'RemoteCal@remote.example.com';
+
+      beforeEach(() => {
+        for (const mock of [infoMock, warnMock, errorMock]) {
+          mock.mockClear();
+        }
+        sandbox.stub(service, 'lookupRemoteCalendar')
+          .resolves({ name: 'Remote', domain: 'remote.example.com', actorUrl: STORED_URI });
+      });
+
+      /** Fails if a line names the actor. inspect shows an Error's message, which JSON.stringify drops. */
+      function expectActorNotLogged() {
+        const logged = inspect([infoMock, warnMock, errorMock].map(mock => mock.mock.calls), { depth: null }).toLowerCase();
+        expect(logged).not.toContain('remotecal');
+        expect(logged).not.toContain('remote.example.com');
       }
 
-      const { blockedActor } = await service.blockActorInstanceWide(STORED_URI);
-      await service.unblockActorInstanceWide(blockedActor.id);
+      it.each([['its URI', STORED_URI], ['its handle', HANDLE]])('do not name an actor blocked by %s', async (_label, input) => {
+        const { blockedActor } = await service.blockActorInstanceWide(input);
+        await service.unblockActorInstanceWide(blockedActor.id);
 
-      expect(infoMock).toHaveBeenCalled();
-      const lines = [infoMock, warnMock, errorMock].flatMap(mock => mock.mock.calls);
-      expect(JSON.stringify(lines).toLowerCase()).not.toContain('remotecal');
+        expect(infoMock.mock.calls.length).toBeGreaterThanOrEqual(2);
+        expectActorNotLogged();
+      });
+
+      it('do not name the actor when a Reject cannot be queued', async () => {
+        sandbox.stub(service, 'addToOutbox').rejects(new Error(`cannot store a Reject to ${STORED_URI}`));
+
+        const { blockedActor } = await service.blockActorInstanceWide(HANDLE);
+
+        // One line for each calendar the actor followed.
+        expect(errorMock.mock.calls.map(([fields]) => fields)).toEqual(expect.arrayContaining([
+          { calendarId: CALENDAR_A.id, blockId: blockedActor.id },
+          { calendarId: CALENDAR_B.id, blockId: blockedActor.id },
+        ]));
+        expect(errorMock).toHaveBeenCalledTimes(2);
+        expectActorNotLogged();
+      });
     });
   });
 

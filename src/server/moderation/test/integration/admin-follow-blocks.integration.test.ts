@@ -221,6 +221,7 @@ describe('Blocking an actor from following any calendar (integration)', () => {
     expect(followed.status).toBe(200);
     await waitFor(async () => (await followedBy(follower.actorUri)).length === 1, { label: 'local follower row' });
     await settle();
+    expect(await FollowingCalendarEntity.count({ where: { calendar_id: follower.id } })).toBe(1);
 
     // A bare name is a calendar on this instance.
     const response = await block(follower.urlName);
@@ -355,6 +356,15 @@ describe('Blocking an actor from following any calendar (integration)', () => {
 
     expect(response.status).toBe(400);
     expect(response.body.errorName).toBe('ActivityPubNotSupportedError');
+  });
+
+  it('answers an unexpected error with a generic 500', async () => {
+    sandbox.stub(BlockedActorEntity, 'findOrCreate').rejects(new Error('internal detail'));
+
+    const response = await block(remoteActor('failing'));
+
+    expect(response.status).toBe(500);
+    expect(response.body).toEqual({ error: 'An unexpected error occurred', errorName: 'UnknownError' });
   });
 
   it('answers 400 to a block id that is not a UUID', async () => {
