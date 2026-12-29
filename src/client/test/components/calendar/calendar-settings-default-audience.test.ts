@@ -71,7 +71,7 @@ const mountSettings = async (audience: EventAudience): Promise<VueWrapper> => {
   return wrapper;
 };
 
-const group = (wrapper: VueWrapper) => wrapper.find('fieldset');
+const group = (wrapper: VueWrapper) => wrapper.find('.audience-radio-group');
 const radio = (wrapper: VueWrapper, audience: EventAudience) =>
   group(wrapper).find<HTMLInputElement>(`input[type="radio"][value="${audience}"]`);
 const statusText = (wrapper: VueWrapper) => wrapper.find('.save-bar [role="status"]').text();
@@ -128,7 +128,7 @@ describe('CalendarSettings — who can attend new events', () => {
 
     const cards = wrapper.findAll('.setting-card');
     const dateRangeIndex = cards.findIndex((card) => card.find('#defaultDateRange').exists());
-    expect(cards[dateRangeIndex + 1].find('fieldset').exists()).toBe(true);
+    expect(cards[dateRangeIndex + 1].find('.audience-radio-group').exists()).toBe(true);
 
     wrapper.unmount();
   });

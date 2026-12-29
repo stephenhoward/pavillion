@@ -545,7 +545,7 @@
     "default_date_range_label": "Filtre de dates par défaut",
     "default_date_range_help": "Lorsque les visiteurs consultent votre calendrier public sans préciser de plage de dates, les événements seront filtrés pour afficher cette période à partir d'aujourd'hui.",
     "default_audience_label": "Qui peut participer aux nouveaux événements ?",
-    "default_audience_help": "S'applique aux événements que vous créerez à partir de maintenant. Vos événements existants conservent leur réglage. Il s'agit d'une étiquette, pas d'un moyen de garder un événement privé.",
+    "default_audience_help": "Ce choix s'applique aux événements que vous créerez à partir de maintenant. Vos événements existants conservent leur réglage. C'est une simple indication, pas un moyen de rendre un événement privé.",
     "listed_label": "Afficher dans la liste des calendriers de cette instance",
     "listed_help": "Lorsque cette option est activée, votre calendrier apparaît sur la page publique Calendriers sur cette instance. Lorsqu'elle est désactivée, votre calendrier ne figure pas dans cette liste. Il reste public : sa page, ses événements et ses abonnés ne changent pas, et toute personne disposant du lien peut toujours le voir.",
     "default_date_range_instance": "Valeur par défaut de l'instance",

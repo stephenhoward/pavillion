@@ -988,16 +988,16 @@ onMounted(() => {
   font-size: 1rem;
   font-weight: 500;
   color: var(--pav-text-primary);
-  margin: 0 0 var(--pav-space-2) 0;
-}
-
-// The group's legend spaces its own heading.
-.setting-card :deep(.audience-radio-group .setting-label) {
   margin: 0;
 }
 
+// Not for the group's heading, which its legend spaces.
+.setting-label {
+  margin-block-end: var(--pav-space-2);
+}
+
 .audience-radio-group + .input-description {
-  margin: var(--pav-space-4) 0 0;
+  margin: var(--pav-space-2) 0 0;
 }
 
 .setting-checkbox-row {
