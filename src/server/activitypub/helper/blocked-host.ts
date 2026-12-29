@@ -13,9 +13,9 @@ import ModerationInterface from '@/server/moderation/interface';
  * This instance's own host is never blocked, and the list is not asked: a
  * legacy block row naming a parent of our domain would otherwise match through
  * the parent walk and block this instance's own traffic. A host with an empty
- * label (`evil.example.` once normalized, `a..b`) is always blocked, because
- * the block lookup cannot key it and would fail open. An empty string, meaning
- * no host could be read, is not blocked.
+ * label (`evil.example..`, which normalizes to `evil.example.`, or `a..b`) is
+ * always blocked, because the block lookup cannot key it and would fail open.
+ * An empty string, meaning no host could be read, is not blocked.
  *
  * A lookup that throws propagates; each caller decides what that means.
  *

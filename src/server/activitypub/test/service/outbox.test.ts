@@ -46,7 +46,25 @@ vi.mock('@/server/common/helper/ip-validation', () => ({
   isPrivateIP: vi.fn().mockReturnValue(false),
 }));
 
+// createLogger runs at module load, so the service's logger is replaced here
+// rather than spied on later.
+const { apLogger } = vi.hoisted(() => {
+  const apLogger: Record<string, any> = {
+    info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), trace: vi.fn(), fatal: vi.fn(),
+  };
+  apLogger.child = () => apLogger;
+  return { apLogger };
+});
+vi.mock('@/server/common/helper/logger', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/server/common/helper/logger')>();
+  return {
+    ...actual,
+    createLogger: (domain: string) => domain === 'activitypub' ? apLogger : actual.createLogger(domain),
+  };
+});
+
 import { validateUrlNotPrivate } from '@/server/common/helper/ip-validation';
+import ModerationInterface from '@/server/moderation/interface';
 
 
 // Test constants for consistent URLs across tests
@@ -2122,5 +2140,101 @@ describe('deliverActivitySigned', () => {
     const expectedDigest = 'SHA-256=' + createHash('sha256').update(bodyArg as string).digest('base64');
     const actualDigest = postStub.getCalls()[0].args[2]?.headers['Digest'];
     expect(actualDigest).toBe(expectedDigest);
+  });
+});
+
+describe('processOutboxMessage — recipients on a blocked instance', () => {
+  const BLOCKED_ACTOR = 'https://evil.example/calendars/blocked';
+  const OTHER_ACTOR = 'https://other.example/calendars/other';
+
+  let sandbox: sinon.SinonSandbox;
+  let getStub: sinon.SinonStub;
+  let postStub: sinon.SinonStub;
+  let updateStub: sinon.SinonStub;
+  let isInstanceBlocked: sinon.SinonStub;
+
+  /** Processes a Create sent to `recipients` and returns the stored status. */
+  async function deliverTo(recipients: string[], moderation?: ModerationInterface): Promise<string> {
+    const inbox = { handleLocalActivityDispatch: sandbox.stub().resolves() } as unknown as ProcessInboxService;
+    const service = new ProcessOutboxService(new EventEmitter(), inbox, moderation);
+    sandbox.stub(service.calendarActorService, 'getLocalCalendarByActorUri').resolves(null);
+    sandbox.stub(service.calendarService, 'getCalendar').resolves(Calendar.fromObject({ id: TEST_CALENDAR_ID }));
+    sandbox.stub(service, 'getRecipients').resolves(recipients);
+    stubSigning(service, sandbox);
+
+    await service.processOutboxMessage(ActivityPubOutboxMessageEntity.build({
+      calendar_id: TEST_CALENDAR_ID,
+      type: 'Create',
+      message: createMockCreateActivity(LOCAL_ACTOR_URL, {
+        type: 'Event',
+        id: `${LOCAL_ACTOR_URL}/events/blocked`,
+        name: 'Blocked Event',
+      }),
+    }));
+
+    expect(updateStub.calledOnce).toBe(true);
+    return updateStub.firstCall.args[0]['processed_status'];
+  }
+
+  function postedInboxes(): string[] {
+    return postStub.getCalls().map(call => call.args[0]);
+  }
+
+  beforeEach(() => {
+    sandbox = sinon.createSandbox();
+    vi.mocked(validateUrlNotPrivate).mockResolvedValue(true);
+    getStub = sandbox.stub(axios, 'get').callsFake(async (url: string) =>
+      ({ status: 200, data: { inbox: `${url}/inbox` } }) as any);
+    postStub = sandbox.stub(axios, 'post').resolves({ status: 202, data: {} } as any);
+    updateStub = sandbox.stub(ActivityPubOutboxMessageEntity.prototype, 'update');
+    isInstanceBlocked = sandbox.stub().callsFake(async (host: string) => host === 'evil.example');
+    apLogger.info.mockClear();
+  });
+
+  afterEach(() => {
+    sandbox.restore();
+  });
+
+  /** A moderation interface that answers only the block lookup. */
+  function moderation(): ModerationInterface {
+    return { isInstanceBlocked } as unknown as ModerationInterface;
+  }
+
+  it('skips a recipient whose block lookup fails and delivers to the next', async () => {
+    isInstanceBlocked.onFirstCall().rejects(new Error('database unavailable'));
+
+    const status = await deliverTo([BLOCKED_ACTOR, OTHER_ACTOR], moderation());
+
+    expect(getStub.getCalls().map(call => call.args[0])).toEqual([OTHER_ACTOR]);
+    expect(postedInboxes()).toEqual([`${OTHER_ACTOR}/inbox`]);
+    expect(status).toBe('partial: Instance block check failed');
+  });
+
+  it.each([
+    ['a handle with a port', 'blocked@evil.example:8443'],
+    ['a URL with an empty label in its host', 'https://evil.example../calendars/x'],
+  ])('makes no request for %s on a blocked domain', async (_label, recipient) => {
+    const status = await deliverTo([recipient], moderation());
+
+    expect(getStub.called).toBe(false);
+    expect(postStub.called).toBe(false);
+    expect(status).toBe('ok');
+  });
+
+  it('delivers without a block check when built without a moderation interface', async () => {
+    const status = await deliverTo([BLOCKED_ACTOR]);
+
+    expect(isInstanceBlocked.called).toBe(false);
+    expect(postedInboxes()).toEqual([`${BLOCKED_ACTOR}/inbox`]);
+    expect(status).toBe('ok');
+  });
+
+  it('logs one line with the activity type and the number skipped, and no identity', async () => {
+    await deliverTo([BLOCKED_ACTOR, 'https://evil.example/calendars/second', OTHER_ACTOR], moderation());
+
+    const skipLines = apLogger.info.mock.calls.filter(([, text]: [unknown, string]) => /blocked/i.test(text));
+    expect(skipLines).toEqual([
+      [{ activityType: 'Create', skippedCount: 2 }, 'Skipped recipients on blocked instances'],
+    ]);
   });
 });

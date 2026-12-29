@@ -19,8 +19,9 @@
  * strict DNS spelling (a label that starts or ends with a hyphen, an odd
  * character, a label over 63 characters, a host over 255). Such a host keys
  * on its registrable domain like any other. `evil..example` has no
- * registrable domain, so the inbox checks for empty labels before it asks the
- * block list.
+ * registrable domain, so `isHostBlocked` (`activitypub/helper/blocked-host.ts`),
+ * which the inbox and the outbox both use, checks for empty labels before it
+ * asks the block list.
  *
  * `src/server/calendar/service/import/hostname.ts` also consults the Public
  * Suffix List, but answers a different question (is a host strictly below its
