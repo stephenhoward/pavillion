@@ -196,10 +196,10 @@ describe('CategoryEditor — language removal wiring', () => {
     await removeButtons[1].trigger('click');
     await flushPromises();
 
-    // The onLanguageRemoved hook should have dropped 'es' content from the
-    // category entity via entity.dropContent.
-    expect(category.getLanguages()).toEqual(['en']);
-    expect(category.getLanguages()).not.toContain('es');
+    // The removal applies to the editor's copy, not to the category passed in.
+    expect(wrapper.findAll('.language-field')).toHaveLength(1);
+    expect(wrapper.find('label.language-label').text()).toContain('English');
+    expect(category.getLanguages()).toEqual(['en', 'es']);
 
     wrapper.unmount();
   });
@@ -247,7 +247,9 @@ describe('CategoryEditor — language list matches the category', () => {
     await wrapper.findAll('.remove-language-button')[0].trigger('click');
     await flushPromises();
 
-    expect(category.getLanguages()).toEqual(['fr']);
+    expect(wrapper.findAll('.language-field')).toHaveLength(1);
+    expect(wrapper.find('label.language-label').text()).toContain('French');
+    expect(category.getLanguages()).toEqual(['es', 'fr']);
 
     wrapper.unmount();
   });
