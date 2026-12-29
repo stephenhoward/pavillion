@@ -16,7 +16,7 @@
   "lockFileMaintenance": {
     "description": [
       "Regenerates package-lock.json weekly so in-range transitive fixes arrive without a manual bead.",
-      "The window is 'on sunday' because the only Renovate run is Sunday 18:00 UTC; a schedule is a window for creating branches, not a trigger.",
+      "The window is 'on sunday' because the only Renovate run is Sunday 06:00 UTC; a schedule is a window for creating branches, not a trigger.",
       "Not automerged: the automerge rule matches minor, patch, pin and digest only, so these PRs are reviewed by hand.",
       "Created ahead of other updates by the lockFileMaintenance packageRules entry (prPriority 5), because prPriority is not accepted inside this block and the concurrent PR limit would otherwise leave it rate-limited."
     ],

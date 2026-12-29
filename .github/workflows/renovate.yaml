@@ -1,9 +1,11 @@
 name: Renovate
 on:
   schedule:
-    # Sundays 18:00 UTC — first of the three weekly jobs; the health scan
-    # follows at 19:00 and the coverage report at 20:00.
-    - cron: '0 18 * * 0'
+    # Sundays 06:00 UTC — first of the three weekly jobs; the health scan
+    # follows at 07:00 and the coverage report at 08:00. It starts early because
+    # GitHub can start a scheduled run many hours late, and the lock file
+    # maintenance window in renovate-config.json closes at midnight UTC on Sunday.
+    - cron: '0 6 * * 0'
   workflow_dispatch:
 
 concurrency:
