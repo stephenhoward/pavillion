@@ -18,7 +18,8 @@ import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 
 /**
  * ICS text through the real parser, the real mapper and the real EventService,
- * for both import paths. Only the feed's HTTP fetch is stubbed.
+ * for both import paths. Only the feed's HTTP fetch and the ActivityPub lookup
+ * are stubbed.
  */
 describe('ICS import of event links and long titles', () => {
   let env: TestEnvironment;

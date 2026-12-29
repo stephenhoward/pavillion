@@ -32,7 +32,7 @@ It's worth knowing what data imports smoothly and what will take a bit of work o
 - The event's **title** and **description**. HTML in the description is stripped down to plain text — the old system's bold and italics won't survive, but the words will. A title longer than 255 characters is cut to fit.
 - **Start and end times**, including the source's timezone.
 - **Recurrence rules** — weekly, monthly, daily, with an interval, a count, an end date, or specific weekdays. Exceptions come through too, so an event whose source said "every Tuesday except December 24" stays that way on Pavillion.
-- The event's **external link**, if one was set. Its button on the event page reads **More Information**. A link that isn't an `http://` or `https://` address, or is longer than 2,048 characters, is left off and the event still imports.
+- The event's **external link**, if one was set. Its button on the event page reads <Btn>More Information</Btn>. A link that isn't an `http://` or `https://` address, or is longer than 2,048 characters, is left off and the event still imports.
 - The event's **image**, from the `IMAGE` property. Pavillion downloads a copy, so the link must be an `https://` address to a PNG, JPEG or HEIC file. Only the first image on each event is used. If an image can't be fetched, it's skipped and the event still imports. The import summary tells you how many images came in.
 
 **Pavillion does not bring in:**
