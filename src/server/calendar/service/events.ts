@@ -25,11 +25,12 @@ import { createLogger } from '@/server/common/helper/logger';
 import { isValidUuidV4, looksLikeUuid } from '@/server/common/helper/uuid';
 import type MediaInterface from '@/server/media/interface';
 import type ActivityPubInterface from '@/server/activitypub/interface';
-import { EventNotFoundError, InsufficientCalendarPermissionsError, CalendarNotFoundError, BulkEventsNotFoundError, MixedCalendarEventsError, CategoriesNotFoundError, LocationValidationError, InvalidExternalUrlError, SpaceLocationMismatchError } from '@/common/exceptions/calendar';
+import { EventNotFoundError, InsufficientCalendarPermissionsError, CalendarNotFoundError, BulkEventsNotFoundError, MixedCalendarEventsError, CategoriesNotFoundError, LocationValidationError, SpaceLocationMismatchError } from '@/common/exceptions/calendar';
 import { ValidationError } from '@/common/exceptions/base';
 import { EventAudience, isEventAudience } from '@/common/model/events';
 import { sanitizeImageAlt, validateContentImageAlts, validateImageAlt } from '@/server/calendar/service/image_alt';
 import { truncateDescription } from '@/server/calendar/service/description_limit';
+import { normalizeExternalUrl } from '@/server/calendar/service/external_url';
 import { validateContentLanguages, foldContentLanguages } from '@/server/calendar/service/language_code';
 import { validateMediaTransform } from '@/server/calendar/service/media_transform';
 import { validateSchedulesByDay, validateSchedulesEndTime } from '@/server/calendar/service/schedule_by_day';
@@ -50,38 +51,6 @@ export { validateMediaTransform } from './media_transform';
 export { validateSchedulesByDay, validateSchedulesEndTime } from './schedule_by_day';
 
 const logger = createLogger('calendar');
-
-/**
- * Normalizes an optional external URL attached to an event.
- *
- * - null/undefined → null
- * - empty/whitespace → null
- * - > 2048 chars → InvalidExternalUrlError
- * - missing scheme → prepend https:// before parse
- * - non-http(s) scheme (javascript:, data:, ftp:, …) → InvalidExternalUrlError
- * - unparseable → InvalidExternalUrlError
- * - otherwise → `URL.toString()` (canonicalized form)
- */
-function normalizeExternalUrl(raw: string | null | undefined): string | null {
-  if (raw == null) return null;
-  const trimmed = raw.trim();
-  if (trimmed === '') return null;
-  if (trimmed.length > 2048) {
-    throw new InvalidExternalUrlError('url too long');
-  }
-  const candidate = trimmed.includes('://') ? trimmed : `https://${trimmed}`;
-  let parsed: URL;
-  try {
-    parsed = new URL(candidate);
-  }
-  catch {
-    throw new InvalidExternalUrlError('invalid url');
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new InvalidExternalUrlError('only http and https allowed');
-  }
-  return parsed.toString();
-}
 
 /**
  * Validates a urlPrompt value against the {@link URL_PROMPT_VALUES} whitelist.

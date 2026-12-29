@@ -56,7 +56,7 @@ import {
   MediaInvalidTypeError,
   MediaStorageError,
 } from '@/common/exceptions/media';
-import { CalendarEvent } from '@/common/model/events';
+import { CalendarEvent, type UrlPrompt } from '@/common/model/events';
 import {
   ImportSourceFetchError,
   ImportSourceParseError,
@@ -1638,6 +1638,14 @@ export function importFingerprint(mapped: MapperOutput): string {
 }
 
 /**
+ * The prompt stored with an imported link. ICS carries none, and the event
+ * service requires a link and its prompt to be set or cleared together.
+ */
+function importedUrlPrompt(mapped: MapperOutput): UrlPrompt | null {
+  return mapped.external_url ? 'more_info' : null;
+}
+
+/**
  * Build the `createEvent` params from a mapper output + source linkage.
  *
  * The shape mirrors what EventService.createEvent expects when called from
@@ -1662,6 +1670,7 @@ export function buildEventParamsForCreate(
     },
     schedules,
     externalUrl: mapped.external_url,
+    urlPrompt: importedUrlPrompt(mapped),
     ...(mediaId ? { mediaId } : {}),
   };
 }
@@ -1672,6 +1681,9 @@ export function buildEventParamsForCreate(
  * Origin-provenance fields are NOT passed through updateEvent — they live on
  * the sibling EventImportOriginEntity and are refreshed by stampImportOrigin
  * in the same transaction immediately after updateEvent returns.
+ *
+ * `externalUrl` and `urlPrompt` are always sent, as null when the event has no
+ * link, so a link removed at the source is cleared here too.
  *
  * `mediaId` is set only when supplied; the key is otherwise absent so
  * updateEvent leaves existing media untouched (import never clears media).
@@ -1690,6 +1702,7 @@ export function buildEventParamsForUpdate(
     },
     schedules,
     externalUrl: mapped.external_url,
+    urlPrompt: importedUrlPrompt(mapped),
     ...(mediaId ? { mediaId } : {}),
   };
 }
