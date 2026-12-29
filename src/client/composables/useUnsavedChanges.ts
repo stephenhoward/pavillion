@@ -1,6 +1,68 @@
 import { ref, nextTick, onScopeDispose } from 'vue';
 import type { Router, RouteLocationNormalized } from 'vue-router';
 import { CalendarEvent } from '@/common/model/events';
+import { normalizeEventForSave } from '@/client/composables/useEventEditor';
+
+/**
+ * Everything the event editor's Save sends: the event, and the state the
+ * editor holds beside it.
+ */
+export interface EventSnapshotInput {
+  event: CalendarEvent | null;
+  selectedCategories: string[];
+  mediaId: string | null;
+  focalPoint: { x: number; y: number };
+  zoom: number;
+  seriesId: string | null;
+  eventZone: string | null;
+}
+
+/**
+ * Serialize what Save would send, so two snapshots differ only when there is
+ * something to save. The whole event is serialized rather than a list of its
+ * fields, so a field added to the model later is covered without a change here.
+ *
+ * @param input - The editor's current state, which is left as it is
+ * @returns The snapshot, or null when there is no event
+ */
+export function createEventSnapshot(input: EventSnapshotInput): string | null {
+  if (!input.event) return null;
+
+  const event = CalendarEvent.fromObject(input.event.toObject());
+  event.schedules = event.schedules.filter(schedule => !schedule.isExclusion);
+  normalizeEventForSave(event);
+
+  // The editor clears a blank link and its prompt on Save, and an emptied
+  // input holds '' where an untouched one holds null.
+  if (!event.externalUrl?.trim()) {
+    event.externalUrl = null;
+    event.urlPrompt = null;
+  }
+
+  // Opening a language tab adds an empty entry, which is not a change.
+  const content = event.getLanguages()
+    .sort()
+    .map(language => event.content(language))
+    .filter(entry => !entry.isEmpty())
+    .map(entry => entry.toObject());
+
+  return JSON.stringify({
+    event: {
+      ...event.toObject(),
+      content,
+      // Cancelling or restoring the event is saved at once by its own control.
+      status: undefined,
+      // Save fills this in from the editor's mediaId, which is compared below.
+      mediaId: undefined,
+    },
+    selectedCategories: [...input.selectedCategories].sort(),
+    mediaId: input.mediaId,
+    focalPoint: { x: input.focalPoint.x, y: input.focalPoint.y },
+    zoom: input.zoom,
+    seriesId: input.seriesId,
+    eventZone: input.eventZone,
+  });
+}
 
 /**
  * Composable for tracking unsaved changes and handling navigation guards
@@ -17,57 +79,10 @@ export function useUnsavedChanges() {
   let resolvePendingGuard: ((leave: boolean) => void) | null = null;
 
   /**
-   * Create a snapshot of the current event state for comparison
-   * Uses _content (Record) from the TranslatedModel base class
-   */
-  const createEventSnapshot = (
-    event: CalendarEvent | null,
-    selectedCategories: string[],
-    mediaId: string | null,
-  ) => {
-    if (!event) return null;
-
-    // Get content from _content Record and convert to a sorted array for consistent comparison
-    const contentEntries = event._content
-      ? Object.entries(event._content).sort(([a], [b]) => a.localeCompare(b)).map(([lang, c]) => ({
-        language: lang,
-        name: c.name || '',
-        description: c.description || '',
-      }))
-      : [];
-
-    // Create a serializable snapshot of the event data
-    return JSON.stringify({
-      calendarId: event.calendarId,
-      audience: event.audience,
-      contents: contentEntries,
-      location: event.location ? {
-        name: event.location.name || '',
-        address: event.location.address || '',
-        city: event.location.city || '',
-        state: event.location.state || '',
-        postalCode: event.location.postalCode || '',
-      } : {},
-      schedules: event.schedules?.map(s => ({
-        startDate: s.startDate,
-        endDate: s.endDate,
-        allDay: s.allDay,
-        rrule: s.rrule,
-      })) || [],
-      categories: [...selectedCategories].sort(),
-      mediaId: mediaId,
-    });
-  };
-
-  /**
    * Initialize the original snapshot for dirty state tracking
    * Call this after the component has mounted and rendered
    */
-  const initializeSnapshot = async (
-    event: CalendarEvent | null,
-    selectedCategories: string[],
-    mediaId: string | null,
-  ) => {
+  const initializeSnapshot = async (input: EventSnapshotInput) => {
     // Wait for the next tick(s) to ensure the template has rendered
     // and any v-model bindings have initialized the content
     await nextTick();
@@ -75,35 +90,27 @@ export function useUnsavedChanges() {
     await nextTick();
 
     // Now take the snapshot - this captures the state after template rendering
-    originalEventSnapshot.value = createEventSnapshot(event, selectedCategories, mediaId);
+    originalEventSnapshot.value = createEventSnapshot(input);
     snapshotReady.value = true;
   };
 
   /**
    * Reset the snapshot to current state (e.g., after save)
    */
-  const resetSnapshot = (
-    event: CalendarEvent | null,
-    selectedCategories: string[],
-    mediaId: string | null,
-  ) => {
-    originalEventSnapshot.value = createEventSnapshot(event, selectedCategories, mediaId);
+  const resetSnapshot = (input: EventSnapshotInput) => {
+    originalEventSnapshot.value = createEventSnapshot(input);
     isDirty.value = false;
   };
 
   /**
    * Check if the current event state differs from the original snapshot
    */
-  const checkDirtyState = (
-    event: CalendarEvent | null,
-    selectedCategories: string[],
-    mediaId: string | null,
-  ) => {
-    if (!originalEventSnapshot.value || !event || !snapshotReady.value) {
+  const checkDirtyState = (input: EventSnapshotInput) => {
+    if (!originalEventSnapshot.value || !input.event || !snapshotReady.value) {
       return false;
     }
 
-    const currentSnapshot = createEventSnapshot(event, selectedCategories, mediaId);
+    const currentSnapshot = createEventSnapshot(input);
     return currentSnapshot !== originalEventSnapshot.value;
   };
 
