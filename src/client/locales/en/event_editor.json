@@ -223,9 +223,9 @@
     "loading": "Loading…",
     "event_cancel_button": "Cancel event",
     "event_restore_button": "Restore event",
-    "event_cancelled_status": "This event is cancelled. Calendars that follow yours have been told.",
-    "event_cancelled_toast": "This event is cancelled. Calendars that follow yours have been told.",
-    "event_restored_status": "This event is back on. Calendars that follow yours have been told.",
-    "event_restored_toast": "This event is back on. Calendars that follow yours have been told."
+    "event_cancelled_status": "This event is cancelled.",
+    "event_cancelled_toast": "This event is cancelled. The update is being sent to calendars that follow yours.",
+    "event_restored_status": "This event is back on.",
+    "event_restored_toast": "This event is back on. The update is being sent to calendars that follow yours."
   }
 }
