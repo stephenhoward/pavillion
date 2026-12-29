@@ -13,6 +13,7 @@ const follow = (id: string, calendarActorUuid: string): FollowRelationship => ({
   calendarId: 'cal-a',
   autoRepostOriginals: false,
   autoRepostReposts: false,
+  autoRepostNotOpen: false,
 });
 
 /** A promise plus the function that resolves it, for holding a request in flight. */
@@ -54,6 +55,39 @@ describe('useFeedFollows', () => {
       // follow is found in the reloaded list rather than in the store.
       expect(useFeedStore().follows).toEqual([follow('existing', 'uuid-existing')]);
       expect(result).toBe('uuid-new');
+    });
+  });
+
+  describe('updateFollowPolicy', () => {
+    it('shows the new values at once and sends all three', async () => {
+      const pending = deferred<FollowRelationship>();
+      const update = sandbox.stub(FeedService.prototype, 'updateFollowPolicy').returns(pending.promise);
+      useFeedStore().setFollows([follow('follow-1', 'uuid-1')]);
+
+      const saving = useFeedFollows().updateFollowPolicy('follow-1', true, false, true);
+
+      expect(useFeedStore().follows[0]).toMatchObject({
+        autoRepostOriginals: true,
+        autoRepostReposts: false,
+        autoRepostNotOpen: true,
+      });
+      expect(update.firstCall.args).toEqual(['follow-1', true, false, true, 'cal-a']);
+
+      const saved = { ...follow('follow-1', 'uuid-1'), autoRepostOriginals: true, autoRepostNotOpen: true };
+      pending.resolve(saved);
+      await saving;
+      expect(useFeedStore().follows[0]).toEqual(saved);
+    });
+
+    it('puts all three values back when the save fails', async () => {
+      const failure = new Error('save failed');
+      sandbox.stub(FeedService.prototype, 'updateFollowPolicy').rejects(failure);
+      const original = { ...follow('follow-1', 'uuid-1'), autoRepostReposts: true };
+      useFeedStore().setFollows([{ ...original }]);
+
+      await expect(useFeedFollows().updateFollowPolicy('follow-1', true, false, true)).rejects.toBe(failure);
+
+      expect(useFeedStore().follows[0]).toEqual(original);
     });
   });
 

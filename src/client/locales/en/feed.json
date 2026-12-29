@@ -24,6 +24,7 @@
     "loading": "Loading follows...",
     "auto_repost_originals": "Auto-repost original events",
     "auto_repost_originals_help": "Automatically share events posted by this calendar",
+    "auto_repost_not_open": "Also repost events that are not open to the public",
     "auto_repost_reposts": "Also auto-repost shared events",
     "auto_repost_reposts_help": "Also share events this calendar has reposted from others",
     "unfollow_button": "Unfollow",

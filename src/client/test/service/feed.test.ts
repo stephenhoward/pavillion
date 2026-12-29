@@ -56,6 +56,7 @@ describe('FeedService', () => {
           calendarId: testCalendarId,
           autoRepostOriginals: true,
           autoRepostReposts: true,
+          autoRepostNotOpen: true,
         },
       ];
 
@@ -72,9 +73,12 @@ describe('FeedService', () => {
       expect(result[0].calendarActorId).toBe('remote@example.com');
       expect(result[0].autoRepostOriginals).toBe(false);
       expect(result[0].autoRepostReposts).toBe(false);
+      // Absent from the response, so it reads as off
+      expect(result[0].autoRepostNotOpen).toBe(false);
       expect(result[1].id).toBe('follow-2');
       expect(result[1].autoRepostOriginals).toBe(true);
       expect(result[1].autoRepostReposts).toBe(true);
+      expect(result[1].autoRepostNotOpen).toBe(true);
     });
   });
 
@@ -353,33 +357,36 @@ describe('FeedService', () => {
         calendarActorId: 'remote@example.com',
         calendarId: testCalendarId,
         autoRepostOriginals: true,
-        autoRepostReposts: true,
+        autoRepostReposts: false,
+        autoRepostNotOpen: true,
       };
 
       axiosPatchStub.resolves({ data: mockUpdated });
 
-      const result = await service.updateFollowPolicy(followId, true, true, testCalendarId);
+      const result = await service.updateFollowPolicy(followId, true, false, true, testCalendarId);
 
       expect(axiosPatchStub.calledOnce).toBe(true);
       expect(axiosPatchStub.firstCall.args[0]).toBe(`/api/v1/social/follows/${followId}`);
       expect(axiosPatchStub.firstCall.args[1]).toEqual({
         calendarId: testCalendarId,
         autoRepostOriginals: true,
-        autoRepostReposts: true,
+        autoRepostReposts: false,
+        autoRepostNotOpen: true,
       });
 
       // Result should be a FollowRelationship object
       expect(result.id).toBe(followId);
       expect(result.calendarActorId).toBe('remote@example.com');
       expect(result.autoRepostOriginals).toBe(true);
-      expect(result.autoRepostReposts).toBe(true);
+      expect(result.autoRepostReposts).toBe(false);
+      expect(result.autoRepostNotOpen).toBe(true);
     });
 
     it('should map InsufficientPermissionsError to the calendar permissions error', async () => {
       sandbox.stub(console, 'error');
       axiosPatchStub.rejects({ response: { data: { errorName: 'InsufficientPermissionsError' } } });
 
-      await expect(service.updateFollowPolicy('follow-1', true, true, testCalendarId))
+      await expect(service.updateFollowPolicy('follow-1', true, true, false, testCalendarId))
         .rejects.toBeInstanceOf(InsufficientCalendarPermissionsError);
     });
   });

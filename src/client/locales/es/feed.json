@@ -24,6 +24,7 @@
     "loading": "Cargando seguimientos...",
     "auto_repost_originals": "Reenviar automáticamente eventos originales",
     "auto_repost_originals_help": "Comparte automáticamente los eventos publicados por este calendario",
+    "auto_repost_not_open": "Reenviar también eventos no abiertos al público",
     "auto_repost_reposts": "Reenviar también eventos compartidos",
     "auto_repost_reposts_help": "Comparte también los eventos que este calendario ha reenviado de otros",
     "unfollow_button": "Dejar de seguir",

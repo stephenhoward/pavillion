@@ -64,6 +64,7 @@ describe('Feed Workflow Integration Tests', () => {
             calendarId: 'local-cal-1',
             autoRepostOriginals: false,
             autoRepostReposts: false,
+            autoRepostNotOpen: false,
           },
         ],
       });
@@ -166,6 +167,7 @@ describe('Feed Workflow Integration Tests', () => {
           calendarId: 'cal-1',
           autoRepostOriginals: false,
           autoRepostReposts: false,
+          autoRepostNotOpen: false,
         },
       ];
       feedStore.eventsPage = 2;
@@ -388,6 +390,7 @@ describe('Feed Workflow Integration Tests', () => {
           calendarId: 'cal-1',
           autoRepostOriginals: false,
           autoRepostReposts: false,
+          autoRepostNotOpen: false,
         },
       ];
 
@@ -400,15 +403,17 @@ describe('Feed Workflow Integration Tests', () => {
           calendarId: 'cal-1',
           autoRepostOriginals: true,
           autoRepostReposts: true,
+          autoRepostNotOpen: true,
         },
       });
 
-      // Action: Update policy to enable both auto-repost settings
-      await updateFollowPolicy('follow-1', true, true);
+      // Action: Update policy to enable all three auto-repost settings
+      await updateFollowPolicy('follow-1', true, true, true);
 
       // Verify: Policy was updated in store with boolean fields
       expect(feedStore.follows[0].autoRepostOriginals).toBe(true);
       expect(feedStore.follows[0].autoRepostReposts).toBe(true);
+      expect(feedStore.follows[0].autoRepostNotOpen).toBe(true);
     });
   });
 
@@ -429,6 +434,7 @@ describe('Feed Workflow Integration Tests', () => {
           calendarId: 'cal-1',
           autoRepostOriginals: false,
           autoRepostReposts: false,
+          autoRepostNotOpen: false,
         },
       ];
 

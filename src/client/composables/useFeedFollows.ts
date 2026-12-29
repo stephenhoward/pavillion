@@ -19,6 +19,7 @@ export interface UseFeedFollowsReturn {
     followId: string,
     autoRepostOriginals: boolean,
     autoRepostReposts: boolean,
+    autoRepostNotOpen: boolean,
   ) => Promise<void>;
 }
 
@@ -118,11 +119,13 @@ export function useFeedFollows(): UseFeedFollowsReturn {
    * @param followId - The follow relationship ID
    * @param autoRepostOriginals - Whether to auto-repost original events
    * @param autoRepostReposts - Whether to auto-repost shared events
+   * @param autoRepostNotOpen - Whether to also auto-repost events that are not open to the public
    */
   const updateFollowPolicy = async (
     followId: string,
     autoRepostOriginals: boolean,
     autoRepostReposts: boolean,
+    autoRepostNotOpen: boolean,
   ) => {
     if (!feedStore.selectedCalendarId) {
       return;
@@ -136,14 +139,17 @@ export function useFeedFollows(): UseFeedFollowsReturn {
     // Optimistic update
     const previousOriginals = feedStore.follows[followIndex].autoRepostOriginals;
     const previousReposts = feedStore.follows[followIndex].autoRepostReposts;
+    const previousNotOpen = feedStore.follows[followIndex].autoRepostNotOpen;
     feedStore.follows[followIndex].autoRepostOriginals = autoRepostOriginals;
     feedStore.follows[followIndex].autoRepostReposts = autoRepostReposts;
+    feedStore.follows[followIndex].autoRepostNotOpen = autoRepostNotOpen;
 
     try {
       const updated = await feedService.updateFollowPolicy(
         followId,
         autoRepostOriginals,
         autoRepostReposts,
+        autoRepostNotOpen,
         feedStore.selectedCalendarId,
       );
       feedStore.follows[followIndex] = updated;
@@ -152,6 +158,7 @@ export function useFeedFollows(): UseFeedFollowsReturn {
       // Rollback on error
       feedStore.follows[followIndex].autoRepostOriginals = previousOriginals;
       feedStore.follows[followIndex].autoRepostReposts = previousReposts;
+      feedStore.follows[followIndex].autoRepostNotOpen = previousNotOpen;
       throw error;
     }
   };

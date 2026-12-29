@@ -54,6 +54,7 @@ export interface FollowRelationship {
   calendarId: string;
   autoRepostOriginals: boolean;
   autoRepostReposts: boolean;
+  autoRepostNotOpen: boolean;
 }
 
 /**
@@ -297,6 +298,7 @@ export default class FeedService {
         calendarId: item.calendarId,
         autoRepostOriginals: item.autoRepostOriginals ?? false,
         autoRepostReposts: item.autoRepostReposts ?? false,
+        autoRepostNotOpen: item.autoRepostNotOpen ?? false,
       }));
     }
     catch (error) {
@@ -450,6 +452,7 @@ export default class FeedService {
    * @param followId The follow relationship ID
    * @param autoRepostOriginals Whether to auto-repost original events
    * @param autoRepostReposts Whether to auto-repost shared events
+   * @param autoRepostNotOpen Whether to also auto-repost events that are not open to the public
    * @param calendarId The calendar ID that owns the follow relationship
    * @returns Promise<FollowRelationship> The updated relationship
    */
@@ -457,6 +460,7 @@ export default class FeedService {
     followId: string,
     autoRepostOriginals: boolean,
     autoRepostReposts: boolean,
+    autoRepostNotOpen: boolean,
     calendarId: string,
   ): Promise<FollowRelationship> {
     try {
@@ -464,6 +468,7 @@ export default class FeedService {
         calendarId,
         autoRepostOriginals,
         autoRepostReposts,
+        autoRepostNotOpen,
       });
       return response.data;
     }
