@@ -48,7 +48,7 @@ import { CalendarEntity } from '@/server/calendar/entity/calendar';
 import CalendarInterface from '@/server/calendar/interface';
 import { SharedEventEntity, RepostDismissalEntity } from '@/server/activitypub/entity/activitypub';
 import { isActorBlocked } from '@/server/activitypub/helper/blocked-actor';
-import { ActivityPubActor } from '@/server/activitypub/model/base';
+import { ActivityPubActor, AS_PUBLIC } from '@/server/activitypub/model/base';
 import db from '@/server/common/entity/db';
 import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
 
@@ -1125,6 +1125,74 @@ describe("shareEvent - activitypub:event:reposted emission", () => {
 
     // Verify no repost event was emitted (early return for existing share)
     expect(emittedPayloads).toHaveLength(0);
+  });
+});
+
+describe("shareEvent - addressing by audience", () => {
+  const eventUrl = 'https://remote.example.com/events/event-audience';
+  const eventId = 'aaaabbbb-cccc-4ddd-8eee-ffffffffffff';
+  const sandbox = sinon.createSandbox();
+  const account = Account.fromObject({ id: 'test-account-id' });
+  const calendar = Calendar.fromObject({ id: 'reposter-calendar-id', urlName: 'reposter-cal' });
+  const followersUrl = ActivityPubActor.followersUrl(calendar);
+  let service: ActivityPubService;
+  let createShare: sinon.SinonStub;
+  let addToOutbox: sinon.SinonStub;
+  let getEventById: sinon.SinonStub;
+  let reposted: sinon.SinonSpy;
+
+  beforeEach(() => {
+    warnMock.mockClear();
+    const eventBus = new EventEmitter();
+    service = new ActivityPubService(eventBus, new CalendarInterface(eventBus));
+    reposted = sandbox.spy();
+    eventBus.on('activitypub:event:reposted', reposted);
+
+    sandbox.stub(db, 'transaction').callsFake(async (callback: any) => callback({}));
+    sandbox.stub(RepostDismissalEntity, 'destroy').resolves(0);
+    sandbox.stub(service.calendarService, 'userCanModifyCalendar').resolves(true);
+    sandbox.stub(EventObjectEntity, 'findOne').resolves({ event_id: eventId, ap_id: eventUrl } as any);
+    sandbox.stub(SharedEventEntity, 'findOne').resolves(null);
+    createShare = sandbox.stub(SharedEventEntity, 'create').resolves({} as any);
+    addToOutbox = sandbox.stub(service, 'addToOutbox').resolves();
+    getEventById = sandbox.stub(service.calendarService, 'getEventById');
+  });
+
+  afterEach(() => {
+    sandbox.restore();
+  });
+
+  it.each([
+    { audience: 'open' as const, to: [AS_PUBLIC], cc: [followersUrl] },
+    { audience: 'not_open' as const, to: [followersUrl], cc: [AS_PUBLIC] },
+  ])('addresses the Announce of an event with audience $audience', async ({ audience, to, cc }) => {
+    getEventById.resolves(CalendarEvent.fromObject({ id: eventId, calendarId: 'source-calendar-id', audience }));
+
+    await service.shareEvent(account, calendar, eventUrl);
+
+    sinon.assert.calledOnce(addToOutbox);
+    expect(addToOutbox.firstCall.args[1]).toMatchObject({ type: 'Announce', object: eventUrl, to, cc });
+    sinon.assert.calledOnce(getEventById);
+    sinon.assert.calledOnce(reposted);
+    expect(warnMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { read: 'returns null', stubRead: () => getEventById.resolves(null) },
+    { read: 'throws', stubRead: () => getEventById.rejects(new Error('database unavailable')) },
+  ])('shares quietly with a warning when the event read $read', async ({ stubRead }) => {
+    stubRead();
+
+    await service.shareEvent(account, calendar, eventUrl);
+
+    sinon.assert.calledOnce(createShare);
+    sinon.assert.calledOnce(addToOutbox);
+    expect(addToOutbox.firstCall.args[1]).toMatchObject({
+      type: 'Announce', object: eventUrl, to: [followersUrl], cc: [AS_PUBLIC],
+    });
+    sinon.assert.calledOnce(getEventById);
+    sinon.assert.notCalled(reposted);
+    expect(warnMock.mock.calls).toEqual([[{ eventUrl }, expect.any(String)]]);
   });
 });
 
