@@ -693,7 +693,7 @@
   },
   "blocked_from_following": {
     "title": "Seguimiento bloqueado",
-    "help": "Impide que un actor, como un calendario o una persona de otro servidor, siga cualquier calendario de esta instancia. El bloqueo solo afecta al seguimiento: las demás actividades del mismo servidor siguen llegando.",
+    "help": "Impide que un actor, como un calendario o una persona de otro servidor, siga cualquier calendario de esta instancia. Sus seguimientos actuales terminan y se le avisa. El bloqueo solo afecta al seguimiento: las demás actividades de este actor y de su servidor siguen llegando.",
     "input_label": "Identificador o URI de actor",
     "input_help": "Introduce primero un identificador, como calendario@ejemplo.com. Si se rechaza, introduce la URI de actor. La dirección de una página de perfil o de calendario no es una URI de actor, y bloquearla no tiene ningún efecto.",
     "add_button": "Bloquear seguimiento",

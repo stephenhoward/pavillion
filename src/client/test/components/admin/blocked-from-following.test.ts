@@ -193,6 +193,17 @@ describe('BlockedFromFollowing', () => {
       expect(postStub.args).toEqual([[BLOCKS_URL, { actor: uri }]]);
     });
 
+    it('drops the fragment of a URI on the same host, without asking', async () => {
+      lookupStub.resolves({ data: { actorUrl: 'https://remote.example/calendars/a#main-key' } });
+      postStub.resolves({ data: wireBlock('a') });
+      await mountSection();
+
+      await submit('a@remote.example');
+
+      expect(wrapper.find('dialog').exists()).toBe(false);
+      expect(postStub.args).toEqual([[BLOCKS_URL, { actor: 'https://remote.example/calendars/a' }]]);
+    });
+
     it.each([
       ['a bidi character', 'https://victim.example/\u202Eb', 'https://victim.example/%E2%80%AEb'],
       ['a non-ASCII host', 'https://b\u00FCcher.example/b', 'https://xn--bcher-kva.example/b'],

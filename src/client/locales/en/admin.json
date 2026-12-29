@@ -693,7 +693,7 @@
   },
   "blocked_from_following": {
     "title": "Blocked from following",
-    "help": "Stop an actor, such as a calendar or a person on another server, from following any calendar on this instance. The block covers following only: other activity from the same server still arrives.",
+    "help": "Stop an actor, such as a calendar or a person on another server, from following any calendar on this instance. Its current follows end, and it is told. The block covers following only: other activity from this actor and its server still arrives.",
     "input_label": "Handle or actor URI",
     "input_help": "Enter a handle first, such as calendar@example.com. If the handle is refused, enter the actor URI instead. The address of a profile or calendar page is not an actor URI, and blocking it has no effect.",
     "add_button": "Block from following",

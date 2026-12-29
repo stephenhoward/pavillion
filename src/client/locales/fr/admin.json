@@ -693,7 +693,7 @@
   },
   "blocked_from_following": {
     "title": "Suivi bloqué",
-    "help": "Empêchez un acteur, comme un calendrier ou une personne d’un autre serveur, de suivre les calendriers de cette instance. Le blocage ne concerne que le suivi : les autres activités du même serveur continuent d’arriver.",
+    "help": "Empêchez un acteur, comme un calendrier ou une personne d’un autre serveur, de suivre les calendriers de cette instance. Ses suivis actuels prennent fin et il en est informé. Le blocage ne concerne que le suivi : les autres activités de cet acteur et de son serveur continuent d’arriver.",
     "input_label": "Identifiant ou URI d’acteur",
     "input_help": "Saisissez d’abord un identifiant, comme calendrier@exemple.com. S’il est refusé, saisissez plutôt l’URI d’acteur. L’adresse d’une page de profil ou de calendrier n’est pas une URI d’acteur, et la bloquer n’a aucun effet.",
     "add_button": "Bloquer le suivi",
