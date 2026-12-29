@@ -297,10 +297,19 @@ describe('Followers Tab', () => {
       expect(wrapper.text()).toMatch(/Removed on (Nov 30|Dec 1|Dec 2), 2026/);
     });
 
+    it('explains Undo only while the removed list has entries', async () => {
+      const help = 'Undo lifts the block. It does not add the follower back.';
+      await mountLists([], ['gone-1']);
+      expect(wrapper.text()).toContain(help);
+
+      await undo('gone-1');
+      expect(wrapper.text()).not.toContain(help);
+    });
+
     it('shows the removed list\'s own empty text when nothing is blocked', async () => {
       await mountLists([], []);
       expect(heading().text()).toBe('Removed followers');
-      expect(wrapper.text()).toContain('You have not removed any followers');
+      expect(wrapper.text()).toContain('No removed followers');
     });
 
     it.each([
@@ -446,7 +455,7 @@ describe('Followers Tab', () => {
       expect(status().text()).toBe('https://remote.example/one was removed and blocked.');
 
       await undo('one');
-      expect(status().text()).toBe('one@remote.example can follow this calendar again.');
+      expect(status().text()).toBe('Your calendar no longer blocks one@remote.example.');
       expect(status().element).toBe(region);
     });
 
@@ -515,13 +524,13 @@ describe('Followers Tab', () => {
 
     it('hides the empty text while the page loads the lists', async () => {
       await mountLists([], [], { listsLoading: true });
-      expect(wrapper.text()).not.toContain('You have not removed any followers');
+      expect(wrapper.text()).not.toContain('No removed followers');
     });
 
     it('shows the load error, not the empty text, when the removed list failed to load', async () => {
       await mountLists([], [], { removedLoadFailed: true });
       expect(wrapper.text()).toContain('Could not load removed followers');
-      expect(wrapper.text()).not.toContain('You have not removed any followers');
+      expect(wrapper.text()).not.toContain('No removed followers');
     });
 
     it('renders both lists as lists', async () => {

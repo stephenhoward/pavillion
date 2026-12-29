@@ -216,6 +216,7 @@ watch(() => feedStore.selectedCalendarId, () => {
     <h2 id="removed-followers-heading" ref="removedHeading" tabindex="-1">{{ t('removed_title') }}</h2>
 
     <p v-if="removedLoadFailed" class="removed-error">{{ t('error_load_removed') }}</p>
+    <p v-if="blockedFollowers.length" class="removed-help">{{ t('removed_help') }}</p>
     <ul v-if="blockedFollowers.length" class="followers-items" role="list">
       <li v-for="blockedFollower in blockedFollowers" :key="blockedFollower.id">
         <BlockedFollowerListItem
@@ -302,6 +303,7 @@ section.followers-list {
   }
 
   .removed-empty,
+  .removed-help,
   .removed-error {
     margin: 0;
     color: var(--pav-text-secondary);
@@ -316,6 +318,8 @@ section.followers-list {
   @include admin-dialog-layout;
 
   .dialog-description {
+    // The base layer hyphenates paragraphs, which would add a hyphen to the name.
+    hyphens: manual;
     overflow-wrap: anywhere;
   }
 
