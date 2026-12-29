@@ -6,6 +6,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import FeedService, { FeedEvent, FollowRelationship } from '@/client/service/feed';
 import { BlockedActorNotFoundError, FollowRelationshipNotFoundError } from '@/common/exceptions/activitypub';
 import { InsufficientCalendarPermissionsError } from '@/common/exceptions/calendar';
+import { RateLimitError } from '@/common/exceptions/report';
 import { BlockedActor, FollowerCalendar } from '@/common/model/follow';
 import { useCalendarStore } from '@/client/stores/calendarStore';
 import { useFeedStore } from '@/client/stores/feedStore';
@@ -265,6 +266,14 @@ describe('FeedService', () => {
         expect(followerIds()).toEqual(['follower-1', 'follower-2']);
         expect(blockIds()).toEqual(['block-1']);
       });
+    });
+
+    it('should report a rate-limited block and undo as RateLimitError', async () => {
+      axiosPostStub.rejects(apiError('RateLimitError'));
+      axiosDeleteStub.rejects(apiError('RateLimitError'));
+
+      await expect(service.blockFollower(testCalendarId, 'follower-1')).rejects.toBeInstanceOf(RateLimitError);
+      await expect(service.unblockFollower(testCalendarId, 'block-1')).rejects.toBeInstanceOf(RateLimitError);
     });
 
     describe('unblockFollower', () => {

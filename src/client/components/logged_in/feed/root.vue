@@ -26,7 +26,12 @@ const toast = useToast();
 
 const { isLoading: isLoadingEvents, loadFeed } = useFeedEvents();
 const { isLoading: isLoadingFollows, loadFollows } = useFeedFollows();
-const { isLoading: isLoadingFollowers, loadFollowers } = useFeedFollowers();
+const {
+  isLoading: isLoadingFollowers,
+  isLoadingBlocked,
+  loadFollowers,
+  loadBlockedFollowers,
+} = useFeedFollowers();
 
 const state = reactive({
   activeTab: 'events',
@@ -46,7 +51,7 @@ const calendarUrlName = computed(() => (typeof route.params.calendar === 'string
 const calendar = computed(() => calendarStore.getCalendarByUrlName(calendarUrlName.value));
 const calendarName = computed(() => (calendar.value ? calendarDisplayName(calendar.value) : calendarUrlName.value));
 const isLoadingAny = computed(() =>
-  isLoadingEvents.value || isLoadingFollows.value || isLoadingFollowers.value,
+  isLoadingEvents.value || isLoadingFollows.value || isLoadingFollowers.value || isLoadingBlocked.value,
 );
 
 const activateTab = (tab) => {
@@ -60,8 +65,24 @@ const activateTab = (tab) => {
 };
 
 /**
- * Load follows, followers and feed events for the route's calendar. With no
- * such calendar nothing is requested.
+ * Load the blocked followers. A failure gets its own message, and does not
+ * fail the rest of the page load.
+ */
+const loadRemovedFollowers = async (calendarId) => {
+  try {
+    await loadBlockedFollowers();
+  }
+  catch {
+    // The composable has already logged the error.
+    if (calendar.value?.id === calendarId) {
+      toast.error(t('followers.error_load_removed'));
+    }
+  }
+};
+
+/**
+ * Load follows, followers, blocked followers and feed events for the
+ * route's calendar. With no such calendar nothing is requested.
  *
  * The feed composables read the store's selection, so it is pointed at the
  * validated route calendar first. The route sync guard normally set it
@@ -89,6 +110,7 @@ const loadFeedData = async () => {
     await Promise.all([
       loadFollows(),
       loadFollowers(),
+      loadRemovedFollowers(calendarId),
       loadFeed(),
     ]);
   }
@@ -268,7 +290,7 @@ watch(calendarUrlName, async (next, prev) => {
         class="tab-panel"
         tabindex="0"
       >
-        <FollowersView />
+        <FollowersView :lists-loading="isLoadingFollowers || isLoadingBlocked" />
       </div>
     </template>
 

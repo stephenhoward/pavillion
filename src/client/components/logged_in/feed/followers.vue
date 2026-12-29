@@ -1,35 +1,172 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { useTranslation } from 'i18next-vue';
+import { RateLimitError } from '@/common/exceptions/report';
+import type { BlockedActor } from '@/common/model/follow';
+import type { FollowerRelationship } from '@/client/service/feed';
 import { useFeedStore } from '@/client/stores/feedStore';
 import { useFeedFollowers } from '@/client/composables/useFeedFollowers';
+import { useToast } from '@/client/composables/useToast';
 import EmptyLayout from '@/client/components/common/empty_state.vue';
+import Modal from '@/client/components/common/modal.vue';
 import FollowerListItem from './follower_list_item.vue';
+import BlockedFollowerListItem from './blocked_follower_list_item.vue';
+
+const props = defineProps<{
+  /** Whether the page's own load of either list is still running. */
+  listsLoading?: boolean;
+}>();
+
+interface Focusable {
+  focus: () => void;
+}
 
 const { t } = useTranslation('feed', {
   keyPrefix: 'followers',
 });
+const { t: tFeed } = useTranslation('feed');
 
 const feedStore = useFeedStore();
-const { isLoading } = useFeedFollowers();
+const toast = useToast();
+const { isLoading, loadFollowers, blockFollower, unblockFollower } = useFeedFollowers();
 
 const followers = computed(() => feedStore.followers);
+const blockedFollowers = computed(() => feedStore.blockedFollowers);
+
+const followerToRemove = ref<FollowerRelationship | null>(null);
+const isSaving = ref(false);
+
+// A list load in flight could overwrite a newer block or undo with its older
+// snapshot, so neither may start until the lists have settled.
+const actionsDisabled = computed(() => props.listsLoading || isLoading.value || isSaving.value);
+
+const removedHeading = ref<HTMLElement | null>(null);
+/** The rendered rows of both lists, by follower or block ID. */
+const rows = new Map<string, Focusable>();
+
+const setRow = (id: string, row: unknown) => {
+  if (row) {
+    rows.set(id, row as Focusable);
+  }
+  else {
+    rows.delete(id);
+  }
+};
+
+/**
+ * Focus a row's button, or the "Removed followers" heading when there is no
+ * such row. Does nothing if the user has moved focus elsewhere meanwhile.
+ */
+const recoverFocus = async (rowId: string | undefined) => {
+  await nextTick();
+  if (document.activeElement && document.activeElement !== document.body) {
+    return;
+  }
+  const row = rowId === undefined ? undefined : rows.get(rowId);
+  (row ?? removedHeading.value)?.focus();
+};
+
+/**
+ * The row to focus once `removedId` is gone: the next one still listed, or
+ * the last one when the removed row had none after it.
+ */
+const rowAfter = (removedId: string, before: string[], after: string[]) =>
+  before.slice(before.indexOf(removedId) + 1).find((id) => after.includes(id)) ?? after.at(-1);
+
+const showActionError = (error: unknown, key: string) => {
+  console.error('Error updating followers:', error);
+  toast.error(error instanceof RateLimitError ? t('error_rate_limited') : t(key));
+};
+
+const openConfirmation = (follower: FollowerRelationship) => {
+  // Safari does not focus a clicked button; the modal returns focus to
+  // whatever held it when it opened.
+  rows.get(follower.id)?.focus();
+  followerToRemove.value = follower;
+};
+
+const closeConfirmation = () => {
+  followerToRemove.value = null;
+};
+
+const confirmRemove = async () => {
+  const follower = followerToRemove.value;
+  if (!follower || isSaving.value) {
+    return;
+  }
+
+  const calendarId = feedStore.selectedCalendarId;
+  const idsBefore = followers.value.map(({ id }) => id);
+  let focusId: string | undefined = follower.id;
+
+  isSaving.value = true;
+  try {
+    await blockFollower(follower.id);
+    if (feedStore.selectedCalendarId === calendarId) {
+      // The server ends every follow this actor holds, not only this row's.
+      await loadFollowers().catch(() => toast.error(tFeed('load_error')));
+      focusId = rowAfter(follower.id, idsBefore, followers.value.map(({ id }) => id));
+    }
+  }
+  catch (error) {
+    if (feedStore.selectedCalendarId === calendarId) {
+      showActionError(error, 'error_block');
+    }
+  }
+  finally {
+    isSaving.value = false;
+  }
+
+  if (feedStore.selectedCalendarId === calendarId) {
+    closeConfirmation();
+    await recoverFocus(focusId);
+  }
+};
+
+const undoRemove = async (blockedFollower: BlockedActor) => {
+  const calendarId = feedStore.selectedCalendarId;
+  const idsBefore = blockedFollowers.value.map(({ id }) => id);
+  let focusId: string | undefined = blockedFollower.id;
+
+  rows.get(blockedFollower.id)?.focus();
+  isSaving.value = true;
+  try {
+    await unblockFollower(blockedFollower.id);
+    focusId = rowAfter(blockedFollower.id, idsBefore, blockedFollowers.value.map(({ id }) => id));
+  }
+  catch (error) {
+    if (feedStore.selectedCalendarId === calendarId) {
+      showActionError(error, 'error_unblock');
+    }
+  }
+  finally {
+    isSaving.value = false;
+  }
+
+  if (feedStore.selectedCalendarId === calendarId) {
+    await recoverFocus(focusId);
+  }
+};
+
+// The confirmation names a follower of the calendar it was opened on.
+watch(() => feedStore.selectedCalendarId, closeConfirmation);
 </script>
 
 <template>
-  <section v-if="isLoading" class="loading">
+  <section v-if="isLoading && !followers.length" class="loading">
     {{ t('loading') }}
   </section>
   <section v-else-if="followers.length" class="followers-list">
-    <div class="followers-header">
-      <h2>{{ t('title') }}</h2>
-    </div>
+    <h2>{{ t('title') }}</h2>
 
     <div class="followers-items">
       <FollowerListItem
         v-for="follower in followers"
         :key="follower.id"
+        :ref="(row) => setRow(follower.id, row)"
         :follower="follower"
+        :disabled="actionsDisabled"
+        @remove-and-block="openConfirmation(follower)"
       />
     </div>
   </section>
@@ -37,15 +174,63 @@ const followers = computed(() => feedStore.followers);
     v-else
     :title="t('no_followers')"
   />
+
+  <section class="followers-list" aria-labelledby="removed-followers-heading">
+    <h2 id="removed-followers-heading" ref="removedHeading" tabindex="-1">{{ t('removed_title') }}</h2>
+
+    <div v-if="blockedFollowers.length" class="followers-items">
+      <BlockedFollowerListItem
+        v-for="blockedFollower in blockedFollowers"
+        :key="blockedFollower.id"
+        :ref="(row) => setRow(blockedFollower.id, row)"
+        :blocked-follower="blockedFollower"
+        :disabled="actionsDisabled"
+        @undo="undoRemove(blockedFollower)"
+      />
+    </div>
+    <p v-else-if="!listsLoading" class="removed-empty">{{ t('removed_empty') }}</p>
+  </section>
+
+  <Modal
+    v-if="followerToRemove"
+    :title="t('confirm_remove_title')"
+    @close="closeConfirmation"
+  >
+    <div class="remove-dialog">
+      <p class="dialog-description">
+        {{ t('confirm_remove_message', { follower: followerToRemove.calendarActorId }) }}
+      </p>
+      <div class="dialog-actions">
+        <button
+          type="button"
+          class="btn btn--secondary"
+          :disabled="isSaving"
+          @click="closeConfirmation"
+        >
+          {{ t('cancel_button') }}
+        </button>
+        <button
+          type="button"
+          class="btn btn--danger"
+          :disabled="isSaving"
+          @click="confirmRemove"
+        >
+          {{ t('remove_and_block_button') }}
+        </button>
+      </div>
+    </div>
+  </Modal>
 </template>
 
 <style scoped lang="scss">
+@use '../../../assets/style/components/calendar-admin' as *;
+
 section.loading {
   display: flex;
   justify-content: center;
   align-items: center;
-  min-height: 200px;
-  color: var(--pav-color-text-primary);
+  min-block-size: 200px;
+  color: var(--pav-text-primary);
   font-style: italic;
 }
 
@@ -55,25 +240,28 @@ section.followers-list {
   gap: var(--pav-space-4);
   padding: var(--pav-space-4);
 
-  div.followers-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: var(--pav-space-3);
-
-    h2 {
-      margin: 0;
-      font-size: 1.5rem;
-      font-weight: var(--pav-font-weight-medium);
-      color: var(--pav-color-text-primary);
-    }
+  h2 {
+    margin: 0;
+    font-size: 1.5rem;
+    font-weight: var(--pav-font-weight-medium);
+    color: var(--pav-text-primary);
   }
 
-  div.followers-items {
-    display: flex;
-    flex-direction: column;
-    gap: var(--pav-space-3);
+  .followers-items {
+    @include admin-item-list;
+  }
+
+  .removed-empty {
+    margin: 0;
+    color: var(--pav-text-secondary);
+  }
+}
+
+.remove-dialog {
+  @include admin-dialog-layout;
+
+  .dialog-description {
+    overflow-wrap: anywhere;
   }
 }
 </style>

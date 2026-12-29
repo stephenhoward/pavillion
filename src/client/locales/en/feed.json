@@ -14,7 +14,21 @@
     "title": "Followers",
     "description": "People who follow you",
     "no_followers": "You have no followers",
-    "loading": "Loading followers..."
+    "loading": "Loading followers...",
+    "remove_and_block_button": "Remove and block",
+    "undo_button": "Undo",
+    "cancel_button": "Cancel",
+    "confirm_remove_title": "Remove and block this follower?",
+    "confirm_remove_message": "{{follower}} will be told that it was removed from your followers. It cannot follow this calendar again until you undo this.",
+    "removed_title": "Removed followers",
+    "removed_empty": "You have not removed any followers",
+    "blocked_on": "Removed on {{date}}",
+    "aria_remove_and_block": "Remove and block {{follower}}",
+    "aria_undo": "Undo removing {{follower}}",
+    "error_block": "Could not remove and block this follower",
+    "error_unblock": "Could not undo this removal",
+    "error_load_removed": "Could not load removed followers",
+    "error_rate_limited": "Too many requests. Please try again later."
   },
   "follows": {
     "title": "Following",

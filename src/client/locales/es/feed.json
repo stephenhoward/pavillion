@@ -14,7 +14,21 @@
     "title": "Seguidores",
     "description": "Personas que te siguen",
     "no_followers": "No tienes seguidores",
-    "loading": "Cargando seguidores..."
+    "loading": "Cargando seguidores...",
+    "remove_and_block_button": "Eliminar y bloquear",
+    "undo_button": "Deshacer",
+    "cancel_button": "Cancelar",
+    "confirm_remove_title": "¿Eliminar y bloquear a este seguidor?",
+    "confirm_remove_message": "Se avisará a {{follower}} de que ya no está entre tus seguidores. No podrá volver a seguir este calendario hasta que lo deshagas.",
+    "removed_title": "Seguidores eliminados",
+    "removed_empty": "No has eliminado a ningún seguidor",
+    "blocked_on": "Eliminado el {{date}}",
+    "aria_remove_and_block": "Eliminar y bloquear a {{follower}}",
+    "aria_undo": "Deshacer la eliminación de {{follower}}",
+    "error_block": "No se pudo eliminar y bloquear a este seguidor",
+    "error_unblock": "No se pudo deshacer la eliminación",
+    "error_load_removed": "No se pudieron cargar los seguidores eliminados",
+    "error_rate_limited": "Demasiadas solicitudes. Por favor intenta de nuevo más tarde."
   },
   "follows": {
     "title": "Siguiendo",

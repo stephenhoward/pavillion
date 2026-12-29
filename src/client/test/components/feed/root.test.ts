@@ -40,9 +40,10 @@ describe('Feed Root', () => {
   let getFeed: sinon.SinonStub;
   let getFollows: sinon.SinonStub;
   let getFollowers: sinon.SinonStub;
+  let loadBlockedFollowers: sinon.SinonStub;
 
   /** Every FeedService request, flattened to the calendar ID it was made for. */
-  const requestedCalendarIds = () => [getFeed, getFollows, getFollowers]
+  const requestedCalendarIds = () => [getFeed, getFollows, getFollowers, loadBlockedFollowers]
     .flatMap((stub) => stub.getCalls().map((call) => call.args[0]));
 
   beforeEach(async () => {
@@ -62,6 +63,7 @@ describe('Feed Root', () => {
     getFeed = sandbox.stub(FeedService.prototype, 'getFeed').resolves({ events: [], hasMore: false });
     getFollows = sandbox.stub(FeedService.prototype, 'getFollows').resolves([]);
     getFollowers = sandbox.stub(FeedService.prototype, 'getFollowers').resolves([]);
+    loadBlockedFollowers = sandbox.stub(FeedService.prototype, 'loadBlockedFollowers').resolves([]);
 
     router = createRouter({
       history: createMemoryHistory(),
@@ -101,6 +103,7 @@ describe('Feed Root', () => {
     expect(getFeed.calledWith('o1')).toBe(true);
     expect(getFollows.calledWith('o1')).toBe(true);
     expect(getFollowers.calledWith('o1')).toBe(true);
+    expect(loadBlockedFollowers.calledWith('o1')).toBe(true);
     expect(useCalendarStore().selectedCalendarId).toBe('o1');
   });
 
@@ -193,6 +196,14 @@ describe('Feed Root', () => {
     await mountAt('/feed/first');
 
     expect(mockToastError).toHaveBeenCalledOnce();
+  });
+
+  it('reports a failed removed-followers load with its own message only', async () => {
+    loadBlockedFollowers.rejects(new Error('network'));
+
+    await mountAt('/feed/first');
+
+    expect(mockToastError).toHaveBeenCalledExactlyOnceWith('Could not load removed followers');
   });
 
   it('keeps the loading indicator until the second calendar loads when switched during the first load', async () => {
