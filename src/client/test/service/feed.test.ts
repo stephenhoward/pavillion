@@ -4,7 +4,9 @@ import sinon from 'sinon';
 import i18next from 'i18next';
 import { createPinia, setActivePinia } from 'pinia';
 import FeedService, { FeedEvent, FollowRelationship } from '@/client/service/feed';
-import { FollowerCalendar } from '@/common/model/follow';
+import { BlockedActorNotFoundError, FollowRelationshipNotFoundError } from '@/common/exceptions/activitypub';
+import { InsufficientCalendarPermissionsError } from '@/common/exceptions/calendar';
+import { BlockedActor, FollowerCalendar } from '@/common/model/follow';
 import { useCalendarStore } from '@/client/stores/calendarStore';
 import { useFeedStore } from '@/client/stores/feedStore';
 
@@ -19,6 +21,8 @@ describe('FeedService', () => {
   let service: FeedService;
   let axiosGetStub: sinon.SinonStub;
   let axiosPatchStub: sinon.SinonStub;
+  let axiosPostStub: sinon.SinonStub;
+  let axiosDeleteStub: sinon.SinonStub;
 
   const testCalendarId = 'test-calendar-id';
 
@@ -27,9 +31,9 @@ describe('FeedService', () => {
     service = new FeedService();
 
     axiosGetStub = sandbox.stub(axios, 'get');
-    sandbox.stub(axios, 'post');
+    axiosPostStub = sandbox.stub(axios, 'post');
     axiosPatchStub = sandbox.stub(axios, 'patch');
-    sandbox.stub(axios, 'delete');
+    axiosDeleteStub = sandbox.stub(axios, 'delete');
   });
 
   afterEach(() => {
@@ -186,6 +190,168 @@ describe('FeedService', () => {
       expect(feedStore.events.map((event) => event.id)).toEqual(['kept-event']);
       expect(feedStore.eventsPage).toBe(0);
       expect(feedStore.eventsHasMore).toBe(true);
+    });
+  });
+
+  describe('blocking followers', () => {
+    const wireBlock = (id: string) => ({
+      id,
+      actorUri: `https://remote.example/calendars/${id}`,
+      actorIdentifier: `${id}@remote.example`,
+      calendarId: testCalendarId,
+      createdAt: '2026-12-01T12:00:00.000Z',
+    });
+    const apiError = (errorName: string) => ({ response: { data: { errorName } } });
+    const switchCalendar = () => {
+      useCalendarStore().selectedCalendarId = 'other-calendar';
+    };
+    const followerIds = () => useFeedStore().followers.map((follower) => follower.id);
+    const blockIds = () => useFeedStore().blockedFollowers.map((block) => block.id);
+
+    beforeEach(() => {
+      setActivePinia(createPinia());
+      useCalendarStore().selectedCalendarId = testCalendarId;
+      useFeedStore().setFollowers([
+        new FollowerCalendar('follower-1', 'one@remote.example', testCalendarId),
+        new FollowerCalendar('follower-2', 'two@remote.example', testCalendarId),
+      ]);
+      useFeedStore().setBlockedFollowers([BlockedActor.fromObject(wireBlock('block-1'))]);
+      sandbox.stub(console, 'error');
+    });
+
+    describe('blockFollower', () => {
+      it('moves the follower from followers to blockedFollowers', async () => {
+        axiosPostStub.resolves({ status: 201, data: wireBlock('block-2') });
+
+        const result = await service.blockFollower(testCalendarId, 'follower-1');
+
+        expect(axiosPostStub.firstCall.args).toEqual([
+          '/api/v1/social/followers/follower-1/block',
+          { calendarId: testCalendarId },
+        ]);
+        expect(result).toBeInstanceOf(BlockedActor);
+        expect(result.createdAt).toEqual(new Date('2026-12-01T12:00:00.000Z'));
+        expect(followerIds()).toEqual(['follower-2']);
+        expect(blockIds()).toEqual(['block-2', 'block-1']);
+      });
+
+      it('adds no duplicate when the server answers with an existing block', async () => {
+        axiosPostStub.resolves({ status: 200, data: wireBlock('block-1') });
+
+        await service.blockFollower(testCalendarId, 'follower-1');
+
+        expect(followerIds()).toEqual(['follower-2']);
+        expect(blockIds()).toEqual(['block-1']);
+      });
+
+      it('rejects and leaves the store unchanged when the call fails', async () => {
+        axiosPostStub.rejects(apiError('FollowRelationshipNotFoundError'));
+
+        await expect(service.blockFollower(testCalendarId, 'follower-1'))
+          .rejects.toBeInstanceOf(FollowRelationshipNotFoundError);
+
+        expect(followerIds()).toEqual(['follower-1', 'follower-2']);
+        expect(blockIds()).toEqual(['block-1']);
+      });
+
+      it('leaves the store unchanged when the selection changed in flight', async () => {
+        axiosPostStub.callsFake(async () => {
+          switchCalendar();
+          return { status: 201, data: wireBlock('block-2') };
+        });
+
+        await service.blockFollower(testCalendarId, 'follower-1');
+
+        expect(followerIds()).toEqual(['follower-1', 'follower-2']);
+        expect(blockIds()).toEqual(['block-1']);
+      });
+    });
+
+    describe('unblockFollower', () => {
+      it('removes the block and leaves followers unchanged', async () => {
+        axiosDeleteStub.resolves({ status: 204, data: '' });
+
+        await service.unblockFollower(testCalendarId, 'block-1');
+
+        expect(axiosDeleteStub.firstCall.args[0])
+          .toBe(`/api/v1/social/blocked-followers/block-1?calendarId=${testCalendarId}`);
+        expect(blockIds()).toEqual([]);
+        expect(followerIds()).toEqual(['follower-1', 'follower-2']);
+      });
+
+      it('rejects and leaves the store unchanged when the call fails', async () => {
+        axiosDeleteStub.rejects(apiError('BlockedActorNotFoundError'));
+
+        await expect(service.unblockFollower(testCalendarId, 'block-1'))
+          .rejects.toBeInstanceOf(BlockedActorNotFoundError);
+
+        expect(blockIds()).toEqual(['block-1']);
+      });
+
+      it('leaves the store unchanged when the selection changed in flight', async () => {
+        axiosDeleteStub.callsFake(async () => {
+          switchCalendar();
+          return { status: 204, data: '' };
+        });
+
+        await service.unblockFollower(testCalendarId, 'block-1');
+
+        expect(blockIds()).toEqual(['block-1']);
+      });
+    });
+
+    describe('loadBlockedFollowers', () => {
+      const wirePage = (id: string, currentPage: number, totalPages: number) => ({
+        data: {
+          blockedActors: [wireBlock(id)],
+          pagination: { currentPage, totalPages, totalCount: totalPages, limit: 100 },
+        },
+      });
+
+      it('loads every page before setting the store', async () => {
+        axiosGetStub.onCall(0).resolves(wirePage('block-3', 1, 3));
+        axiosGetStub.onCall(1).resolves(wirePage('block-2', 2, 3));
+        axiosGetStub.onCall(2).resolves(wirePage('block-1', 3, 3));
+
+        const result = await service.loadBlockedFollowers(testCalendarId);
+
+        const url = `/api/v1/social/blocked-followers?calendarId=${testCalendarId}&pageSize=100`;
+        expect(axiosGetStub.args.map((args) => args[0])).toEqual([url, `${url}&page=2`, `${url}&page=3`]);
+        expect(result.every((block) => block instanceof BlockedActor)).toBe(true);
+        expect(blockIds()).toEqual(['block-3', 'block-2', 'block-1']);
+      });
+
+      it('rejects and leaves the store unchanged when a later page fails', async () => {
+        axiosGetStub.onCall(0).resolves(wirePage('block-2', 1, 2));
+        axiosGetStub.onCall(1).rejects(apiError('InsufficientCalendarPermissionsError'));
+
+        await expect(service.loadBlockedFollowers(testCalendarId))
+          .rejects.toBeInstanceOf(InsufficientCalendarPermissionsError);
+
+        expect(blockIds()).toEqual(['block-1']);
+      });
+
+      it('leaves the store unchanged when the selection changed between pages', async () => {
+        axiosGetStub.onCall(0).resolves(wirePage('block-3', 1, 2));
+        axiosGetStub.onCall(1).callsFake(async () => {
+          switchCalendar();
+          return wirePage('block-2', 2, 2);
+        });
+
+        await service.loadBlockedFollowers(testCalendarId);
+
+        expect(blockIds()).toEqual(['block-1']);
+      });
+    });
+  });
+
+  describe('followCalendar', () => {
+    it('maps InsufficientPermissionsError to the calendar permissions error', async () => {
+      sandbox.stub(console, 'error');
+      axiosPostStub.rejects({ response: { data: { errorName: 'InsufficientPermissionsError' } } });
+
+      await expect(service.followCalendar(testCalendarId, 'cal@remote.example'))
+        .rejects.toBeInstanceOf(InsufficientCalendarPermissionsError);
     });
   });
 

@@ -1,9 +1,11 @@
 import axios from 'axios';
 import i18next from 'i18next';
 import { CalendarEvent } from '@/common/model/events';
-import { FollowerCalendar } from '@/common/model/follow';
+import { BlockedActor, FollowerCalendar } from '@/common/model/follow';
 import ModelService from '@/client/service/models';
+import type ListResult from '@/client/service/list-result';
 import {
+  BlockedActorNotFoundError,
   InvalidRemoteCalendarIdentifierError,
   InvalidRepostPolicyError,
   InvalidRepostPolicySettingsError,
@@ -21,6 +23,7 @@ import { handleApiError } from '@/client/service/utils';
 import { useFeedStore } from '@/client/stores/feedStore';
 
 const errorMap = {
+  BlockedActorNotFoundError,
   InvalidRemoteCalendarIdentifierError,
   InvalidRepostPolicyError,
   InvalidRepostPolicySettingsError,
@@ -33,7 +36,12 @@ const errorMap = {
   SelfFollowError,
   AlreadyFollowingError,
   InsufficientCalendarPermissionsError,
+  // The follow and follower routes report the same refusal under this name.
+  InsufficientPermissionsError: InsufficientCalendarPermissionsError,
 };
+
+/** Blocks requested per page; the most the server returns at once. */
+const BLOCKED_FOLLOWERS_PAGE_SIZE = 100;
 
 /**
  * Follow relationship returned from API with new boolean fields
@@ -158,6 +166,86 @@ export default class FeedService {
       this.store.setFollowers(followers);
     }
     return followers;
+  }
+
+  /**
+   * Load every follower the calendar has blocked and update the store, unless
+   * another calendar was selected while the requests were in flight. The
+   * server pages the list; the store is set once, after the last page.
+   * @param calendarId The calendar ID to load blocked followers for
+   * @returns Promise<BlockedActor[]> The loaded blocks, newest first
+   */
+  async loadBlockedFollowers(calendarId: string): Promise<BlockedActor[]> {
+    const blockedFollowers: BlockedActor[] = [];
+    try {
+      let page: ListResult | null = await ModelService.listModels(
+        `/api/v1/social/blocked-followers?calendarId=${calendarId}&pageSize=${BLOCKED_FOLLOWERS_PAGE_SIZE}`,
+        { dataKey: 'blockedActors' },
+      );
+      while (page) {
+        blockedFollowers.push(...page.items.map(item => BlockedActor.fromObject(item)));
+        page = await page.fetchNextPage();
+      }
+    }
+    catch (error: unknown) {
+      console.error('Error fetching blocked followers:', error);
+      handleApiError(error, errorMap);
+    }
+
+    if (this.isSelectedCalendar(calendarId)) {
+      this.store.setBlockedFollowers(blockedFollowers);
+    }
+    return blockedFollowers;
+  }
+
+  /**
+   * Remove a follower and refuse its later follows. Updates the store, unless
+   * another calendar was selected while the request was in flight.
+   * @param calendarId The followed calendar's ID
+   * @param followerId The follower relationship ID
+   * @returns Promise<BlockedActor> The block, which may already have existed
+   */
+  async blockFollower(calendarId: string, followerId: string): Promise<BlockedActor> {
+    let blockedFollower: BlockedActor;
+    try {
+      const response = await axios.post(
+        `/api/v1/social/followers/${encodeURIComponent(followerId)}/block`,
+        { calendarId },
+      );
+      blockedFollower = BlockedActor.fromObject(response.data);
+    }
+    catch (error: unknown) {
+      console.error('Error blocking follower:', error);
+      handleApiError(error, errorMap);
+    }
+
+    if (this.isSelectedCalendar(calendarId)) {
+      this.store.removeFollower(followerId);
+      this.store.addBlockedFollower(blockedFollower);
+    }
+    return blockedFollower;
+  }
+
+  /**
+   * Lift a block. The follower is not restored; it has to follow again.
+   * Updates the store, unless another calendar was selected while the request
+   * was in flight.
+   * @param calendarId The calendar ID that holds the block
+   * @param blockId The block ID
+   * @returns Promise<void>
+   */
+  async unblockFollower(calendarId: string, blockId: string): Promise<void> {
+    try {
+      await ModelService.delete(`/api/v1/social/blocked-followers/${encodeURIComponent(blockId)}?calendarId=${calendarId}`);
+    }
+    catch (error: unknown) {
+      console.error('Error unblocking follower:', error);
+      handleApiError(error, errorMap);
+    }
+
+    if (this.isSelectedCalendar(calendarId)) {
+      this.store.removeBlockedFollower(blockId);
+    }
   }
 
   /**

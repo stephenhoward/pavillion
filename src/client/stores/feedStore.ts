@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
 import { useCalendarStore } from './calendarStore';
+import type { BlockedActor } from '@/common/model/follow';
 import type {
   FollowRelationship,
   FollowerRelationship,
@@ -12,6 +13,7 @@ import type {
 interface FeedState {
   follows: FollowRelationship[];
   followers: FollowerRelationship[];
+  blockedFollowers: BlockedActor[];
   events: FeedEvent[];
   eventsPage: number;
   eventsHasMore: boolean;
@@ -32,6 +34,7 @@ export const useFeedStore = defineStore('feed', {
     return {
       follows: [],
       followers: [],
+      blockedFollowers: [],
       events: [],
       eventsPage: 0,
       eventsHasMore: false,
@@ -51,12 +54,13 @@ export const useFeedStore = defineStore('feed', {
 
   actions: {
     /**
-     * Clear all cached feed data, resetting follows, followers, events,
-     * and pagination state to their initial values.
+     * Clear all cached feed data, resetting follows, followers, blocked
+     * followers, events, and pagination state to their initial values.
      */
     clearFeedData() {
       this.follows = [];
       this.followers = [];
+      this.blockedFollowers = [];
       this.events = [];
       this.eventsPage = 0;
       this.eventsHasMore = false;
@@ -85,6 +89,38 @@ export const useFeedStore = defineStore('feed', {
      */
     setFollowers(followers: FollowerRelationship[]) {
       this.followers = followers;
+    },
+
+    /**
+     * Remove one follower from the list.
+     */
+    removeFollower(followerId: string) {
+      this.followers = this.followers.filter((follower) => follower.id !== followerId);
+    },
+
+    /**
+     * Replace the blocked followers list.
+     */
+    setBlockedFollowers(blockedFollowers: BlockedActor[]) {
+      this.blockedFollowers = blockedFollowers;
+    },
+
+    /**
+     * Add a block at the start of the list, which is newest first. A block
+     * already in the list is not added again.
+     */
+    addBlockedFollower(blockedFollower: BlockedActor) {
+      if (this.blockedFollowers.some((existing) => existing.id === blockedFollower.id)) {
+        return;
+      }
+      this.blockedFollowers = [blockedFollower, ...this.blockedFollowers];
+    },
+
+    /**
+     * Remove one block from the list.
+     */
+    removeBlockedFollower(blockId: string) {
+      this.blockedFollowers = this.blockedFollowers.filter((blocked) => blocked.id !== blockId);
     },
 
     /**
