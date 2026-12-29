@@ -66,7 +66,9 @@ under `--scheduled`, the fix tier ships approved fix-route roots (Phase 1).
   [`epic-bead-workflow`](../skills/epic-bead-workflow/SKILL.md) — the
   lifecycle-state and needs-human escalation concepts this command's preflight
   and needs-decision handling are built on. Escalate unworkable beads with
-  `npx tsx .agents/tools/bead.ts escalate <id> "<reason>"`.
+  `npx tsx .agents/tools/bead.ts escalate <id> "<reason>"`, except `route:fix`
+  beads: only list those under *Needs your decision*, because Phase 0b is the
+  one writer of `needs-human` on them.
 
 ## Process
 
@@ -230,6 +232,14 @@ Check 4 and the medium tier's excluded surfaces do not apply, because the
 maintainer approved the named change. A failure goes under *Needs your decision*
 with the reason.
 
+A root also fails if it carries `build:hold`, `security` or `cve-watch`, or any
+`spec:*` label besides `spec:ready`; name the label as the reason. The epic
+build honours `build:hold` and never publishes `security` or `cve-watch` work
+unattended (`HOLD` and `SECURITY_LABELS` in
+`.agents/skills/build-scheduled/scripts/lib/build.ts`), and this tier must not
+be a way round that. Read the labels again just before each dispatch, and apply
+this check and check 1 to what they say then.
+
 If a preflight call is genuinely borderline — dud-vs-viable, or Tier B vs
 Tier C — consult the Tier-B advisor rather than guessing. Misclassifying into
 Tier C silently parks work, which the run's own report cannot surface.
@@ -260,7 +270,8 @@ These are not duds and need no decision: list them under **"spec in
 flight"** (bead + the label that matched), never under "needs your decision",
 and do not tag them `needs-human`. This check runs in every mode,
 `--triage-only` included. One exception: under `--scheduled`, a fix-tier bead is
-not dropped for its own `spec:ready` label.
+not dropped for its own `spec:ready` label; any other `spec:*` label on it is
+handled by the **Fix tier** check above.
 
 **Duplicate of a spec leaf.** A candidate can carry no `spec:*` label and
 still repeat work a spec tree already plans. Run the survivors of the label
@@ -278,7 +289,7 @@ a lead, not a verdict:
 
 - the hit covers the candidate's change: list the candidate under **"spec in
   flight"**, naming the hit and its label (a fix-tier bead goes under **"needs
-  your decision"** instead, since the maintainer approved both);
+  your decision"** instead);
 - the hit covers part of it, or changes the same code another way: **"needs
   your decision"**, naming the hit;
 - the hit only works nearby: keep the candidate.
@@ -504,8 +515,9 @@ incrementally so a run cut off mid-sweep still leaves a record of what it did:
    list (each bead Phase 0b closed or reopened, with its pull request number).
    A stand-down run writes the gate reading and stops.
 2. **Append each line when it happens**, not at the end:
-   - a **needs-decision** line (with the reason) and a **spec in flight**
-     line (with the matching label or bead) as Phase 2 drops the bead;
+   - a **needs-decision** line (with the reason) as Phase 1 or Phase 2 drops
+     the bead, and a **spec in flight** line (with the matching label or bead)
+     as Phase 2 does;
    - a **deferred (fix-route cap)**, **deferred (Tier-A cap)**, **deferred
      (Tier-B cap)** or **deferred (medium cap)** line, with reasons, when the cap
      leaves the bead undispatched, and a **waiting** line for a blocked fix root;
@@ -539,15 +551,21 @@ Dispatch a **general-purpose** subagent per bead on Sonnet
   - The maintainer approved this change and it has been analysed. Read the
     `# Implementation Context` in the bead's notes and implement that; do not
     re-open its design or widen it.
-  - Refuse and report if that block is missing, or if the change needs more than
-    one PR. Size or an excluded surface alone is not a reason to refuse.
+  - Refuse and report only if that block is missing, the change needs more than
+    one PR, the premise does not match current code, or a needed dependency is
+    missing. These replace the triggers in the "Refuse-and-report on blockers"
+    bullet below; what to do on a refusal is unchanged. Size or an excluded
+    surface alone is not a reason to refuse.
   - If the notes hold `## Decisions made for you` blocks, carry their choices,
     with the alternatives, in the PR body under `## Decision made on your
     behalf`. Leave out refusals, `none`, and answers a later block changed; omit
-    the section if nothing is left. Strip bead ids, office names and references
-    from outside the repo, and say nothing about a security fault this PR does
-    not fix. When unsure, leave the line out. A bead labelled `security`
-    carries no choices at all.
+    the section if nothing is left. A bead labelled `security`, or a watch or
+    escalation bead, carries no choices at all.
+  - Keep private text out of the branch name, commits, PR title and the whole PR
+    body: no bead ids, office names or references from outside the repo, and
+    nothing about a security fault this PR does not fix. When unsure, leave it
+    out.
+  - Write the PR body to a file and pass it with `--body-file`, never inline.
 - **Load skills before editing/committing**: `git-workflow` (NO bead IDs in
   branch/commit/PR; conventional commits; no invented scope) and
   `standards-routing` (find and follow the relevant project standards). Follow
@@ -616,7 +634,9 @@ This command has no automated tests. To sanity-check after an edit:
 5. Dry-read Phase 0b against three `in_progress` beads carrying `PR:` notes —
    one whose PR is open, one merged, one closed unmerged — and confirm the
    outcomes are in progress, closed, and reopened (listed under needs your
-   decision), each recorded in the **settled** list except the open one.
+   decision), each recorded in the **settled** list except the open one. A
+   `route:fix` bead whose PR closed unmerged also gains `needs-human`; other
+   beads do not.
 6. For `--scheduled`: with 10+ qualifying PRs open (or a stale one), confirm the
    run stands down and writes a gate-reading report with zero dispatches; and
    confirm a normal run writes `reports/clear-backlog/<date>.md` and that the
@@ -626,6 +646,8 @@ This command has no automated tests. To sanity-check after an edit:
    checks under *Needs your decision* with its route rather than dispatching it.
 8. For `--scheduled`: dry-read the live backlog and confirm every `take` root from
    the Phase 1 fix-tier query is listed under the fix tier and none under *spec in
-   flight*; roots with children, closed roots and child beads are not printed;
-   blocked and in-progress roots are printed but not dispatched; and no more than
-   3 would ship.
+   flight*, except that a root labelled `build:hold`, `needs-human`, `security` or
+   `cve-watch` is listed under *Needs your decision* and not dispatched; roots
+   with children, closed roots and child beads are not printed; blocked and
+   in-progress roots are printed but not dispatched; and no more than 3 would
+   ship.
