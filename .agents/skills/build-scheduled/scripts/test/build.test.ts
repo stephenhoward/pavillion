@@ -695,6 +695,14 @@ describe('selectRoot', () => {
     expect(s).toMatchObject({ root: 'pv-fix', kind: 'ready', skipped: [] });
   });
 
+  it('takes a route:fix root whose only child is closed', () => {
+    const s = selectRoot([
+      ready('pv-fix', '2026-11-01T00:00:00Z', { labels: ['spec:ready', 'route:fix'] }),
+      bead({ id: 'pv-fix.1', parent: 'pv-fix', issue_type: 'task', status: 'closed' }),
+    ]);
+    expect(s).toMatchObject({ root: 'pv-fix', kind: 'ready', skipped: [] });
+  });
+
   it('gives a childless route:fix root with no Bead Analysis heading the fix-route reason', () => {
     const s = selectRoot([
       ready('pv-fix', '2026-11-01T00:00:00Z', { labels: ['spec:ready', 'route:fix'], notes: 'no analysis here' }),
@@ -1435,6 +1443,16 @@ describe('lanes', () => {
       const root = ready('pv-fix', '2026-11-01T00:00:00Z', { labels: inLane('product', ['spec:ready', 'route:fix']) });
       const child = bead({ id: 'pv-fix.1', parent: 'pv-fix', issue_type: 'task', labels: [office('operations')] });
       expect(selectRoot([root, child], 'product')).toMatchObject({ root: 'pv-fix', kind: 'ready', skipped: [] });
+    });
+
+    it('gives a childless route:fix root blocked by another lane\'s open bead the blocked reason', () => {
+      const root = ready('pv-fix', '2026-11-01T00:00:00Z', {
+        labels: inLane('product', ['spec:ready', 'route:fix']),
+        dependencies: [{ depends_on_id: 'pv-dep', type: 'blocks' }],
+      });
+      const s = selectRoot([root, bead({ id: 'pv-dep', labels: [office('operations')] })], 'product');
+      expect(s.root).toBeNull();
+      expect(s.skipped).toEqual([{ id: 'pv-fix', reason: 'blocked by open pv-dep: no leaf can be ready' }]);
     });
 
     it('skips a root with two office labels in every lane, naming both labels', () => {
