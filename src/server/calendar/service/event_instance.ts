@@ -1374,6 +1374,9 @@ export default class EventInstanceService {
    * populating schedules on the model, preserving auth-before-use ordering.
    * Both EventNotFoundError and InsufficientCalendarPermissionsError are
    * remapped to HTTP 404 at the handler layer (IDOR prevention).
+   *
+   * The returned event carries schedules only (no content, location,
+   * categories, series or media) and must not be emitted on the event bus.
    */
   private async loadEventForEditor(account: Account, eventId: string): Promise<{ event: CalendarEvent; calendar: Calendar }> {
     const eventEntity = await EventEntity.findByPk(eventId, {
@@ -1516,9 +1519,13 @@ export default class EventInstanceService {
       'Cancelled event occurrence by date',
     );
 
+    // Read after the write, so followers get the whole event with this
+    // cancellation. Scoped to the owning calendar: a reposting calendar's
+    // categories must not go out under the owner's name.
+    const updatedEvent = await this.eventService.getEventById(eventId, calendar.id);
     this.eventBus.emit('eventInstanceCancelled', {
       calendar,
-      event,
+      event: updatedEvent,
       hideFromPublic,
     });
   }
@@ -1542,7 +1549,7 @@ export default class EventInstanceService {
     eventId: string,
     startDate: DateTime,
   ): Promise<void> {
-    const { event, calendar } = await this.loadEventForEditor(account, eventId);
+    const { calendar } = await this.loadEventForEditor(account, eventId);
 
     const removed = await this.deleteExclusionRow(eventId, startDate.toUTC().toJSDate());
 
@@ -1552,9 +1559,12 @@ export default class EventInstanceService {
     );
 
     if (removed) {
+      // Read after the write and scoped to the owning calendar, as in
+      // cancelOccurrenceByDate.
+      const updatedEvent = await this.eventService.getEventById(eventId, calendar.id);
       this.eventBus.emit('eventInstanceRestored', {
         calendar,
-        event,
+        event: updatedEvent,
       });
     }
   }

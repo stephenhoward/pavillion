@@ -16,6 +16,9 @@ import CalendarInterface from '../interface';
  *     AP Update(Event) outbound path (via a re-emission of `eventUpdated`,
  *     which the ActivityPub domain handler listens on).
  *
+ * `event` is the full event as it stands after the write, because ActivityPub
+ * serializes the `eventUpdated` payload without reading the event again.
+ *
  * Note: cancellation state lives in EventScheduleEntity exclusion rows, not
  * on event_instance rows (there is no is_cancelled column). The cancel /
  * restore handlers therefore intentionally do NOT call buildEventInstances
@@ -45,6 +48,9 @@ export interface EventInstanceCancelledPayload {
  * re-emit `eventUpdated` so the AP outbound Update(Event) is sent to
  * followers. No instance row regeneration — cancellation state is
  * exclusion-row-based.
+ *
+ * `event` is the full event as it stands after the write, because ActivityPub
+ * serializes the `eventUpdated` payload without reading the event again.
  *
  * Note on naming: the bus event name `eventInstanceRestored` intentionally
  * retains the legacy camelCase shape rather than the `{domain}:{resource}:{action}`

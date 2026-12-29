@@ -1403,6 +1403,8 @@ describe('EventInstanceService.cancelOccurrenceByDate / restoreOccurrenceByDate'
   let service: EventInstanceService;
   let eventBus: EventEmitter;
   let sandbox: sinon.SinonSandbox;
+  let getEventByIdStub: sinon.SinonStub;
+  let storedEvent: CalendarEvent;
 
   const ACCOUNT_ID = '55555555-5555-4555-8555-555555555555';
   const EVENT_ID = '66666666-6666-4666-8666-666666666666';
@@ -1460,6 +1462,10 @@ describe('EventInstanceService.cancelOccurrenceByDate / restoreOccurrenceByDate'
     // Default stubs — individual tests override as needed.
     sandbox.stub(service['calendarService'], 'getCalendar').resolves(makeCalendar());
     sandbox.stub(service['calendarService'], 'editableCalendarsForUser').resolves([makeCalendar()]);
+
+    // The event as it stands after the write, which is the one to emit.
+    storedEvent = new CalendarEvent(EVENT_ID);
+    getEventByIdStub = sandbox.stub(service['eventService'], 'getEventById').resolves(storedEvent);
   });
 
   afterEach(() => {
@@ -1481,6 +1487,9 @@ describe('EventInstanceService.cancelOccurrenceByDate / restoreOccurrenceByDate'
       const payload = emitSpy.getCalls().find(c => c.args[0] === 'eventInstanceCancelled')!.args[1];
       expect(payload.calendar.id).toBe(CALENDAR_ID);
       expect(payload.event.id).toBe(EVENT_ID);
+      expect(payload.event).toBe(storedEvent);
+      sinon.assert.calledOnceWithExactly(getEventByIdStub, EVENT_ID, CALENDAR_ID);
+      sinon.assert.callOrder(saveStub, getEventByIdStub);
       expect(payload).not.toHaveProperty('instanceId');
       expect(payload.hideFromPublic).toBe(false);
     });
@@ -1532,8 +1541,9 @@ describe('EventInstanceService.cancelOccurrenceByDate / restoreOccurrenceByDate'
 
       await service.cancelOccurrenceByDate(makeAccount(), EVENT_ID, MATCHING_START, false);
 
-      // Same row, same mode → no save, no emit.
+      // Same row, same mode → no save, no second read, no emit.
       expect(saveStub.called).toBe(false);
+      expect(getEventByIdStub.called).toBe(false);
       expect(emitSpy.calledWith('eventInstanceCancelled')).toBe(false);
     });
 
@@ -1582,6 +1592,9 @@ describe('EventInstanceService.cancelOccurrenceByDate / restoreOccurrenceByDate'
       const payload = emitSpy.getCalls().find(c => c.args[0] === 'eventInstanceRestored')!.args[1];
       expect(payload.calendar.id).toBe(CALENDAR_ID);
       expect(payload.event.id).toBe(EVENT_ID);
+      expect(payload.event).toBe(storedEvent);
+      sinon.assert.calledOnceWithExactly(getEventByIdStub, EVENT_ID, CALENDAR_ID);
+      sinon.assert.callOrder(destroyStub, getEventByIdStub);
       expect(payload).not.toHaveProperty('instanceId');
     });
 
@@ -1596,8 +1609,9 @@ describe('EventInstanceService.cancelOccurrenceByDate / restoreOccurrenceByDate'
         service.restoreOccurrenceByDate(makeAccount(), EVENT_ID, MATCHING_START),
       ).resolves.not.toThrow();
 
-      // No row → no destroy, and no bus emit (documented restore-only-on-change).
+      // No row → no destroy, no second read, and no bus emit (documented restore-only-on-change).
       expect(destroyStub.called).toBe(false);
+      expect(getEventByIdStub.called).toBe(false);
       expect(emitSpy.calledWith('eventInstanceRestored')).toBe(false);
     });
 
@@ -2680,6 +2694,7 @@ describe('EventInstanceService zone-aware expansion', () => {
       const seriesEntity = EventScheduleEntity.fromModel(weeklyLosAngeles());
       stubStoredEvent(seriesEntity);
       const saveStub = sandbox.stub(EventScheduleEntity.prototype, 'save').resolves();
+      sandbox.stub(service['eventService'], 'getEventById').resolves(new CalendarEvent(EVENT_ID));
 
       await service.cancelOccurrenceByDate(
         new Account(uuidv4(), 'editor', 'editor@example.com'),
