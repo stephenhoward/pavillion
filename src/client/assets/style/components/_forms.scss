@@ -144,6 +144,13 @@ input[type="radio"] {
     box-shadow: 0 0 0 3px var(--pav-color-interactive-active-bg);
   }
 
+  // The orange border and halo above are too faint to mark keyboard focus
+  // (a checked control already has that border), so draw the focus ring too.
+  &:focus-visible {
+    outline: var(--pav-border-width-2) solid var(--pav-border-color-focus);
+    outline-offset: var(--pav-space-0_5);
+  }
+
   &:checked {
     background-color: var(--pav-color-interactive-active);
     border-color: var(--pav-color-interactive-active);
