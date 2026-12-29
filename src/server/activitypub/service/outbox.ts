@@ -33,6 +33,20 @@ function recipientHost(recipient: string): string {
   return domain || 'unknown host';
 }
 
+/**
+ * Normalized host a delivery to `recipient` contacts first, for the block
+ * check. Read as the request reads it: the URL's hostname for an actor URI,
+ * or the domain `fetchProfileUrl` queries for a user@domain handle. Empty when
+ * there is none, in which case delivery contacts nobody.
+ */
+function recipientRequestHost(recipient: string): string {
+  if (recipient.startsWith('http://') || recipient.startsWith('https://')) {
+    return normalizeInstanceHost(safeHostname(recipient) ?? '');
+  }
+  const [, domain] = recipient.split('@');
+  return domain ? normalizeInstanceHost(safeHostname(`https://${domain}`) ?? '') : '';
+}
+
 import { Calendar } from "@/common/model/calendar";
 import { ActivityPubOutboxMessageEntity, EventActivityEntity, FollowerCalendarEntity, FollowingCalendarEntity } from "@/server/activitypub/entity/activitypub";
 import { CalendarActorEntity } from "@/server/activitypub/entity/calendar_actor";
@@ -56,6 +70,9 @@ import ProcessInboxService from "@/server/activitypub/service/inbox";
 import { FEDERATION_HTTP_TIMEOUT_MS } from "@/server/common/constants";
 import { ACTOR_PROFILE_MAX_BYTES, DELIVERY_RESPONSE_MAX_BYTES, SIGNED_DELIVERY_RESPONSE_MAX_BYTES } from "@/server/activitypub/helper/fetch-limits";
 import { federationRequestBounds } from "@/server/activitypub/helper/request-bounds";
+import { isHostBlocked } from "@/server/activitypub/helper/blocked-host";
+import { normalizeInstanceHost } from "@/server/common/helper/instance-host";
+import ModerationInterface from "@/server/moderation/interface";
 import { validateUrlNotPrivate } from "@/server/common/helper/ip-validation";
 import { buildSignedHeaders } from "@/server/activitypub/service/http-signing";
 import { sanitizePeerInboxUrl } from "@/server/activitypub/helper/url-sanitizer";
@@ -125,6 +142,7 @@ class ProcessOutboxService {
   calendarActorService: CalendarActorService;
   private userActorService: UserActorService;
   private inboxService: ProcessInboxService;
+  private moderationInterface?: ModerationInterface;
   /** Tail of the one-at-a-time chain of local follow catch-ups. */
   private catchUpQueue: Promise<void> = Promise.resolve();
 
@@ -133,12 +151,16 @@ class ProcessOutboxService {
    * @param inboxService - In-process inbox service used for local in-process
    *   dispatch of all activity types (Create, Update, Delete, Follow, Accept,
    *   Flag, Announce, Undo) when the recipient resolves to a local calendar.
+   * @param moderationInterface - Holds the instance block list asked before
+   *   each remote delivery. Without one no check is made; the worker passes
+   *   none because it never delivers.
    */
-  constructor(eventBus: EventEmitter, inboxService: ProcessInboxService) {
+  constructor(eventBus: EventEmitter, inboxService: ProcessInboxService, moderationInterface?: ModerationInterface) {
     this.calendarService = new CalendarInterface(eventBus);
     this.calendarActorService = new CalendarActorService(this.calendarService);
     this.userActorService = new UserActorService(this.calendarService);
     this.inboxService = inboxService;
+    this.moderationInterface = moderationInterface;
   }
 
   /**
@@ -634,6 +656,7 @@ class ProcessOutboxService {
       logger.info({ recipientCount: recipients.length, activityType: message.type }, 'Found recipients for activity');
 
       let deliveryErrors: string[] = [];
+      let skippedCount = 0;
 
       // In-process dispatch covers all currently-handled activity types
       // (Create, Update, Delete, Follow, Accept, Reject, Flag, Announce, Undo) —
@@ -696,11 +719,35 @@ class ProcessOutboxService {
           continue;
         }
 
+        // Asked per recipient, uncached, so a block or unblock takes effect
+        // on the next one. A block is a skip, not a delivery error. A failed
+        // lookup fails closed for this recipient only: letting it throw would
+        // end the row `error:` and unpublish the activity.
+        if (this.moderationInterface) {
+          let blocked: boolean;
+          try {
+            blocked = await isHostBlocked(this.moderationInterface, recipientRequestHost(recipient));
+          }
+          catch (error) {
+            logError(error, '[ActivityPub] Instance block check failed; recipient not contacted');
+            deliveryErrors.push('Instance block check failed');
+            continue;
+          }
+          if (blocked) {
+            skippedCount++;
+            continue;
+          }
+        }
+
         // Remote HTTP path (covers: remote actors on other hosts and
         // WebFinger handles). All activity types are eligible for local
         // in-process dispatch above; anything reaching this branch has a
         // recipient that did not resolve to a local CalendarActor.
         await this.deliverViaHttp(recipient, message, activity, deliveryErrors);
+      }
+
+      if (skippedCount > 0) {
+        logger.info({ activityType: message.type, skippedCount }, 'Skipped recipients on blocked instances');
       }
 
       await message.update({

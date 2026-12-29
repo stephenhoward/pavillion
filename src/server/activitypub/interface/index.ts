@@ -64,7 +64,7 @@ export default class ActivityPubInterface {
     this.userActorService = new UserActorService(calendarInterface);
     this.calendarActorService = new CalendarActorService(calendarInterface);
     this.inboxService = new ProcessInboxService(eventBus, this.calendarInterface, moderationInterface);
-    this.outboxService = new ProcessOutboxService(eventBus, this.inboxService);
+    this.outboxService = new ProcessOutboxService(eventBus, this.inboxService, moderationInterface);
     this.federationPublisher = new FederationPublisher(eventBus, calendarInterface, this.outboxService);
   }
 
