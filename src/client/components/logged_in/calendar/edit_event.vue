@@ -1187,7 +1187,7 @@ form {
 
 <script setup>
 import { ref, onBeforeMount, onMounted, computed, watch, nextTick } from 'vue';
-import { useRouter, onBeforeRouteLeave } from 'vue-router';
+import { useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import { useTranslation } from 'i18next-vue';
 import i18next from 'i18next';
 import { ArrowLeft, Plus } from 'lucide-vue-next';
@@ -1760,9 +1760,11 @@ onBeforeMount(async () => {
 });
 
 /**
- * Navigation guard to check for unsaved changes
+ * Navigation guard to check for unsaved changes. /event serves both a new event
+ * and a duplicate (?from=), so a query change updates the route without leaving it.
  */
 onBeforeRouteLeave((to, from) => setupNavigationGuard(to, from));
+onBeforeRouteUpdate((to, from) => setupNavigationGuard(to, from));
 
 // Expose properties for testing
 defineExpose({

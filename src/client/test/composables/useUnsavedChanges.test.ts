@@ -129,10 +129,8 @@ const keysExcept = (obj: object, excluded: string[] = []) =>
   Object.keys(obj).filter(key => !excluded.includes(key));
 
 describe('useUnsavedChanges', () => {
-  const sandbox = sinon.createSandbox();
   let composable: ReturnType<typeof useUnsavedChanges>;
   let mockEvent: CalendarEvent;
-  let mockRouter: Router;
 
   beforeEach(() => {
     composable = useUnsavedChanges();
@@ -160,22 +158,6 @@ describe('useUnsavedChanges', () => {
       '62701',
       'USA',
     );
-
-    // Create mock router with basic methods
-    mockRouter = {
-      back: sandbox.stub(),
-      push: sandbox.stub(),
-    } as unknown as Router;
-
-    // Mock window.history.length
-    Object.defineProperty(window, 'history', {
-      value: { length: 2 },
-      writable: true,
-    });
-  });
-
-  afterEach(() => {
-    sandbox.restore();
   });
 
   describe('initialization', () => {
@@ -656,43 +638,9 @@ describe('useUnsavedChanges', () => {
 
       expect(currentUrl()).toBe('/elsewhere');
     });
-
-    it('should go back without a second prompt when handleBack is confirmed', async () => {
-      composable.isDirty.value = true;
-      composable.handleBack(router);
-      expect(composable.showUnsavedChangesDialog.value).toBe(true);
-
-      composable.confirmLeave();
-      await flushPromises();
-
-      expect(currentUrl()).toBe('/second');
-      expect(composable.showUnsavedChangesDialog.value).toBe(false);
-    });
-
-    it('should block other navigations while the handleBack dialog is open', async () => {
-      composable.isDirty.value = true;
-      composable.handleBack(router);
-
-      await router.push('/away');
-
-      expect(currentUrl()).toBe('/guarded');
-      expect(composable.showUnsavedChangesDialog.value).toBe(true);
-
-      composable.confirmLeave();
-      await flushPromises();
-      expect(currentUrl()).toBe('/second');
-    });
   });
 
   describe('confirmation dialog state management', () => {
-    it('should show dialog when navigating with unsaved changes', () => {
-      composable.isDirty.value = true;
-
-      composable.handleBack(mockRouter);
-
-      expect(composable.showUnsavedChangesDialog.value).toBe(true);
-    });
-
     it('should hide dialog on confirmLeave', () => {
       composable.showUnsavedChangesDialog.value = true;
 
@@ -717,43 +665,6 @@ describe('useUnsavedChanges', () => {
       composable.confirmLeave();
 
       expect(composable.isDirty.value).toBe(false);
-    });
-
-    it('should execute pending navigation on confirmLeave', () => {
-      composable.isDirty.value = true;
-      composable.showUnsavedChangesDialog.value = true;
-
-      // Manually set pending navigation
-      composable.handleBack(mockRouter);
-      expect(composable.showUnsavedChangesDialog.value).toBe(true);
-
-      composable.confirmLeave();
-
-      sinon.assert.calledOnce(mockRouter.back as sinon.SinonStub);
-    });
-
-    it('should clear pending navigation on confirmLeave', () => {
-      composable.isDirty.value = true;
-      composable.handleBack(mockRouter);
-
-      composable.confirmLeave();
-
-      // Confirming again should not execute navigation
-      sandbox.resetHistory();
-      composable.confirmLeave();
-      sinon.assert.notCalled(mockRouter.back as sinon.SinonStub);
-    });
-
-    it('should clear pending navigation on cancelLeave', () => {
-      composable.isDirty.value = true;
-      composable.handleBack(mockRouter);
-
-      composable.cancelLeave();
-
-      // After cancel, confirming should not execute original navigation
-      sandbox.resetHistory();
-      composable.confirmLeave();
-      sinon.assert.notCalled(mockRouter.back as sinon.SinonStub);
     });
 
     it('should maintain dirty state on cancelLeave', () => {
@@ -807,55 +718,32 @@ describe('useUnsavedChanges', () => {
   });
 
   describe('handleBack navigation', () => {
-    it('should navigate back when not dirty', () => {
-      composable.handleBack(mockRouter);
+    const routerWithPrevious = (back: string | null | undefined) => ({
+      back: sinon.stub(),
+      push: sinon.stub(),
+      options: { history: { state: { back } } },
+    });
 
-      sinon.assert.calledOnce(mockRouter.back as sinon.SinonStub);
+    it.each([false, true])('should go back to the previous in-app entry without asking (isDirty %s)', (dirty) => {
+      const router = routerWithPrevious('/calendar');
+      composable.isDirty.value = dirty;
+
+      composable.handleBack(router as unknown as Router);
+
+      sinon.assert.calledOnce(router.back);
+      sinon.assert.notCalled(router.push);
       expect(composable.showUnsavedChangesDialog.value).toBe(false);
     });
 
-    it('should show dialog when dirty', () => {
+    it.each([null, undefined])('should go to the calendar when the previous entry is %s', (back) => {
+      const router = routerWithPrevious(back);
       composable.isDirty.value = true;
 
-      composable.handleBack(mockRouter);
+      composable.handleBack(router as unknown as Router);
 
-      expect(composable.showUnsavedChangesDialog.value).toBe(true);
-      sinon.assert.notCalled(mockRouter.back as sinon.SinonStub);
-    });
-
-    it('should navigate to calendars when history length is 1', () => {
-      Object.defineProperty(window, 'history', {
-        value: { length: 1 },
-        writable: true,
-      });
-
-      composable.handleBack(mockRouter);
-
-      sinon.assert.calledOnceWithExactly(mockRouter.push as sinon.SinonStub, { name: 'calendars' });
-      sinon.assert.notCalled(mockRouter.back as sinon.SinonStub);
-    });
-
-    it('should store correct navigation callback for history.length > 1', () => {
-      composable.isDirty.value = true;
-
-      composable.handleBack(mockRouter);
-      composable.confirmLeave();
-
-      sinon.assert.calledOnce(mockRouter.back as sinon.SinonStub);
-    });
-
-    it('should store correct navigation callback for history.length = 1', () => {
-      Object.defineProperty(window, 'history', {
-        value: { length: 1 },
-        writable: true,
-      });
-
-      composable.isDirty.value = true;
-
-      composable.handleBack(mockRouter);
-      composable.confirmLeave();
-
-      sinon.assert.calledOnceWithExactly(mockRouter.push as sinon.SinonStub, { name: 'calendars' });
+      sinon.assert.calledOnceWithExactly(router.push, { name: 'calendars' });
+      sinon.assert.notCalled(router.back);
+      expect(composable.showUnsavedChangesDialog.value).toBe(false);
     });
   });
 });
