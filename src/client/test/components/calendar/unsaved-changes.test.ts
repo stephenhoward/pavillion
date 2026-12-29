@@ -16,6 +16,7 @@ import LanguagePicker from '@/client/components/common/language-picker.vue';
 import LanguageTabSelector from '@/client/components/common/language-tab-selector.vue';
 import CalendarService from '@/client/service/calendar';
 import ModelService from '@/client/service/models';
+import enEventEditor from '@/client/locales/en/event_editor.json';
 
 // Mock useCalendarStore
 vi.mock('@/client/stores/calendarStore', () => ({
@@ -536,14 +537,24 @@ describe('Unsaved Changes Detection', () => {
       return { wrapper, router };
     };
 
-    const pressCancel = async () => {
-      const cancel = mountedRoot!.findAll('.header-actions button').find(button => button.text() === 'Cancel');
-      await cancel!.trigger('click');
+    const clickButton = async (within: string, label: string) => {
+      const button = mountedRoot!.findAll(`${within} button`).find(b => b.text() === label);
+      expect(button, `the "${label}" button`).toBeDefined();
+      await button!.trigger('click');
       await flushPromises();
     };
+    const pressCancel = () => clickButton('.header-actions', enEventEditor.editor.cancel_button);
+    const stay = () => clickButton('.unsaved-changes-confirmation', enEventEditor.editor.unsaved_changes_cancel);
+    const confirmLeaving = () => clickButton('.unsaved-changes-confirmation', enEventEditor.editor.unsaved_changes_confirm);
 
-    const answer = async (label: 'Stay' | 'Leave') => {
-      await dialog().findAll('button').find(button => button.text() === label)!.trigger('click');
+    /**
+     * Runs an action that moves through browser history and waits for the move.
+     * It waits for popstate, not for the navigation, which the guard may hold open.
+     */
+    const traverse = async (act: () => unknown) => {
+      const moved = new Promise(resolve => window.addEventListener('popstate', resolve, { once: true }));
+      await act();
+      await moved;
       await flushPromises();
     };
 
@@ -564,39 +575,33 @@ describe('Unsaved Changes Detection', () => {
 
     it.each([
       ['Cancel', pressCancel],
-      ['the back arrow', async () => {
-        await mountedRoot!.find('.back-button').trigger('click');
-        await flushPromises();
-      }],
-      ['browser Back', async () => {
-        mountedRouter!.back();
-        await flushPromises();
-      }],
+      ['the back arrow', () => mountedRoot!.find('.back-button').trigger('click')],
+      ['browser Back', () => mountedRouter!.back()],
     ])('should ask once and honour the answer when leaving by %s', async (_trigger, leave) => {
       const { wrapper, router } = await mountFilled({
         webHistory: true,
         visited: ['/calendar', '/calendar/testName'],
       });
 
-      await leave();
+      await traverse(leave);
       expect(dialog().exists()).toBe(true);
       expect(currentUrl()).toBe('/event');
 
-      await answer('Stay');
+      // vue-router moves forward again to undo the held Back.
+      await traverse(stay);
       expect(dialog().exists()).toBe(false);
       expect(currentUrl()).toBe('/event');
       expect(window.location.pathname).toBe('/event');
       expectFieldsKept(wrapper);
 
-      await leave();
+      await traverse(leave);
       expect(dialog().exists()).toBe(true);
-      await answer('Leave');
+      await confirmLeaving();
       expect(dialog().exists()).toBe(false);
       expect(currentUrl()).toBe('/calendar/testName');
       expect(window.location.pathname).toBe('/calendar/testName');
 
-      router.back();
-      await flushPromises();
+      await traverse(() => router.back());
       expect(currentUrl()).toBe('/calendar');
     });
 
@@ -610,7 +615,7 @@ describe('Unsaved Changes Detection', () => {
       expect(dialog().exists()).toBe(true);
       expect(currentUrl()).toBe('/event');
 
-      await answer('Leave');
+      await confirmLeaving();
       expect(currentUrl()).toBe('/calendar');
       // Pushed from the editor, not a step back out of the app.
       expect(router.options.history.state.back).toBe('/event');
@@ -624,7 +629,7 @@ describe('Unsaved Changes Detection', () => {
       expect(dialog().exists()).toBe(true);
       expect(currentUrl()).toBe('/event');
 
-      await answer('Stay');
+      await stay();
       expect(currentUrl()).toBe('/event');
       expectFieldsKept(wrapper);
     });

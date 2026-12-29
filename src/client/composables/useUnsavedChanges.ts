@@ -142,7 +142,9 @@ export function useUnsavedChanges() {
    */
   const confirmLeave = () => {
     showUnsavedChangesDialog.value = false;
-    isDirty.value = false; // Reset dirty state to allow navigation
+    // A redirect on the way out (/calendar to /calendar/:name) runs the guard
+    // again, and it must not ask twice.
+    isDirty.value = false;
     settlePendingGuard(true);
   };
 

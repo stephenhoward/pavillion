@@ -718,9 +718,15 @@ describe('useUnsavedChanges', () => {
   });
 
   describe('handleBack navigation', () => {
+    const sandbox = sinon.createSandbox();
+
+    afterEach(() => {
+      sandbox.restore();
+    });
+
     const routerWithPrevious = (back: string | null | undefined) => ({
-      back: sinon.stub(),
-      push: sinon.stub(),
+      back: sandbox.stub(),
+      push: sandbox.stub(),
       options: { history: { state: { back } } },
     });
 
