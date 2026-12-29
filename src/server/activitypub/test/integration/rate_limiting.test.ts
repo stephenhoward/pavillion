@@ -467,9 +467,10 @@ describeOrSkip('Calendar follow rate limiting (real routes)', () => {
 
   // Requests carry no calendarId, so requireCalendarId answers 400 and no real
   // follow or catch-up runs; the limiter sits ahead of it and still counts them.
-  it('shares one per-account bucket across follow, unfollow, block and unblock, keyed per account', async () => {
+  it('shares one per-account bucket across follow, unfollow, and every block and unblock, keyed per account', async () => {
     const stamp = Date.now();
-    const { account: accountA } = await accountService._setupAccount(`follow-a-${stamp}@pavillion.dev`, 'testpassword123');
+    // An administrator, since the instance-wide block routes check the role ahead of the limiter.
+    const accountA = await env.createAdminAccount(`follow-a-${stamp}@pavillion.dev`, 'testpassword123');
     const { account: accountB } = await accountService._setupAccount(`follow-b-${stamp}@pavillion.dev`, 'testpassword123');
     const tokenA = ExpressHelper.generateJWT(accountA);
     const tokenB = ExpressHelper.generateJWT(accountB);
@@ -492,6 +493,10 @@ describeOrSkip('Calendar follow rate limiting (real routes)', () => {
     expect(block.status).toBe(429);
     const unblock = await env.authDelete(tokenA, '/api/v1/social/blocked-followers/x');
     expect(unblock.status).toBe(429);
+    const instanceBlock = await env.authPost(tokenA, '/api/v1/admin/moderation/follow-blocks', {});
+    expect(instanceBlock.status).toBe(429);
+    const instanceUnblock = await env.authDelete(tokenA, '/api/v1/admin/moderation/follow-blocks/x');
+    expect(instanceUnblock.status).toBe(429);
 
     // Account B is a distinct key.
     const other = await env.authPost(tokenB, '/api/v1/social/follows', {});

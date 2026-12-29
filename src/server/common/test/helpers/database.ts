@@ -19,7 +19,7 @@
  * This approach is ephemeral - tables are created fresh for each test.
  */
 
-import type { SinonSandbox } from 'sinon';
+import type { SinonSandbox, SinonStub } from 'sinon';
 import type { Transaction } from 'sequelize';
 
 import { FollowingCalendarEntity, SharedEventEntity } from '@/server/activitypub/entity/activitypub';
@@ -73,6 +73,22 @@ export function failNextCommit(sandbox: SinonSandbox): void {
       await callback(t);
       throw new Error('commit failed');
     })) as any);
+}
+
+/**
+ * Makes `lockActorFollows` ask for its PostgreSQL lock while the tests run on
+ * SQLite, and swallows that one query. Every other query runs as usual.
+ *
+ * @param sandbox - The sandbox that restores `db`
+ * @returns A stub that receives the arguments of each lock query
+ */
+export function stubActorFollowLock(sandbox: SinonSandbox): SinonStub {
+  const lock = sandbox.stub().resolves();
+  const query = db.query.bind(db) as (...args: any[]) => Promise<any>;
+  sandbox.stub(db, 'getDialect').returns('postgres');
+  sandbox.stub(db, 'query').callsFake(((sql: any, options: any) =>
+    typeof sql === 'string' && sql.includes('pg_advisory_xact_lock') ? lock(sql, options) : query(sql, options)) as any);
+  return lock;
 }
 
 /**

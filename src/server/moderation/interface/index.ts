@@ -5,6 +5,7 @@ import { Report } from '@/common/model/report';
 import { BlockedInstance } from '@/common/model/blocked_instance';
 import { BlockedReporter } from '@/common/model/blocked_reporter';
 import { CalendarEvent } from '@/common/model/events';
+import { BlockedActor } from '@/common/model/follow';
 import ModerationService from '../service/moderation';
 import AnalyticsService from '../service/analytics';
 import type { CreateReportData, CreateReportForEventData, CreateAdminReportData, ReportFilters, PaginatedReports, EscalationRecord, ModerationSettings, ReceiveRemoteReportData } from '../service/moderation';
@@ -12,7 +13,7 @@ import CalendarInterface from '@/server/calendar/interface';
 import AccountsInterface from '@/server/accounts/interface';
 import EmailInterface from '@/server/email/interface';
 import ConfigurationInterface from '@/server/configuration/interface';
-import ActivityPubInterface from '@/server/activitypub/interface';
+import ActivityPubInterface, { type BlockedActorListResult } from '@/server/activitypub/interface';
 
 /**
  * Moderation domain interface for cross-domain communication.
@@ -561,6 +562,53 @@ export default class ModerationInterface {
       throw new Error('ActivityPubInterface is required for getEventSourceActorUri');
     }
     return this.activityPubInterface.getEventSourceActorUri(eventId);
+  }
+
+  /**
+   * Keeps an actor from following any calendar on this instance, and ends every
+   * follow it has here. The caller must be an administrator; this does not check it.
+   *
+   * @param actor - The actor's URI, or a calendar's name@domain handle
+   * @returns The block, and whether this call created it
+   * @throws {InvalidRemoteCalendarIdentifierError} If the input names no actor that can be blocked
+   * @throws {RemoteCalendarNotFoundError} If the handle names no calendar
+   * @throws {RemoteDomainUnreachableError} If the handle's domain cannot be reached
+   * @throws {ActivityPubNotSupportedError} If the handle has no ActivityPub actor
+   * @throws {RemoteProfileFetchError} If looking up the handle fails otherwise
+   */
+  async blockActorInstanceWide(actor: string): Promise<{ blockedActor: BlockedActor; created: boolean }> {
+    if (!this.activityPubInterface) {
+      throw new Error('ActivityPubInterface is required for blockActorInstanceWide');
+    }
+    return this.activityPubInterface.blockActorInstanceWide(actor);
+  }
+
+  /**
+   * Lists the actors blocked instance-wide, newest first. The caller must be an
+   * administrator; this does not check it.
+   *
+   * @param page - Page number, from 1
+   * @param pageSize - Blocks per page, at most 100
+   */
+  async listInstanceBlockedActors(page?: number, pageSize?: number): Promise<BlockedActorListResult> {
+    if (!this.activityPubInterface) {
+      throw new Error('ActivityPubInterface is required for listInstanceBlockedActors');
+    }
+    return this.activityPubInterface.listInstanceBlockedActors(page, pageSize);
+  }
+
+  /**
+   * Lifts an instance-wide block. A calendar's own block of the actor stays.
+   * The caller must be an administrator; this does not check it.
+   *
+   * @param blockId - Id of the block
+   * @throws {BlockedActorNotFoundError} If there is no such instance-wide block
+   */
+  async unblockActorInstanceWide(blockId: string): Promise<void> {
+    if (!this.activityPubInterface) {
+      throw new Error('ActivityPubInterface is required for unblockActorInstanceWide');
+    }
+    return this.activityPubInterface.unblockActorInstanceWide(blockId);
   }
 }
 
