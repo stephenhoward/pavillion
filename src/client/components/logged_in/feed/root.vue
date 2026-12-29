@@ -38,6 +38,8 @@ const state = reactive({
   isInitialized: false,
 });
 
+/** Whether the last load of the removed followers failed. */
+const removedLoadFailed = ref(false);
 const showAddCalendarModal = ref(false);
 const addCalendarTriggerRef = ref(null);
 
@@ -69,12 +71,14 @@ const activateTab = (tab) => {
  * fail the rest of the page load.
  */
 const loadRemovedFollowers = async (calendarId) => {
+  removedLoadFailed.value = false;
   try {
     await loadBlockedFollowers();
   }
   catch {
     // The composable has already logged the error.
     if (calendar.value?.id === calendarId) {
+      removedLoadFailed.value = true;
       toast.error(t('followers.error_load_removed'));
     }
   }
@@ -290,7 +294,10 @@ watch(calendarUrlName, async (next, prev) => {
         class="tab-panel"
         tabindex="0"
       >
-        <FollowersView :lists-loading="isLoadingFollowers || isLoadingBlocked" />
+        <FollowersView
+          :lists-loading="isLoadingFollowers || isLoadingBlocked"
+          :removed-load-failed="removedLoadFailed"
+        />
       </div>
     </template>
 

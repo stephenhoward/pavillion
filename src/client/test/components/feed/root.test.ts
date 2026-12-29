@@ -5,6 +5,7 @@ import { createPinia, setActivePinia, Pinia } from 'pinia';
 import { createMemoryHistory, createRouter, Router } from 'vue-router';
 import { mountComponent } from '@/client/test/lib/vue';
 import Root from '@/client/components/logged_in/feed/root.vue';
+import FollowersView from '@/client/components/logged_in/feed/followers.vue';
 import { useCalendarStore } from '@/client/stores/calendarStore';
 import { useFeedStore } from '@/client/stores/feedStore';
 import { Calendar } from '@/common/model/calendar';
@@ -204,6 +205,29 @@ describe('Feed Root', () => {
     await mountAt('/feed/first');
 
     expect(mockToastError).toHaveBeenCalledExactlyOnceWith('Could not load removed followers');
+  });
+
+  it('tells the followers view that the removed list failed, until the next load', async () => {
+    loadBlockedFollowers.withArgs('o1').rejects(new Error('network'));
+
+    const wrapper = await mountAt('/feed/first');
+    expect(wrapper.findComponent(FollowersView).props('removedLoadFailed')).toBe(true);
+
+    await router.push('/feed/second');
+    await flushPromises();
+    expect(wrapper.findComponent(FollowersView).props('removedLoadFailed')).toBe(false);
+  });
+
+  it('tells the followers view that the lists are loading until the removed list has loaded', async () => {
+    const blocked = deferred<[]>();
+    loadBlockedFollowers.returns(blocked.promise);
+
+    const wrapper = await mountAt('/feed/first');
+    expect(wrapper.findComponent(FollowersView).props('listsLoading')).toBe(true);
+
+    blocked.resolve([]);
+    await flushPromises();
+    expect(wrapper.findComponent(FollowersView).props('listsLoading')).toBe(false);
   });
 
   it('keeps the loading indicator until the second calendar loads when switched during the first load', async () => {

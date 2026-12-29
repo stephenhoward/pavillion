@@ -6,6 +6,8 @@ import type { FollowerRelationship } from '@/client/service/feed';
 defineProps<{
   follower: FollowerRelationship;
   disabled?: boolean;
+  /** Whether this row's own request is running: the button keeps focus, inert. */
+  busy?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -24,7 +26,7 @@ defineExpose({ focus: () => actionButton.value?.focus() });
 <template>
   <div class="follower-list-item">
     <div class="follower-info">
-      <div class="follower-info__name">{{ follower.calendarActorId }}</div>
+      <div class="follower-info__name"><bdi>{{ follower.calendarActorId }}</bdi></div>
     </div>
     <div class="follower-actions">
       <button
@@ -32,6 +34,7 @@ defineExpose({ focus: () => actionButton.value?.focus() });
         type="button"
         class="btn btn--sm btn--danger"
         :disabled="disabled"
+        :aria-disabled="busy ? 'true' : undefined"
         :aria-label="t('aria_remove_and_block', { follower: follower.calendarActorId })"
         @click="emit('removeAndBlock')"
       >
@@ -66,5 +69,10 @@ defineExpose({ focus: () => actionButton.value?.focus() });
 
 .follower-actions {
   @include admin-item-actions;
+
+  [aria-disabled="true"] {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
 }
 </style>

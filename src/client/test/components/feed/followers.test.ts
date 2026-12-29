@@ -1,12 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { flushPromises, mount, VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
-import { ref } from 'vue';
+import { nextTick, ref } from 'vue';
 import sinon from 'sinon';
 import i18next from 'i18next';
 import I18NextVue from 'i18next-vue';
 import Followers from '@/client/components/logged_in/feed/followers.vue';
 import enFeed from '@/client/locales/en/feed.json';
+import frFeed from '@/client/locales/fr/feed.json';
 import { RateLimitError } from '@/common/exceptions/report';
 import { BlockedActor } from '@/common/model/follow';
 import { useCalendarStore } from '@/client/stores/calendarStore';
@@ -50,6 +51,9 @@ describe('Followers Tab', () => {
         en: {
           feed: enFeed,
         },
+        fr: {
+          feed: frFeed,
+        },
       },
     });
   });
@@ -58,7 +62,7 @@ describe('Followers Tab', () => {
     sandbox.restore();
   });
 
-  it('should show empty state when there are no followers', () => {
+  it('shows the empty state when there are no followers', () => {
     const feedStore = useFeedStore();
     feedStore.followers = [];
     mockIsLoading.value = false;
@@ -83,7 +87,7 @@ describe('Followers Tab', () => {
     expect(buttons.length).toBe(0);
   });
 
-  it('should display list of followers with remote identifiers', async () => {
+  it('lists the followers with remote identifiers', async () => {
     const feedStore = useFeedStore();
 
     // Mock followers data
@@ -116,7 +120,7 @@ describe('Followers Tab', () => {
     expect(wrapper.text()).toContain('test-actor-2');
   });
 
-  it('should show loading state while fetching followers', () => {
+  it('shows the loading state while fetching followers', () => {
     const feedStore = useFeedStore();
     mockIsLoading.value = true;
     feedStore.followers = [];
@@ -133,6 +137,7 @@ describe('Followers Tab', () => {
 
   describe('removing, blocking and undoing', () => {
     let wrapper: VueWrapper;
+    const { showModal, close } = HTMLDialogElement.prototype;
 
     const follower = (id: string): FollowerRelationship => ({
       id,
@@ -168,6 +173,14 @@ describe('Followers Tab', () => {
       await dialogButton('Remove and block').trigger('click');
       await flushPromises();
     };
+    const status = () => wrapper.find('[role="status"]');
+    /** Makes a mocked request hang; the returned functions settle it. */
+    const hold = (mock: typeof mockBlockFollower) => {
+      let resolve = () => {};
+      let reject: (error: Error) => void = () => {};
+      mock.mockReturnValue(new Promise<void>((res, rej) => { resolve = res; reject = rej; }));
+      return { resolve, reject };
+    };
     const undo = async (id: string) => {
       await undoButton(id).trigger('click');
       await flushPromises();
@@ -195,6 +208,8 @@ describe('Followers Tab', () => {
 
     afterEach(() => {
       wrapper.unmount();
+      HTMLDialogElement.prototype.showModal = showModal;
+      HTMLDialogElement.prototype.close = close;
       vi.restoreAllMocks();
     });
 
@@ -326,18 +341,219 @@ describe('Followers Tab', () => {
       expect(undoButton('one').exists()).toBe(true);
     });
 
-    it('disables confirm and Undo while a request runs', async () => {
+    it('keeps focus on Confirm while the block saves, and ignores a second press', async () => {
       await mountLists(['one'], ['gone-1']);
-      let finish = () => {};
-      mockBlockFollower.mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+      const request = hold(mockBlockFollower);
+      await removeButton('one').trigger('click');
+      const confirmButton = dialogButton('Remove and block');
+      (confirmButton.element as HTMLElement).focus();
 
-      await confirm('one');
+      await confirmButton.trigger('click');
+      await confirmButton.trigger('click');
 
-      expect(dialogButton('Remove and block').attributes('disabled')).toBeDefined();
+      expect(mockBlockFollower).toHaveBeenCalledOnce();
+      expect(confirmButton.attributes('aria-disabled')).toBe('true');
+      expect(confirmButton.attributes('disabled')).toBeUndefined();
+      expect(document.activeElement).toBe(confirmButton.element);
       expect(undoButton('gone-1').attributes('disabled')).toBeDefined();
-      finish();
+
+      request.resolve();
       await flushPromises();
       expect(undoButton('gone-1').attributes('disabled')).toBeUndefined();
+    });
+
+    it('runs one request while an Undo saves, and keeps focus on its button', async () => {
+      await mountLists(['one'], ['gone-1', 'gone-2']);
+      const request = hold(mockUnblockFollower);
+
+      await undoButton('gone-1').trigger('click');
+      await undoButton('gone-1').trigger('click');
+      await undoButton('gone-2').trigger('click');
+      await removeButton('one').trigger('click');
+
+      expect(mockUnblockFollower).toHaveBeenCalledExactlyOnceWith('gone-1');
+      expect(wrapper.find('dialog').exists()).toBe(false);
+      expect(undoButton('gone-1').attributes('aria-disabled')).toBe('true');
+      expect(undoButton('gone-1').attributes('disabled')).toBeUndefined();
+      expect(undoButton('gone-2').attributes('disabled')).toBeDefined();
+      expect(removeButton('one').attributes('disabled')).toBeDefined();
+      expect(document.activeElement).toBe(undoButton('gone-1').element);
+
+      request.resolve();
+      await flushPromises();
+      expect(undoButton('gone-2').attributes('disabled')).toBeUndefined();
+    });
+
+    describe('closing the dialog while the block saves', () => {
+      const closeMidRequest = async () => {
+        const request = hold(mockBlockFollower);
+        await confirm('one');
+        await wrapper.find('dialog').trigger('keydown', { key: 'Escape' });
+        await flushPromises();
+        return request;
+      };
+
+      it('returns focus to the row, which cannot reopen the dialog', async () => {
+        await mountLists(['one', 'two'], []);
+        const request = await closeMidRequest();
+
+        expect(wrapper.find('dialog').exists()).toBe(false);
+        expect(removeButton('one').attributes('disabled')).toBeUndefined();
+        expect(document.activeElement).toBe(removeButton('one').element);
+
+        await removeButton('one').trigger('click');
+        expect(wrapper.find('dialog').exists()).toBe(false);
+
+        request.resolve();
+        await flushPromises();
+      });
+
+      it('still completes the block, and moves focus on', async () => {
+        await mountLists(['one', 'two'], []);
+        const request = await closeMidRequest();
+
+        useFeedStore().removeFollower('one');
+        useFeedStore().addBlockedFollower(block('one'));
+        request.resolve();
+        await flushPromises();
+
+        expect(mockLoadFollowers).toHaveBeenCalledOnce();
+        expect(removeButton('one').exists()).toBe(false);
+        expect(undoButton('one').attributes('disabled')).toBeUndefined();
+        expect(document.activeElement).toBe(removeButton('two').element);
+        expect(status().text()).toContain('https://remote.example/one');
+      });
+
+      it('still reports a failure, with focus on the row', async () => {
+        await mountLists(['one', 'two'], []);
+        const request = await closeMidRequest();
+
+        request.reject(new Error('nope'));
+        await flushPromises();
+
+        expect(mockToastError).toHaveBeenCalledExactlyOnceWith('Could not remove and block this follower');
+        expect(document.activeElement).toBe(removeButton('one').element);
+        expect(removeButton('one').attributes('aria-disabled')).toBeUndefined();
+      });
+    });
+
+    it('announces a block and an Undo in a status region that is already mounted', async () => {
+      await mountLists(['one'], []);
+      const region = status().element;
+      expect(status().text()).toBe('');
+
+      await confirm('one');
+      expect(status().text()).toBe('https://remote.example/one was removed and blocked.');
+
+      await undo('one');
+      expect(status().text()).toBe('one@remote.example can follow this calendar again.');
+      expect(status().element).toBe(region);
+    });
+
+    it('announces nothing when a block fails', async () => {
+      await mountLists(['one'], []);
+      mockBlockFollower.mockRejectedValue(new Error('nope'));
+      await confirm('one');
+      expect(status().text()).toBe('');
+    });
+
+    it.each([
+      ['block', mockBlockFollower, () => confirm('one')],
+      ['undo', mockUnblockFollower, () => undo('gone-1')],
+    ])('ignores a failed %s once the calendar was switched', async (_name, mock, act) => {
+      await mountLists(['one'], ['gone-1']);
+      const request = hold(mock);
+      await act();
+
+      useCalendarStore().selectedCalendarId = 'calendar-2';
+      useFeedStore().setFollowers([follower('other')]);
+      useFeedStore().setBlockedFollowers([block('other-gone')]);
+      await flushPromises();
+      request.reject(new Error('nope'));
+      await flushPromises();
+
+      expect(mockToastError).not.toHaveBeenCalled();
+      expect(mockLoadFollowers).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(document.body);
+      expect(removeButton('other').attributes('disabled')).toBeUndefined();
+    });
+
+    it('reports no failed reload once the calendar was switched', async () => {
+      await mountLists(['one'], []);
+      const reload = hold(mockLoadFollowers);
+      await confirm('one');
+
+      useCalendarStore().selectedCalendarId = 'calendar-2';
+      reload.reject(new Error('nope'));
+      await flushPromises();
+
+      expect(mockToastError).not.toHaveBeenCalled();
+      expect(status().text()).toBe('');
+    });
+
+    it('leaves focus alone when the user moved it during the request', async () => {
+      await mountLists(['one'], ['gone-1', 'gone-2']);
+      const request = hold(mockUnblockFollower);
+      await undo('gone-1');
+      (heading().element as HTMLElement).focus();
+
+      useFeedStore().removeBlockedFollower('gone-1');
+      request.resolve();
+      await flushPromises();
+
+      expect(undoButton('gone-2').exists()).toBe(true);
+      expect(document.activeElement).toBe(heading().element);
+    });
+
+    it('keeps the rows on screen while the followers reload', async () => {
+      await mountLists(['one'], []);
+      mockIsLoading.value = true;
+      await nextTick();
+      expect(removeButton('one').exists()).toBe(true);
+      expect(wrapper.text()).not.toContain('Loading followers');
+    });
+
+    it('hides the empty text while the page loads the lists', async () => {
+      await mountLists([], [], { listsLoading: true });
+      expect(wrapper.text()).not.toContain('You have not removed any followers');
+    });
+
+    it('shows the load error, not the empty text, when the removed list failed to load', async () => {
+      await mountLists([], [], { removedLoadFailed: true });
+      expect(wrapper.text()).toContain('Could not load removed followers');
+      expect(wrapper.text()).not.toContain('You have not removed any followers');
+    });
+
+    it('renders both lists as lists', async () => {
+      await mountLists(['one', 'two'], ['gone-1']);
+      const lists = wrapper.findAll('ul[role="list"]');
+      expect(lists.map((list) => list.findAll(':scope > li').length)).toEqual([2, 1]);
+    });
+
+    it('follows a language change in the removal date', async () => {
+      await mountLists([], ['gone-1']);
+      await i18next.changeLanguage('fr');
+      await flushPromises();
+      expect(wrapper.text()).toMatch(/Retiré le (30 nov\.|[12] déc\.) 2026/);
+    });
+
+    it('renders markup in a remote name as text', async () => {
+      const name = '<img src=x onerror=alert(1)>';
+      await mountLists([], []);
+      useFeedStore().setFollowers([{ ...follower('one'), calendarActorId: name }]);
+      const blocked = block('gone-1');
+      blocked.actorIdentifier = name;
+      useFeedStore().setBlockedFollowers([blocked]);
+      await flushPromises();
+
+      const [remove, undoControl] = wrapper.findAll('li button');
+      await remove.trigger('click');
+
+      expect(wrapper.findAll('li bdi').map((bdi) => bdi.text())).toEqual([name, name]);
+      expect(remove.attributes('aria-label')).toBe(`Remove and block ${name}`);
+      expect(undoControl.attributes('aria-label')).toBe(`Undo removing ${name}`);
+      expect(wrapper.find('dialog bdi').text()).toBe(name);
+      expect(wrapper.find('img').exists()).toBe(false);
     });
 
     it('disables block and Undo while the page loads the lists', async () => {

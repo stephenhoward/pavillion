@@ -1,20 +1,21 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useTranslation } from 'i18next-vue';
-import i18next from 'i18next';
 import { DateTime } from 'luxon';
 import type { BlockedActor } from '@/common/model/follow';
 
 const props = defineProps<{
   blockedFollower: BlockedActor;
   disabled?: boolean;
+  /** Whether this row's own request is running: the button keeps focus, inert. */
+  busy?: boolean;
 }>();
 
 const emit = defineEmits<{
   undo: [];
 }>();
 
-const { t } = useTranslation('feed', {
+const { t, i18next } = useTranslation('feed', {
   keyPrefix: 'followers',
 });
 
@@ -31,7 +32,7 @@ defineExpose({ focus: () => actionButton.value?.focus() });
 <template>
   <div class="blocked-follower-list-item">
     <div class="blocked-follower-info">
-      <div class="blocked-follower-info__name">{{ blockedFollower.actorIdentifier }}</div>
+      <div class="blocked-follower-info__name"><bdi>{{ blockedFollower.actorIdentifier }}</bdi></div>
       <div class="blocked-follower-info__meta">{{ t('blocked_on', { date: blockedDate }) }}</div>
     </div>
     <div class="blocked-follower-actions">
@@ -40,6 +41,7 @@ defineExpose({ focus: () => actionButton.value?.focus() });
         type="button"
         class="btn btn--sm btn--secondary"
         :disabled="disabled"
+        :aria-disabled="busy ? 'true' : undefined"
         :aria-label="t('aria_undo', { follower: blockedFollower.actorIdentifier })"
         @click="emit('undo')"
       >
@@ -74,5 +76,10 @@ defineExpose({ focus: () => actionButton.value?.focus() });
 
 .blocked-follower-actions {
   @include admin-item-actions;
+
+  [aria-disabled="true"] {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
 }
 </style>
