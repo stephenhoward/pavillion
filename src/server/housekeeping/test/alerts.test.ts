@@ -125,7 +125,7 @@ describe('AlertsService', () => {
   beforeEach(() => {
     sandbox = sinon.createSandbox();
     mockEmailInterface = new EmailInterface();
-    sendEmailStub = sandbox.stub(mockEmailInterface, 'sendEmail').resolves(null);
+    sendEmailStub = sandbox.stub(mockEmailInterface, 'sendEmail').resolves({ messageId: '<test>' });
 
     logCalls.length = 0;
     renderFailure.error = null;
@@ -181,6 +181,24 @@ describe('AlertsService', () => {
       sendEmailStub.rejects(new Error('SMTP not configured'));
 
       expect(await service.sendDiskWarning(85.3, 80, 90)).toBe(0);
+    });
+
+    it('returns 0 and logs the none-reached error when the transport refuses every send', async () => {
+      sendEmailStub.resolves(null);
+
+      expect(await service.sendDiskWarning(85.3, 80, 90)).toBe(0);
+      expect(logCalls.filter(([level]) => level === 'error').map(call => call[1])).toEqual([
+        { alertLevel: 'warning', percentageUsed: 85.3, attempted: 3 },
+      ]);
+    });
+
+    it('does not count an administrator whose send the transport refused', async () => {
+      sendEmailStub.onSecondCall().resolves(null);
+
+      expect(await service.sendDiskWarning(85.3, 80, 90)).toBe(2);
+      expect(logCalls.filter(([level]) => level === 'warn').map(call => call[1])).toContainEqual(
+        { alertLevel: 'warning', failed: 1, attempted: 3 },
+      );
     });
 
     it('returns 0 and sends nothing when there are no administrators', async () => {
@@ -490,8 +508,8 @@ describe('AlertsService', () => {
     it('should not abort the loop when one admin send fails', async () => {
       // First call rejects, subsequent calls succeed
       sendEmailStub.onFirstCall().rejects(new Error('SMTP rejected for admin1'));
-      sendEmailStub.onSecondCall().resolves(null);
-      sendEmailStub.onThirdCall().resolves(null);
+      sendEmailStub.onSecondCall().resolves({ messageId: '<test>' });
+      sendEmailStub.onThirdCall().resolves({ messageId: '<test>' });
 
       await expect(
         service.sendBackupFailed(backupType, filename, errorMessage, occurredAt),
@@ -513,6 +531,17 @@ describe('AlertsService', () => {
       await expect(
         service.sendBackupFailed(backupType, filename, errorMessage, occurredAt),
       ).resolves.not.toThrow();
+    });
+
+    it('logs an error, not a sent line, when the transport refuses every send', async () => {
+      sendEmailStub.resolves(null);
+
+      await service.sendBackupFailed(backupType, filename, errorMessage, occurredAt);
+
+      expect(logCalls.filter(([level]) => level === 'error').map(call => call.slice(1))).toEqual([
+        [{ totalAdmins: 3, backupType, filename }, 'Backup failed alert reached no administrator'],
+      ]);
+      expect(logCalls.filter(([level]) => level === 'info')).toEqual([]);
     });
 
     it('should skip sending if no admins found', async () => {
