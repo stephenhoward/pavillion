@@ -61,6 +61,23 @@ function isEmptyLocation(location: EventLocation): boolean {
 }
 
 /**
+ * Normalizes an event, in place, to the form it is sent to the server in.
+ *
+ * An empty location becomes null: the form gives new events an empty
+ * EventLocation for UI binding, but the server rejects empty location objects
+ * with a 500 error.
+ *
+ * @param event - The event to normalize; pass a copy to leave the original as is
+ * @returns The same event
+ */
+export function normalizeEventForSave(event: CalendarEvent): CalendarEvent {
+  if (event.location && isEmptyLocation(event.location)) {
+    event.location = null;
+  }
+  return event;
+}
+
+/**
  * Composable for event editor core functionality
  *
  * Handles mode determination, event initialization, loading, and saving.
@@ -444,12 +461,7 @@ export function useEventEditor(defaultLanguage: string = 'en') {
         model.locationId = state.event.locationId;
       }
 
-      // Nullify empty location objects to prevent sending empty data to the server.
-      // The form initializes events with an empty EventLocation for UI binding,
-      // but the server rejects empty location objects with a 500 error.
-      if (model.location && isEmptyLocation(model.location)) {
-        model.location = null;
-      }
+      normalizeEventForSave(model);
 
       // Save the event
       const savedEvent = await eventService.saveEvent(model);
