@@ -1135,6 +1135,38 @@ describe('ProcessInboxService - Follow Activity Processing', () => {
         expect(rejectionSpy).not.toHaveBeenCalled();
       });
 
+      // ap_event_object.attributed_to is VARCHAR(255)
+      const sameHostActorOfLength = (length: number): string => {
+        const prefix = `https://${OBJECT_HOST}/users/`;
+        return prefix + 'a'.repeat(length - prefix.length);
+      };
+
+      it('should reject an Announce whose only attributedTo will not fit the column', async () => {
+        const apObjectId = await announce({ attributedTo: sameHostActorOfLength(256) });
+        await expectRejected(apObjectId);
+      });
+
+      it('should skip an over-long attributedTo in favour of one that fits', async () => {
+        const apObjectId = await announce({ attributedTo: [sameHostActorOfLength(256), SAME_HOST_PERSON] });
+
+        expect(await storedAttribution(apObjectId)).toBe(SAME_HOST_PERSON);
+        expect(addRemoteEventStub.calledOnce).toBe(true);
+        expect(rejectionSpy).not.toHaveBeenCalled();
+      });
+
+      it('should reject an Announce with no attributedTo from an over-long announcer', async () => {
+        const apObjectId = await announce({}, { actor: sameHostActorOfLength(256) });
+        await expectRejected(apObjectId);
+      });
+
+      it('should store an attributedTo that exactly fills the column', async () => {
+        const actor = sameHostActorOfLength(255);
+        const apObjectId = await announce({ attributedTo: actor });
+
+        expect(await storedAttribution(apObjectId)).toBe(actor);
+        expect(addRemoteEventStub.calledOnce).toBe(true);
+      });
+
       it('should pass the pinned attribution to parseInboundEvent so a hidden schedule survives', async () => {
         // The raw array fails the origin gate (no parseable host); only the
         // pinned same-host value lets hideFromPublic through.

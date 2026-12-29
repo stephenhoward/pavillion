@@ -959,6 +959,9 @@ class ProcessInboxService {
     return candidates;
   }
 
+  /** Length of the `ap_event_object.attributed_to` column, VARCHAR(255). */
+  private static readonly ATTRIBUTED_TO_MAX_LENGTH = 255;
+
   /**
    * Picks the author to record for an object fetched on an Announce, pinned
    * to the host that served the object. The trust anchor is the fetch
@@ -967,6 +970,8 @@ class ProcessInboxService {
    * significant.
    *
    * - A body whose own `id` names another host yields null.
+   * - A URI longer than the `attributed_to` column holds is unusable, like
+   *   one on another host.
    * - With no `attributedTo` (absent or null), the announcer is used if it is
    *   a valid actor URI on the object host. `announcer` is the verified sender
    *   on every path that reaches `processShareEvent`, so this bounds the stored
@@ -995,8 +1000,22 @@ class ProcessInboxService {
     if (!objectHost) {
       return null;
     }
-    const onObjectHost = (uri: string): boolean =>
-      validateActorUriProtocol(uri) && hostOf(uri) === objectHost;
+    let overLongLength: number | undefined;
+    const onObjectHost = (uri: string): boolean => {
+      if (!validateActorUriProtocol(uri) || hostOf(uri) !== objectHost) {
+        return false;
+      }
+      if (uri.length > ProcessInboxService.ATTRIBUTED_TO_MAX_LENGTH) {
+        overLongLength ??= uri.length;
+        return false;
+      }
+      return true;
+    };
+    const warnIfOverLong = (): void => {
+      if (overLongLength !== undefined) {
+        logger.warn({ apObjectId, length: overLongLength }, '[INBOX] Skipping actor URI too long to store as attributed_to');
+      }
+    };
 
     if (remoteData.id !== undefined && remoteData.id !== null
       && (typeof remoteData.id !== 'string' || hostOf(remoteData.id) !== objectHost)) {
@@ -1004,12 +1023,15 @@ class ProcessInboxService {
     }
 
     if (remoteData.attributedTo === undefined || remoteData.attributedTo === null) {
-      return onObjectHost(announcer) ? announcer : null;
+      const usable = onObjectHost(announcer);
+      warnIfOverLong();
+      return usable ? announcer : null;
     }
 
     const kept = this.attributedToCandidates(remoteData.attributedTo)
       .map((uri) => uri.trim())
       .filter(onObjectHost);
+    warnIfOverLong();
     if (kept.includes(announcer)) {
       return announcer;
     }
