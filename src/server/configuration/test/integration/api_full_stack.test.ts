@@ -5,6 +5,7 @@ import request from 'supertest';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 import AccountService from '@/server/accounts/service/account';
 import ConfigurationInterface from '@/server/configuration/interface';
+import ServiceSettings from '@/server/configuration/service/settings';
 import SetupInterface from '@/server/setup/interface';
 
 describe('Configuration site API — full stack', () => {
@@ -147,6 +148,59 @@ describe('Configuration site API — full stack', () => {
       // but we are specifically asserting that the body-size cap doesn't
       // prematurely 413 on legitimate content.
       expect(response.status).not.toBe(413);
+    });
+  });
+
+  describe('POST /api/config/v1/site language settings', () => {
+    const save = (body: object) => request(env.app)
+      .post('/api/config/v1/site')
+      .set('Authorization', 'Bearer ' + adminAuthKey)
+      .send(body);
+    const load = async () => (await request(env.app).get('/api/config/v1/site')).body;
+
+    it('turns off a forced language with forceLanguage: null, also after a restart', async () => {
+      expect((await save({ enabledLanguages: ['en', 'es'], forceLanguage: 'es' })).status).toBe(200);
+      expect((await load()).forceLanguage).toBe('es');
+
+      const response = await save({ enabledLanguages: ['en', 'es'], forceLanguage: null });
+
+      expect(response.status).toBe(200);
+      expect((await load()).forceLanguage).toBeNull();
+
+      // Drop the cached instance so settings are re-read from the database
+      (ServiceSettings as unknown as { instance?: ServiceSettings }).instance = undefined;
+      expect((await load()).forceLanguage).toBeNull();
+    });
+
+    it('changes nothing when a later key-value setting is invalid', async () => {
+      expect((await save({ enabledLanguages: ['en'], forceLanguage: 'en', instanceDescription: { en: 'Before' } })).status).toBe(200);
+      const before = await load();
+
+      const response = await save({
+        instanceDescription: { en: 'After' },
+        instancePolicy: { en: 'After policy' },
+        enabledLanguages: ['en', 'es'],
+        forceLanguage: 'not-a-language',
+      });
+
+      expect(response.status).toBe(400);
+      expect(response.body.error).toContain('forceLanguage');
+      expect(await load()).toEqual(before);
+    });
+
+    it('changes nothing when the instance policy is invalid', async () => {
+      expect((await save({ instanceDescription: { en: 'Before' } })).status).toBe(200);
+      const before = await load();
+
+      const response = await save({
+        instanceDescription: { en: 'After' },
+        instancePolicy: { en: '<script>alert(1)</script>' },
+        forceLanguage: null,
+      });
+
+      expect(response.status).toBe(400);
+      expect(response.body.error).toContain('instancePolicy');
+      expect(await load()).toEqual(before);
     });
   });
 });

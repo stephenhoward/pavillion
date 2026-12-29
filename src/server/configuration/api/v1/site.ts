@@ -41,6 +41,13 @@ export default class SiteRouteHandlers {
 
   async updateSettings(req: Request, res: Response): Promise<void> {
     try {
+      // Check every value before writing any, so a rejected request changes nothing
+      const invalidKey = this.findInvalidSetting(req.body);
+      if (invalidKey) {
+        res.status(400).json({ error: 'Invalid value for setting: "' + invalidKey + '"' });
+        return;
+      }
+
       // Handle instanceDescription separately via its dedicated content table
       if (req.body.instanceDescription !== undefined) {
         const success = await this.service.setInstanceDescription(req.body.instanceDescription);
@@ -65,11 +72,7 @@ export default class SiteRouteHandlers {
         if (!ALLOWED_SETTINGS.has(key)) {
           continue;
         }
-        const rawValue = req.body[key];
-        // Serialize complex values (arrays) to JSON strings for storage
-        const value = JSON_SETTINGS.has(key)
-          ? JSON.stringify(rawValue)
-          : rawValue;
+        const value = this.toStoredValue(key, req.body[key]);
         const success = await this.service.setSetting(key, value);
         if (!success) {
           res.status(400).json({ error: 'Invalid value for setting: "' + key + '"' });
@@ -85,5 +88,28 @@ export default class SiteRouteHandlers {
       res.status(500).json({ error: 'Internal server error' });
       return;
     }
+  }
+
+  /**
+   * Returns the name of the first invalid setting in the request body, if any.
+   */
+  private findInvalidSetting(body: Request['body']): string | undefined {
+    if (body.instanceDescription !== undefined && !this.service.isValidInstanceDescription(body.instanceDescription)) {
+      return 'instanceDescription';
+    }
+    if (body.instancePolicy !== undefined && !this.service.isValidInstancePolicy(body.instancePolicy)) {
+      return 'instancePolicy';
+    }
+    for (const key in body) {
+      if (ALLOWED_SETTINGS.has(key) && !this.service.isValidSetting(key, this.toStoredValue(key, body[key]))) {
+        return key;
+      }
+    }
+    return undefined;
+  }
+
+  // Serialize complex values (arrays) to JSON strings for storage
+  private toStoredValue(key: string, rawValue: any) {
+    return JSON_SETTINGS.has(key) ? JSON.stringify(rawValue) : rawValue;
   }
 }

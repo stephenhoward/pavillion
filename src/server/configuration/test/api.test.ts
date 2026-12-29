@@ -255,10 +255,10 @@ describe('Site API', () => {
 
       const response = await request(testApp(router))
         .post('/handler')
-        .send({ instancePolicy: { en: '# Community guidelines' } });
+        .send({ instancePolicy: { en: '## Community guidelines' } });
 
       expect(response.status).toBe(200);
-      expect(mockPolicyStub.calledWith({ en: '# Community guidelines' })).toBe(true);
+      expect(mockPolicyStub.calledWith({ en: '## Community guidelines' })).toBe(true);
     });
 
     it('should return 400 when instancePolicy validation fails', async () => {
@@ -283,10 +283,10 @@ describe('Site API', () => {
 
       const response = await request(testApp(router))
         .post('/handler')
-        .send({ instancePolicy: { en: '# EN', es: '# ES' } });
+        .send({ instancePolicy: { en: '## EN', es: '## ES' } });
 
       expect(response.status).toBe(200);
-      expect(mockPolicyStub.calledWith({ en: '# EN', es: '# ES' })).toBe(true);
+      expect(mockPolicyStub.calledWith({ en: '## EN', es: '## ES' })).toBe(true);
     });
   });
 });
