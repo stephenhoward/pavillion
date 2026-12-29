@@ -1,4 +1,5 @@
 import { test, expect, APIRequestContext, Page } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import axios from 'axios';
 import { DateTime } from 'luxon';
 import { startTestServer, TestEnvironment } from './helpers/test-server';
@@ -205,7 +206,43 @@ test.describe('Public Calendar', () => {
     await expect(page.locator('h1.event-title')).toHaveText(eventTitle, { timeout: 10000 });
     await expect(page).toHaveTitle(`${eventTitle} | Pavillion`, { timeout: 10000 });
   });
+
+  // Only a visitor who cannot edit the calendar is shown the report link. The
+  // scan is scoped to it: accent-coloured text on these pages is a separate matter.
+  for (const colorScheme of ['light', 'dark'] as const) {
+    test(`should keep the report link readable in the ${colorScheme} theme`, async ({ page }) => {
+      const eventLink = page.locator('li.day-event-item h3 a').first();
+      await expect(eventLink).toBeVisible({ timeout: 15000 });
+      const datedPath = (await eventLink.getAttribute('href'))!;
+      const datelessPath = datedPath.replace(new RegExp(`/${INSTANCE_SLUG_PATTERN}$`), '');
+      await page.emulateMedia({ colorScheme });
+
+      for (const path of [datedPath, datelessPath]) {
+        await page.goto(env.baseURL + path);
+        const reportLink = page.locator('.report-link');
+        await expect(reportLink).toBeVisible({ timeout: 10000 });
+        const restingColor = await reportLink.evaluate(el => getComputedStyle(el).color);
+        await expectReadableReportLink(page);
+
+        await reportLink.hover();
+        await expect(reportLink).not.toHaveCSS('color', restingColor);
+        // Let the colour transition finish before scanning.
+        await reportLink.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+        await expectReadableReportLink(page);
+      }
+    });
+  }
 });
+
+/** The report link was scanned for contrast and passed. */
+async function expectReadableReportLink(page: Page): Promise<void> {
+  const { violations, passes } = await new AxeBuilder({ page })
+    .include('.report-link')
+    .withRules(['color-contrast'])
+    .analyze();
+  expect(violations.flatMap(violation => violation.nodes.map(node => node.failureSummary))).toEqual([]);
+  expect(passes.map(pass => pass.id)).toEqual(['color-contrast']);
+}
 
 /**
  * A dated event link names the occurrence's start, so a link shared before
