@@ -5,6 +5,7 @@ import i18next from 'i18next';
 import { useModerationStore } from '@/client/stores/moderation-store';
 import LoadingMessage from '@/client/components/common/loading_message.vue';
 import Modal from '@/client/components/common/modal.vue';
+import BlockedFromFollowing from '@/client/components/admin/blocked-from-following.vue';
 import type { BlockedInstance } from '@/common/model/blocked_instance';
 
 const { t } = useTranslation('admin', {
@@ -391,6 +392,9 @@ function formatDate(dateString: string): string {
         </div>
       </Modal>
     </div>
+
+    <!-- Outside the chain above, so a failed instance list does not hide it. -->
+    <BlockedFromFollowing />
   </div>
 </template>
 

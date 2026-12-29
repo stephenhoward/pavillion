@@ -400,7 +400,7 @@
   },
   "federation": {
     "subtitle": "Gestiona la federación con otras instancias de Pavillion",
-    "blocked_instances_title": "Instancias bloqueadas",
+    "blocked_instances_title": "Bloqueos de federación",
     "info_text": "Las instancias bloqueadas no pueden enviar eventos a tu instancia ni recibirlos de ella. Los usuarios de instancias bloqueadas no podrán seguir calendarios en tu instancia.",
     "manage_blocked_link": "Gestionar instancias bloqueadas",
     "manage_blocked_description": "Visualiza y gestiona las instancias bloqueadas desde la configuración de moderación."
@@ -690,5 +690,36 @@
       "block_failed": "Error al bloquear la instancia",
       "unblock_failed": "Error al desbloquear la instancia"
     }
+  },
+  "blocked_from_following": {
+    "title": "Seguimiento bloqueado",
+    "help": "Impide que un actor, como un calendario o una persona de otro servidor, siga cualquier calendario de esta instancia. El bloqueo solo afecta al seguimiento: las demás actividades del mismo servidor siguen llegando.",
+    "input_label": "Identificador o URI de actor",
+    "input_help": "Introduce primero un identificador, como calendario@ejemplo.com. Si se rechaza, introduce la URI de actor. La dirección de una página de perfil o de calendario no es una URI de actor, y bloquearla no tiene ningún efecto.",
+    "add_button": "Bloquear seguimiento",
+    "adding": "Bloqueando…",
+    "loading": "Cargando actores bloqueados…",
+    "empty": "Ningún actor tiene bloqueado el seguimiento",
+    "blocked_on": "Bloqueado el {{date}}",
+    "unblock_button": "Desbloquear",
+    "aria_unblock": "Desbloquear {{actor}}",
+    "cancel_button": "Cancelar",
+    "confirm_block_title": "¿Bloquear este actor?",
+    "confirm_block_other_host": "{{handle}} lleva a un actor de otro servidor. El actor que se bloqueará es:",
+    "confirm_block_local": "{{handle}} no incluye el nombre de un servidor, así que designa un calendario de esta instancia. El actor que se bloqueará es:",
+    "confirm_unblock_title": "¿Desbloquear este actor?",
+    "confirm_unblock_message": "Este actor podrá volver a seguir calendarios de esta instancia. Los seguimientos que el bloqueo terminó no se restauran.",
+    "block_success": "Seguimiento bloqueado: {{actor}}",
+    "unblock_success": "Desbloqueado: {{actor}}",
+    "error_required": "Introduce un identificador o una URI de actor",
+    "error_invalid_identifier": "No es un identificador ni una URI de actor que se pueda bloquear. Si introdujiste un identificador, prueba con la URI de actor.",
+    "error_not_found": "No se encontró ningún actor con este identificador. Revisa cómo está escrito o introduce la URI de actor.",
+    "error_unreachable": "No se pudo contactar con el servidor de este identificador. Inténtalo más tarde o introduce la URI de actor.",
+    "error_not_supported": "El servidor de este identificador no admite ActivityPub.",
+    "error_profile_fetch": "El servidor no devolvió los datos de este actor. Inténtalo más tarde o introduce la URI de actor.",
+    "error_rate_limited": "Demasiados cambios en poco tiempo. Inténtalo más tarde.",
+    "error_block": "No se pudo bloquear el actor. Inténtalo de nuevo.",
+    "error_unblock": "No se pudo desbloquear el actor. Inténtalo de nuevo.",
+    "error_load": "No se pudo cargar la lista de actores bloqueados. Recarga la página para intentarlo de nuevo."
   }
 }

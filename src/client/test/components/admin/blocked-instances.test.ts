@@ -3,6 +3,7 @@ import { mount, VueWrapper } from '@vue/test-utils';
 import { createPinia } from 'pinia';
 import sinon from 'sinon';
 import BlockedInstances from '@/client/components/admin/blocked-instances.vue';
+import BlockedFromFollowing from '@/client/components/admin/blocked-from-following.vue';
 import { useModerationStore } from '@/client/stores/moderation-store';
 import { BlockedInstance } from '@/common/model/blocked_instance';
 
@@ -47,6 +48,7 @@ describe('BlockedInstances', () => {
       global: {
         plugins: [pinia],
         stubs: {
+          BlockedFromFollowing: true,
           LoadingMessage: {
             template: '<div class="loading-stub">{{ description }}</div>',
             props: ['description'],
@@ -98,6 +100,15 @@ describe('BlockedInstances', () => {
     expect(wrapper.find('.error-message').exists()).toBe(true);
     expect(wrapper.find('.error-message').text()).toContain('blocked_instances.load_error');
     expect(wrapper.find('.error-message').text()).toContain('"error":"Network error"');
+  });
+
+  it('should keep the section on blocked actors when the instance list fails to load', async () => {
+    moderationStore.blockingError = 'Network error';
+
+    await wrapper.vm.$nextTick();
+
+    expect(wrapper.find('.error-message').exists()).toBe(true);
+    expect(wrapper.findComponent(BlockedFromFollowing).exists()).toBe(true);
   });
 
   it('should mark both fields required and hide the asterisks from assistive technology', () => {

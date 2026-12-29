@@ -3,7 +3,22 @@ import axios from 'axios';
 import { Report, ReportCategory, ReportStatus } from '@/common/model/report';
 import type { ReporterType, AdminPriority } from '@/common/model/report';
 import { BlockedInstance } from '@/common/model/blocked_instance';
+import { BlockedActor } from '@/common/model/follow';
+import {
+  ActivityPubNotSupportedError,
+  BlockedActorNotFoundError,
+  InvalidRemoteCalendarIdentifierError,
+  RemoteCalendarNotFoundError,
+  RemoteDomainUnreachableError,
+  RemoteProfileFetchError,
+} from '@/common/exceptions/activitypub';
+import { RateLimitError } from '@/common/exceptions/report';
+import type ListResult from '@/client/service/list-result';
+import ModelService from '@/client/service/models';
 import { validateAndEncodeId, handleApiError } from '@/client/service/utils';
+
+/** Blocked actors requested per page; the most the server returns at once. */
+const BLOCKED_ACTORS_PAGE_SIZE = 100;
 
 /**
  * Filters for querying reports.
@@ -127,6 +142,13 @@ const errorMap: Record<string, new (...args: any[]) => Error> = {
   InvalidDomainError: class InvalidDomainError extends Error {
     constructor() { super('Domain must be a valid domain name'); this.name = 'InvalidDomainError'; }
   },
+  ActivityPubNotSupportedError,
+  BlockedActorNotFoundError,
+  InvalidRemoteCalendarIdentifierError,
+  RateLimitError,
+  RemoteCalendarNotFoundError,
+  RemoteDomainUnreachableError,
+  RemoteProfileFetchError,
 };
 
 /**
@@ -642,6 +664,68 @@ export default class ModerationService {
     }
     catch (error: unknown) {
       console.error('Error unblocking instance:', error);
+      handleApiError(error, errorMap);
+    }
+  }
+
+  // ──────────────────────────────────────────────────────────────
+  // Instance-wide follow blocks
+  // ──────────────────────────────────────────────────────────────
+
+  /**
+   * Fetches every actor blocked from following any calendar here. The server
+   * pages the list.
+   *
+   * @returns The blocks, newest first
+   */
+  async listBlockedActors(): Promise<BlockedActor[]> {
+    try {
+      const blockedActors: BlockedActor[] = [];
+      let page: ListResult | null = await ModelService.listModels(
+        `/api/v1/admin/moderation/follow-blocks?pageSize=${BLOCKED_ACTORS_PAGE_SIZE}`,
+        { dataKey: 'blockedActors' },
+      );
+      while (page) {
+        blockedActors.push(...page.items.map(item => BlockedActor.fromObject(item)));
+        page = await page.fetchNextPage();
+      }
+      return blockedActors;
+    }
+    catch (error: unknown) {
+      console.error('Error fetching blocked actors:', error);
+      handleApiError(error, errorMap);
+    }
+  }
+
+  /**
+   * Blocks an actor from following any calendar on this instance.
+   *
+   * @param actor - The actor's URI, or a name@domain handle
+   * @returns The block, which may already have existed
+   */
+  async blockActor(actor: string): Promise<BlockedActor> {
+    try {
+      const response = await axios.post('/api/v1/admin/moderation/follow-blocks', { actor });
+      return BlockedActor.fromObject(response.data);
+    }
+    catch (error: unknown) {
+      console.error('Error blocking actor:', error);
+      handleApiError(error, errorMap);
+    }
+  }
+
+  /**
+   * Lifts an instance-wide block. No follow is restored.
+   *
+   * @param blockId - The block ID
+   */
+  async unblockActor(blockId: string): Promise<void> {
+    try {
+      const encodedId = validateAndEncodeId(blockId, 'Block ID');
+      await axios.delete(`/api/v1/admin/moderation/follow-blocks/${encodedId}`);
+    }
+    catch (error: unknown) {
+      console.error('Error unblocking actor:', error);
       handleApiError(error, errorMap);
     }
   }

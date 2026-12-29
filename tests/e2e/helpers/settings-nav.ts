@@ -135,7 +135,7 @@ const ADMIN_LEAF_TITLES: Record<AdminLeaf, string> = {
   'calendars': 'Calendars',
   'moderation': 'Moderation',
   'moderation/settings': 'Moderation Settings',
-  'moderation/blocked-instances': 'Blocked Instances',
+  'moderation/blocked-instances': 'Federation blocks',
   'federation': 'Federation',
   'funding': 'Funding',
 };
