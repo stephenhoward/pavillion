@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import sinon from 'sinon';
-import { Transaction } from 'sequelize';
 import { v4 as uuidv4 } from 'uuid';
 import config from 'config';
 
@@ -47,7 +46,8 @@ import { EventNotFoundError } from '@/common/exceptions/calendar';
 import { CalendarEntity } from '@/server/calendar/entity/calendar';
 import { EventEmitter } from 'events';
 import CalendarInterface from '@/server/calendar/interface';
-import { failNextCommit, setupActivityPubSchema, teardownActivityPubSchema } from '@/server/common/test/helpers/database';
+import { canonicalActorUri } from '@/server/activitypub/helper/actor-uri';
+import { failNextCommit, stubActorFollowLock, setupActivityPubSchema, teardownActivityPubSchema } from '@/server/common/test/helpers/database';
 
 // Private members these tests stub; a rename fails under `tsc` instead of at runtime.
 type InboxInternals = {
@@ -455,22 +455,22 @@ describe('ProcessInboxService - Follow Activity Processing', () => {
         expect(followed).toEqual([]);
       });
 
-      // SQLite ignores row locks, so this checks the request and its order only.
-      it("is checked again after locking the follower's actor row", async () => {
-        const findActor = sandbox.spy(CalendarActorEntity, 'findByPk');
+      // The tests run on SQLite, which has no such lock, so this checks the
+      // request and its order only.
+      it('is checked again after locking the canonical URI', async () => {
+        const lock = stubActorFollowLock(sandbox);
         const checkBlocks = sandbox.spy(BlockedActorEntity, 'count');
         const storeFollower = sandbox.spy(FollowerCalendarEntity, 'create');
 
         await inboxService.processFollowAccount(testCalendar, followFrom(BLOCKED_URI));
 
-        const actor = await CalendarActorEntity.findOne({ where: { actor_uri: BLOCKED_URI } });
-        const locking = findActor.getCalls().filter(call => call.args[1]?.lock === Transaction.LOCK.NO_KEY_UPDATE);
-        expect(locking.map(call => call.args[0])).toEqual([actor!.id]);
-        const transaction = locking[0].args[1]?.transaction;
+        expect(lock.callCount).toBe(1);
+        const { bind, transaction } = lock.firstCall.args[1] as any;
+        expect(bind).toEqual([canonicalActorUri(BLOCKED_URI)]);
         expect(transaction).toBeTruthy();
         expect(checkBlocks.callCount).toBe(2);
         expect(checkBlocks.secondCall.args[0]?.transaction).toBe(transaction);
-        expect(locking[0].calledBefore(checkBlocks.secondCall)).toBe(true);
+        expect(lock.firstCall.calledBefore(checkBlocks.secondCall)).toBe(true);
         expect(storeFollower.callCount).toBe(1);
         expect(storeFollower.firstCall.args[1]?.transaction).toBe(transaction);
       });

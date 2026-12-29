@@ -1,5 +1,5 @@
 import { EventEmitter } from "events";
-import { Op, Transaction } from 'sequelize';
+import { Op } from 'sequelize';
 import config from 'config';
 import axios from 'axios';
 
@@ -22,6 +22,7 @@ import RejectActivity from "@/server/activitypub/model/action/reject";
 import db from "@/server/common/entity/db";
 import CalendarInterface from "@/server/calendar/interface";
 import { actorUriToIdentifier, canonicalActorUri } from "@/server/activitypub/helper/actor-uri";
+import { lockActorFollows } from "@/server/activitypub/helper/blocked-actor";
 import { addToOutbox as addToOutboxHelper } from "@/server/activitypub/helper/outbox";
 import { findOrCreateLocalEventObject } from "@/server/activitypub/helper/local-event-object";
 import { sanitizePeerPageUrl } from "@/server/activitypub/helper/url-sanitizer";
@@ -52,6 +53,9 @@ const MAX_BLOCKED_ACTORS_PAGE_SIZE = 100;
 
 /** How many blocked actors a page lists unless asked otherwise. */
 const DEFAULT_BLOCKED_ACTORS_PAGE_SIZE = 50;
+
+/** The longest actor URI a block can store: the width of ap_blocked_actor.actor_uri. */
+const MAX_ACTOR_URI_LENGTH = 255;
 
 /** Truncates a paging value to an integer of at least 1, or the fallback when it has none. */
 function toPagingInteger(value: number, fallback: number): number {
@@ -701,16 +705,77 @@ class ActivityPubService {
    */
   async unblockFollower(account: Account, calendar: Calendar, blockId: string): Promise<void> {
     await this.assertCanModifyCalendar(account, calendar);
+    await this.removeBlock(blockId, calendar.id);
+    logger.info({ calendarId: calendar.id, blockId }, 'Unblocked a follower');
+  }
 
+  /**
+   * Keeps an actor from following any calendar on this instance, those created
+   * later included, and ends every follow it has here with a Reject each. The
+   * caller must be an administrator; this does not check it.
+   *
+   * @param actor - The actor's URI, or a calendar's name@domain handle
+   * @returns The block, and whether this call created it
+   * @throws {InvalidRemoteCalendarIdentifierError} If the input is neither, or
+   *   names a URI no accepted actor can have
+   * @throws {RemoteCalendarNotFoundError} If the handle names no calendar
+   * @throws {RemoteDomainUnreachableError} If the handle's domain cannot be reached
+   * @throws {ActivityPubNotSupportedError} If the handle has no ActivityPub actor
+   * @throws {RemoteProfileFetchError} If looking up the handle fails otherwise
+   */
+  async blockActorInstanceWide(actor: string): Promise<{ blockedActor: BlockedActor; created: boolean }> {
+    const input = actor.trim();
+    const actorUri = URL.canParse(input) ? input : (await this.lookupRemoteCalendar(input)).actorUrl;
+    const canonicalUri = canonicalActorUri(actorUri);
+    // An inbound actor with a query is never accepted, so blocking one would
+    // look like it worked and refuse nothing.
+    if (!canonicalUri || canonicalUri.includes('?') || canonicalUri.length > MAX_ACTOR_URI_LENGTH) {
+      throw new InvalidRemoteCalendarIdentifierError('Not the address of an actor that can be blocked');
+    }
+
+    return this.blockActor(canonicalUri, null);
+  }
+
+  /**
+   * Lists the actors blocked instance-wide, newest first. Calendars' own blocks
+   * are not included. The caller must be an administrator; this does not check it.
+   *
+   * @param page - Page number, from 1. A value that is not a number means 1
+   * @param pageSize - Blocks per page, 1 to 100. A value that is not a number means 50
+   */
+  async listInstanceBlockedActors(
+    page: number = 1,
+    pageSize: number = DEFAULT_BLOCKED_ACTORS_PAGE_SIZE,
+  ): Promise<BlockedActorListResult> {
+    return this.listBlockedActors(null, page, pageSize);
+  }
+
+  /**
+   * Lifts an instance-wide block. Nothing is sent, no follow is restored, and a
+   * calendar's own block of the same actor stays in force. The caller must be
+   * an administrator; this does not check it.
+   *
+   * @param blockId - Id of the block
+   * @throws {BlockedActorNotFoundError} If there is no such instance-wide block
+   */
+  async unblockActorInstanceWide(blockId: string): Promise<void> {
+    await this.removeBlock(blockId, null);
+    logger.info({ blockId }, 'Lifted an instance-wide block of an actor');
+  }
+
+  /**
+   * Deletes a block of a calendar, or of the instance when null.
+   *
+   * @throws {BlockedActorNotFoundError} If that scope has no such block
+   */
+  private async removeBlock(blockId: string, calendarId: string | null): Promise<void> {
     // PostgreSQL errors on comparing a UUID column to any other text.
     const removed = isValidUuidV4(blockId)
-      ? await BlockedActorEntity.destroy({ where: { id: blockId, calendar_id: calendar.id } })
+      ? await BlockedActorEntity.destroy({ where: { id: blockId, calendar_id: calendarId } })
       : 0;
     if (removed === 0) {
       throw new BlockedActorNotFoundError();
     }
-
-    logger.info({ calendarId: calendar.id, blockId }, 'Unblocked a follower');
   }
 
   private async assertCanModifyCalendar(account: Account, calendar: Calendar): Promise<void> {
@@ -758,19 +823,10 @@ class ActivityPubService {
     const isSameActor = (actor: CalendarActorEntity) => canonicalActorUri(actor.actor_uri) === canonicalUri;
 
     const { block, created, removed } = await db.transaction(async (transaction) => {
-      // Locked before the block is stored, to serialize with an inbound Follow
-      // that is already past its first check: processFollowAccount takes the
-      // same lock before it checks again and stores the follower. This covers
-      // the actor rows that exist now: a form of the URI first stored while
-      // this runs is not locked, and its follow can outlive the block. Ordered
-      // so two blocks cannot deadlock. SQLite ignores the lock.
-      const candidates = await CalendarActorEntity.findAll({ attributes: ['id', 'actor_uri'], where: couldBeActor, transaction });
-      await CalendarActorEntity.findAll({
-        where: { id: candidates.filter(isSameActor).map(actor => actor.id) },
-        order: [['id', 'ASC']],
-        lock: Transaction.LOCK.NO_KEY_UPDATE,
-        transaction,
-      });
+      // Serializes with an inbound Follow that is already past its first check:
+      // processFollowAccount takes the same lock before it checks again and
+      // stores the follower.
+      await lockActorFollows(canonicalUri, transaction);
 
       const [block, created] = await BlockedActorEntity.findOrCreate({
         where: { actor_uri: canonicalUri, calendar_id: calendarId },

@@ -247,10 +247,12 @@ export const limitCheckoutSessionStatusByAccount: RequestHandler = isRateLimitEn
  * Calendar follow rate limiter for authenticated users.
  * Limits: 30 requests per account per 15 minutes (default config).
  * One budget for changes to follow relationships and the activities they send:
- * POST and DELETE /social/follows, POST /social/followers/:id/block and
- * DELETE /social/blocked-followers/:id share this one bucket. A same-instance
- * follow replays up to 1,000 outbox rows through local dispatch, and a block
- * sends a Reject.
+ * POST and DELETE /social/follows, POST /social/followers/:id/block,
+ * DELETE /social/blocked-followers/:id, POST /admin/moderation/follow-blocks
+ * and DELETE /admin/moderation/follow-blocks/:id share this one bucket. A
+ * same-instance follow replays up to 1,000 outbox rows through local dispatch,
+ * a block sends a Reject, and an instance-wide block sends one per calendar
+ * followed and may look its actor up on a remote server.
  */
 export const limitCalendarFollowByAccount: RequestHandler = isRateLimitEnabled()
   ? createAccountRateLimiter(

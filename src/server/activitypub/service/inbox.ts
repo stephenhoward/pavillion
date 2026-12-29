@@ -39,12 +39,13 @@ import { EventNotFoundError } from "@/common/exceptions/calendar";
 import expressHelper from "@/server/common/helper/express";
 import { Calendar } from "@/common/model/calendar";
 import { addToOutbox } from "@/server/activitypub/helper/outbox";
-import { isActorBlocked } from "@/server/activitypub/helper/blocked-actor";
+import { canonicalActorUri } from "@/server/activitypub/helper/actor-uri";
+import { isActorBlocked, lockActorFollows } from "@/server/activitypub/helper/blocked-actor";
 import { isPubliclyAddressed as isActivityPubliclyAddressed } from "@/server/activitypub/helper/addressing";
 import { fetchRemoteObject } from "@/server/activitypub/helper/remote-fetch";
 import { findOrCreateLocalEventObject } from "@/server/activitypub/helper/local-event-object";
 import { parseInboundFepCategories, resolveFepCategoriesToLocalIds } from "@/server/activitypub/helper/fep_category_map";
-import { Op, Transaction, UniqueConstraintError } from "sequelize";
+import { Op, UniqueConstraintError } from "sequelize";
 import config from "config";
 
 /** Options for {@link ProcessInboxService.processInboxMessages}. */
@@ -2515,13 +2516,13 @@ class ProcessInboxService {
 
     const outcome = await db.transaction(async (transaction) => {
       // A block may have been stored since the check above, and it cannot
-      // delete a follower row that does not exist yet. Blocking locks the
-      // actor rows that exist when it starts. If this one did, either the block
-      // sees the follower created here, or the second check sees the block; an
-      // actor row first stored while the block runs is not covered. The second
-      // check needs READ COMMITTED, PostgreSQL's default: it must read what
-      // committed while this waited for the lock. SQLite ignores the lock.
-      await CalendarActorEntity.findByPk(remoteCalendar.id, { transaction, lock: Transaction.LOCK.NO_KEY_UPDATE });
+      // delete a follower row that does not exist yet. Blocking takes the same
+      // lock, so either the block sees the follower created here, or the
+      // second check sees the block.
+      const canonicalUri = canonicalActorUri(message.actor);
+      if (canonicalUri) {
+        await lockActorFollows(canonicalUri, transaction);
+      }
       if (await isActorBlocked(calendar.id, message.actor, transaction)) {
         return 'blocked';
       }

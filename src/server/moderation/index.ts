@@ -9,6 +9,7 @@ import OwnerReportRoutes from './api/v1/owner-report-routes';
 import AdminReportRoutes from './api/v1/admin-report-routes';
 import AdminSettingsRoutes from './api/v1/admin-settings-routes';
 import AdminInstanceRoutes from './api/v1/admin-instance-routes';
+import AdminFollowBlockRoutes from './api/v1/admin-follow-block-routes';
 import BlockedReportersRoutes from './api/v1/blocked-reporters-routes';
 import AnalyticsRoutes from './api/v1/analytics-routes';
 import CalendarInterface from '@/server/calendar/interface';
@@ -101,6 +102,9 @@ export default class ModerationDomain {
 
     const adminInstanceRoutes = new AdminInstanceRoutes(this.interface);
     adminInstanceRoutes.installHandlers(app, '/api/v1');
+
+    const adminFollowBlockRoutes = new AdminFollowBlockRoutes(this.interface);
+    adminFollowBlockRoutes.installHandlers(app, '/api/v1');
 
     const blockedReportersRoutes = new BlockedReportersRoutes(this.interface);
     blockedReportersRoutes.installHandlers(app, '/api/v1');

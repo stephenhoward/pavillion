@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import sinon from 'sinon';
-import { Transaction } from 'sequelize';
 import { EventEmitter } from 'events';
 
 const { infoMock, warnMock, errorMock } = vi.hoisted(() => ({ infoMock: vi.fn(), warnMock: vi.fn(), errorMock: vi.fn() }));
@@ -43,7 +42,7 @@ import {
   BlockedActorNotFoundError,
 } from '@/common/exceptions/activitypub';
 import { InsufficientCalendarPermissionsError } from '@/common/exceptions/calendar';
-import { setupActivityPubSchema, teardownActivityPubSchema, getOrCreateRemoteCalendarActor, failNextCommit } from '@/server/common/test/helpers/database';
+import { setupActivityPubSchema, teardownActivityPubSchema, getOrCreateRemoteCalendarActor, failNextCommit, stubActorFollowLock } from '@/server/common/test/helpers/database';
 import { CalendarEntity } from '@/server/calendar/entity/calendar';
 import CalendarInterface from '@/server/calendar/interface';
 import { SharedEventEntity, RepostDismissalEntity } from '@/server/activitypub/entity/activitypub';
@@ -1580,28 +1579,25 @@ describe("ActivityPubService - blocking followers", () => {
       expect((await outboxRows()).map(row => (row.message as any).object.actor)).toEqual([actorUri]);
     });
 
-    // SQLite ignores row locks, so this checks the request and its order only.
-    it("locks only the actor's rows, by id, before it stores the block and deletes the follows", async () => {
-      await addFollower(CALENDAR_A, 'other-form', 'https://remote.example.com./calendars/RemoteCal');
-      await addFollower(CALENDAR_A, 'other-actor', 'https://remote.example.com/calendars/another');
-      const findActors = sandbox.spy(CalendarActorEntity, 'findAll');
+    // The tests run on SQLite, which has no such lock, so this checks the
+    // request and its order only.
+    it('locks the canonical URI before it stores the block and deletes the follows', async () => {
+      const lock = stubActorFollowLock(sandbox);
       const storeBlock = sandbox.spy(BlockedActorEntity, 'findOrCreate');
+      const findFollows = sandbox.spy(FollowerCalendarEntity, 'findAll');
       const deleteFollows = sandbox.spy(FollowerCalendarEntity, 'destroy');
 
       await service.blockFollower(account, CALENDAR_A, 'follower-calendar-a');
 
-      const locking = findActors.getCalls().filter(call => call.args[0]?.lock === Transaction.LOCK.NO_KEY_UPDATE);
-      expect(locking).toHaveLength(1);
-      const transaction = locking[0].args[0]?.transaction;
+      expect(lock.callCount).toBe(1);
+      const { bind, transaction } = lock.firstCall.args[1] as any;
+      expect(bind).toEqual([CANONICAL_URI]);
       expect(transaction).toBeTruthy();
-      expect(locking[0].args[0]?.order).toEqual([['id', 'ASC']]);
-      const locked = await locking[0].returnValue as CalendarActorEntity[];
-      expect(locked.map(actor => actor.actor_uri).sort())
-        .toEqual([STORED_URI, 'https://remote.example.com./calendars/RemoteCal'].sort());
-      expect(locking[0].calledBefore(storeBlock.firstCall)).toBe(true);
-      expect(storeBlock.firstCall.args[0].transaction).toBe(transaction);
-      expect(deleteFollows.callCount).toBe(2);
-      expect(deleteFollows.getCalls().every(call => call.args[0]?.transaction === transaction)).toBe(true);
+      // The last read of the followers is the sweep; an earlier one finds the named follower.
+      for (const call of [storeBlock.lastCall, findFollows.lastCall, deleteFollows.firstCall]) {
+        expect(lock.firstCall.calledBefore(call)).toBe(true);
+        expect(call.args[0]?.transaction).toBe(transaction);
+      }
     });
 
     it('reuses the block for a follow that survived it, and rejects that follow', async () => {
@@ -1631,6 +1627,91 @@ describe("ActivityPubService - blocking followers", () => {
 
       expect(await BlockedActorEntity.count()).toBe(0);
       expect(await FollowerCalendarEntity.count()).toBe(2);
+    });
+  });
+
+  describe('blockActorInstanceWide', () => {
+    it("ends the actor's follow of every calendar, with one Reject from each", async () => {
+      await addFollower(CALENDAR_B, 'other-form', 'https://remote.example.com./calendars/RemoteCal');
+      await addFollower(CALENDAR_B, 'other-actor', 'https://remote.example.com/calendars/another');
+
+      const { blockedActor, created } = await service.blockActorInstanceWide(` ${STORED_URI} `);
+
+      expect(created).toBe(true);
+      expect(blockedActor.actorUri).toBe(CANONICAL_URI);
+      expect(blockedActor.calendarId).toBeNull();
+      expect((await FollowerCalendarEntity.findAll()).map(f => f.id)).toEqual(['other-actor']);
+      const rejects = (await outboxRows()).map(row => [row.type, row.calendar_id, (row.message as any).object.actor]);
+      expect(rejects.sort()).toEqual([
+        ['Reject', CALENDAR_A.id, STORED_URI],
+        ['Reject', CALENDAR_B.id, STORED_URI],
+        ['Reject', CALENDAR_B.id, 'https://remote.example.com./calendars/RemoteCal'],
+      ].sort());
+    });
+
+    it('blocks an actor this instance has never seen, holding the lock on its URI', async () => {
+      const lock = stubActorFollowLock(sandbox);
+
+      const { created } = await service.blockActorInstanceWide('https://new.example.com/users/someone');
+
+      expect(created).toBe(true);
+      expect(lock.args.map(([, options]) => (options as any).bind)).toEqual([['https://new.example.com/users/someone']]);
+      expect(await isActorBlocked(CALENDAR_B.id, 'https://new.example.com/users/someone')).toBe(true);
+    });
+
+    it("stands beside a calendar's own block of the actor", async () => {
+      const own = await service.blockFollower(account, CALENDAR_A, 'follower-calendar-a');
+
+      const wide = await service.blockActorInstanceWide(CANONICAL_URI);
+
+      expect(wide.created).toBe(true);
+      expect(wide.blockedActor.id).not.toBe(own.blockedActor.id);
+      expect(await BlockedActorEntity.count()).toBe(2);
+      // Calendar A was told by its own block; only calendar B has a follow left to end.
+      expect((await outboxRows()).map(row => row.calendar_id).sort()).toEqual([CALENDAR_A.id, CALENDAR_B.id]);
+    });
+
+    it('resolves a handle, and blocks the actor it points to in canonical form', async () => {
+      const lookup = sandbox.stub(service, 'lookupRemoteCalendar')
+        .resolves({ name: 'Remote', domain: 'remote.example.com', actorUrl: STORED_URI });
+
+      const { blockedActor } = await service.blockActorInstanceWide('RemoteCal@remote.example.com');
+
+      expect(lookup.args).toEqual([['RemoteCal@remote.example.com']]);
+      expect(blockedActor.actorUri).toBe(CANONICAL_URI);
+    });
+
+    const uriOfLength = (length: number) => 'https://remote.example.com/calendars/'.padEnd(length, 'a');
+
+    it('accepts a URI of 255 characters, the most the column holds', async () => {
+      const { blockedActor } = await service.blockActorInstanceWide(uriOfLength(255));
+
+      expect(blockedActor.actorUri).toHaveLength(255);
+    });
+
+    it.each([
+      ['a URI too long to store', uriOfLength(256)],
+      ['a URI with a query', 'https://remote.example.com/actor?id=1'],
+      ['a URI with credentials', 'https://user:secret@remote.example.com/users/a'],
+      ['a scheme that is not https', 'acct:someone@remote.example.com'],
+      ['a handle that is malformed', 'not a handle'],
+    ])('refuses %s', async (_label, input) => {
+      await expect(service.blockActorInstanceWide(input)).rejects.toThrow(InvalidRemoteCalendarIdentifierError);
+
+      expect(await BlockedActorEntity.count()).toBe(0);
+    });
+
+    it('names neither the actor nor its handle in a log line above debug', async () => {
+      for (const mock of [infoMock, warnMock, errorMock]) {
+        mock.mockClear();
+      }
+
+      const { blockedActor } = await service.blockActorInstanceWide(STORED_URI);
+      await service.unblockActorInstanceWide(blockedActor.id);
+
+      expect(infoMock).toHaveBeenCalled();
+      const lines = [infoMock, warnMock, errorMock].flatMap(mock => mock.mock.calls);
+      expect(JSON.stringify(lines).toLowerCase()).not.toContain('remotecal');
     });
   });
 

@@ -22,6 +22,7 @@ import { CalendarActor } from '@/server/activitypub/entity/calendar_actor';
 import CalendarInterface from '@/server/calendar/interface';
 import AccountsInterface from '@/server/accounts/interface';
 
+export type { BlockedActorListResult } from '@/server/activitypub/service/members';
 export type { EventSourceActor, InboxAuthContext, InboxRowInput } from '@/server/activitypub/service/server';
 import ModerationInterface from '@/server/moderation/interface';
 import CreateActivity from '@/server/activitypub/model/action/create';
@@ -423,6 +424,44 @@ export default class ActivityPubInterface {
    */
   async unblockFollower(account: Account, calendar: Calendar, blockId: string): Promise<void> {
     return this.memberService.unblockFollower(account, calendar, blockId);
+  }
+
+  /**
+   * Keeps an actor from following any calendar on this instance, and ends every
+   * follow it has here. The caller must be an administrator; this does not check it.
+   *
+   * @param actor - The actor's URI, or a calendar's name@domain handle
+   * @returns The block, and whether this call created it
+   * @throws {InvalidRemoteCalendarIdentifierError} If the input names no actor that can be blocked
+   * @throws {RemoteCalendarNotFoundError} If the handle names no calendar
+   * @throws {RemoteDomainUnreachableError} If the handle's domain cannot be reached
+   * @throws {ActivityPubNotSupportedError} If the handle has no ActivityPub actor
+   * @throws {RemoteProfileFetchError} If looking up the handle fails otherwise
+   */
+  async blockActorInstanceWide(actor: string): Promise<{ blockedActor: BlockedActor; created: boolean }> {
+    return this.memberService.blockActorInstanceWide(actor);
+  }
+
+  /**
+   * Lists the actors blocked instance-wide, newest first. The caller must be an
+   * administrator; this does not check it.
+   *
+   * @param page - Page number, from 1
+   * @param pageSize - Blocks per page, at most 100
+   */
+  async listInstanceBlockedActors(page?: number, pageSize?: number): Promise<BlockedActorListResult> {
+    return this.memberService.listInstanceBlockedActors(page, pageSize);
+  }
+
+  /**
+   * Lifts an instance-wide block. A calendar's own block of the actor stays.
+   * The caller must be an administrator; this does not check it.
+   *
+   * @param blockId - Id of the block
+   * @throws {BlockedActorNotFoundError} If there is no such instance-wide block
+   */
+  async unblockActorInstanceWide(blockId: string): Promise<void> {
+    return this.memberService.unblockActorInstanceWide(blockId);
   }
 
   async updateFollowPolicy(
