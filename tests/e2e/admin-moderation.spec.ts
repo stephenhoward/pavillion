@@ -43,6 +43,7 @@ let seededReportId: string;
 
 const REPORTS_API = '/api/v1/admin/reports';
 const SETTINGS_API = '/api/v1/admin/moderation/settings';
+const BLOCKED_INSTANCES_API = '/api/v1/admin/moderation/block-instance';
 
 // Configure tests to run serially since they may share state
 test.describe.configure({ mode: 'serial' });
@@ -350,6 +351,30 @@ test.describe('Admin Create Report', () => {
     await page.getByRole('button', { name: 'Create Report' }).click();
 
     await expect(page.getByRole('dialog', { name: 'Create Admin Report' })).toBeVisible();
+  });
+});
+
+test.describe('Admin Blocked Instances', () => {
+  test.beforeEach(async ({ page }) => {
+    await loginAsAdmin(page, env.baseURL);
+  });
+
+  test("should show the form's own errors and send nothing when submitted empty", async ({ page }) => {
+    await gotoSettings(page, env.baseURL, adminLeaf('moderation/blocked-instances'));
+
+    const blockRequests: string[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === BLOCKED_INSTANCES_API) {
+        blockRequests.push(request.url());
+      }
+    });
+
+    await page.getByRole('button', { name: 'Block Instance', exact: true }).click();
+
+    // Native validation would cancel the submit, leaving both lines empty
+    await expect(page.locator('#domain-error')).toHaveText('Domain is required');
+    await expect(page.locator('#reason-error')).toHaveText('Reason is required');
+    expect(blockRequests).toHaveLength(0);
   });
 });
 

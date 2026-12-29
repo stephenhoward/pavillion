@@ -100,11 +100,44 @@ describe('BlockedInstances', () => {
     expect(wrapper.find('.error-message').text()).toContain('"error":"Network error"');
   });
 
-  it('should hide the required asterisk from assistive technology', () => {
-    const indicator = wrapper.find('.required-indicator');
-    expect(indicator.attributes('aria-hidden')).toBe('true');
-    expect(indicator.attributes('aria-label')).toBeUndefined();
-    expect(wrapper.find('#reason-input').attributes('aria-required')).toBe('true');
+  it('should mark both fields required and hide the asterisks from assistive technology', () => {
+    const indicators = wrapper.findAll('.required-indicator');
+    expect(indicators).toHaveLength(2);
+    indicators.forEach((indicator) => {
+      expect(indicator.attributes('aria-hidden')).toBe('true');
+      expect(indicator.attributes('aria-label')).toBeUndefined();
+    });
+    ['#domain-input', '#reason-input'].forEach((selector) => {
+      expect(wrapper.find(selector).attributes('required')).toBeDefined();
+      expect(wrapper.find(selector).attributes('aria-required')).toBe('true');
+    });
+  });
+
+  it('should leave validation to the component rather than the browser', () => {
+    expect(wrapper.find('.block-form').attributes('novalidate')).toBeDefined();
+  });
+
+  it('should show both errors and send no request when submitted empty', async () => {
+    const blockStub = sandbox.stub(moderationStore, 'blockInstance');
+
+    await wrapper.find('.block-form').trigger('submit');
+
+    expect(wrapper.find('#domain-error').text()).toBe('blocked_instances.error.domain_required');
+    expect(wrapper.find('#reason-error').text()).toBe('blocked_instances.error.reason_required');
+    expect(blockStub.called).toBe(false);
+  });
+
+  it.each([
+    ['the domain is invalid', 'invalid-domain', 'Spam'],
+    ['the reason is blank', 'example.com', '   '],
+  ])('should send no request when %s', async (_case, domain, reason) => {
+    const blockStub = sandbox.stub(moderationStore, 'blockInstance');
+
+    await wrapper.find('#domain-input').setValue(domain);
+    await wrapper.find('#reason-input').setValue(reason);
+    await wrapper.find('.block-form').trigger('submit');
+
+    expect(blockStub.called).toBe(false);
   });
 
   it('should keep empty error paragraphs mounted and marked empty', () => {
