@@ -4,6 +4,15 @@ import { useFeedStore } from '@/client/stores/feedStore';
 import { useCalendarStore } from '@/client/stores/calendarStore';
 import { Calendar } from '@/common/model/calendar';
 import { CalendarInfo } from '@/common/model/calendar_info';
+import { BlockedActor } from '@/common/model/follow';
+
+const blockedActor = (id: string): BlockedActor => new BlockedActor(
+  id,
+  `https://remote.example/calendars/${id}`,
+  `${id}@remote.example`,
+  'cal-1',
+  new Date('2026-12-01T12:00:00Z'),
+);
 
 describe('FeedStore', () => {
   let feedStore: ReturnType<typeof useFeedStore>;
@@ -76,6 +85,7 @@ describe('FeedStore', () => {
         { id: 'follower-1', calendarActorId: 'follower1@example.com' },
         { id: 'follower-2', calendarActorId: 'follower2@example.com' },
       ];
+      feedStore.blockedFollowers = [blockedActor('block-1')];
       feedStore.events = [
         { id: 'event-1', title: 'Event 1', repostStatus: 'none' },
         { id: 'event-2', title: 'Event 2', repostStatus: 'manual' },
@@ -87,6 +97,7 @@ describe('FeedStore', () => {
 
       expect(feedStore.follows).toEqual([]);
       expect(feedStore.followers).toEqual([]);
+      expect(feedStore.blockedFollowers).toEqual([]);
       expect(feedStore.events).toEqual([]);
       expect(feedStore.eventsPage).toBe(0);
       expect(feedStore.eventsHasMore).toBe(false);
@@ -132,6 +143,41 @@ describe('FeedStore', () => {
 
       expect(feedStore.followers).toEqual(followers);
       expect(feedStore.followers).toHaveLength(2);
+    });
+
+    it('should remove only the named follower via removeFollower', () => {
+      feedStore.setFollowers([
+        { id: 'follower-1', calendarActorId: 'follower1@example.com', calendarId: 'cal-1' },
+        { id: 'follower-2', calendarActorId: 'follower2@example.com', calendarId: 'cal-1' },
+      ]);
+
+      feedStore.removeFollower('follower-1');
+
+      expect(feedStore.followers.map((f) => f.id)).toEqual(['follower-2']);
+    });
+
+    it('should put a new block first via addBlockedFollower', () => {
+      feedStore.setBlockedFollowers([blockedActor('block-1')]);
+
+      feedStore.addBlockedFollower(blockedActor('block-2'));
+
+      expect(feedStore.blockedFollowers.map((b) => b.id)).toEqual(['block-2', 'block-1']);
+    });
+
+    it('should not duplicate a block already listed via addBlockedFollower', () => {
+      feedStore.setBlockedFollowers([blockedActor('block-1'), blockedActor('block-2')]);
+
+      feedStore.addBlockedFollower(blockedActor('block-2'));
+
+      expect(feedStore.blockedFollowers.map((b) => b.id)).toEqual(['block-1', 'block-2']);
+    });
+
+    it('should remove only the named block via removeBlockedFollower', () => {
+      feedStore.setBlockedFollowers([blockedActor('block-1'), blockedActor('block-2')]);
+
+      feedStore.removeBlockedFollower('block-1');
+
+      expect(feedStore.blockedFollowers.map((b) => b.id)).toEqual(['block-2']);
     });
 
     it('should set events via setEvents and reset page to 0', () => {
