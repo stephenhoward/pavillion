@@ -544,6 +544,8 @@
     "calendar_description_placeholder": "A calendar of community events and activities...",
     "default_date_range_label": "Default Date Filter",
     "default_date_range_help": "When visitors view your public calendar without specifying a date range, events will be filtered to show this time period starting from today.",
+    "default_audience_label": "Who can attend new events?",
+    "default_audience_help": "Applies to events you create from now on. Events you already have keep their setting. This is a label, not a way to keep an event private.",
     "listed_label": "Show on this instance's calendar list",
     "listed_help": "When this is on, your calendar appears on the public Calendars on this instance page. When it is off, your calendar is left off that list. It is still public: its page, its events and its followers are unchanged, and anyone with the link can still see it.",
     "default_date_range_instance": "Instance default",
