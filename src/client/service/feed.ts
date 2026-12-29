@@ -479,17 +479,20 @@ export default class FeedService {
    * @returns Promise<RemoteCalendarPreview> Preview data for the remote calendar
    */
   async lookupRemoteCalendar(identifier: string): Promise<RemoteCalendarPreview> {
+    let data: Record<string, any> | null;
     try {
-      const data = await ModelService.getModel(`/api/v1/social/lookup?identifier=${encodeURIComponent(identifier)}`);
-      if (!data) {
-        throw new RemoteCalendarNotFoundError();
-      }
-      return data as RemoteCalendarPreview;
+      data = await ModelService.getModel(`/api/v1/social/lookup?identifier=${encodeURIComponent(identifier)}`);
     }
     catch (error: unknown) {
       console.error('Error looking up remote calendar:', error);
       handleApiError(error, errorMap);
     }
+    // getModel answers null for a 404. Thrown outside the try, whose catch
+    // would replace it with UnknownError.
+    if (!data) {
+      throw new RemoteCalendarNotFoundError();
+    }
+    return data as RemoteCalendarPreview;
   }
 
   /**

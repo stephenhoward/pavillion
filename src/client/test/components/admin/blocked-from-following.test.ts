@@ -28,7 +28,10 @@ const wirePage = (blocks: ReturnType<typeof wireBlock>[], currentPage = 1, total
   },
 });
 
-const apiError = (errorName: string) => ({ response: { data: { errorName } } });
+const apiError = (errorName: string, status: number) => ({
+  isAxiosError: true,
+  response: { status, data: { errorName } },
+});
 
 describe('BlockedFromFollowing', () => {
   let sandbox: sinon.SinonSandbox;
@@ -84,11 +87,13 @@ describe('BlockedFromFollowing', () => {
   const inputError = () => wrapper.find('#blocked-actor-error');
   const inputValue = () => (wrapper.find('#blocked-actor-input').element as HTMLInputElement).value;
 
+  /** Waits for an opened dialog to take focus, which it does on a timer. */
+  const dialogFocus = () => new Promise((resolve) => setTimeout(resolve, 0));
+
   async function openUnblock(index: number) {
     (unblockButton(index).element as HTMLElement).focus();
     await unblockButton(index).trigger('click');
-    // The dialog takes focus on a timer.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await dialogFocus();
   }
 
   describe('list', () => {
@@ -98,7 +103,9 @@ describe('BlockedFromFollowing', () => {
       listStub.onSecondCall().resolves(wirePage([wireBlock('b')], 2, 2));
       await mountSection();
 
+      expect(listStub.args).toEqual([[`${BLOCKS_URL}?pageSize=100`], [`${BLOCKS_URL}?pageSize=100&page=2`]]);
       expect(rows()).toHaveLength(2);
+      expect(wrapper.find('.blocked-actor-list').attributes('role')).toBe('list');
       expect(rows()[0].text()).toContain('a@remote.example');
       expect(rows()[0].text()).toContain(uri);
       expect(unblockButton(0).attributes('aria-label')).toBe(`aria_unblock:{"actor":"${uri}"}`);
@@ -110,11 +117,39 @@ describe('BlockedFromFollowing', () => {
       expect(wrapper.find('.blocked-actor-empty').text()).toBe('empty');
     });
 
-    it('shows a failed load, not an empty list, and still offers the form', async () => {
-      listStub.rejects(new Error('Network Error'));
+    it('hides the form and the list until the load ends', async () => {
+      let finishLoad!: (response: ReturnType<typeof wirePage>) => void;
+      listStub.returns(new Promise((resolve) => {
+        finishLoad = resolve;
+      }));
       await mountSection();
 
-      expect(wrapper.find('.alert--error').text()).toBe('error_load');
+      expect(wrapper.find('.loading-message').exists()).toBe(true);
+      expect(wrapper.find('form').exists()).toBe(false);
+      expect(wrapper.find('.blocked-actor-empty').exists()).toBe(false);
+
+      finishLoad(wirePage([wireBlock('a')]));
+      await flushPromises();
+
+      expect(wrapper.find('.loading-message').exists()).toBe(false);
+      expect(wrapper.find('form').exists()).toBe(true);
+      expect(rows()).toHaveLength(1);
+    });
+
+    it('announces a failed load in a region mounted before it, and still offers the form', async () => {
+      let failLoad!: (error: Error) => void;
+      listStub.returns(new Promise((_resolve, reject) => {
+        failLoad = reject;
+      }));
+      await mountSection();
+      const region = wrapper.find('[role="alert"]').element;
+      expect(region.textContent).toBe('');
+
+      failLoad(new Error('Network Error'));
+      await flushPromises();
+
+      expect(region.isConnected).toBe(true);
+      expect(region.textContent).toBe('error_load');
       expect(wrapper.find('.blocked-actor-empty').exists()).toBe(false);
       expect(wrapper.find('form').exists()).toBe(true);
     });
@@ -153,8 +188,54 @@ describe('BlockedFromFollowing', () => {
 
       await submit('a@Remote.example');
 
+      expect(lookupStub.args).toEqual([['/api/v1/social/lookup?identifier=a%40Remote.example']]);
       expect(wrapper.find('dialog').exists()).toBe(false);
       expect(postStub.args).toEqual([[BLOCKS_URL, { actor: uri }]]);
+    });
+
+    it.each([
+      ['a bidi character', 'https://victim.example/\u202Eb', 'https://victim.example/%E2%80%AEb'],
+      ['a non-ASCII host', 'https://b\u00FCcher.example/b', 'https://xn--bcher-kva.example/b'],
+      ['a fragment', 'https://victim.example/b#main-key', 'https://victim.example/b'],
+    ])('shows and posts the same normalized URI for one with %s', async (_case, resolved, uri) => {
+      lookupStub.resolves({ data: { actorUrl: resolved } });
+      postStub.resolves({ data: wireBlock('b', uri) });
+      await mountSection();
+
+      await submit('a@remote.example');
+      expect(wrapper.find('dialog .confirm-actor-uri').text()).toBe(uri);
+      await wrapper.find('[data-test="confirm-block"]').trigger('click');
+      await flushPromises();
+
+      expect(postStub.args).toEqual([[BLOCKS_URL, { actor: uri }]]);
+    });
+
+    it('blocks nothing when a handle resolves to something that is not a URI', async () => {
+      lookupStub.resolves({ data: { actorUrl: 'not a uri' } });
+      await mountSection();
+
+      await submit('a@remote.example');
+
+      expect(inputError().text()).toBe('error_profile_fetch');
+      expect(wrapper.find('dialog').exists()).toBe(false);
+      expect(postStub.called).toBe(false);
+    });
+
+    it('sends one request for a repeated submit, and announces the progress', async () => {
+      let finishPost!: (response: { data: ReturnType<typeof wireBlock> }) => void;
+      postStub.returns(new Promise((resolve) => {
+        finishPost = resolve;
+      }));
+      await mountSection();
+
+      await submit('https://remote.example/calendars/a');
+      expect(wrapper.find('[role="status"]').text()).toBe('adding');
+      await wrapper.find('form').trigger('submit');
+      finishPost({ data: wireBlock('a') });
+      await flushPromises();
+
+      expect(postStub.callCount).toBe(1);
+      expect(wrapper.find('[role="status"]').text()).toContain('block_success');
     });
 
     it.each([
@@ -180,6 +261,39 @@ describe('BlockedFromFollowing', () => {
       expect(wrapper.find('dialog').exists()).toBe(false);
     });
 
+    it('returns focus to the field after a confirmed block', async () => {
+      const uri = 'https://victim.example/calendars/b';
+      lookupStub.resolves({ data: { actorUrl: uri } });
+      postStub.resolves({ data: wireBlock('b', uri) });
+      await mountSection();
+      const input = wrapper.find('#blocked-actor-input').element as HTMLInputElement;
+      input.focus();
+
+      await submit('a@remote.example');
+      await dialogFocus();
+      expect(document.activeElement).not.toBe(input);
+      await wrapper.find('[data-test="confirm-block"]').trigger('click');
+      await flushPromises();
+
+      expect(document.activeElement).toBe(input);
+    });
+
+    it('shows the error and adds no row when the block fails after confirmation', async () => {
+      lookupStub.resolves({ data: { actorUrl: 'https://victim.example/calendars/b' } });
+      postStub.rejects(apiError('InvalidRemoteCalendarIdentifierError', 400));
+      await mountSection();
+
+      await submit('a@remote.example');
+      await wrapper.find('[data-test="confirm-block"]').trigger('click');
+      await flushPromises();
+
+      expect(postStub.callCount).toBe(1);
+      expect(inputError().text()).toBe('error_invalid_identifier');
+      expect(rows()).toHaveLength(0);
+      expect(wrapper.find('dialog').exists()).toBe(false);
+      expect(wrapper.find('[role="status"]').text()).toBe('');
+    });
+
     it('blocks nothing when the confirmation is cancelled, and returns focus to the field', async () => {
       lookupStub.resolves({ data: { actorUrl: 'https://victim.example/calendars/b' } });
       await mountSection();
@@ -202,32 +316,42 @@ describe('BlockedFromFollowing', () => {
       await submit('   ');
 
       expect(inputError().text()).toBe('error_required');
+      expect(wrapper.find('#blocked-actor-input').attributes('aria-invalid')).toBe('true');
       expect(postStub.called).toBe(false);
     });
 
-    const errorCases = [
-      ['InvalidRemoteCalendarIdentifierError', 'error_invalid_identifier'],
-      ['RemoteCalendarNotFoundError', 'error_not_found'],
-      ['RemoteDomainUnreachableError', 'error_unreachable'],
-      ['ActivityPubNotSupportedError', 'error_not_supported'],
-      ['RemoteProfileFetchError', 'error_profile_fetch'],
-      ['SomethingElseError', 'error_block'],
-    ];
-
-    it.each([...errorCases, ['RateLimitError', 'error_rate_limited']])('shows a refused block (%s) as %s', async (errorName, key) => {
-      postStub.rejects(apiError(errorName));
+    // The block route answers 400 for every error name; the lookup route does
+    // not. Only an input that is itself at fault is marked invalid.
+    it.each([
+      ['InvalidRemoteCalendarIdentifierError', 400, 'error_invalid_identifier', 'true'],
+      ['RemoteCalendarNotFoundError', 400, 'error_not_found', 'true'],
+      ['RemoteDomainUnreachableError', 400, 'error_unreachable', 'false'],
+      ['ActivityPubNotSupportedError', 400, 'error_not_supported', 'true'],
+      ['RemoteProfileFetchError', 400, 'error_profile_fetch', 'false'],
+      ['RateLimitError', 429, 'error_rate_limited', 'false'],
+      ['UnknownError', 500, 'error_block', 'false'],
+    ])('shows a refused block (%s, %i) as %s, with aria-invalid %s', async (errorName, status, key, invalid) => {
+      postStub.rejects(apiError(errorName, status));
       await mountSection();
 
       await submit('https://remote.example/calendars/a');
 
       expect(inputError().text()).toBe(key);
+      expect(wrapper.find('#blocked-actor-input').attributes('aria-invalid')).toBe(invalid);
       expect(wrapper.find('#blocked-actor-input').attributes('aria-describedby')).toContain('blocked-actor-error');
       expect(inputValue()).toBe('https://remote.example/calendars/a');
       expect(rows()).toHaveLength(0);
     });
 
-    it.each(errorCases)('shows a failed lookup (%s) as %s and blocks nothing', async (errorName, key) => {
-      lookupStub.rejects(apiError(errorName));
+    it.each([
+      ['InvalidRemoteCalendarIdentifierError', 400, 'error_invalid_identifier'],
+      ['RemoteCalendarNotFoundError', 404, 'error_not_found'],
+      ['RemoteDomainUnreachableError', 502, 'error_unreachable'],
+      ['ActivityPubNotSupportedError', 502, 'error_not_supported'],
+      ['RemoteProfileFetchError', 500, 'error_profile_fetch'],
+      ['UnknownError', 500, 'error_block'],
+    ])('shows a failed lookup (%s, %i) as %s and blocks nothing', async (errorName, status, key) => {
+      lookupStub.rejects(apiError(errorName, status));
       await mountSection();
 
       await submit('a@remote.example');
@@ -254,6 +378,24 @@ describe('BlockedFromFollowing', () => {
       expect(document.activeElement).toBe(unblockButton(1).element);
     });
 
+    it('disables the confirming button while the request runs', async () => {
+      let finishDelete!: (response: { data: string }) => void;
+      deleteStub.returns(new Promise((resolve) => {
+        finishDelete = resolve;
+      }));
+      await mountSection(wireBlock('a'));
+
+      await openUnblock(0);
+      const confirm = wrapper.find('[data-test="confirm-unblock"]');
+      expect(confirm.attributes('disabled')).toBeUndefined();
+      await confirm.trigger('click');
+      expect(confirm.attributes('disabled')).toBeDefined();
+
+      finishDelete({ data: '' });
+      await flushPromises();
+      expect(rows()).toHaveLength(0);
+    });
+
     it('focuses the section heading when no entry is left', async () => {
       await mountSection(wireBlock('a'));
 
@@ -278,7 +420,7 @@ describe('BlockedFromFollowing', () => {
     });
 
     it('removes an entry whose block is already gone', async () => {
-      deleteStub.rejects(apiError('BlockedActorNotFoundError'));
+      deleteStub.rejects(apiError('BlockedActorNotFoundError', 404));
       await mountSection(wireBlock('a'));
 
       await openUnblock(0);
@@ -290,10 +432,10 @@ describe('BlockedFromFollowing', () => {
     });
 
     it.each([
-      ['UnknownError', 'error_unblock'],
-      ['RateLimitError', 'error_rate_limited'],
-    ])('keeps the entry when unblocking fails with %s', async (errorName, key) => {
-      deleteStub.rejects(apiError(errorName));
+      ['UnknownError', 500, 'error_unblock'],
+      ['RateLimitError', 429, 'error_rate_limited'],
+    ])('keeps the entry when unblocking fails with %s', async (errorName, status, key) => {
+      deleteStub.rejects(apiError(errorName, status));
       await mountSection(wireBlock('a'));
 
       await openUnblock(0);

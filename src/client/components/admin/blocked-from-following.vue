@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, reactive, ref } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import { useTranslation } from 'i18next-vue';
 import i18next from 'i18next';
 import { useModerationStore } from '@/client/stores/moderation-store';
@@ -33,17 +33,22 @@ const ERROR_KEYS: [new (message?: string) => Error, string][] = [
   [RateLimitError, 'error_rate_limited'],
 ];
 
+/** Failures the administrator fixes by changing the input. */
+const INPUT_FAULTS = ['error_required', 'error_invalid_identifier', 'error_not_found', 'error_not_supported'];
+
 const state = reactive({
   actor: '',
   isBlocking: false,
   isUnblocking: false,
-  inputError: '',
+  inputErrorKey: '',
   successMessage: '',
   unblockError: '',
   /** A resolved handle whose actor the administrator has to confirm. */
   pendingBlock: null as { handle: string; actorUri: string; isLocal: boolean } | null,
   pendingUnblock: null as BlockedActor | null,
 });
+
+const isInputInvalid = computed(() => INPUT_FAULTS.includes(state.inputErrorKey));
 
 const headingRef = ref<HTMLElement | null>(null);
 const listRef = ref<HTMLElement | null>(null);
@@ -57,33 +62,43 @@ onMounted(async () => {
   }
 });
 
-function errorMessage(error: unknown, fallbackKey: string): string {
+function errorKey(error: unknown, fallbackKey: string): string {
   const known = ERROR_KEYS.find(([type]) => error instanceof type);
-  return t(known ? known[1] : fallbackKey);
+  return known ? known[1] : fallbackKey;
 }
 
-function isUri(value: string): boolean {
+function parseUri(value: string): URL | null {
   try {
-    new URL(value);
-    return true;
+    return new URL(value);
   }
   catch {
-    return false;
+    return null;
   }
 }
 
 function clearMessages() {
-  state.inputError = '';
+  state.inputErrorKey = '';
   state.successMessage = '';
   state.unblockError = '';
 }
 
 /**
- * Blocks the actor in the field. A handle's own server chooses the actor it
- * leads to, so a handle is resolved first and the resolved URI is what gets
- * blocked. The administrator confirms that URI when it is on another host, or
- * when the name had no domain and so named a calendar here.
+ * Runs one step of blocking, showing its progress and any failure.
  */
+async function whileBlocking(step: () => Promise<void>) {
+  state.isBlocking = true;
+  try {
+    await step();
+  }
+  catch (error) {
+    console.error('Error blocking actor from following:', error);
+    state.inputErrorKey = errorKey(error, 'error_block');
+  }
+  finally {
+    state.isBlocking = false;
+  }
+}
+
 async function submitActor() {
   if (state.isBlocking) {
     return;
@@ -92,32 +107,35 @@ async function submitActor() {
 
   const input = state.actor.trim();
   if (!input) {
-    state.inputError = t('error_required');
+    state.inputErrorKey = 'error_required';
     return;
   }
 
-  state.isBlocking = true;
-  try {
-    if (isUri(input)) {
-      await blockActorUri(input);
-      return;
-    }
+  await whileBlocking(() => (parseUri(input) ? blockActorUri(input) : blockHandle(input)));
+}
 
-    const { actorUrl } = await feedService.lookupRemoteCalendar(input);
-    const domain = input.split('@')[1];
-    if (!domain || new URL(`https://${domain}`).host !== new URL(actorUrl).host) {
-      state.pendingBlock = { handle: input, actorUri: actorUrl, isLocal: !domain };
-      return;
-    }
-    await blockActorUri(actorUrl);
+/**
+ * Blocks the actor a handle leads to. The handle's own server chooses that
+ * actor, so the handle is resolved first and the resolved URI is what gets
+ * blocked. The administrator confirms that URI when it is on another host, or
+ * when the name had no domain and so named a calendar here.
+ */
+async function blockHandle(handle: string) {
+  const { actorUrl } = await feedService.lookupRemoteCalendar(handle);
+  const uri = parseUri(actorUrl);
+  if (!uri) {
+    throw new RemoteProfileFetchError();
   }
-  catch (error) {
-    console.error('Error blocking actor from following:', error);
-    state.inputError = errorMessage(error, 'error_block');
+  // Compared, shown and posted in this one form, so what is confirmed is what
+  // is blocked.
+  uri.hash = '';
+
+  const domain = handle.split('@')[1];
+  if (!domain || new URL(`https://${domain}`).host !== uri.host) {
+    state.pendingBlock = { handle, actorUri: uri.href, isLocal: !domain };
+    return;
   }
-  finally {
-    state.isBlocking = false;
-  }
+  await blockActorUri(uri.href);
 }
 
 async function confirmBlock() {
@@ -127,17 +145,7 @@ async function confirmBlock() {
   }
 
   state.pendingBlock = null;
-  state.isBlocking = true;
-  try {
-    await blockActorUri(pending.actorUri);
-  }
-  catch (error) {
-    console.error('Error blocking actor from following:', error);
-    state.inputError = errorMessage(error, 'error_block');
-  }
-  finally {
-    state.isBlocking = false;
-  }
+  await whileBlocking(() => blockActorUri(pending.actorUri));
 }
 
 async function blockActorUri(actorUri: string) {
@@ -164,7 +172,7 @@ async function confirmUnblock() {
   }
   catch (error) {
     console.error('Error unblocking actor:', error);
-    state.unblockError = errorMessage(error, 'error_unblock');
+    state.unblockError = t(errorKey(error, 'error_unblock'));
     return;
   }
   finally {
@@ -197,7 +205,13 @@ function formatDate(date: Date): string {
     </header>
 
     <div class="section-body">
-      <p class="section-help">{{ t('help') }}</p>
+      <div>
+        <p class="section-help">{{ t('help') }}</p>
+        <!-- Mounted before the load can fail, so the failure is announced. -->
+        <div role="alert">
+          <p v-if="moderationStore.blockedActorsError" class="alert alert--error alert--sm load-error">{{ t('error_load') }}</p>
+        </div>
+      </div>
 
       <LoadingMessage v-if="moderationStore.loadingBlockedActors" :description="t('loading')" />
 
@@ -211,17 +225,17 @@ function formatDate(date: Date): string {
               v-model="state.actor"
               type="text"
               class="input"
-              :class="{ 'input--error': state.inputError }"
+              :class="{ 'input--error': isInputInvalid }"
               autocapitalize="none"
               autocomplete="off"
               spellcheck="false"
               required
               :readonly="state.isBlocking"
-              :aria-invalid="!!state.inputError"
-              :aria-describedby="state.inputError ? 'blocked-actor-error blocked-actor-help' : 'blocked-actor-help'"
+              :aria-invalid="isInputInvalid"
+              :aria-describedby="state.inputErrorKey ? 'blocked-actor-error blocked-actor-help' : 'blocked-actor-help'"
             />
             <div role="alert">
-              <p v-if="state.inputError" id="blocked-actor-error" class="form__error">{{ state.inputError }}</p>
+              <p v-if="state.inputErrorKey" id="blocked-actor-error" class="form__error">{{ t(state.inputErrorKey) }}</p>
             </div>
             <p id="blocked-actor-help" class="form__help">{{ t('input_help') }}</p>
           </div>
@@ -239,15 +253,21 @@ function formatDate(date: Date): string {
         <!-- Live regions stay mounted; the wrapper keeps empty ones from adding gaps. -->
         <div>
           <div role="status">
-            <p v-if="state.successMessage" class="alert alert--success alert--sm">{{ state.successMessage }}</p>
+            <p v-if="state.isBlocking" class="sr-only">{{ t('adding') }}</p>
+            <p v-else-if="state.successMessage" class="alert alert--success alert--sm">{{ state.successMessage }}</p>
           </div>
           <div role="alert">
             <p v-if="state.unblockError" class="alert alert--error alert--sm">{{ state.unblockError }}</p>
-            <p v-if="moderationStore.blockedActorsError" class="alert alert--error alert--sm">{{ t('error_load') }}</p>
           </div>
         </div>
 
-        <ul v-if="moderationStore.blockedActors.length" ref="listRef" class="blocked-actor-list">
+        <!-- Safari drops the list role from a list without markers. -->
+        <ul
+          v-if="moderationStore.blockedActors.length"
+          ref="listRef"
+          class="blocked-actor-list"
+          role="list"
+        >
           <li v-for="blocked in moderationStore.blockedActors" :key="blocked.id" class="blocked-actor">
             <div class="blocked-actor-info">
               <span class="blocked-actor-info__name">{{ blocked.actorIdentifier }}</span>
@@ -337,6 +357,10 @@ function formatDate(date: Date): string {
   p {
     margin-block: 0;
   }
+
+  .load-error {
+    margin-block-start: var(--pav-space-5);
+  }
 }
 
 .section-header {
@@ -425,7 +449,11 @@ function formatDate(date: Date): string {
   @include admin-item-actions;
 }
 
-.alert {
+// These show a URI or handle, where a drawn hyphen would read as part of it.
+.alert,
+.confirm-actor-uri,
+.dialog-description {
+  hyphens: manual;
   overflow-wrap: anywhere;
 }
 
@@ -436,6 +464,5 @@ function formatDate(date: Date): string {
 .confirm-actor-uri {
   color: var(--pav-text-primary);
   font-weight: var(--pav-font-weight-medium);
-  overflow-wrap: anywhere;
 }
 </style>
