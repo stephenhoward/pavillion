@@ -324,6 +324,7 @@
     },
     "sync_success": "Synchronisation terminée : {{created}} ajoutés, {{updated}} mis à jour.",
     "sync_success_no_changes": "Synchronisation terminée : aucun changement.",
+    "sync_partial_parse_error": "Certains événements du flux n'ont pas pu être lus. Les autres ont été synchronisés : {{created}} ajoutés, {{updated}} mis à jour.",
     "sync_skipped_sync_managed": "Les événements déjà issus d'un flux importé dans ce calendrier ont été laissés tels quels ({{skipped}}).",
     "sync_preserved_local_edits": "Les événements que vous avez modifiés dans Pavillion n'ont pas été écrasés par cette importation ({{preserved}}).",
     "sync_images_imported_one": "1 image a été ajoutée ou actualisée.",

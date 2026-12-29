@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { importSourceErrorKey } from '@/client/service/import_source_errors';
+import { importSourceErrorKey, syncOutcomeErrorKey } from '@/client/service/import_source_errors';
 import {
   ImportSourceDnsVerificationError,
   ImportSourceRelMeVerificationError,
@@ -174,5 +174,20 @@ describe('importSourceErrorKey', () => {
       expect(importSourceErrorKey(null, 'create-url'))
         .toBe('errors.unknown_create_url');
     });
+  });
+});
+
+describe('syncOutcomeErrorKey', () => {
+  it.each([
+    ['success', null],
+    ['no_changes', null],
+    ['fetch_error', 'errors.fetch_error'],
+    ['dns_error', 'errors.fetch_error'],
+    ['ssrf_blocked', 'errors.ssrf_blocked'],
+    ['parse_error', 'errors.parse_error'],
+    ['incomplete_feed', 'errors.unknown_sync'],
+    ['toString', 'errors.unknown_sync'],
+  ])('maps the %s outcome to %s', (outcome, expectedKey) => {
+    expect(syncOutcomeErrorKey(outcome)).toBe(expectedKey);
   });
 });
