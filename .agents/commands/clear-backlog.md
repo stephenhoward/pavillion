@@ -16,7 +16,8 @@ the same advisor.
 Beads that are **not** small leaf chores (decision-spikes, features, large
 rippling refactors, structured epics) are explicitly **excluded** here and left
 for the `/plan` → `/analyze-bead` → `/spawn-bead-workers` pipeline or
-human-in-loop work. Do not force them through this command.
+human-in-loop work. Do not force them through this command. One exception:
+under `--scheduled`, the fix tier ships approved fix-route roots (Phase 1).
 
 ## Arguments
 
@@ -33,7 +34,8 @@ human-in-loop work. Do not force them through this command.
 - `--scheduled` — unattended weekly mode. Implies `--include-b`; asks no
   questions and never waits on a human (anything that would have been a
   confirmation or a "needs your decision" prompt goes into the report
-  instead); runs the **queue gate** before dispatching anything, ships at most
+  instead); runs the **queue gate** before dispatching anything, ships the
+  **fix tier** (approved fix-route roots) first at up to **3 PRs**, then at most
   **8 Tier-A PRs** and **2 medium PRs**, and writes the per-run **report file** as it goes — see
   "Scheduled mode" below. Mutually exclusive
   with `--confirm`. The queue gate runs ONLY in this mode: a manual
@@ -108,7 +110,10 @@ For each `<id> <n>` pair, read `gh pr view <n> --json state,mergedAt`:
 - **MERGED**: `bd close <id> --reason "PR #<n> merged"`.
 - **CLOSED** without a merge: `bd update <id> --status open --append-notes
   "PR #<n> closed unmerged on <date>"`, and list the bead in the report's
-  **needs your decision** section with that reason.
+  **needs your decision** section with that reason. For a bead labelled
+  `route:fix`, add `--add-label needs-human` to the same call, so the fix tier
+  does not ship it again until the maintainer removes the label. This step is
+  the only writer of `needs-human` on fix-route beads.
 - **OPEN**: leave it alone.
 
 A bead that is `in_progress` without such a note (for example the run's own
@@ -125,7 +130,39 @@ compact digest:
 bd list --status=open --limit 0 --json --no-pager > /tmp/clear-backlog-open.json
 ```
 
-Read each bead's title + description and sort into tiers. Judgment, not regex:
+**Fix tier — approved fix-route roots.** Runs only under `--scheduled`, ahead of
+Tier A. It is selected by query, not judgment: the maintainer has already
+approved the named change. The query prints every childless fix root with its
+disposition:
+
+```bash
+# Sweep-owned fix root: the `route:fix` paragraph in
+# .agents/skills/plan-scheduled/labels-and-blocks.md. `take` rows meet it.
+bd list --all --limit 0 --json --no-pager | jq -r '
+  . as $all
+  | .[] | select(.parent == null and .status != "closed")
+  | select((.labels // []) | (any(. == "route:fix") and any(. == "spec:ready")))
+  | .id as $id
+  | select(([$all[] | select(.parent == $id)] | length) == 0)
+  | ([(.dependencies // [])[] | select(.type == "blocks") | .depends_on_id as $d
+      | $all[] | select(.id == $d and .status != "closed") | .id] | first) as $blk
+  | (if .status != "open" then "in-progress"
+     elif $blk then "blocked:\($blk)" else "take" end) as $disp
+  | [$disp, .priority, .created_at, .id, .title] | @tsv' | sort -t$'\t' -k2,2n -k3,3
+```
+
+- `take`: the tier, already in dispatch order (priority, then age).
+- `in-progress`: with a `PR:` note (the Phase 0b pattern) it is the sweep's own;
+  leave it to Phase 0b. Without one, list it under *Needs your decision* as
+  "fix-route root in progress outside the sweep".
+- `blocked:<id>`: list it under *Fix route* as "waiting: blocked by `<id>`".
+
+Leave every bead this query prints out of the tiers below, so no bead is tiered
+twice. A manual run has no fix tier: its *Spec in flight* check drops these
+roots like any other `spec:*` bead.
+
+Read each remaining bead's title + description and sort into tiers. Judgment,
+not regex:
 
 - **Tier A — true easy wins.** Settled design, ≤1–2 files, no real
   decision, low risk. Typical shapes: a type/annotation fix; a doc-comment
@@ -166,7 +203,7 @@ Tier from the body, and confirm in Phase 2.
 ### PHASE 2: Preflight the candidates (dud + design-fork detection)
 
 **This is the step that earns its keep.** For every Tier A (and, if running,
-Tier B or medium) candidate, read the FULL bead — description **and** NOTES **and**
+fix-tier, Tier B or medium) candidate, read the FULL bead — description **and** NOTES **and**
 labels — and drop/flag duds before spending an implementer on them:
 
 ```bash
@@ -185,6 +222,13 @@ Pull a candidate OUT of the executable batch if any of these hold:
 3. Its target is **not shippable via PR** (e.g. a gitignored / local-only file).
 4. It has a genuine **design fork** where the right answer depends on a
    consumer/impact audit — route to Phase 4, do not guess.
+
+**Fix tier.** Checks 1–3 apply. Check 2 also fails a root whose notes have no
+`# Implementation Context` heading, or whose Implementation Context cites a path
+that is not on `origin/main` (a file it says the change creates does not count).
+Check 4 and the medium tier's excluded surfaces do not apply, because the
+maintainer approved the named change. A failure goes under *Needs your decision*
+with the reason.
 
 If a preflight call is genuinely borderline — dud-vs-viable, or Tier B vs
 Tier C — consult the Tier-B advisor rather than guessing. Misclassifying into
@@ -215,7 +259,8 @@ done
 These are not duds and need no decision: list them under **"spec in
 flight"** (bead + the label that matched), never under "needs your decision",
 and do not tag them `needs-human`. This check runs in every mode,
-`--triage-only` included.
+`--triage-only` included. One exception: under `--scheduled`, a fix-tier bead is
+not dropped for its own `spec:ready` label.
 
 **Duplicate of a spec leaf.** A candidate can carry no `spec:*` label and
 still repeat work a spec tree already plans. Run the survivors of the label
@@ -232,7 +277,8 @@ mention two or more of them. Read each hit before deciding; a shared file is
 a lead, not a verdict:
 
 - the hit covers the candidate's change: list the candidate under **"spec in
-  flight"**, naming the hit and its label;
+  flight"**, naming the hit and its label (a fix-tier bead goes under **"needs
+  your decision"** instead, since the maintainer approved both);
 - the hit covers part of it, or changes the same code another way: **"needs
   your decision"**, naming the hit;
 - the hit only works nearby: keep the candidate.
@@ -241,6 +287,21 @@ Empty `terms` means the bead names no symbol or path, so nothing was
 searched. This check runs in every mode, `--triage-only` included.
 
 ### PHASE 3: Execute Tier A (default)
+
+**Fix tier first (`--scheduled` only).** Before Tier A, dispatch the fix-tier
+beads that passed Phase 2, in the query's order. The serial default,
+`--parallel` and the same-file overlap warning below apply as for Tier A, with
+these differences:
+
+1. **No advisor.** The maintainer already made the call. Use the lightweight
+   implementer on Sonnet with its fix-tier variant, whose scope paragraph points
+   at the root's `# Implementation Context`.
+2. **PR convention.** No title prefix. The choices already recorded on the bead
+   go under `## Decision made on your behalf`, as the fix-tier variant describes.
+3. **Hard cap: 3 fix-route PRs per run.** Beads beyond the cap are not
+   dispatched; list them in the report as *deferred (fix-route cap)*.
+
+Then run Tier A.
 
 Dispatch one **lightweight implementer** subagent per surviving Tier A bead,
 on Sonnet (Agent tool `model: "sonnet"`; see "Model rule" below).
@@ -322,18 +383,24 @@ those two:
 - **Shipped** table: `bead | PR # | one-line what`. Each bead is held
   `in_progress` with its PR noted; a later run's settle step closes it once
   the pull request merges.
+- **Fix route** (`--scheduled` only): every fix-tier bead that shipped (PR number
+  and a one-line what; not repeated in the Shipped table), was deferred
+  (fix-route cap), or is waiting (blocked by `<id>`).
 - **Settled** list: each bead Phase 0b closed (PR merged) or reopened (PR
   closed unmerged), with its pull request number.
 - **Needs your decision** list: every dud/blocked/needs-human bead (with the
   reason) and every design-fork (with its written recommendation). For
   `needs-human`-class blockers, tag the bead so a future run skips it:
-  `bd update <id> --labels needs-human` (and a `--notes` explaining why).
+  `bd update <id> --labels needs-human` (and a `--notes` explaining why). Never
+  tag a `route:fix` bead here; only Phase 0b does. Fix-route roots in progress
+  outside the sweep are listed here too.
 - **Spec in flight** list: every bead Phase 2 dropped for a `spec:*` label on
   itself or its parent, with the matching label. Also every
   candidate dropped as a duplicate of a spec-tree bead, with that bead. No
   tagging — the spec pipeline owns them.
-- **Tally**: open beads before → after; PRs opened this run; beads closed by
-  merge in Phase 0b, counted separately from PRs opened.
+- **Tally**: open beads before → after; PRs opened this run, fix-route PRs
+  included; beads closed by merge in Phase 0b, counted separately from PRs
+  opened.
 - **Suggested next**: what's left and why it's not for this command.
 
 ## The Tier-B advisor
@@ -410,19 +477,22 @@ down: dispatch nothing and write a short report recording the gate reading.
 <!-- The marker above pins these thresholds to QUEUE_GATE in
      .agents/skills/build-scheduled/scripts/lib/build.ts; change both together. -->
 
+**Fix-route cap.** At most **3 fix-route PRs** per scheduled run (Phase 3),
+dispatched before Tier A.
+
 **Tier-A cap.** At most **8 Tier-A PRs** per scheduled run (Phase 3); the
 3-PR Tier-B cap applies as in every `--include-b` run.
 
 **Medium cap.** At most **2 medium PRs** per scheduled run (Phase 3), dispatched
 after Tier B.
 
-The queue-gate values and the Tier-A, Tier-B and medium caps are fixed constants sized to the
+The queue-gate values and the fix-route, Tier-A, Tier-B and medium caps are fixed constants sized to the
 maintainer's review capacity — they change only by a deliberate edit to this
 command, never inline by a running agent. The gate and the cap exist so an
 unattended run cannot pile PRs onto an already-full review queue; a human
 running this command by hand is making that call themselves, which is why
-manual invocations skip the gate and have no Tier-A cap, and run no medium
-tier.
+manual invocations skip the gate and have no Tier-A cap, and run no fix or
+medium tier.
 
 **Per-run report, written as the run goes.** The report lives at
 `reports/clear-backlog/<YYYY-MM-DD>.md` in the workspace (`reports/` is
@@ -436,12 +506,15 @@ incrementally so a run cut off mid-sweep still leaves a record of what it did:
 2. **Append each line when it happens**, not at the end:
    - a **needs-decision** line (with the reason) and a **spec in flight**
      line (with the matching label or bead) as Phase 2 drops the bead;
-   - a **deferred (Tier-A cap)**, **deferred (Tier-B cap)** or **deferred
-     (medium cap)** line, with reasons, when the cap leaves the bead undispatched;
+   - a **deferred (fix-route cap)**, **deferred (Tier-A cap)**, **deferred
+     (Tier-B cap)** or **deferred (medium cap)** line, with reasons, when the cap
+     leaves the bead undispatched, and a **waiting** line for a blocked fix root;
    - each **Tier-B** or **medium decision**, with the advisor's rationale, when the advisor
      returns;
    - a **shipped** line (PR number and a one-line what) when the implementer
      reports its PR, or a needs-decision line if it refused on a blocker.
+
+   Fix-tier shipped, deferred and waiting lines go under *Fix route*.
 3. **Phase 5 appends only** the before/after open-bead tally (PRs opened and
    beads closed by merge counted separately) and the suggested-next summary.
 
@@ -451,7 +524,7 @@ remain forbidden in branches, commits, and PRs.
 ## The lightweight implementer (variant of `implementer-prompt-template`)
 
 Dispatch a **general-purpose** subagent per bead on Sonnet
-(`model: "sonnet"`), for Tier A, Tier B and medium alike. The prompt MUST include:
+(`model: "sonnet"`), for the fix tier, Tier A, Tier B and medium alike. The prompt MUST include:
 
 - **Read the bead first** (`bd show <id>`), including its NOTES/DESIGN. The bead
   is the source of truth; do not paste its body into the prompt — summarize the
@@ -461,6 +534,20 @@ Dispatch a **general-purpose** subagent per bead on Sonnet
   is expected for this command — so do your own lightweight scoping and do NOT
   refuse for a missing "Implementation Context" block. Stay tightly scoped to
   what the bead describes.
+- **Fix-tier variant.** For a fix-tier bead, replace the self-scope instruction
+  above with these, written out in the prompt:
+  - The maintainer approved this change and it has been analysed. Read the
+    `# Implementation Context` in the bead's notes and implement that; do not
+    re-open its design or widen it.
+  - Refuse and report if that block is missing, or if the change needs more than
+    one PR. Size or an excluded surface alone is not a reason to refuse.
+  - If the notes hold `## Decisions made for you` blocks, carry their choices,
+    with the alternatives, in the PR body under `## Decision made on your
+    behalf`. Leave out refusals, `none`, and answers a later block changed; omit
+    the section if nothing is left. Strip bead ids, office names and references
+    from outside the repo, and say nothing about a security fault this PR does
+    not fix. When unsure, leave the line out. A bead labelled `security`
+    carries no choices at all.
 - **Load skills before editing/committing**: `git-workflow` (NO bead IDs in
   branch/commit/PR; conventional commits; no invented scope) and
   `standards-routing` (find and follow the relevant project standards). Follow
@@ -537,3 +624,8 @@ This command has no automated tests. To sanity-check after an edit:
 7. For `--scheduled`: confirm the medium tier dispatches after Tier B, stops at
    2 PRs, titles each `[Medium]`, and lists a leaf that fails any of the five
    checks under *Needs your decision* with its route rather than dispatching it.
+8. For `--scheduled`: dry-read the live backlog and confirm every `take` root from
+   the Phase 1 fix-tier query is listed under the fix tier and none under *spec in
+   flight*; roots with children, closed roots and child beads are not printed;
+   blocked and in-progress roots are printed but not dispatched; and no more than
+   3 would ship.
