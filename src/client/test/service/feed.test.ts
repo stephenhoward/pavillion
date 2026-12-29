@@ -382,6 +382,22 @@ describe('FeedService', () => {
       expect(result.autoRepostNotOpen).toBe(true);
     });
 
+    it.each([
+      { originals: true, reposts: false, notOpen: true },
+      { originals: true, reposts: true, notOpen: false },
+    ])('should send each value under its own name ($originals, $reposts, $notOpen)', async ({ originals, reposts, notOpen }) => {
+      axiosPatchStub.resolves({ data: {} });
+
+      await service.updateFollowPolicy('follow-1', originals, reposts, notOpen, testCalendarId);
+
+      expect(axiosPatchStub.firstCall.args[1]).toEqual({
+        calendarId: testCalendarId,
+        autoRepostOriginals: originals,
+        autoRepostReposts: reposts,
+        autoRepostNotOpen: notOpen,
+      });
+    });
+
     it('should map InsufficientPermissionsError to the calendar permissions error', async () => {
       sandbox.stub(console, 'error');
       axiosPatchStub.rejects({ response: { data: { errorName: 'InsufficientPermissionsError' } } });

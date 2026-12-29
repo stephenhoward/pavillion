@@ -116,6 +116,18 @@ describe('FollowListItem policy switches', () => {
       expected: ['follow-1', true, true, true],
     },
     {
+      name: 'turning the not-open switch off changes only its own value',
+      policy: { autoRepostOriginals: true, autoRepostReposts: false, autoRepostNotOpen: true },
+      click: 'auto-repost-not-open',
+      expected: ['follow-1', true, false, false],
+    },
+    {
+      name: 'turning reposts on leaves the not-open switch off',
+      policy: { autoRepostOriginals: true, autoRepostReposts: false, autoRepostNotOpen: false },
+      click: 'auto-repost-reposts',
+      expected: ['follow-1', true, true, false],
+    },
+    {
       name: 'turning originals off keeps the not-open value',
       policy: { autoRepostOriginals: true, autoRepostReposts: true, autoRepostNotOpen: true },
       click: 'auto-repost-originals',
