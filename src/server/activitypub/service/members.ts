@@ -474,20 +474,24 @@ class ActivityPubService {
 
   /**
    * Reads the event a share announces. A failed read must not stop the share,
-   * so it is logged and answered with null, as a missing event is.
+   * so it is logged by its error class and answered with null.
    */
   private async readEventForShare(eventId: string, eventUrl: string): Promise<CalendarEvent | null> {
-    let event: CalendarEvent | null = null;
+    const unreadable = 'shareEvent: event could not be read, sharing it with quiet addressing';
     try {
-      event = await this.calendarService.getEventById(eventId);
+      const event = await this.calendarService.getEventById(eventId);
+      if (!event) {
+        logger.warn({ eventUrl }, unreadable);
+      }
+      return event;
     }
-    catch {
-      // Logged below, with the missing event.
+    catch (error) {
+      logger.warn({
+        eventUrl,
+        errorName: error instanceof Error ? error.constructor.name : typeof error,
+      }, unreadable);
+      return null;
     }
-    if (!event) {
-      logger.warn({ eventUrl }, 'shareEvent: event could not be read, sharing it with quiet addressing');
-    }
-    return event;
   }
 
   /**

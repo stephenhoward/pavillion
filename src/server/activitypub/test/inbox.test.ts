@@ -2238,7 +2238,7 @@ describe('ProcessInboxService - inbox-originated lifecycle Note cascade (pv-taf2
     expect(noteDelete.cc[0]).toContain('/calendars/test-calendar/followers');
   });
 
-  it('addresses each calendar\'s Delete(Note) of a not-open event to its own followers', async () => {
+  it.each(['open', 'not_open'] as const)('addresses each calendar\'s Delete(Note) of an event with audience %s', async (audience) => {
     const eventId = uuidv4();
     const eventApId = `https://remote.instance/events/${eventId}`;
     await seedEventObject(eventId, eventApId);
@@ -2246,7 +2246,7 @@ describe('ProcessInboxService - inbox-originated lifecycle Note cascade (pv-taf2
     await seedShare(eventId);
     await seedShare(eventId, otherCalendar.id);
     const existingEvent = buildReconstitutedEvent(eventId);
-    existingEvent.audience = 'not_open';
+    existingEvent.audience = audience;
     sandbox.stub(inboxInternals(inboxService), 'isPersonActorUri').resolves(false);
     sandbox.stub(calendarInterface, 'getEventById').resolves(existingEvent);
     sandbox.stub(calendarInterface, 'deleteRemoteEvent').resolves();
@@ -2258,7 +2258,7 @@ describe('ProcessInboxService - inbox-originated lifecycle Note cascade (pv-taf2
       expect(deletes).toHaveLength(1);
       expect(deletes[0].message).toMatchObject({
         object: NoteObject.noteUrl(calendar, eventId),
-        ...addressingFor(calendar, 'not_open'),
+        ...addressingFor(calendar, audience),
       });
     }
   });

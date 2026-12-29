@@ -1178,9 +1178,13 @@ describe("shareEvent - addressing by audience", () => {
   });
 
   it.each([
-    { read: 'returns null', stubRead: () => getEventById.resolves(null) },
-    { read: 'throws', stubRead: () => getEventById.rejects(new Error('database unavailable')) },
-  ])('shares quietly with a warning when the event read $read', async ({ stubRead }) => {
+    { read: 'returns null', stubRead: () => getEventById.resolves(null), logged: { eventUrl } },
+    {
+      read: 'throws',
+      stubRead: () => getEventById.rejects(new TypeError('database unavailable')),
+      logged: { eventUrl, errorName: 'TypeError' },
+    },
+  ])('shares quietly with a warning when the event read $read', async ({ stubRead, logged }) => {
     stubRead();
 
     await service.shareEvent(account, calendar, eventUrl);
@@ -1192,7 +1196,7 @@ describe("shareEvent - addressing by audience", () => {
     });
     sinon.assert.calledOnce(getEventById);
     sinon.assert.notCalled(reposted);
-    expect(warnMock.mock.calls).toEqual([[{ eventUrl }, expect.any(String)]]);
+    expect(warnMock.mock.calls).toStrictEqual([[logged, expect.any(String)]]);
   });
 });
 
