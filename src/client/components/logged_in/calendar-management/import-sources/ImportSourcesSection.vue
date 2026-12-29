@@ -109,7 +109,7 @@ import { Plus } from 'lucide-vue-next';
 
 import type { ImportSource } from '@/common/model/import_source';
 import ImportSourceService, { type ImportRunSummary } from '@/client/service/import_source';
-import { importSourceErrorKey } from '@/client/service/import_source_errors';
+import { importSourceErrorKey, syncOutcomeErrorKey } from '@/client/service/import_source_errors';
 import PillButton from '@/client/components/common/pill-button.vue';
 import ModalLayout from '@/client/components/common/modal.vue';
 import EmptyLayout from '@/client/components/common/empty_state.vue';
@@ -358,6 +358,10 @@ const executeRemove = async () => {
   }
 };
 
+/** Whether a run created or updated any event. */
+const hasChanges = (summary: ImportRunSummary): boolean =>
+  summary.eventsCreated > 0 || summary.eventsUpdated > 0;
+
 /**
  * Compose the success-toast text for a finished manual sync run.
  *
@@ -368,8 +372,7 @@ const executeRemove = async () => {
  * @returns The localized toast message
  */
 const buildSyncMessage = (summary: ImportRunSummary): string => {
-  const hasChanges = summary.eventsCreated > 0 || summary.eventsUpdated > 0;
-  const lead = hasChanges
+  const lead = hasChanges(summary)
     ? t('sync_success', {
       created: summary.eventsCreated,
       updated: summary.eventsUpdated,
@@ -380,9 +383,10 @@ const buildSyncMessage = (summary: ImportRunSummary): string => {
 };
 
 /**
- * Trigger a manual sync for a verified source. Surfaces results via
- * toast notifications and refreshes the row's timestamp/status on
- * success. Also emits `sync-requested` for parent observability (kept
+ * Trigger a manual sync for a verified source. A run that returns has its
+ * row's timestamp/status refreshed and a toast chosen by its outcome:
+ * success, a warning for a parse error that still wrote events, or an
+ * error. Also emits `sync-requested` for parent observability (kept
  * for backwards compatibility with pv-1qcp.3.3's contract).
  */
 const onSync = async (source: ImportSource) => {
@@ -402,11 +406,25 @@ const onSync = async (source: ImportSource) => {
       );
     }
     catch (refreshErr) {
-      // Row refresh is best-effort; the sync itself already succeeded.
+      // Row refresh is best-effort; the run has already finished.
       console.warn('Sync refresh failed', refreshErr);
     }
 
-    toast.success(buildSyncMessage(summary));
+    // A failed run still returns normally, so the outcome decides the toast.
+    const errorKey = syncOutcomeErrorKey(summary.outcome);
+    if (!errorKey) {
+      toast.success(buildSyncMessage(summary));
+    }
+    else if (summary.outcome === 'parse_error' && hasChanges(summary)) {
+      const lead = t('sync_partial_parse_error', {
+        created: summary.eventsCreated,
+        updated: summary.eventsUpdated,
+      });
+      toast.warning([lead, ...buildRunClauses(summary)].join(' '));
+    }
+    else {
+      toast.error(t(errorKey));
+    }
   }
   catch (err) {
     console.error('Failed to sync import source', err);

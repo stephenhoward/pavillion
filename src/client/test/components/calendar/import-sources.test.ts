@@ -889,6 +889,69 @@ describe('ImportSourcesSection', () => {
       expect(message).toBe('Sync complete: 4 added, 0 updated.');
     });
 
+    /** Runs a manual sync that resolves with `outcome`; returns every toast raised. */
+    const syncRunAndReadToasts = async (outcome: string, eventsCreated = 0): Promise<Toast[]> => {
+      const s1 = buildSource('id-1', 'https://example.com/a.ics');
+      s1.verificationState = 'verified';
+      s1.canSync = true;
+      listSourcesMock.mockResolvedValue([s1]);
+
+      syncSourceMock.mockResolvedValue({
+        id: 'run-6',
+        importSourceId: 'id-1',
+        startedAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
+        outcome,
+        eventsCreated,
+        eventsUpdated: 0,
+        eventsSkippedLocallyEdited: 0,
+        eventsDisappeared: 0,
+        eventsSkippedSyncManaged: 0,
+        eventsPreservedLocalEdits: 0,
+        eventsUnchanged: 0,
+        eventsDispatchIncomplete: 0,
+        imagesImported: 0,
+        errorMessage: 'IMPORT_INTERNAL_ERROR',
+      });
+      getSourceMock.mockResolvedValue(s1);
+
+      const { wrapper } = mountSection();
+      await flushPromises();
+
+      const syncBtn = wrapper.find('.import-source-row .btn-ghost:not(.btn-ghost--danger):not(.import-source-row__verify-btn)');
+      await syncBtn.trigger('click');
+      await flushPromises();
+
+      const { toasts } = useToast();
+      return toasts.value;
+    };
+
+    it.each([
+      ['parse_error', enCalendars.import.errors.parse_error],
+      ['fetch_error', enCalendars.import.errors.fetch_error],
+    ])('shows an error toast, not success, when the run reports %s with nothing written', async (outcome, expected) => {
+      const toasts = await syncRunAndReadToasts(outcome);
+
+      expect(toasts.map(t => [t.type, t.message])).toEqual([['error', expected]]);
+      expect(getSourceMock).toHaveBeenCalledWith(CALENDAR_ID, 'id-1');
+    });
+
+    it('warns with the counts when a parse_error run still added events', async () => {
+      const toasts = await syncRunAndReadToasts('parse_error', 2);
+
+      expect(toasts.map(t => [t.type, t.message])).toEqual([[
+        'warning',
+        'Some events in the feed could not be read. The rest were synced: 2 added, 0 updated.',
+      ]]);
+    });
+
+    it('shows the generic sync error, never the raw code, for an unrecognized outcome', async () => {
+      const toasts = await syncRunAndReadToasts('incomplete_feed');
+
+      expect(toasts.map(t => [t.type, t.message])).toEqual([['error', enCalendars.import.errors.unknown_sync]]);
+      expect(toasts[0].message).not.toContain('incomplete_feed');
+    });
+
     it('surfaces error without crashing when syncSource fails', async () => {
       const s1 = buildSource('id-1', 'https://example.com/a.ics');
       s1.verificationState = 'verified';

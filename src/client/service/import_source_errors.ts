@@ -1,10 +1,10 @@
 /**
  * Maps an error returned by `ImportSourceService` (verify, sync or file
- * upload) to an i18n key under `calendars.import`. Centralizes the
- * exception-to-message classification so the component layer only owns
- * UI orchestration.
+ * upload), or the outcome of a sync run that returned normally, to an i18n
+ * key under `calendars.import`. Centralizes the failure-to-message
+ * classification so the component layer only owns UI orchestration.
  *
- * Four call sites consume this:
+ * Four call sites consume `importSourceErrorKey`:
  *  - `DnsChallengeStep.vue` (context: `'verify-dns'`)
  *  - `RelMeChallengeStep.vue` (context: `'verify-rel-me'`)
  *  - `ImportSourcesSection.vue` (contexts: `'sync'`, `'file-upload'` and `'create-url'`)
@@ -18,6 +18,9 @@
  * rate-limit) map uniformly across all contexts. Unrecognized errors fall
  * back to a per-context `errors.unknown_*` key so the UI never shows a
  * blank error surface or a raw exception message.
+ *
+ * `syncOutcomeErrorKey` does the same for a run outcome, which arrives on a
+ * successful response. An unrecognized outcome is treated as a failure.
  *
  * @see DnsChallengeStep.vue — verify-dns consumer
  * @see RelMeChallengeStep.vue — verify-rel-me consumer
@@ -79,6 +82,28 @@ const UNKNOWN_KEYS: Record<ImportSourceErrorContext, string> = {
   'file-upload': 'errors.unknown_file_upload',
   'create-url': 'errors.unknown_create_url',
 };
+
+const SYNC_OUTCOME_ERROR_KEYS: Record<string, string> = {
+  fetch_error: 'errors.fetch_error',
+  dns_error: 'errors.fetch_error',
+  ssrf_blocked: 'errors.ssrf_blocked',
+  parse_error: 'errors.parse_error',
+};
+
+/**
+ * Classify the outcome of a finished sync run.
+ *
+ * @param outcome - The run summary's `outcome`
+ * @returns `null` when the run succeeded, otherwise the error message key
+ */
+export function syncOutcomeErrorKey(outcome: string): string | null {
+  if (outcome === 'success' || outcome === 'no_changes') {
+    return null;
+  }
+  return Object.hasOwn(SYNC_OUTCOME_ERROR_KEYS, outcome)
+    ? SYNC_OUTCOME_ERROR_KEYS[outcome]
+    : UNKNOWN_KEYS.sync;
+}
 
 export function importSourceErrorKey(
   err: unknown,
