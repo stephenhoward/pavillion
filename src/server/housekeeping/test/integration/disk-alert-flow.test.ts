@@ -7,6 +7,7 @@ import { DiskUsageStats } from '@/server/housekeeping/service/disk-monitor';
 import DiskSnapshotService, { BACKUP_PATH_STAT_KEY } from '@/server/housekeeping/service/disk-snapshot';
 import AlertsService from '@/server/housekeeping/service/alerts';
 import EmailInterface from '@/server/email/interface';
+import EmailService from '@/server/email/service/email';
 import AccountsInterface from '@/server/accounts/interface';
 
 // The email models are mocked so these tests need no i18n setup; the real
@@ -21,7 +22,8 @@ vi.mock('@/server/housekeeping/model/disk-warning-email', () => ({
       private recipientEmail: string,
     ) {}
     buildMessage() {
-      return { from: 'noreply@example.test', to: (this as any).recipientEmail, subject: 'Disk Warning', text: 'Warning' };
+      const to = (this as any).recipientEmail;
+      return { from: 'noreply@example.test', to, emailAddress: to, subject: 'Disk Warning', text: 'Warning', textMessage: 'Warning' };
     }
   },
 }));
@@ -36,7 +38,8 @@ vi.mock('@/server/housekeeping/model/disk-critical-email', () => ({
       private recipientEmail: string,
     ) {}
     buildMessage() {
-      return { from: 'noreply@example.test', to: (this as any).recipientEmail, subject: 'Disk Critical', text: 'Critical' };
+      const to = (this as any).recipientEmail;
+      return { from: 'noreply@example.test', to, emailAddress: to, subject: 'Disk Critical', text: 'Critical', textMessage: 'Critical' };
     }
   },
 }));
@@ -88,7 +91,7 @@ describe('Disk alert flow', () => {
     await DiskUsageSnapshotEntity.destroy({ where: {}, truncate: true });
 
     emailInterface = new EmailInterface();
-    sendEmailStub = sandbox.stub(emailInterface, 'sendEmail').resolves(null);
+    sendEmailStub = sandbox.stub(emailInterface, 'sendEmail').resolves({ messageId: '<test>' });
     snapshots = new DiskSnapshotService();
     alerts = newAlertsService();
   });
@@ -176,12 +179,36 @@ describe('Disk alert flow', () => {
     expect(unsent.alert_sent_at).toBeNull();
 
     sendEmailStub.resetBehavior();
-    sendEmailStub.resolves(null);
+    sendEmailStub.resolves({ messageId: '<test>' });
     sendEmailStub.resetHistory();
     await check(95, hoursAfterStart(1));
 
     expect(sendEmailStub.callCount).toBe(ADMIN_COUNT);
     expect((await storedRow()).alert_level).toBe('critical');
+  });
+
+  // The real email service catches a transport error and returns null rather
+  // than throwing, so this goes through it instead of stubbing sendEmail.
+  it('records no state when the mail transport refuses every send, and the next run delivers', async () => {
+    sendEmailStub.restore();
+    const email = new EmailInterface();
+    email.clearEmails();
+    const service = new AlertsService(email, new AccountsInterface(), new DiskSnapshotService());
+    const sendMailStub = sandbox.stub(EmailService.transportInstance, 'sendMail')
+      .rejects(Object.assign(new Error('Connection refused'), { code: 'ECONNREFUSED' }));
+
+    await check(95, hoursAfterStart(0), service);
+
+    expect(sendMailStub.callCount).toBe(ADMIN_COUNT);
+    const unsent = await storedRow();
+    expect(unsent.alert_level).toBeNull();
+    expect(unsent.alert_sent_at).toBeNull();
+
+    sendMailStub.restore();
+    await check(95, hoursAfterStart(1), service);
+
+    expect((await storedRow()).alert_level).toBe('critical');
+    expect(email.getAllEmails().map(sent => sent.subject)).toEqual(['Disk Critical', 'Disk Critical']);
   });
 
   it('records state when one of two administrators is reached', async () => {

@@ -56,7 +56,9 @@ export function describeSendError(err: unknown): { name: string; code?: string |
  * Handles sending warning and critical alerts to administrators when
  * disk usage exceeds configured thresholds. Sends emails to all admin
  * users in their preferred languages. Gracefully handles SMTP
- * configuration issues by logging errors without throwing.
+ * configuration issues by logging errors without throwing. A send the mail
+ * transport refuses does not throw: sendEmail returns null, which counts as
+ * not reaching that administrator.
  */
 export default class AlertsService {
   private emailInterface: EmailInterface;
@@ -211,7 +213,9 @@ export default class AlertsService {
    * Sends a disk alert to each administrator, one message apiece.
    *
    * Never throws. A failed lookup, render or send is logged by error class and
-   * code only (describeSendError). When nobody is reached — every send failed,
+   * code only (describeSendError). A send the transport refuses comes back as
+   * null and is not counted; the email service logs its detail. When nobody is
+   * reached — every send failed,
    * or there are no administrators — logs one error naming the level, the
    * usage and how many sends were attempted.
    *
@@ -236,8 +240,13 @@ export default class AlertsService {
     let reached = 0;
     for (const admin of admins) {
       try {
-        await this.emailInterface.sendEmail(buildMessage(admin));
-        reached++;
+        const info = await this.emailInterface.sendEmail(buildMessage(admin));
+        if (info === null) {
+          logger.warn('Disk alert email to an administrator failed');
+        }
+        else {
+          reached++;
+        }
       }
       catch (error: unknown) {
         logger.warn({ error: describeSendError(error) }, 'Disk alert email to an administrator failed');
@@ -328,15 +337,25 @@ export default class AlertsService {
           );
 
           const mailData = email.buildMessage(language);
-          await this.emailInterface.sendEmail(mailData);
-          sentCount++;
+          const info = await this.emailInterface.sendEmail(mailData);
+          if (info === null) {
+            logger.warn('Failed to send backup failed alert email');
+          }
+          else {
+            sentCount++;
+          }
         }
         catch (error: any) {
           logger.warn({ error: describeSendError(error) }, 'Failed to send backup failed alert email');
         }
       }
 
-      logger.info({ sentCount, totalAdmins: adminAccounts.length, backupType, filename }, 'Backup failed alert emails sent');
+      if (sentCount === 0) {
+        logger.error({ totalAdmins: adminAccounts.length, backupType, filename }, 'Backup failed alert reached no administrator');
+      }
+      else {
+        logger.info({ sentCount, totalAdmins: adminAccounts.length, backupType, filename }, 'Backup failed alert emails sent');
+      }
     }
     catch (error: any) {
       // Gracefully handle email failures - log but don't throw
