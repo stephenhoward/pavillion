@@ -55,6 +55,15 @@ function stripHtmlTags(html: string): string {
 }
 
 /**
+ * Reads a peer's location value as text: a string as sent, a finite number in
+ * its string form, anything else as absent.
+ */
+function locationText(value: unknown): string | undefined {
+  if (typeof value === 'string') return value;
+  return Number.isFinite(value) ? String(value) : undefined;
+}
+
+/**
  * True for a language-keyed content map: a non-null, non-array object. Arrays
  * and primitives in a content position are malformed and resolve as absent.
  */
@@ -1204,16 +1213,19 @@ class EventObject extends ActivityPubObject {
         item && typeof item === 'object' && item.type === 'VirtualLocation',
       );
 
+      // Only a string can be a web address; a number is no more usable than an object
+      const virtualUrl = typeof virtual?.url === 'string' ? virtual.url : undefined;
+
       if (place) {
         const normalized = EventObject._normalizeSingleLocation(place);
-        if (virtual?.url) {
-          normalized.virtualUrl = virtual.url;
+        if (virtualUrl) {
+          normalized.virtualUrl = virtualUrl;
         }
         return normalized;
       }
 
-      if (virtual?.url) {
-        return { name: stripHtmlTags(virtual.name || virtual.url), virtualUrl: virtual.url };
+      if (virtualUrl) {
+        return { name: stripHtmlTags(locationText(virtual.name) || virtualUrl), virtualUrl };
       }
 
       // Fallback: try the first non-null element
@@ -1244,18 +1256,25 @@ class EventObject extends ActivityPubObject {
   private static _normalizeSingleLocation(location: Record<string, any>): Record<string, any> {
     const normalized: Record<string, any> = {};
 
-    if (location.name) {
-      normalized.name = stripHtmlTags(location.name);
+    const name = locationText(location.name);
+    if (name) {
+      normalized.name = stripHtmlTags(name);
     }
 
     // Extract PostalAddress fields if address is a sub-object
     const addr = location.address;
     if (addr && typeof addr === 'object') {
-      if (addr.streetAddress) normalized.address = stripHtmlTags(addr.streetAddress);
-      if (addr.addressLocality) normalized.city = stripHtmlTags(addr.addressLocality);
-      if (addr.addressRegion) normalized.state = stripHtmlTags(addr.addressRegion);
-      if (addr.postalCode) normalized.postalCode = stripHtmlTags(addr.postalCode);
-      if (addr.addressCountry) normalized.country = stripHtmlTags(addr.addressCountry);
+      const fields = [
+        ['address', addr.streetAddress],
+        ['city', addr.addressLocality],
+        ['state', addr.addressRegion],
+        ['postalCode', addr.postalCode],
+        ['country', addr.addressCountry],
+      ] as const;
+      for (const [key, value] of fields) {
+        const text = locationText(value);
+        if (text) normalized[key] = stripHtmlTags(text);
+      }
     }
     else if (typeof addr === 'string') {
       normalized.address = stripHtmlTags(addr);
