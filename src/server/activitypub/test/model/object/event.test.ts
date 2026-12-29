@@ -1775,12 +1775,72 @@ describe('EventObject', () => {
       });
     });
 
-    it.each([undefined, '', 7, null])('should keep only the name of a single VirtualLocation whose url is %s', (url) => {
+    it.each([undefined, '', null, {}])('should keep only the name of a single VirtualLocation whose url is %s', (url) => {
       const result = EventObject.parseInboundEvent({
         location: { type: 'VirtualLocation', name: 'Online Meeting', url },
       });
 
       expect(result.location).toEqual({ name: 'Online Meeting' });
+    });
+
+    it('should keep the event when its location carries non-string values', () => {
+      const result = EventObject.parseInboundEvent({
+        name: 'Test',
+        summary: 'A description',
+        location: [
+          {
+            type: 'Place',
+            name: 7,
+            address: {
+              type: 'PostalAddress',
+              streetAddress: 12,
+              addressLocality: 'Portland',
+              addressRegion: { name: 'Oregon' },
+              postalCode: 97201,
+              addressCountry: { type: 'Country', name: 'US' },
+            },
+          },
+          { type: 'VirtualLocation', url: { href: 'https://meet.example.com/room' } },
+        ],
+      });
+
+      expect(result.content.en).toEqual({ name: 'Test', description: 'A description' });
+      expect(result.location).toEqual({
+        name: '7',
+        address: '12',
+        city: 'Portland',
+        postalCode: '97201',
+      });
+    });
+
+    it.each([true, ['Hall'], {}, NaN, Infinity])('should drop a location name of %s', (name) => {
+      const result = EventObject.parseInboundEvent({
+        location: { type: 'Place', name, address: '1 Main St' },
+      });
+
+      expect(result.location).toEqual({ address: '1 Main St' });
+    });
+
+    it.each([
+      ['a bare object', (virtual: object) => virtual],
+      ['a list', (virtual: object) => [virtual]],
+    ])('should read a numeric VirtualLocation name and url sent as %s', (_shape, wrap) => {
+      const result = EventObject.parseInboundEvent({
+        location: wrap({ type: 'VirtualLocation', name: 3, url: 7 }),
+      });
+
+      expect(result.location).toEqual({ name: '3', virtualUrl: '7' });
+    });
+
+    it.each([
+      ['name', { name: { en: 'Online' }, url: 'https://meet.example.com' }, { name: 'https://meet.example.com', virtualUrl: 'https://meet.example.com' }],
+      ['url', { name: 'Online', url: { href: 'https://meet.example.com' } }, { name: 'Online' }],
+    ])('should treat an object-valued VirtualLocation %s in a list as absent', (_field, virtual, expected) => {
+      const result = EventObject.parseInboundEvent({
+        location: [{ type: 'VirtualLocation', ...virtual }],
+      });
+
+      expect(result.location).toEqual(expected);
     });
 
     it('should handle location array with Place only (no VirtualLocation)', () => {

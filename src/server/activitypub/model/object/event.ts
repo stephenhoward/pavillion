@@ -55,6 +55,15 @@ function stripHtmlTags(html: string): string {
 }
 
 /**
+ * Reads a peer's location value as text: a string as sent, a finite number in
+ * its string form, anything else as absent.
+ */
+function locationText(value: unknown): string | undefined {
+  if (typeof value === 'string') return value;
+  return Number.isFinite(value) ? String(value) : undefined;
+}
+
+/**
  * True for a language-keyed content map: a non-null, non-array object. Arrays
  * and primitives in a content position are malformed and resolve as absent.
  */
@@ -1206,14 +1215,16 @@ class EventObject extends ActivityPubObject {
 
       if (place) {
         const normalized = EventObject._normalizeSingleLocation(place);
-        if (virtual?.url) {
-          normalized.virtualUrl = virtual.url;
+        const placeUrl = locationText(virtual?.url);
+        if (placeUrl) {
+          normalized.virtualUrl = placeUrl;
         }
         return normalized;
       }
 
-      if (virtual?.url) {
-        return { name: stripHtmlTags(virtual.name || virtual.url), virtualUrl: virtual.url };
+      const url = locationText(virtual?.url);
+      if (url) {
+        return { name: stripHtmlTags(locationText(virtual.name) || url), virtualUrl: url };
       }
 
       // Fallback: try the first non-null element
@@ -1226,9 +1237,9 @@ class EventObject extends ActivityPubObject {
     }
 
     if (typeof location === 'object' && location !== null) {
-      // A bare VirtualLocation is a list of one. Without a string url it stays
+      // A bare VirtualLocation is a list of one. Without a usable url it stays
       // here: the list branch recurses forever on an empty one.
-      if (location.type === 'VirtualLocation' && typeof location.url === 'string' && location.url) {
+      if (location.type === 'VirtualLocation' && locationText(location.url)) {
         return EventObject._normalizeLocation([location]);
       }
       return EventObject._normalizeSingleLocation(location);
@@ -1244,18 +1255,25 @@ class EventObject extends ActivityPubObject {
   private static _normalizeSingleLocation(location: Record<string, any>): Record<string, any> {
     const normalized: Record<string, any> = {};
 
-    if (location.name) {
-      normalized.name = stripHtmlTags(location.name);
+    const name = locationText(location.name);
+    if (name) {
+      normalized.name = stripHtmlTags(name);
     }
 
     // Extract PostalAddress fields if address is a sub-object
     const addr = location.address;
     if (addr && typeof addr === 'object') {
-      if (addr.streetAddress) normalized.address = stripHtmlTags(addr.streetAddress);
-      if (addr.addressLocality) normalized.city = stripHtmlTags(addr.addressLocality);
-      if (addr.addressRegion) normalized.state = stripHtmlTags(addr.addressRegion);
-      if (addr.postalCode) normalized.postalCode = stripHtmlTags(addr.postalCode);
-      if (addr.addressCountry) normalized.country = stripHtmlTags(addr.addressCountry);
+      const fields = [
+        ['address', addr.streetAddress],
+        ['city', addr.addressLocality],
+        ['state', addr.addressRegion],
+        ['postalCode', addr.postalCode],
+        ['country', addr.addressCountry],
+      ] as const;
+      for (const [key, value] of fields) {
+        const text = locationText(value);
+        if (text) normalized[key] = stripHtmlTags(text);
+      }
     }
     else if (typeof addr === 'string') {
       normalized.address = stripHtmlTags(addr);
