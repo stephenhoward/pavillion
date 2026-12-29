@@ -40,6 +40,7 @@ import { Calendar } from "@/common/model/calendar";
 import { addToOutbox } from "@/server/activitypub/helper/outbox";
 import { canonicalActorUri } from "@/server/activitypub/helper/actor-uri";
 import { isActorBlocked, lockActorFollows } from "@/server/activitypub/helper/blocked-actor";
+import { isHostBlocked } from "@/server/activitypub/helper/blocked-host";
 import { isPubliclyAddressed as isActivityPubliclyAddressed } from "@/server/activitypub/helper/addressing";
 import { fetchRemoteObject } from "@/server/activitypub/helper/remote-fetch";
 import { findOrCreateLocalEventObject } from "@/server/activitypub/helper/local-event-object";
@@ -227,11 +228,8 @@ class ProcessInboxService {
    * rejection of the claimant's own activity, never remove one. Neither
    * check branches on `auth_source`.
    *
-   * This instance's own host is never checked: a legacy block row naming a
-   * parent of our domain would otherwise match through the parent walk and
-   * reject same-instance dispatch drained from the inbox. A host with an
-   * empty label (`evil.example..`) is treated as blocked, because the block
-   * lookup cannot key it and would fail open.
+   * `isHostBlocked` holds the rules for this instance's own host and for a
+   * host with an empty label.
    *
    * @param message - The inbox row
    * @param actorUri - The payload's actor, if any
@@ -242,17 +240,13 @@ class ProcessInboxService {
       return null;
     }
 
-    const ownHost = instanceHostFromOrigin(`https://${config.get<string>('domain')}`);
     const hosts = new Set([
       instanceHostFromOrigin(message.auth_origin),
       actorUri ? this.extractDomainFromActorUri(String(actorUri)) : '',
     ]);
 
     for (const host of hosts) {
-      if (!host || host === ownHost) {
-        continue;
-      }
-      if (host.split('.').includes('') || await this.moderationInterface.isInstanceBlocked(host)) {
+      if (await isHostBlocked(this.moderationInterface, host)) {
         return host;
       }
     }
