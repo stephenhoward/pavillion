@@ -13,6 +13,8 @@ const MAX_INSTANCE_DESCRIPTION_KEYS = 20;
 const MAX_INSTANCE_POLICY_KEYS = 20;
 const MAX_INSTANCE_POLICY_LENGTH_INPUT = 50_000;
 
+export type SettingValue = string | number | null;
+
 type Config = {
   registrationMode: 'open' | 'apply' | 'invitation' | 'closed';
   siteTitle: string;
@@ -134,17 +136,9 @@ class ServiceSettings {
   }
 
   /**
-   * Replaces instance descriptions with the provided language-keyed object.
-   * Validates language codes and description length. For each present
-   * language, the description column is set; for languages missing from the
-   * input but present in existing rows, the description column is set to
-   * NULL (the row is preserved because it may carry a policy). Rows where
-   * both description and policy are null/empty are then cleaned up.
-   *
-   * @param descriptions - Language-keyed object of description strings
-   * @returns true if update succeeded, false if validation failed
+   * Checks an instance description object without writing anything.
    */
-  async setInstanceDescription(descriptions: Record<string, string>): Promise<boolean> {
+  static isValidInstanceDescription(descriptions: Record<string, string>): boolean {
     if (!descriptions || typeof descriptions !== 'object' || Array.isArray(descriptions)) {
       logger.error({ descriptions }, 'Invalid instanceDescription: must be an object');
       return false;
@@ -170,6 +164,25 @@ class ServiceSettings {
         logger.error({ key, length: val.length }, 'Invalid instanceDescription: value exceeds 500 characters');
         return false;
       }
+    }
+
+    return true;
+  }
+
+  /**
+   * Replaces instance descriptions with the provided language-keyed object.
+   * Validates language codes and description length. For each present
+   * language, the description column is set; for languages missing from the
+   * input but present in existing rows, the description column is set to
+   * NULL (the row is preserved because it may carry a policy). Rows where
+   * both description and policy are null/empty are then cleaned up.
+   *
+   * @param descriptions - Language-keyed object of description strings
+   * @returns true if update succeeded, false if validation failed
+   */
+  async setInstanceDescription(descriptions: Record<string, string>): Promise<boolean> {
+    if (!ServiceSettings.isValidInstanceDescription(descriptions)) {
+      return false;
     }
 
     // Treat empty-string values as "absent" — they should result in a NULL
@@ -225,22 +238,9 @@ class ServiceSettings {
   }
 
   /**
-   * Replaces instance policies with the provided language-keyed object of
-   * raw markdown source. Each value is dry-rendered through the
-   * marked + DOMPurify pipeline (`isPolicySourceSafe`) and the WHOLE
-   * batch is rejected if DOMPurify would strip or rewrite anything
-   * (forbidden tag, attribute, or URI scheme). Surviving values are
-   * persisted to `settings_content.policy` as raw markdown source —
-   * rendering to HTML happens at view time (e.g. the public /policy page),
-   * not at save time. Languages absent from the input but present in
-   * existing rows have their policy column set to NULL (the row is
-   * preserved because description may exist). Rows where both columns are
-   * null/empty are cleaned up at the end.
-   *
-   * @param policies - Language-keyed object of raw markdown source strings
-   * @returns true if update succeeded, false if validation failed
+   * Checks an instance policy object without writing anything.
    */
-  async setInstancePolicy(policies: Record<string, string>): Promise<boolean> {
+  static isValidInstancePolicy(policies: Record<string, string>): boolean {
     if (!policies || typeof policies !== 'object' || Array.isArray(policies)) {
       logger.error({ policies }, 'Invalid instancePolicy: must be an object');
       return false;
@@ -277,18 +277,13 @@ class ServiceSettings {
       }
     }
 
-    // Treat empty-string values as "absent" — they should result in a NULL
-    // policy rather than persisting an empty string.
-    const presentEntries = Object.entries(policies).filter(([, value]) => value !== '');
-    const presentLanguages = new Set(presentEntries.map(([language]) => language));
-
     // Dry-render gate: refuse the whole batch if any present-language
     // value would lose content when run through the marked + DOMPurify
     // pipeline. This is the security-critical reject-on-save check —
     // dangerous input never reaches the database, and the editor sees
     // exactly what the public render path will produce.
-    for (const [language, source] of presentEntries) {
-      if (!isPolicySourceSafe(source)) {
+    for (const [language, source] of Object.entries(policies)) {
+      if (source !== '' && !isPolicySourceSafe(source)) {
         logger.error(
           { language },
           'Invalid instancePolicy: source contains content that would be stripped by sanitization',
@@ -296,6 +291,35 @@ class ServiceSettings {
         return false;
       }
     }
+
+    return true;
+  }
+
+  /**
+   * Replaces instance policies with the provided language-keyed object of
+   * raw markdown source. Each value is dry-rendered through the
+   * marked + DOMPurify pipeline (`isPolicySourceSafe`) and the WHOLE
+   * batch is rejected if DOMPurify would strip or rewrite anything
+   * (forbidden tag, attribute, or URI scheme). Surviving values are
+   * persisted to `settings_content.policy` as raw markdown source —
+   * rendering to HTML happens at view time (e.g. the public /policy page),
+   * not at save time. Languages absent from the input but present in
+   * existing rows have their policy column set to NULL (the row is
+   * preserved because description may exist). Rows where both columns are
+   * null/empty are cleaned up at the end.
+   *
+   * @param policies - Language-keyed object of raw markdown source strings
+   * @returns true if update succeeded, false if validation failed
+   */
+  async setInstancePolicy(policies: Record<string, string>): Promise<boolean> {
+    if (!ServiceSettings.isValidInstancePolicy(policies)) {
+      return false;
+    }
+
+    // Treat empty-string values as "absent" — they should result in a NULL
+    // policy rather than persisting an empty string.
+    const presentEntries = Object.entries(policies).filter(([, value]) => value !== '');
+    const presentLanguages = new Set(presentEntries.map(([language]) => language));
 
     // Nullify-on-missing: for any existing row whose language is not in the
     // present set, set policy = NULL (do NOT destroy — description may exist).
@@ -355,20 +379,20 @@ class ServiceSettings {
    * @param value - The new value for the setting
    * @returns Promise resolving to true if update was successful
    */
-  async set(parameter: string, value: string|number): Promise<boolean> {
+  async set(parameter: string, value: SettingValue): Promise<boolean> {
     // For known Config keys, validate and update in-memory cache
     if (parameter in this.config) {
       return this.setKnownParameter(parameter, value);
     }
 
     // For extension keys (e.g. moderation.*), persist directly to database
-    return this.setExtensionParameter(parameter, value);
+    return this.setExtensionParameter(parameter, value as string|number);
   }
 
   /**
-   * Handles setting of known Config-typed parameters with validation.
+   * Checks the value of a known Config parameter without writing anything.
    */
-  private async setKnownParameter(parameter: string, value: string|number): Promise<boolean> {
+  static isValidKnownSetting(parameter: string, value: SettingValue): boolean {
     // Validate the mode
     if ( parameter == 'registrationMode' ) {
       if (!['open', 'apply', 'invitation', 'closed'].includes(value as string)) {
@@ -410,11 +434,27 @@ class ServiceSettings {
 
     // Validate forceLanguage
     if ( parameter == 'forceLanguage' ) {
-      const strValue = value as string;
-      if (strValue !== '' && strValue !== 'null' && !isValidLanguageCode(strValue)) {
+      const strValue = value as string | null;
+      if (strValue !== null && strValue !== '' && strValue !== 'null' && !isValidLanguageCode(strValue)) {
         logger.error({ value }, 'Invalid forceLanguage');
         return false;
       }
+    }
+
+    return true;
+  }
+
+  /**
+   * Handles setting of known Config-typed parameters with validation.
+   */
+  private async setKnownParameter(parameter: string, value: SettingValue): Promise<boolean> {
+    if (!ServiceSettings.isValidKnownSetting(parameter, value)) {
+      return false;
+    }
+
+    // "No override" may arrive as null, and is stored as an empty string
+    if (parameter === 'forceLanguage' && value === null) {
+      value = '';
     }
 
     // Update or create the setting in the database

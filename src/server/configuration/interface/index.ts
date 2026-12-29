@@ -1,4 +1,4 @@
-import SettingsService from '@/server/configuration/service/settings';
+import SettingsService, { type SettingValue } from '@/server/configuration/service/settings';
 import ServiceSettingEntity from '@/server/configuration/entity/settings';
 import { DEFAULT_LANGUAGE_CODE, getDefaultEnabledLanguageCodes } from '@/common/i18n/languages';
 
@@ -32,7 +32,28 @@ export default class ConfigurationInterface {
     return entity?.value ?? undefined;
   }
 
-  async setSetting(parameter: string, value: string): Promise<boolean> {
+  /**
+   * Checks a known setting's value without writing it.
+   */
+  isValidSetting(parameter: string, value: SettingValue): boolean {
+    return SettingsService.isValidKnownSetting(parameter, value);
+  }
+
+  /**
+   * Checks an instance description object without writing it.
+   */
+  isValidInstanceDescription(descriptions: Record<string, string>): boolean {
+    return SettingsService.isValidInstanceDescription(descriptions);
+  }
+
+  /**
+   * Checks an instance policy object without writing it.
+   */
+  isValidInstancePolicy(policies: Record<string, string>): boolean {
+    return SettingsService.isValidInstancePolicy(policies);
+  }
+
+  async setSetting(parameter: string, value: SettingValue): Promise<boolean> {
     return (await SettingsService.getInstance()).set(parameter, value);
   }
 
