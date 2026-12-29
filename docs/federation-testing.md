@@ -158,6 +158,7 @@ These are the types the calendar inbox accepts and `dispatchByType` handles.
 | `Delete(Event)` | yes | yes | yes | yes | `signed_delivery`; **pulled form unproven** |
 | `Follow` | yes | — | yes | yes | `follow` |
 | `Accept(Follow)` | yes | — | yes | yes | `follow`, **indirect only** |
+| `Reject(Follow)` | yes | — | yes | yes | **unproven** |
 | `Announce(Event)` | yes | yes | yes | yes | `auto-repost`; pulled form by `follow-backfill` |
 | `Undo(Follow)` | yes | — | yes | yes | `follow` |
 | `Undo(Announce)` | yes | yes | yes | yes | `follow-backfill`, **`outbox_pull` only** |
@@ -169,6 +170,7 @@ These are the types the calendar inbox accepts and `dispatchByType` handles.
 Rows that need more than a cell:
 
 - **`Accept(Follow)` is indirect.** `follow.spec.ts` asserts that Beta's follow row reaches the accepted state, which could only happen if Alpha's Accept was ingested — but nothing asserts the Accept itself. A regression that accepted follows locally without the round-trip would still pass.
+- **`Reject(Follow)` has no federation E2E.** A calendar emits one when it blocks a follower or refuses a blocked actor's Follow ([DEC-028](decisions/dec-028-follower-actor-block.md)), and an inbound one removes the local follow row. `reject-follow.integration.test.ts` covers the inbound handling and `follower-block.integration.test.ts` the emitting side; no spec sends a Reject between two instances.
 - **`Delete(Event)` is unproven in its pulled form.** `signed_delivery.spec.ts` covers the signed POST. Nothing exercises a Delete arriving through `outbox_pull`, even though the backfill worker replays Deletes.
 - **`Undo(Announce)` has no signed-POST proof.** `follow-backfill.spec.ts` proves the `outbox_pull` form. `unpost-sticky.spec.ts` exercises the *emitting* side — the unposting calendar has no followers in that fixture — so no spec puts an inbound Undo(Announce) through the signed POST path.
 - **`Join` mutates nothing, by design.** Pavillion emits every event with `joinMode: 'none'` and keeps no attendance state, so `processJoinActivity` replies with an Ignore addressed to the sender alone and writes nothing. `join-ignore.spec.ts` therefore proves the Ignore reply rather than a state change — the absence of state *is* the correct outcome, and it is asserted as such.
@@ -193,7 +195,6 @@ The user inbox also differs from the calendar inbox in how it treats an unrecogn
 
 | Activity | Boundary behavior | Consequence |
 |----------|-------------------|-------------|
-| `Reject` | 400 at the calendar inbox; never emitted | A peer that Rejects our Follow gets a 400, and the local follow row stays pending indefinitely. Nothing clears it. |
 | `Add`, `Remove` at a *calendar* inbox | 400 | Not a gap — both are addressed to Person actors and handled at the user inbox. They also have no `local_dispatch` reachability by construction: `sendEditorInvite` and `sendEditorRevoke` run only for remote user actors. |
 | `Like`, `Move`, anything else | 400 | Neither emitted nor ingested. |
 
