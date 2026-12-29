@@ -74,6 +74,8 @@ const STACK_TS = '.agents/skills/bead-branch-and-pr/scripts/stack.ts';
 
 const HOLD = 'build:hold';
 const NEEDS_HUMAN = 'needs-human';
+/** An approved single fix: the `route:fix` paragraph in .agents/skills/plan-scheduled/labels-and-blocks.md. */
+const FIX_ROUTE = 'route:fix';
 
 /** git-workflow/branches.md: `<type>.<kebab-title>`, at most 60 characters. */
 const BRANCH = /^(feat|fix|chore|refactor|docs|test|perf|ci|build|style)\.[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -712,7 +714,8 @@ function holdReason(b: BuildBead): string | null {
  * earliest ready among equals, ties by id. Time ready is the label-event
  * time when known, else the root's last `## Spec state` line, else
  * updated_at; an unparsable time skips the root rather than falling
- * through. A ready root whose own lane is full (laneFull) is not eligible.
+ * through. A ready root the backlog sweep ships (sweepOwnedFix) is skipped.
+ * A ready root whose own lane is full (laneFull) is not eligible.
  * Every skipped candidate is named with a reason, except that a full lane
  * is named only when nothing resumes.
  *
@@ -764,6 +767,14 @@ function blockerIds(b: BuildBead): string[] {
 /** The first open `blocks` dependency of a root, read from every loaded bead (any lane); a blocker not loaded counts as not open. */
 function openBlocker(b: BuildBead, all: BuildBead[]): string | null {
   return blockerIds(b).find(id => all.some(o => o.id === id && o.status !== 'closed')) ?? null;
+}
+
+/** Whether the backlog sweep's fix tier, not a build lane, ships this spec:ready root: open, route:fix, no child of any status, no open blocker. `all` is every loaded bead. */
+function sweepOwnedFix(b: BuildBead, all: BuildBead[]): boolean {
+  return b.status === 'open'
+    && labelsOf(b).includes(FIX_ROUTE)
+    && !all.some(o => o.parent === b.id)
+    && openBlocker(b, all) === null;
 }
 
 /**
@@ -853,6 +864,7 @@ function selectFrom(
       : noted ? [noted, 'notes'] : b.updated_at ? [b.updated_at, 'updated_at'] : null;
     let blocker: string | null;
     const reason = holdReason(b)
+      ?? (sweepOwnedFix(b, all) ? 'fix route: the backlog sweep ships it' : null)
       ?? (hasHeading(b.notes, 'Bead Analysis') ? null : 'no Bead Analysis heading: run /analyze-bead')
       ?? (state.ok && state.state === null ? null : 'spec:ready but already has a Build state block')
       ?? (Number.isSafeInteger(b.priority) && b.priority >= 0 ? null : 'no priority to order by')
