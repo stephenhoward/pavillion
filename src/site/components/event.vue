@@ -780,14 +780,14 @@ footer {
   min-height: 44px;
   font-family: $public-font-family;
   font-size: $public-font-size-sm;
-  color: var(--pav-text-muted);
+  color: var(--pav-text-secondary);
   cursor: pointer;
   transition: $public-transition-fast;
   text-decoration: underline;
   text-underline-offset: 2px;
 
   &:hover {
-    color: var(--pav-text-secondary);
+    color: var(--pav-text-primary);
   }
 
   &:focus-visible {
