@@ -241,7 +241,7 @@ test.describe('Whole-event cancellation', () => {
     await expect(sheet).toBeHidden();
     await expect(page.getByRole('button', { name: 'Restore event' })).toBeFocused();
     await expect(page.getByTestId('event-status-message')).toHaveText(
-      'This event is cancelled. Calendars that follow yours have been told.',
+      'This event is cancelled.',
     );
 
     await openEventsList();
@@ -355,7 +355,7 @@ test.describe('Whole-event cancellation', () => {
 
     await expect(page.getByRole('button', { name: 'Cancel event' })).toBeFocused();
     await expect(page.getByTestId('event-status-message')).toHaveText(
-      'This event is back on. Calendars that follow yours have been told.',
+      'This event is back on.',
     );
 
     await openEventsList();

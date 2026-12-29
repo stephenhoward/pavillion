@@ -117,8 +117,10 @@ describe('EventStatusControl', () => {
     expect(cancelEventMock).toHaveBeenCalledExactlyOnceWith(EVENT_ID);
     expect(wrapper.find('dialog').exists()).toBe(false);
     expect(wrapper.find('[role="status"]').element).toBe(liveRegion);
-    expect(statusText()).toBe(copy.event_cancelled_status);
-    expect(toastSuccessMock).toHaveBeenCalledExactlyOnceWith(copy.event_cancelled_toast);
+    expect(statusText()).toBe('This event is cancelled.');
+    expect(toastSuccessMock).toHaveBeenCalledExactlyOnceWith(
+      'This event is cancelled. The update is being sent to calendars that follow yours.',
+    );
     expect(focused()).toBe(wrapper.find(RESTORE).element);
   });
 
@@ -131,8 +133,10 @@ describe('EventStatusControl', () => {
 
     expect(restoreEventMock).toHaveBeenCalledExactlyOnceWith(EVENT_ID);
     expect(wrapper.find('[role="status"]').element).toBe(liveRegion);
-    expect(statusText()).toBe(copy.event_restored_status);
-    expect(toastSuccessMock).toHaveBeenCalledExactlyOnceWith(copy.event_restored_toast);
+    expect(statusText()).toBe('This event is back on.');
+    expect(toastSuccessMock).toHaveBeenCalledExactlyOnceWith(
+      'This event is back on. The update is being sent to calendars that follow yours.',
+    );
     expect(focused()).toBe(wrapper.find(CANCEL).element);
   });
 

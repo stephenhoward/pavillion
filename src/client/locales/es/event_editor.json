@@ -223,9 +223,9 @@
     "loading": "Cargando…",
     "event_cancel_button": "Cancelar evento",
     "event_restore_button": "Restaurar evento",
-    "event_cancelled_status": "Este evento está cancelado. Se ha avisado a los calendarios que siguen al tuyo.",
-    "event_cancelled_toast": "Este evento está cancelado. Se ha avisado a los calendarios que siguen al tuyo.",
-    "event_restored_status": "Este evento vuelve a estar en pie. Se ha avisado a los calendarios que siguen al tuyo.",
-    "event_restored_toast": "Este evento vuelve a estar en pie. Se ha avisado a los calendarios que siguen al tuyo."
+    "event_cancelled_status": "Este evento está cancelado.",
+    "event_cancelled_toast": "Este evento está cancelado. Se está enviando la actualización a los calendarios que siguen al tuyo.",
+    "event_restored_status": "Este evento vuelve a estar en pie.",
+    "event_restored_toast": "Este evento vuelve a estar en pie. Se está enviando la actualización a los calendarios que siguen al tuyo."
   }
 }

@@ -223,9 +223,9 @@
     "loading": "Chargement…",
     "event_cancel_button": "Annuler l'événement",
     "event_restore_button": "Restaurer l'événement",
-    "event_cancelled_status": "Cet événement est annulé. Les calendriers qui suivent le vôtre en ont été informés.",
-    "event_cancelled_toast": "Cet événement est annulé. Les calendriers qui suivent le vôtre en ont été informés.",
-    "event_restored_status": "Cet événement est de nouveau maintenu. Les calendriers qui suivent le vôtre en ont été informés.",
-    "event_restored_toast": "Cet événement est de nouveau maintenu. Les calendriers qui suivent le vôtre en ont été informés."
+    "event_cancelled_status": "Cet événement est annulé.",
+    "event_cancelled_toast": "Cet événement est annulé. La mise à jour est en cours d'envoi aux calendriers qui suivent le vôtre.",
+    "event_restored_status": "Cet événement est de nouveau maintenu.",
+    "event_restored_toast": "Cet événement est de nouveau maintenu. La mise à jour est en cours d'envoi aux calendriers qui suivent le vôtre."
   }
 }
