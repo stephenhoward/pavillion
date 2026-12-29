@@ -415,9 +415,12 @@ const safePrompt = computed<UrlPrompt | null>(() => {
 // AUDIENCE BADGE
 // ================================================================
 
+// Top-aligned: the icon badges beside it take their baseline from the icon,
+// so baseline alignment would set this text-only pill lower than them.
 .audience-badge {
   margin-block-end: $public-space-md;
   margin-inline-end: $public-space-sm;
+  vertical-align: top;
 }
 
 // ================================================================

@@ -284,6 +284,9 @@ function closeReportModal() {
         <span>{{ t('event_cancelled') }}</span>
       </div>
 
+      <!-- Audience badge -->
+      <EventAudienceBadge class="audience-badge" :audience="state.event.audience" />
+
       <!-- Source calendar pill -->
       <a
         v-if="sourceCalendar"
@@ -306,9 +309,6 @@ function closeReportModal() {
         <div class="detail-main">
           <h2 class="about-heading">{{ t('about_this_event') }}</h2>
           <p class="event-description"><LinkifiedText :text="localizedContent(state.event).description" /></p>
-
-          <!-- Audience badge: outside the categories block, which may be absent -->
-          <EventAudienceBadge class="audience-badge" :audience="state.event.audience" />
 
           <!-- Categories section -->
           <div v-if="state.event.categories && state.event.categories.length" class="categories-section">
@@ -520,6 +520,18 @@ function closeReportModal() {
   font-size: $public-font-size-sm;
   margin-bottom: $public-space-md;
   margin-inline-end: $public-space-sm;
+}
+
+// ================================================================
+// AUDIENCE BADGE
+// ================================================================
+
+// Top-aligned: the icon badges beside it take their baseline from the icon,
+// so baseline alignment would set this text-only pill lower than them.
+.audience-badge {
+  margin-block-end: $public-space-md;
+  margin-inline-end: $public-space-sm;
+  vertical-align: top;
 }
 
 // ================================================================

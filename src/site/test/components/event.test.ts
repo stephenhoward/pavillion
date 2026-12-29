@@ -1345,14 +1345,15 @@ describe('event audience badge', () => {
     expect(wrapper.find('.categories-section .audience-badge').exists()).toBe(false);
   });
 
-  it('should show both badges for a cancelled, not-open event', async () => {
+  it('should show both badges above the title, cancelled first, for a cancelled, not-open event', async () => {
     mockAudience = 'not_open';
     mockStatus = 'cancelled';
 
     wrapper = await mountEvent('/test_calendar/events/evt-1', (path) => path);
 
-    expect(wrapper.find('.cancelled-badge').exists()).toBe(true);
-    expect(wrapper.find('.audience-badge').exists()).toBe(true);
+    const order = wrapper.findAll('.cancelled-badge, .audience-badge, h1')
+      .map(el => el.classes().find(name => /^(cancelled-badge|audience-badge|event-title)$/.test(name)));
+    expect(order).toEqual(['cancelled-badge', 'audience-badge', 'event-title']);
   });
 
   it('should show no badge for an open event', async () => {
