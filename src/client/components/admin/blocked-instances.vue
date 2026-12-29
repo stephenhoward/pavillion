@@ -208,11 +208,12 @@ function formatDate(dateString: string): string {
         </div>
 
         <div class="card-body">
-          <form class="block-form" @submit.prevent="blockInstance">
+          <form class="block-form" novalidate @submit.prevent="blockInstance">
             <!-- Domain Input -->
             <div class="form-group">
               <label for="domain-input" class="form-label">
                 {{ t('form.domain_label') }}
+                <span class="required-indicator" aria-hidden="true">*</span>
               </label>
               <input
                 id="domain-input"
@@ -222,6 +223,8 @@ function formatDate(dateString: string): string {
                 :class="{ 'has-error': state.validationErrors.domain }"
                 :placeholder="t('form.domain_placeholder')"
                 :disabled="state.isBlocking"
+                required
+                aria-required="true"
                 :aria-invalid="!!state.validationErrors.domain"
                 :aria-describedby="state.validationErrors.domain ? 'domain-error domain-help' : 'domain-help'"
               />
