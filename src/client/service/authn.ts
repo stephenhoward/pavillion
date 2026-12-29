@@ -263,7 +263,7 @@ export default class AuthenticationService {
    *   anti-enumeration collapse of failures to a generic invalid state
    */
   async confirmApplication(token: string): Promise<boolean> {
-    const response = await axios.post( this._accountUrl('/applications/confirm/' + token) );
+    const response = await axios.post( this._accountUrl('/applications/confirm/' + encodeURIComponent(token)) );
     return response?.data?.success === true;
   }
 
@@ -541,7 +541,7 @@ export default class AuthenticationService {
     }
 
     try {
-      let response = await axios.post( this._authUrl('/email/confirm/' + token) );
+      let response = await axios.post( this._authUrl('/email/confirm/' + encodeURIComponent(token)) );
       return { valid: response.data.success === true };
     }
     catch (error) {
@@ -599,7 +599,7 @@ export default class AuthenticationService {
     }
 
     try {
-      let response = await axios.get( this._authUrl('/reset-password/' + token) );
+      let response = await axios.get( this._authUrl('/reset-password/' + encodeURIComponent(token)) );
       if (response.data.valid === true) {
         return {
           valid: true,
@@ -639,7 +639,7 @@ export default class AuthenticationService {
       throw new EmptyValueError('no_password_provided');
     }
 
-    let response = await axios.post( this._authUrl('/reset-password/' + token), { password: password });
+    let response = await axios.post( this._authUrl('/reset-password/' + encodeURIComponent(token)), { password: password });
     return response.data;
   }
 
