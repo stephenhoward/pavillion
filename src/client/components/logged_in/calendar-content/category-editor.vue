@@ -5,6 +5,7 @@ import i18next from 'i18next';
 import { X } from 'lucide-vue-next';
 import iso6391 from 'iso-639-1-dir';
 import { languageDisplayName } from '@/common/i18n/language-names';
+import { EventCategory } from '@/common/model/event_category';
 import { EventCategoryContent } from '@/common/model/event_category_content';
 import { DuplicateCategoryNameError } from '@/common/exceptions/category';
 import CategoryService from '@/client/service/category';
@@ -35,7 +36,8 @@ const state = reactive({
   error: '',
 });
 
-// Create a local copy of the category to avoid mutating props
+// The editor's own copy of the category: typing, language changes and the id a
+// create assigns must not reach the object the parent passed in.
 const localCategory = ref(null);
 
 // Language management composable. Entity-level side effects (adding/dropping
@@ -72,7 +74,7 @@ const {
 // all languages inline via v-for rather than via a tab selector.
 watch(() => props.category, (newCategory) => {
   if (newCategory) {
-    localCategory.value = newCategory;
+    localCategory.value = EventCategory.fromObject(newCategory.toObject());
     const categoryLanguages = newCategory.getLanguages();
     if (categoryLanguages.length > 0) {
       languages.value = categoryLanguages;
