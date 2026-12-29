@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router';
 import { DateTime } from 'luxon';
 import { CalendarX, MapPin, Repeat } from 'lucide-vue-next';
 import EventImage from './event-image.vue';
+import EventAudienceBadge from '@/common/ui/components/EventAudienceBadge.vue';
 import { useLocalizedContent } from '@/site/composables/useLocalizedContent';
 import { useLocale } from '@/site/composables/useLocale';
 import { formatInstanceSlug } from '@/common/utils/instance-slug';
@@ -279,6 +280,7 @@ function navigateToDetail(event: MouseEvent): void {
           @click="navigateToDetail"
         >{{ title }}</a>
       </h3>
+      <EventAudienceBadge class="audience-badge" :audience="props.instance.event.audience" />
       <p
         v-if="location"
         class="event-location"
@@ -485,6 +487,15 @@ h3 {
   -webkit-line-clamp: 2;
   overflow: hidden;
   white-space: pre-wrap;
+}
+
+// ================================================================
+// AUDIENCE BADGE
+// ================================================================
+
+// Keeps the pill at its text's width in the content column.
+.audience-badge {
+  align-self: flex-start;
 }
 
 // ================================================================

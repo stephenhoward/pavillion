@@ -27,6 +27,8 @@ import { DateTime } from 'luxon';
 
 import { EventCategory } from '@/common/model/event_category';
 import { EventCategoryContent } from '@/common/model/event_category_content';
+import type { EventAudience } from '@/common/model/events';
+import { uiResources } from '@/common/ui/locales';
 
 // ---------------------------------------------------------------------------
 // Mocks — declared before component import
@@ -79,6 +81,7 @@ interface InstanceOverrides {
   externalUrl?: string | null;
   urlPrompt?: string | null;
   isCancelled?: boolean;
+  audience?: EventAudience;
   end?: any;
   accessibilityInfo?: string;
   imageAlt?: string;
@@ -173,6 +176,7 @@ function makeInstance(overrides: InstanceOverrides = {}): any {
       sourceCalendar: overrides.sourceCalendar ?? null,
       externalUrl: overrides.externalUrl ?? null,
       urlPrompt: overrides.urlPrompt ?? null,
+      audience: overrides.audience ?? 'open',
     },
   };
 }
@@ -246,6 +250,7 @@ beforeAll(async () => {
   else {
     i18next.addResourceBundle('en', 'system', resources, true, true);
   }
+  i18next.addResourceBundle('en', 'ui', uiResources.en.ui, true, true);
 });
 
 // ---------------------------------------------------------------------------
@@ -430,6 +435,26 @@ describe('EventDetailBody', () => {
     it('does not render the cancelled badge when instance.isCancelled is false', () => {
       const wrapper = mountBody({ instance: makeInstance({ isCancelled: false }) });
       expect(wrapper.find('.cancelled-badge').exists()).toBe(false);
+      wrapper.unmount();
+    });
+
+    it('renders the audience badge for a not-open event', () => {
+      const wrapper = mountBody({ instance: makeInstance({ audience: 'not_open' }) });
+      expect(wrapper.find('.audience-badge').text()).toBe('Not open to the public');
+      wrapper.unmount();
+    });
+
+    it('does not render the audience badge for an open event', () => {
+      const wrapper = mountBody({ instance: makeInstance({ audience: 'open' }) });
+      expect(wrapper.find('.audience-badge').exists()).toBe(false);
+      expect(wrapper.text()).not.toContain('Not open to the public');
+      wrapper.unmount();
+    });
+
+    it('renders both badges for a cancelled, not-open event', () => {
+      const wrapper = mountBody({ instance: makeInstance({ isCancelled: true, audience: 'not_open' }) });
+      expect(wrapper.find('.cancelled-badge').exists()).toBe(true);
+      expect(wrapper.find('.audience-badge').exists()).toBe(true);
       wrapper.unmount();
     });
 

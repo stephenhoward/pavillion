@@ -12,6 +12,7 @@ import NotFound from './not-found.vue';
 import EventImage from './event-image.vue';
 import ReportEvent from './report-event.vue';
 import LinkifiedText from './LinkifiedText.vue';
+import EventAudienceBadge from '@/common/ui/components/EventAudienceBadge.vue';
 import ShareLink from '@/common/ui/components/ShareLink.vue';
 import { useLocale } from '@/site/composables/useLocale';
 import { useViewerEditsCalendar } from '@/site/composables/useViewerEditsCalendar';
@@ -305,6 +306,9 @@ function closeReportModal() {
         <div class="detail-main">
           <h2 class="about-heading">{{ t('about_this_event') }}</h2>
           <p class="event-description"><LinkifiedText :text="localizedContent(state.event).description" /></p>
+
+          <!-- Audience badge: outside the categories block, which may be absent -->
+          <EventAudienceBadge class="audience-badge" :audience="state.event.audience" />
 
           <!-- Categories section -->
           <div v-if="state.event.categories && state.event.categories.length" class="categories-section">
