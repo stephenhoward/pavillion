@@ -368,6 +368,25 @@ describe('use_password_reset_token', () => {
   });
 });
 
+describe('values placed in a request path', () => {
+  const value = '../x/y?z#w';
+  const encoded = '..%2Fx%2Fy%3Fz%23w';
+
+  it.each<[string, 'get' | 'post', string, (auth: AuthenticationService) => Promise<unknown>]>([
+    ['confirmApplication', 'post', '/api/v1/applications/confirm/', auth => auth.confirmApplication(value)],
+    ['confirmEmailChange', 'post', '/api/auth/v1/email/confirm/', auth => auth.confirmEmailChange(value)],
+    ['check_password_reset_token', 'get', '/api/auth/v1/reset-password/', auth => auth.check_password_reset_token(value)],
+    ['use_password_reset_token', 'post', '/api/auth/v1/reset-password/', auth => auth.use_password_reset_token(value, 'Password-1!')],
+  ])('%s encodes it into a single path segment', async (_method, verb, prefix, call) => {
+    const authentication = makeAuth();
+    const request = sandbox.stub(axios, verb).resolves({ status: 200, data: {} });
+
+    await call(authentication);
+
+    expect(request.firstCall.args[0]).toBe(prefix + encoded);
+  });
+});
+
 describe('check_invite_token', () => {
   it('returns the response data unchanged, including the invited email', async () => {
     const authentication = makeAuth();
