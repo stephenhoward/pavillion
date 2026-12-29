@@ -1213,18 +1213,19 @@ class EventObject extends ActivityPubObject {
         item && typeof item === 'object' && item.type === 'VirtualLocation',
       );
 
+      // Only a string can be a web address; a number is no more usable than an object
+      const virtualUrl = typeof virtual?.url === 'string' ? virtual.url : undefined;
+
       if (place) {
         const normalized = EventObject._normalizeSingleLocation(place);
-        const placeUrl = locationText(virtual?.url);
-        if (placeUrl) {
-          normalized.virtualUrl = placeUrl;
+        if (virtualUrl) {
+          normalized.virtualUrl = virtualUrl;
         }
         return normalized;
       }
 
-      const url = locationText(virtual?.url);
-      if (url) {
-        return { name: stripHtmlTags(locationText(virtual.name) || url), virtualUrl: url };
+      if (virtualUrl) {
+        return { name: stripHtmlTags(locationText(virtual.name) || virtualUrl), virtualUrl };
       }
 
       // Fallback: try the first non-null element
@@ -1237,9 +1238,9 @@ class EventObject extends ActivityPubObject {
     }
 
     if (typeof location === 'object' && location !== null) {
-      // A bare VirtualLocation is a list of one. Without a usable url it stays
+      // A bare VirtualLocation is a list of one. Without a string url it stays
       // here: the list branch recurses forever on an empty one.
-      if (location.type === 'VirtualLocation' && locationText(location.url)) {
+      if (location.type === 'VirtualLocation' && typeof location.url === 'string' && location.url) {
         return EventObject._normalizeLocation([location]);
       }
       return EventObject._normalizeSingleLocation(location);

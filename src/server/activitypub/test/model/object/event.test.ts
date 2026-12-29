@@ -1775,7 +1775,7 @@ describe('EventObject', () => {
       });
     });
 
-    it.each([undefined, '', null, {}])('should keep only the name of a single VirtualLocation whose url is %s', (url) => {
+    it.each([undefined, '', 7, null, {}])('should keep only the name of a single VirtualLocation whose url is %s', (url) => {
       const result = EventObject.parseInboundEvent({
         location: { type: 'VirtualLocation', name: 'Online Meeting', url },
       });
@@ -1824,12 +1824,12 @@ describe('EventObject', () => {
     it.each([
       ['a bare object', (virtual: object) => virtual],
       ['a list', (virtual: object) => [virtual]],
-    ])('should read a numeric VirtualLocation name and url sent as %s', (_shape, wrap) => {
+    ])('should read a numeric VirtualLocation name and drop a numeric url sent as %s', (_shape, wrap) => {
       const result = EventObject.parseInboundEvent({
         location: wrap({ type: 'VirtualLocation', name: 3, url: 7 }),
       });
 
-      expect(result.location).toEqual({ name: '3', virtualUrl: '7' });
+      expect(result.location).toEqual({ name: '3' });
     });
 
     it.each([
