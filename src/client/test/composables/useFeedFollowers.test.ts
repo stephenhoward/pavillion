@@ -47,6 +47,23 @@ describe('useFeedFollowers', () => {
     expect(isLoading.value).toBe(false);
   });
 
+  it('loads the blocked list of the selected calendar', async () => {
+    const load = sandbox.stub(FeedService.prototype, 'loadBlockedFollowers').resolves([]);
+
+    await useFeedFollowers().loadBlockedFollowers();
+
+    expect(load.args).toEqual([['cal-a']]);
+  });
+
+  it('loads no blocked list when no calendar is selected', async () => {
+    useCalendarStore().selectedCalendarId = null;
+    const load = sandbox.stub(FeedService.prototype, 'loadBlockedFollowers').resolves([]);
+
+    await useFeedFollowers().loadBlockedFollowers();
+
+    expect(load.called).toBe(false);
+  });
+
   it('rejects and clears the loading flag when the blocked list fails to load', async () => {
     const failure = new Error('failed');
     sandbox.stub(console, 'error');

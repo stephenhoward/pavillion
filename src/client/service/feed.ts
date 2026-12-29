@@ -36,7 +36,8 @@ const errorMap = {
   SelfFollowError,
   AlreadyFollowingError,
   InsufficientCalendarPermissionsError,
-  // The follow and follower routes report the same refusal under this name.
+  // The routes that update a follow's policy and that unfollow a calendar
+  // report a refused permission under this name.
   InsufficientPermissionsError: InsufficientCalendarPermissionsError,
 };
 

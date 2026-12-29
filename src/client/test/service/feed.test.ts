@@ -220,7 +220,7 @@ describe('FeedService', () => {
     });
 
     describe('blockFollower', () => {
-      it('moves the follower from followers to blockedFollowers', async () => {
+      it('should move the follower from followers to blockedFollowers', async () => {
         axiosPostStub.resolves({ status: 201, data: wireBlock('block-2') });
 
         const result = await service.blockFollower(testCalendarId, 'follower-1');
@@ -235,7 +235,7 @@ describe('FeedService', () => {
         expect(blockIds()).toEqual(['block-2', 'block-1']);
       });
 
-      it('adds no duplicate when the server answers with an existing block', async () => {
+      it('should add no duplicate when the server answers with an existing block', async () => {
         axiosPostStub.resolves({ status: 200, data: wireBlock('block-1') });
 
         await service.blockFollower(testCalendarId, 'follower-1');
@@ -244,7 +244,7 @@ describe('FeedService', () => {
         expect(blockIds()).toEqual(['block-1']);
       });
 
-      it('rejects and leaves the store unchanged when the call fails', async () => {
+      it('should reject and leave the store unchanged when the call fails', async () => {
         axiosPostStub.rejects(apiError('FollowRelationshipNotFoundError'));
 
         await expect(service.blockFollower(testCalendarId, 'follower-1'))
@@ -254,7 +254,7 @@ describe('FeedService', () => {
         expect(blockIds()).toEqual(['block-1']);
       });
 
-      it('leaves the store unchanged when the selection changed in flight', async () => {
+      it('should leave the store unchanged when the selection changed in flight', async () => {
         axiosPostStub.callsFake(async () => {
           switchCalendar();
           return { status: 201, data: wireBlock('block-2') };
@@ -268,7 +268,7 @@ describe('FeedService', () => {
     });
 
     describe('unblockFollower', () => {
-      it('removes the block and leaves followers unchanged', async () => {
+      it('should remove the block and leave followers unchanged', async () => {
         axiosDeleteStub.resolves({ status: 204, data: '' });
 
         await service.unblockFollower(testCalendarId, 'block-1');
@@ -279,7 +279,7 @@ describe('FeedService', () => {
         expect(followerIds()).toEqual(['follower-1', 'follower-2']);
       });
 
-      it('rejects and leaves the store unchanged when the call fails', async () => {
+      it('should reject and leave the store unchanged when the call fails', async () => {
         axiosDeleteStub.rejects(apiError('BlockedActorNotFoundError'));
 
         await expect(service.unblockFollower(testCalendarId, 'block-1'))
@@ -288,7 +288,7 @@ describe('FeedService', () => {
         expect(blockIds()).toEqual(['block-1']);
       });
 
-      it('leaves the store unchanged when the selection changed in flight', async () => {
+      it('should leave the store unchanged when the selection changed in flight', async () => {
         axiosDeleteStub.callsFake(async () => {
           switchCalendar();
           return { status: 204, data: '' };
@@ -308,7 +308,7 @@ describe('FeedService', () => {
         },
       });
 
-      it('loads every page before setting the store', async () => {
+      it('should load every page before setting the store', async () => {
         axiosGetStub.onCall(0).resolves(wirePage('block-3', 1, 3));
         axiosGetStub.onCall(1).resolves(wirePage('block-2', 2, 3));
         axiosGetStub.onCall(2).resolves(wirePage('block-1', 3, 3));
@@ -321,7 +321,7 @@ describe('FeedService', () => {
         expect(blockIds()).toEqual(['block-3', 'block-2', 'block-1']);
       });
 
-      it('rejects and leaves the store unchanged when a later page fails', async () => {
+      it('should reject and leave the store unchanged when a later page fails', async () => {
         axiosGetStub.onCall(0).resolves(wirePage('block-2', 1, 2));
         axiosGetStub.onCall(1).rejects(apiError('InsufficientCalendarPermissionsError'));
 
@@ -331,7 +331,7 @@ describe('FeedService', () => {
         expect(blockIds()).toEqual(['block-1']);
       });
 
-      it('leaves the store unchanged when the selection changed between pages', async () => {
+      it('should leave the store unchanged when the selection changed between pages', async () => {
         axiosGetStub.onCall(0).resolves(wirePage('block-3', 1, 2));
         axiosGetStub.onCall(1).callsFake(async () => {
           switchCalendar();
@@ -342,16 +342,6 @@ describe('FeedService', () => {
 
         expect(blockIds()).toEqual(['block-1']);
       });
-    });
-  });
-
-  describe('followCalendar', () => {
-    it('maps InsufficientPermissionsError to the calendar permissions error', async () => {
-      sandbox.stub(console, 'error');
-      axiosPostStub.rejects({ response: { data: { errorName: 'InsufficientPermissionsError' } } });
-
-      await expect(service.followCalendar(testCalendarId, 'cal@remote.example'))
-        .rejects.toBeInstanceOf(InsufficientCalendarPermissionsError);
     });
   });
 
@@ -383,6 +373,14 @@ describe('FeedService', () => {
       expect(result.calendarActorId).toBe('remote@example.com');
       expect(result.autoRepostOriginals).toBe(true);
       expect(result.autoRepostReposts).toBe(true);
+    });
+
+    it('should map InsufficientPermissionsError to the calendar permissions error', async () => {
+      sandbox.stub(console, 'error');
+      axiosPatchStub.rejects({ response: { data: { errorName: 'InsufficientPermissionsError' } } });
+
+      await expect(service.updateFollowPolicy('follow-1', true, true, testCalendarId))
+        .rejects.toBeInstanceOf(InsufficientCalendarPermissionsError);
     });
   });
 
