@@ -11,6 +11,7 @@ import { EventContentEntity, EventEntity } from '@/server/calendar/entity/event'
 import { EventImportOriginEntity } from '@/server/calendar/entity/event_import_origin';
 import EventService from '@/server/calendar/service/events';
 import { IMAGE_ALT_MAX_LENGTH } from '@/server/calendar/service/image_alt';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 /**
  * Coverage for EventService originator context after the pv-picz origin-refactor.
@@ -45,6 +46,7 @@ describe('EventService originator context', () => {
     sandbox = sinon.createSandbox();
     bus = new EventEmitter();
     service = new EventService(bus);
+    service.setEventLifecycleRecorder(silentLifecycleRecorder);
     getCalendarStub = sandbox.stub(service['calendarService'], 'getCalendar');
     editableCalendarsStub = sandbox.stub(service['calendarService'], 'editableCalendarsForUser');
     getCalendarStub.resolves(calendar);
@@ -265,6 +267,7 @@ describe('EventService originator context', () => {
 
       await service.createEvent(account, { calendarId: CALENDAR_ID });
 
+      await waitFor(() => listener.called);
       expect(listener.calledOnce).toBe(true);
     });
 
@@ -280,6 +283,7 @@ describe('EventService originator context', () => {
         { source: 'import' },
       );
 
+      await waitFor(() => listener.called);
       expect(listener.calledOnce).toBe(true);
     });
   });

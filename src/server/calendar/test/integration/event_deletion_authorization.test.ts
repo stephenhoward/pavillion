@@ -11,6 +11,7 @@ import SetupInterface from '@/server/setup/interface';
 import AccountService from '@/server/accounts/service/account';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 import { InsufficientCalendarPermissionsError, EventNotFoundError } from '@/common/exceptions/calendar';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 /**
  * Integration tests for IDOR (Insecure Direct Object Reference) prevention
@@ -56,6 +57,7 @@ describe('Event Deletion and Update Authorization - IDOR Prevention', () => {
     // Inject a minimal AP interface stub. No AP domain is wired in this test
     // environment; returning null/[] keeps local-only code paths correct.
     calendarInterface.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       getSharedEventStatusMap: async () => new Map(),
       findCalendarActorByCalendarId: async () => null,
     } as any);

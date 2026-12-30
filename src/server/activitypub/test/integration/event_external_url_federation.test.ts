@@ -11,6 +11,7 @@ import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 import { EventObject } from '@/server/activitypub/model/object/event';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 /**
  * Integration tests for externalUrl + urlPrompt AP federation round-trip.
@@ -41,6 +42,7 @@ describe('Event externalUrl + urlPrompt — AP federation round-trip (integratio
     calendarInterface = new CalendarInterface(eventBus);
 
     calendarInterface.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       getSharedEventStatusMap: async () => new Map(),
       findCalendarActorByCalendarId: async () => null,
     } as any);

@@ -32,6 +32,7 @@ import SetupInterface from '@/server/setup/interface';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 import { EventRepostEntity } from '@/server/calendar/entity/event_repost';
 import { EventCategoryAssignmentEntity } from '@/server/calendar/entity/event_category_assignment';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 describe('replaceEventCategories calendar-scoped destroy (pv-bv78)', () => {
   let env: TestEnvironment;
@@ -57,6 +58,7 @@ describe('replaceEventCategories calendar-scoped destroy (pv-bv78)', () => {
     // getSharedEventStatusMap. The repost link under test is an
     // EventRepostEntity row (legacy table), so all AP stubs return empty.
     calendarInterface.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       getSharedEventStatusMap: async () => new Map<string, 'auto' | 'manual'>(),
       getCalendarIdsForSharedEvent: async () => [],
       getEventSourceActors: async () => new Map<string, string>(),

@@ -18,6 +18,7 @@ import {
   MixedCalendarEventsError,
   InsufficientCalendarPermissionsError,
 } from '@/common/exceptions/calendar';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 describe('CalendarInterface.bulkAssignCategories', () => {
   let env: TestEnvironment;
@@ -35,6 +36,7 @@ describe('CalendarInterface.bulkAssignCategories', () => {
     eventBus = new EventEmitter();
     calendarInterface = new CalendarInterface(eventBus);
     calendarInterface.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       getSharedEventStatusMap: async () => new Map<string, 'auto' | 'manual'>(),
       getCalendarIdsForSharedEvent: async () => [],
       getEventSourceActors: async () => new Map<string, string>(),

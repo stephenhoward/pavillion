@@ -12,6 +12,7 @@ import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 import { EventEntity } from '@/server/calendar/entity/event';
 import db from '@/server/common/entity/db';
 import { waitFor } from '@/server/common/test/helpers/emit-and-settle';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 /**
  * Integration tests for transaction-aware event bus emits in
@@ -62,6 +63,7 @@ describe('EventService create/update — transaction-aware emit (integration)', 
     // Minimal AP interface stub: integration tests here do not wire the AP
     // domain, so we return shapes that keep local-only code paths correct.
     calendarInterface.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       getSharedEventStatusMap: async () => new Map(),
       findCalendarActorByCalendarId: async () => null,
     } as never);

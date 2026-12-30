@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
-import { Op } from 'sequelize';
+import { Op, type Transaction } from 'sequelize';
 
 import { Account } from '@/common/model/account';
 import { EventCategory } from '@/common/model/event_category';
@@ -577,7 +577,7 @@ class CategoryService {
    * This is essential for public views of reposted events where only the display
    * calendar's categories should be shown, not the source calendar's.
    */
-  async getEventCategories(eventId: string, calendarId?: string): Promise<EventCategory[]> {
+  async getEventCategories(eventId: string, calendarId?: string, tx?: Transaction): Promise<EventCategory[]> {
     const assignments = await EventCategoryAssignmentEntity.findAll({
       where: { event_id: eventId },
       include: [{
@@ -589,6 +589,7 @@ class CategoryService {
         where: calendarId ? { calendar_id: calendarId } : undefined,
         include: [EventCategoryContentEntity],
       }],
+      transaction: tx,
     });
 
     return assignments

@@ -16,6 +16,7 @@ import { SpaceLocationMismatchError } from '@/common/exceptions/calendar';
 import { ValidationError } from '@/common/exceptions/base';
 import EventService from '@/server/calendar/service/events';
 import type ActivityPubInterface from '@/server/activitypub/interface';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 describe('updateEvent with content', () => {
   let service: EventService;
@@ -25,6 +26,7 @@ describe('updateEvent with content', () => {
 
   beforeEach(() => {
     service = new EventService(new EventEmitter());
+    service.setEventLifecycleRecorder(silentLifecycleRecorder);
     // Stub the internal service instances created by EventService
     getCalendarStub = sandbox.stub(service['calendarService'], 'getCalendar');
     editableCalendarsStub = sandbox.stub(service['calendarService'], 'editableCalendarsForUser');
@@ -201,6 +203,7 @@ describe('updateEvent with location', () => {
 
   beforeEach(() => {
     service = new EventService(new EventEmitter());
+    service.setEventLifecycleRecorder(silentLifecycleRecorder);
     // Stub the internal service instances created by EventService
     getCalendarStub = sandbox.stub(service['calendarService'], 'getCalendar');
     editableCalendarsStub = sandbox.stub(service['calendarService'], 'editableCalendarsForUser');
@@ -265,6 +268,7 @@ describe('updateEvent Space/Place invariant', () => {
 
   beforeEach(() => {
     service = new EventService(new EventEmitter());
+    service.setEventLifecycleRecorder(silentLifecycleRecorder);
     getCalendarStub = sandbox.stub(service['calendarService'], 'getCalendar');
     editableCalendarsStub = sandbox.stub(service['calendarService'], 'editableCalendarsForUser');
     const cal = new Calendar('testCalendarId', 'testme');
@@ -577,6 +581,7 @@ describe('updateEvent with schedules', () => {
 
   beforeEach(() => {
     service = new EventService(new EventEmitter());
+    service.setEventLifecycleRecorder(silentLifecycleRecorder);
     // Stub the internal service instances created by EventService
     getCalendarStub = sandbox.stub(service['calendarService'], 'getCalendar');
     editableCalendarsStub = sandbox.stub(service['calendarService'], 'editableCalendarsForUser');
@@ -822,6 +827,7 @@ describe('updateEvent exclusion preservation (reconcileSchedules)', () => {
 
   beforeEach(() => {
     service = new EventService(new EventEmitter());
+    service.setEventLifecycleRecorder(silentLifecycleRecorder);
     getCalendarStub = sandbox.stub(service['calendarService'], 'getCalendar');
     editableCalendarsStub = sandbox.stub(service['calendarService'], 'editableCalendarsForUser');
     getCalendarStub.resolves(cal);
@@ -1424,6 +1430,7 @@ describe('updateEvent with mediaId', () => {
     const _MediaInterface = (await import('@/server/media/interface')).default;
 
     service = new EventService(new EventEmitter());
+    service.setEventLifecycleRecorder(silentLifecycleRecorder);
     getCalendarStub = sandbox.stub(service['calendarService'], 'getCalendar');
     editableCalendarsStub = sandbox.stub(service['calendarService'], 'editableCalendarsForUser');
     getCalendarStub.resolves(cal);
@@ -1491,6 +1498,7 @@ describe('updateEvent on a remote calendar', () => {
     const service = new EventService(new EventEmitter());
     const publishEventUpdate = sandbox.stub().resolves();
     service.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       findCalendarActorByCalendarId: sandbox.stub().resolves({ id: 'actor-id' }),
       publishEventUpdate,
     } as unknown as ActivityPubInterface);

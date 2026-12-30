@@ -11,6 +11,7 @@ import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 import { EventObject } from '@/server/activitypub/model/object/event';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 /**
  * Inbound ActivityPub events whose `pavillion:schedules` carry more than one
@@ -44,6 +45,7 @@ describe('Inbound mixed-zone schedules are stored in the base zone (integration)
     calendarInterface = new CalendarInterface(eventBus);
 
     calendarInterface.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       getSharedEventStatusMap: async () => new Map(),
       findCalendarActorByCalendarId: async () => null,
     } as any);

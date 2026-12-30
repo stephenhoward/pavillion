@@ -19,6 +19,7 @@ import SetupInterface from '@/server/setup/interface';
 // Test-only cross-domain import: the image case wires the real Media domain.
 import MediaDomain from '@/server/media';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 /**
  * The logger module is mocked wholesale because pino is silent under test;
@@ -69,6 +70,7 @@ describe('ImportSource file upload integration', () => {
     eventBus = new EventEmitter();
     calendarInterface = new CalendarInterface(eventBus);
     calendarInterface.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       getSharedEventStatusMap: async () => new Map(),
     } as never);
 

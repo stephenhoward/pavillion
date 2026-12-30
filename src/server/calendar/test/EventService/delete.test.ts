@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import sinon from 'sinon';
 import { EventEmitter } from 'events';
+import { Transaction } from 'sequelize';
 import EventService from '../../service/events';
 import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
@@ -13,6 +14,8 @@ import { EventCategoryAssignmentEntity } from '../../entity/event_category_assig
 import { CalendarMemberEntity } from '../../entity/calendar_member';
 import { EventNotFoundError, InsufficientCalendarPermissionsError, CalendarNotFoundError } from '@/common/exceptions/calendar';
 import db from '@/server/common/entity/db';
+import { waitFor } from '@/server/common/test/helpers/emit-and-settle';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 describe('EventService.deleteEvent', () => {
   let sandbox: sinon.SinonSandbox;
@@ -23,9 +26,10 @@ describe('EventService.deleteEvent', () => {
   beforeEach(() => {
     sandbox = sinon.createSandbox();
     eventService = new EventService(new EventEmitter());
+    eventService.setEventLifecycleRecorder(silentLifecycleRecorder);
 
     // Mock transaction handed to the managed-transaction callback
-    mockTransaction = {};
+    mockTransaction = { afterCommit: (callback: () => void) => callback() };
     transactionStub = sandbox.stub(db, 'transaction');
     transactionStub.callsFake(async (callback: any) => callback(mockTransaction));
 
@@ -94,11 +98,30 @@ describe('EventService.deleteEvent', () => {
     expect(transactionStub.calledOnce).toBe(true);
 
     // Verify event bus emission uses camelCase name and correct payload
+    await waitFor(() => eventBusEmitSpy.called);
     expect(eventBusEmitSpy.calledOnce).toBe(true);
     expect(eventBusEmitSpy.firstCall.args[0]).toBe('eventDeleted');
     const payload = eventBusEmitSpy.firstCall.args[1];
     expect(payload.calendar).toBe(calendar);
     expect(payload.event).toEqual(mockEventEntity.toModel());
+  });
+
+  it('locks the event for deletion before it deletes anything', async () => {
+    const account = new Account('account-123', 'test@example.com', 'test@example.com');
+    const eventId = '11111111-1111-4111-8111-111111111111';
+    const findByPk = sandbox.stub(EventEntity, 'findByPk')
+      .resolves(createMockEventEntity('calendar-123', eventId) as any);
+    sandbox.stub(eventService['calendarService'], 'getCalendar').resolves(new Calendar('calendar-123', 'test-calendar'));
+    sandbox.stub(eventService['calendarService'], 'userCanModifyCalendar').resolves(true);
+
+    await eventService.deleteEvent(account, eventId);
+
+    // SQLite takes no row locks, so the request for one is what can be checked.
+    expect(findByPk.secondCall.args[1]).toMatchObject({
+      transaction: mockTransaction,
+      lock: Transaction.LOCK.UPDATE,
+    });
+    expect(findByPk.secondCall.calledBefore((EventInstanceEntity.destroy as sinon.SinonStub).firstCall)).toBe(true);
   });
 
   it('should capture CalendarEvent model before deletion transaction', async () => {
@@ -140,6 +163,7 @@ describe('EventService.deleteEvent', () => {
 
     // Mock AP interface returning null (no calendar actor found)
     eventService.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       findCalendarActorByCalendarId: sinon.stub().resolves(null),
     } as any);
 
@@ -309,6 +333,7 @@ describe('EventService.deleteEvent', () => {
     // Inject mock AP interface that returns the CalendarActor model
     const findCalendarActorStub = sinon.stub().resolves(mockCalendarActorModel);
     eventService.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       findCalendarActorByCalendarId: findCalendarActorStub,
     } as any);
 

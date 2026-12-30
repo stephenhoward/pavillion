@@ -12,6 +12,7 @@ import SetupInterface from '@/server/setup/interface';
 import db from '@/server/common/entity/db';
 import { EventEntity } from '@/server/calendar/entity/event';
 import { LocationSpaceEntity } from '@/server/calendar/entity/location_space';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 /**
  * Integration coverage for the Place + Spaces atomic-save model.
@@ -61,6 +62,7 @@ describe('Place + Spaces atomic-save - Integration', () => {
     const eventBus = new EventEmitter();
     calendarInterface = new CalendarInterface(eventBus);
     calendarInterface.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       getSharedEventStatusMap: async () => new Map(),
     } as any);
 

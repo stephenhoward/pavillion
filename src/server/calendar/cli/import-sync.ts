@@ -34,6 +34,7 @@ import { ImportSourceEntity } from '@/server/calendar/entity/import_source';
 import type SyncService from '@/server/calendar/service/import/sync';
 import type { SyncResult } from '@/server/calendar/service/import/sync';
 import type { ImportRunOutcome } from '@/server/calendar/entity/import_run';
+import type { EventLifecycleRecorder } from '@/server/activitypub/interface';
 
 /**
  * Outcomes that indicate a successful run. Anything else contributes to a
@@ -43,6 +44,16 @@ const SUCCESS_OUTCOMES: ReadonlySet<ImportRunOutcome> = new Set<ImportRunOutcome
   'success',
   'no_changes',
 ]);
+
+/**
+ * Records nothing. This command runs no ActivityPub domain and federates
+ * nothing it imports; whether it should is open on pv-qr0c.
+ */
+const NO_OP_RECORDER: EventLifecycleRecorder = {
+  recordEventCreated: async () => [],
+  recordEventUpdated: async () => [],
+  recordEventDeleted: async () => [],
+};
 
 /**
  * Minimal interface shape the CLI needs from the account resolver. Keeping
@@ -245,6 +256,7 @@ export async function buildImportSyncDeps(
   const mediaDomain = new MediaDomain(eventBus, calendarInterface);
   mediaDomain.installEventHandlers();
   calendarInterface.setMediaInterface(mediaDomain.interface);
+  calendarInterface.setEventLifecycleRecorder(NO_OP_RECORDER);
 
   // Use the interface's public factory so the sync pipeline is wired with
   // the same EventService, CalendarService and MediaInterface the HTTP path

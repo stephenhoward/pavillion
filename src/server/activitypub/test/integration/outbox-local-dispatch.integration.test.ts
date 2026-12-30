@@ -97,6 +97,7 @@ describe('Outbox Local Dispatch (cross-hop remote follower regression)', () => {
     );
     calendarInterface = new CalendarInterface(eventBus, accountsInterface, configurationInterface);
     apInterface = new ActivityPubInterface(eventBus, calendarInterface, accountsInterface);
+    calendarInterface.setActivityPubInterface(apInterface);
 
     // Create accounts and calendars BEFORE installing the event handler so the
     // auto-created CalendarActorEntity rows are not duplicated. We manually

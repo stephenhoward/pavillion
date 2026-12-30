@@ -11,6 +11,7 @@ import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 import { InvalidOccurrenceDateError } from '@/common/exceptions/calendar';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 /**
  * Service-level integration tests for cancellation of SINGLE (non-recurring)
@@ -47,6 +48,7 @@ describe('Single-event cancellation (service integration, real DB)', () => {
     // Minimal AP interface stub: these tests stay on local-only code paths,
     // but listing helpers and lookups expect the interface to be present.
     calendarInterface.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       getSharedEventIds: async () => [],
       getSharedEventStatusMap: async () => new Map(),
       findCalendarActorByCalendarId: async () => null,

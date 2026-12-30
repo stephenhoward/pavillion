@@ -61,6 +61,7 @@ describe('Event Feed Integration Tests', () => {
     accountsInterface = new AccountsInterface(eventBus, configurationInterface, setupInterface);
     calendarInterface = new CalendarInterface(eventBus, accountsInterface, configurationInterface);
     _activityPubInterface = new ActivityPubInterface(eventBus, calendarInterface, accountsInterface);
+    calendarInterface.setActivityPubInterface(_activityPubInterface);
     accountService = new AccountService(eventBus, configurationInterface, setupInterface);
 
     // Create Account A with calendar

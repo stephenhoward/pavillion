@@ -10,6 +10,7 @@ import AccountService from '@/server/accounts/service/account';
 import CalendarInterface from '@/server/calendar/interface';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 /**
  * Comprehensive integration tests for category management functionality.
@@ -35,6 +36,7 @@ describe('Category Management - Comprehensive Integration', () => {
 
     const eventBus = new EventEmitter();
     const calendarInterface = new CalendarInterface(eventBus);
+    calendarInterface.setEventLifecycleRecorder(silentLifecycleRecorder);
     const configurationInterface = new ConfigurationInterface();
     const setupInterface = new SetupInterface();
     const accountService = new AccountService(eventBus, configurationInterface, setupInterface);

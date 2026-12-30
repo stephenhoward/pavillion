@@ -10,6 +10,7 @@ import SetupInterface from '@/server/setup/interface';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 import { ValidationError } from '@/common/exceptions/base';
 import { InvalidExternalUrlError } from '@/common/exceptions/calendar';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 /**
  * Integration tests for externalUrl + urlPrompt API round-trip.
@@ -37,6 +38,7 @@ describe('Event externalUrl + urlPrompt — API round-trip (integration)', () =>
     // Minimal AP interface stub: integration tests here do not wire the AP
     // domain, so we return shapes that keep local-only code paths correct.
     calendarInterface.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       getSharedEventStatusMap: async () => new Map(),
       findCalendarActorByCalendarId: async () => null,
     } as any);

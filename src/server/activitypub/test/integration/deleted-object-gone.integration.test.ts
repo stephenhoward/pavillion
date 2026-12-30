@@ -7,8 +7,8 @@
  * Delete rows unprocessed: a peer that re-fetches as soon as it receives the
  * Delete must already see 410.
  *
- * Nothing listens on the event buses here; each test calls the delete handler
- * itself.
+ * Nothing listens on the event buses here, so the rows a change records are
+ * never delivered.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { EventEmitter } from 'events';
@@ -22,9 +22,7 @@ import AccountsInterface from '@/server/accounts/interface';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
 import EmailInterface from '@/server/email/interface';
-import HousekeepingInterface from '@/server/housekeeping/interface';
 import ActivityPubInterface from '@/server/activitypub/interface';
-import ActivityPubEventHandlers from '@/server/activitypub/events';
 import ActivityPubServerRoutes from '@/server/activitypub/api/v1/server';
 import { EventObject } from '@/server/activitypub/model/object/event';
 import { NoteObject } from '@/server/activitypub/model/object/note';
@@ -42,7 +40,6 @@ describe('Deleted object IRIs answer 410 Gone', () => {
   let accountsInterface: AccountsInterface;
   let calendarInterface: CalendarInterface;
   let apInterface: ActivityPubInterface;
-  let handlers: ActivityPubEventHandlers;
   let routes: ActivityPubServerRoutes;
   let owner: Account;
   let origin: Calendar;
@@ -58,16 +55,7 @@ describe('Deleted object IRIs answer 410 Gone', () => {
     accountsInterface = new AccountsInterface(eventBus, configurationInterface, new SetupInterface(), new EmailInterface());
     calendarInterface = new CalendarInterface(eventBus, accountsInterface, configurationInterface);
     apInterface = new ActivityPubInterface(eventBus, calendarInterface, accountsInterface);
-    handlers = new ActivityPubEventHandlers(
-      apInterface,
-      calendarInterface,
-      { publishJob: async () => {} } as unknown as HousekeepingInterface,
-    );
-    // The handlers need a bus to emit on; without listeners the Delete rows
-    // stay unprocessed.
-    const silentBus = new EventEmitter();
-    handlers.install(silentBus);
-    silentBus.removeAllListeners();
+    calendarInterface.setActivityPubInterface(apInterface);
     routes = new ActivityPubServerRoutes(apInterface, calendarInterface);
 
     owner = await accountsInterface.registerNewAccount('gone-owner@pavillion.dev') as Account;
@@ -118,9 +106,7 @@ describe('Deleted object IRIs answer 410 Gone', () => {
   }
 
   async function deleteEvent(event: CalendarEvent): Promise<void> {
-    const emit = handlers as unknown as Record<string, (payload: unknown) => Promise<void>>;
     await calendarInterface.deleteEvent(owner, event.id, origin.id);
-    await emit.handleEventDeleted({ calendar: origin, event });
   }
 
   it('answers 410 with a bare Tombstone on both IRIs while the Delete is unprocessed', async () => {

@@ -5,6 +5,7 @@ import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
 import CalendarInterface from '@/server/calendar/interface';
 import EventService from '@/server/calendar/service/events';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 import AccountService from '@/server/accounts/service/account';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
@@ -44,6 +45,7 @@ describe('Event description length — untrusted write paths (integration)', () 
     calendarInterface = new CalendarInterface(eventBus);
 
     const apStub = {
+      ...silentLifecycleRecorder,
       getSharedEventStatusMap: async () => new Map(),
       findCalendarActorByCalendarId: async () => null,
     } as any;

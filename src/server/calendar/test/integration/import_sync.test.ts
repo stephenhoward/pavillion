@@ -4,7 +4,7 @@ import sinon from 'sinon';
 import axios from 'axios';
 import config from 'config';
 import { EventEmitter } from 'events';
-import { Op, type SaveOptions } from 'sequelize';
+import { Op } from 'sequelize';
 import type { VEvent, DateWithTimeZone } from 'node-ical';
 
 import { Account } from '@/common/model/account';
@@ -39,12 +39,12 @@ import ActivityPubInterface from '@/server/activitypub/interface';
 import ActivityPubEventHandlers from '@/server/activitypub/events';
 import CalendarActorService from '@/server/activitypub/service/calendar_actor';
 import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
-import { ActivityPubOutboxMessageEntity } from '@/server/activitypub/entity/activitypub';
 // Test-only cross-domain import: the image cases wire the real Media domain.
 import MediaDomain from '@/server/media';
 import { DispatchTally } from '@/server/common/helper/emit-after-tx';
 import logger from '@/server/common/helper/logger';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 /**
  * Integration tests for the ICS sync orchestrator (pv-1qcp.2.4).
@@ -73,6 +73,7 @@ describe('SyncService integration', () => {
     calendarInterface = new CalendarInterface(eventBus);
 
     calendarInterface.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       getSharedEventStatusMap: async () => new Map(),
     } as never);
 
@@ -803,23 +804,13 @@ describe('SyncService integration', () => {
     }
 
     /**
-     * Fails the first Create(Event) the handlers write to the outbox, so one
-     * event's handler fails and every other write goes through.
+     * Fails the first event-state read an ActivityPub lifecycle handler makes,
+     * so one event's handler fails after the import has committed.
      */
-    function failFirstEventCreate(): void {
-      const realSave = ActivityPubOutboxMessageEntity.prototype.save;
-      let failed = false;
-      sandbox.stub(ActivityPubOutboxMessageEntity.prototype, 'save').callsFake(
-        async function (this: ActivityPubOutboxMessageEntity, options?: SaveOptions) {
-          const objectType = (this.message as { object?: { type?: string } }).object?.type;
-          // Inserts only: marking a delivered row processed also saves it.
-          if (!failed && this.isNewRecord && this.type === 'Create' && objectType === 'Event') {
-            failed = true;
-            throw new Error('simulated outbox write failure');
-          }
-          return realSave.call(this, options);
-        },
-      );
+    function failFirstLifecycleHandler(): void {
+      sandbox.stub(apCalendarInterface, 'getStoredEventState')
+        .callThrough()
+        .onFirstCall().rejects(new Error('simulated handler failure'));
     }
 
     /** The context of every `ics.sync.dispatch_incomplete` warning logged. */
@@ -829,8 +820,8 @@ describe('SyncService integration', () => {
         .map((call) => call.args[0]);
     }
 
-    it('file import counts the event whose outbox write failed', async () => {
-      failFirstEventCreate();
+    it('file import counts the event whose handler failed', async () => {
+      failFirstLifecycleHandler();
 
       const { source, run } = await apCalendarInterface.createImportSourceFromFile(
         testAccount, apCalendar.id, icsFile(['file-fail-a@example.test', 'file-fail-b@example.test']), 'fail.ics',
@@ -843,8 +834,8 @@ describe('SyncService integration', () => {
       ]);
     });
 
-    it('URL sync counts the event whose outbox write failed', async () => {
-      failFirstEventCreate();
+    it('URL sync counts the event whose handler failed', async () => {
+      failFirstLifecycleHandler();
       const { source, sync } = await urlSyncFor(
         ['url-fail-a@example.test', 'url-fail-b@example.test'],
         'https://feeds.example.test/dispatch-fail.ics',

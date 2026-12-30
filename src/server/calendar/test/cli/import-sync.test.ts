@@ -338,6 +338,18 @@ describe('buildImportSyncDeps', () => {
     expect(setMedia.calledBefore(createSync)).toBe(true);
   });
 
+  it('gives the interface a recorder that records nothing, so imported events can be written', async () => {
+    const setRecorder = sandbox.spy(CalendarInterface.prototype, 'setEventLifecycleRecorder');
+
+    await buildImportSyncDeps(new EventEmitter());
+
+    expect(setRecorder.calledOnce).toBe(true);
+    const recorder = setRecorder.firstCall.args[0];
+    for (const record of [recorder.recordEventCreated, recorder.recordEventUpdated, recorder.recordEventDeleted]) {
+      expect(await record({} as never, {} as never, {} as never)).toEqual([]);
+    }
+  });
+
   it('installs the Media event handlers so uploaded images get approved', async () => {
     const eventBus = new EventEmitter();
 

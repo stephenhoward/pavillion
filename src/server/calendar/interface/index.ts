@@ -31,6 +31,7 @@ import EmailInterface from '@/server/email/interface';
 import FundingInterface from '@/server/funding/interface';
 import type MediaInterface from '@/server/media/interface';
 import type ActivityPubInterface from '@/server/activitypub/interface';
+import type { EventLifecycleRecorder } from '@/server/activitypub/interface';
 import type ModerationInterface from '@/server/moderation/interface';
 import type ConfigurationInterface from '@/server/configuration/interface';
 import { CalendarNotFoundError } from '@/common/exceptions/calendar';
@@ -147,6 +148,17 @@ export default class CalendarInterface {
     this.eventInstanceService.setActivityPubInterface(apInterface);
     this.calendarService.setActivityPubInterface(apInterface);
     this.categoryMappingService.setActivityPubInterface(apInterface);
+  }
+
+  /**
+   * Sets what records the activities for local event changes, for a process
+   * that runs without the ActivityPub domain. {@link setActivityPubInterface}
+   * already sets it everywhere else.
+   *
+   * @param recorder - The recorder to call inside each event write's transaction
+   */
+  setEventLifecycleRecorder(recorder: EventLifecycleRecorder): void {
+    this.eventService.setEventLifecycleRecorder(recorder);
   }
 
   /**

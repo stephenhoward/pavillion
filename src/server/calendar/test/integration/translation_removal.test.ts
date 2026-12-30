@@ -12,6 +12,7 @@ import { EventContentEntity } from '@/server/calendar/entity/event';
 import { CalendarContentEntity } from '@/server/calendar/entity/calendar';
 import { EventCategoryContentEntity } from '@/server/calendar/entity/event_category_content';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 /**
  * Integration tests for removing a translation from a series, an event, a
@@ -45,6 +46,7 @@ describe('Removing a translation (integration)', () => {
     calendarInterface = new CalendarInterface(eventBus);
 
     calendarInterface.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       getSharedEventStatusMap: async () => new Map(),
       findCalendarActorByCalendarId: async () => null,
     } as any);

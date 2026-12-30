@@ -225,18 +225,21 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
 
   /**
    * The stored status and audience of the event a Create or Update handler is
-   * about to federate, or null when the event has been deleted since it was
+   * about to announce, or null when the event has been deleted since it was
    * emitted.
    *
-   * The payload's copy can be older than the row. An edit emits the event as
-   * it read it before its transaction, so a cancel or an audience change
-   * committed meanwhile is missing from it; and on PostgreSQL the handler can
-   * wait behind {@link MAX_CONCURRENT_EVENT_HANDLERS} for the length of a
-   * backlog.
+   * For rows recorded with the change, only the null matters: they go out as
+   * recorded, whatever the event's state is now, and a later cancel or
+   * audience change sends its own Update.
+   *
+   * The status and audience are for the fallback that records here. Its
+   * payload can be older than the event row, because on PostgreSQL the handler
+   * can wait behind {@link MAX_CONCURRENT_EVENT_HANDLERS} for the length of a
+   * backlog and a cancel or an audience change may commit meanwhile.
    *
    * The read and the emit or outbox writes that follow are not atomic: a
-   * delete or cancel committed between them still lets one older Create or
-   * Update through.
+   * delete committed between them still lets one Create or Update through, and
+   * on the fallback a cancel does the same for an older state.
    */
   private async currentState(eventId: string): Promise<Pick<CalendarEvent, 'status' | 'audience'> | null> {
     const state = await this.calendarInterface.getStoredEventState(eventId);

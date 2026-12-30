@@ -167,6 +167,7 @@ describe('Outbound activities of an event, by audience', () => {
     );
     calendarInterface = new CalendarInterface(eventBus, accountsInterface, emailInterface);
     const apInterface = new ActivityPubInterface(eventBus, calendarInterface, accountsInterface);
+    calendarInterface.setActivityPubInterface(apInterface);
 
     account = await accountsInterface.registerNewAccount('open-golden-source@pavillion.dev') as Account;
     source = await calendarInterface.createCalendar(account, 'opengoldensource');

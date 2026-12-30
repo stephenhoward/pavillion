@@ -17,6 +17,7 @@ import { EventCategoryAssignmentEntity } from '@/server/calendar/entity/event_ca
 import { EventInstanceEntity } from '@/server/calendar/entity/event_instance';
 import { MediaEntity } from '@/server/media/entity/media';
 import { LocationEntity } from '@/server/calendar/entity/location';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 describe('Event Deletion - Related Entities Cleanup', () => {
   let account: Account;
@@ -32,6 +33,7 @@ describe('Event Deletion - Related Entities Cleanup', () => {
 
     const eventBus = new EventEmitter();
     calendarInterface = new CalendarInterface(eventBus);
+    calendarInterface.setEventLifecycleRecorder(silentLifecycleRecorder);
     const configurationInterface = new ConfigurationInterface();
     const setupInterface = new SetupInterface();
     const accountService = new AccountService(eventBus, configurationInterface, setupInterface);

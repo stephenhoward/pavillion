@@ -1,13 +1,14 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import sinon from 'sinon';
 import { EventEmitter } from 'events';
-import type { Transaction } from 'sequelize';
+import { Transaction } from 'sequelize';
 
 import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
 import { EventContentEntity, EventEntity, EventScheduleEntity } from '@/server/calendar/entity/event';
 import { EventImportOriginEntity } from '@/server/calendar/entity/event_import_origin';
 import EventService from '@/server/calendar/service/events';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 /**
  * Coverage for pv-1qcp.14 — EventService transaction threading.
@@ -16,8 +17,7 @@ import EventService from '@/server/calendar/service/events';
  * updateEvent, every EventEntity / EventContentEntity / EventScheduleEntity
  * write issued by those methods must participate in that transaction so the
  * sync orchestrator's db.transaction rollback is atomic. When no tx is
- * passed, behavior is byte-identical to pre-pv-1qcp.14 (auto-commit per
- * write).
+ * passed, each method opens one of its own.
  */
 describe('EventService transaction propagation', () => {
   const EVENT_ID = '33333333-3333-4333-8333-333333333333';
@@ -44,6 +44,7 @@ describe('EventService transaction propagation', () => {
     sandbox = sinon.createSandbox();
     bus = new EventEmitter();
     service = new EventService(bus);
+    service.setEventLifecycleRecorder(silentLifecycleRecorder);
     getCalendarStub = sandbox.stub(service['calendarService'], 'getCalendar');
     editableCalendarsStub = sandbox.stub(service['calendarService'], 'editableCalendarsForUser');
     getCalendarStub.resolves(calendar);
@@ -85,7 +86,7 @@ describe('EventService transaction propagation', () => {
       expect(scheduleSaveStub.firstCall.args[0]).toEqual({ transaction: fakeTx });
     });
 
-    it('omits transaction when no tx is supplied (backwards compatible)', async () => {
+    it('opens one transaction for every write when no tx is supplied', async () => {
       const eventSaveStub = sandbox.stub(EventEntity.prototype, 'save').resolves();
       const contentSaveStub = sandbox.stub(EventContentEntity.prototype, 'save').resolves();
       const scheduleSaveStub = sandbox.stub(EventScheduleEntity.prototype, 'save').resolves();
@@ -99,12 +100,10 @@ describe('EventService transaction propagation', () => {
         },
       );
 
-      // When tx is undefined, Sequelize treats `{ transaction: undefined }` as
-      // equivalent to no options. Assert the per-call options carry
-      // transaction: undefined so the contract (pass-through) is exact.
-      expect(eventSaveStub.firstCall.args[0]).toEqual({ transaction: undefined });
-      expect(contentSaveStub.firstCall.args[0]).toEqual({ transaction: undefined });
-      expect(scheduleSaveStub.firstCall.args[0]).toEqual({ transaction: undefined });
+      const { transaction } = eventSaveStub.firstCall.args[0] as { transaction?: unknown };
+      expect(transaction).toBeInstanceOf(Transaction);
+      expect((contentSaveStub.firstCall.args[0] as { transaction?: unknown }).transaction).toBe(transaction);
+      expect((scheduleSaveStub.firstCall.args[0] as { transaction?: unknown }).transaction).toBe(transaction);
     });
   });
 

@@ -16,6 +16,7 @@ import { InsufficientCalendarPermissionsError } from '@/common/exceptions/calend
 import AccountInvitationEntity from '@/server/accounts/entity/account_invitation';
 import EmailInterface from '@/server/email/interface';
 import { MailData } from '@/server/common/email/types';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 describe('Local Person Editor Workflow - Integration', () => {
   let env: TestEnvironment;
@@ -37,6 +38,7 @@ describe('Local Person Editor Workflow - Integration', () => {
     const setupInterface = new SetupInterface();
     accountsInterface = new AccountsInterface(eventBus, configurationInterface, setupInterface);
     calendarInterface = new CalendarInterface(eventBus, accountsInterface, configurationInterface);
+    calendarInterface.setEventLifecycleRecorder(silentLifecycleRecorder);
     accountService = new AccountService(eventBus, configurationInterface, setupInterface);
 
     // Create owner account

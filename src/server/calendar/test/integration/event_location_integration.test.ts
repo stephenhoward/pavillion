@@ -17,6 +17,7 @@ import AccountService from '@/server/accounts/service/account';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
 import { SpaceLocationMismatchError } from '@/common/exceptions/calendar';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 /**
  * Integration tests for Event-Location integration
@@ -43,6 +44,7 @@ describe('EventService - Location Integration', () => {
     // Inject a minimal AP interface stub so listEvents does not crash when
     // no real ActivityPub domain is wired up in this test environment.
     calendarInterface.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       getSharedEventStatusMap: async () => new Map(),
     } as any);
 
@@ -318,6 +320,7 @@ describe('EventService - Space persistence integration', () => {
     const eventBus = new EventEmitter();
     calendarInterface = new CalendarInterface(eventBus);
     calendarInterface.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       getSharedEventStatusMap: async () => new Map(),
     } as any);
 
@@ -456,6 +459,7 @@ describe('EventInstanceService - Space eager-loading on listing endpoints', () =
     const eventBus = new EventEmitter();
     calendarInterface = new CalendarInterface(eventBus);
     calendarInterface.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       getSharedEventStatusMap: async () => new Map(),
       getEventSourceActors: async () => new Map<string, string>(),
       findCalendarActorByCalendarId: async () => null,
@@ -577,6 +581,7 @@ describe('EventEntity - space_id FK ON DELETE SET NULL', () => {
     const eventBus = new EventEmitter();
     calendarInterface = new CalendarInterface(eventBus);
     calendarInterface.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       getSharedEventStatusMap: async () => new Map(),
     } as any);
 

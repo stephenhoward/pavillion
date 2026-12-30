@@ -26,6 +26,7 @@ import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
 import { EventRepostEntity } from '@/server/calendar/entity/event_repost';
 import { SharedEventEntity } from '@/server/activitypub/entity/activitypub';
 import EventService from '@/server/calendar/service/events';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 describe('Feed includes reposts from followed local calendars (pv-ru1j)', () => {
   let env: TestEnvironment;
@@ -50,7 +51,9 @@ describe('Feed includes reposts from followed local calendars (pv-ru1j)', () => 
     const setupInterface = new SetupInterface();
     const accountsInterface = new AccountsInterface(eventBus, configurationInterface, setupInterface);
     calendarInterface = new CalendarInterface(eventBus, accountsInterface, configurationInterface);
+    calendarInterface.setEventLifecycleRecorder(silentLifecycleRecorder);
     eventService = new EventService(eventBus);
+    eventService.setEventLifecycleRecorder(silentLifecycleRecorder);
     const accountService = new AccountService(eventBus, configurationInterface, setupInterface);
 
     // Create three accounts with calendars

@@ -13,6 +13,7 @@ import AccountService from '@/server/accounts/service/account';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 describe('FollowingCalendarEntity associations', () => {
   let env: TestEnvironment;
@@ -29,6 +30,7 @@ describe('FollowingCalendarEntity associations', () => {
 
     const eventBus = new EventEmitter();
     calendarInterface = new CalendarInterface(eventBus);
+    calendarInterface.setEventLifecycleRecorder(silentLifecycleRecorder);
     const configurationInterface = new ConfigurationInterface();
     const setupInterface = new SetupInterface();
     const accountService = new AccountService(eventBus, configurationInterface, setupInterface);

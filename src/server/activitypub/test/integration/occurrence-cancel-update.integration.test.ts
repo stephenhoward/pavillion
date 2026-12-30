@@ -73,6 +73,7 @@ describe('Outbound Update when one date is cancelled or restored', () => {
     );
     calendarInterface = new CalendarInterface(eventBus, accountsInterface, emailInterface);
     const apInterface = new ActivityPubInterface(eventBus, calendarInterface, accountsInterface);
+    calendarInterface.setActivityPubInterface(apInterface);
 
     owner = await accountsInterface.registerNewAccount(OWNER_EMAIL) as Account;
     // A new account's username is empty, and every string contains ''.
@@ -117,7 +118,9 @@ describe('Outbound Update when one date is cancelled or restored', () => {
     );
     await EventCategoryAssignmentEntity.create({ event_id: event.id, category_id: reposterCategory.id });
 
-    // Installed last, so creating the fixtures writes no outbox rows.
+    // Installed last, so nothing delivers the rows creating the fixtures
+    // recorded; they are removed because the suite waits for an empty outbox.
+    await ActivityPubOutboxMessageEntity.destroy({ where: {} });
     new CalendarEventHandlers(calendarInterface).install(eventBus);
     new ActivityPubEventHandlers(
       apInterface, calendarInterface, { publishJob: async () => {} } as any,

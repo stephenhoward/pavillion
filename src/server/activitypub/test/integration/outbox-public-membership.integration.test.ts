@@ -21,9 +21,7 @@ import AccountsInterface from '@/server/accounts/interface';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
 import EmailInterface from '@/server/email/interface';
-import HousekeepingInterface from '@/server/housekeeping/interface';
 import ActivityPubInterface from '@/server/activitypub/interface';
-import ActivityPubEventHandlers from '@/server/activitypub/events';
 import ActivityPubService from '@/server/activitypub/service/server';
 import { addToOutbox } from '@/server/activitypub/helper/outbox';
 import { ActivityPubActivity, ActivityPubActor } from '@/server/activitypub/model/base';
@@ -90,7 +88,6 @@ describe('Public-outbox membership', () => {
     let accountsInterface: AccountsInterface;
     let calendarInterface: CalendarInterface;
     let apInterface: ActivityPubInterface;
-    let handlers: ActivityPubEventHandlers;
 
     beforeAll(async () => {
       const eventBus = new EventEmitter();
@@ -99,16 +96,7 @@ describe('Public-outbox membership', () => {
       accountsInterface = new AccountsInterface(eventBus, configurationInterface, new SetupInterface(), new EmailInterface());
       calendarInterface = new CalendarInterface(eventBus, accountsInterface, configurationInterface);
       apInterface = new ActivityPubInterface(eventBus, calendarInterface, accountsInterface);
-      // Installed on a bus of their own with the listeners removed: the test
-      // calls each handler itself, and the rows they emit are not delivered.
-      handlers = new ActivityPubEventHandlers(
-        apInterface,
-        calendarInterface,
-        { publishJob: async () => {} } as unknown as HousekeepingInterface,
-      );
-      const silentBus = new EventEmitter();
-      handlers.install(silentBus);
-      silentBus.removeAllListeners();
+      calendarInterface.setActivityPubInterface(apInterface);
     });
 
     it('writes every Create, Update, Delete and share of a local event as public', async () => {
@@ -119,18 +107,16 @@ describe('Public-outbox membership', () => {
 
       const event = await calendarInterface.createEvent(owner, {
         calendarId: origin.id,
-        content: { en: { name: 'membership', description: 'emitted through the real handlers' } },
+        content: { en: { name: 'membership', description: 'recorded with the real change' } },
         start_date: '2026-05-08',
         start_time: '18:00',
         end_date: '2026-05-08',
         end_time: '20:00',
       });
 
-      const emit = handlers as unknown as Record<string, (payload: unknown) => Promise<void>>;
-      await emit.handleEventCreated({ calendar: origin, event });
-      await emit.handleEventUpdated({ calendar: origin, event });
+      await calendarInterface.updateEvent(owner, event.id, { content: { en: { name: 'membership, edited' } } });
       await apInterface.shareEvent(sharer, reposter, EventObject.eventUrl(origin, event));
-      await emit.handleEventDeleted({ calendar: origin, event });
+      await calendarInterface.deleteEvent(owner, event.id);
 
       // shareEvent does not await its outbox write.
       const share = await waitFor(

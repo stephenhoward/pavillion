@@ -18,6 +18,7 @@ import { LocationEntity } from '@/server/calendar/entity/location';
 import { EventLocation } from '@/common/model/location';
 import { LocationSpaceEntity } from '@/server/calendar/entity/location_space';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 /**
  * Integration tests for content language keys.
@@ -47,6 +48,7 @@ describe('Content language keys — write paths (integration)', () => {
     eventBus = new EventEmitter();
     calendarInterface = new CalendarInterface(eventBus);
     calendarInterface.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       getSharedEventStatusMap: async () => new Map(),
       findCalendarActorByCalendarId: async () => null,
     } as any);

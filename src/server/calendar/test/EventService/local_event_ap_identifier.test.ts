@@ -11,6 +11,7 @@ import { EventEntity } from '@/server/calendar/entity/event';
 import { EventContentEntity, EventScheduleEntity } from '@/server/calendar/entity/event';
 import { EventRepostEntity } from '@/server/calendar/entity/event_repost';
 import { SharedEventEntity } from '@/server/activitypub/entity/activitypub';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 describe('EventService - Calendar ID Storage', () => {
   let sandbox: sinon.SinonSandbox;
@@ -25,6 +26,7 @@ describe('EventService - Calendar ID Storage', () => {
     sandbox = sinon.createSandbox();
     eventBus = new EventEmitter();
     eventService = new EventService(eventBus);
+    eventService.setEventLifecycleRecorder(silentLifecycleRecorder);
     calendarService = new CalendarService();
     categoryService = new CategoryService(calendarService);
 

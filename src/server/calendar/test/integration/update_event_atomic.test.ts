@@ -13,6 +13,7 @@ import SetupInterface from '@/server/setup/interface';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 import { EventContentEntity, EventEntity, EventScheduleEntity } from '@/server/calendar/entity/event';
 import { waitFor } from '@/server/common/test/helpers/emit-and-settle';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 /**
  * EventService.updateEvent opens its own transaction when the caller passes
@@ -37,6 +38,7 @@ describe('EventService.updateEvent — atomic without a caller transaction (inte
     eventBus = new EventEmitter();
     const calendarInterface = new CalendarInterface(eventBus);
     calendarInterface.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       getSharedEventStatusMap: async () => new Map(),
       findCalendarActorByCalendarId: async () => null,
     } as never);

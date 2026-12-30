@@ -54,6 +54,7 @@ import { CalendarActorEntity } from '@/server/activitypub/entity/calendar_actor'
 import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
 import ActivityPubServerService from '@/server/activitypub/service/server';
 import AccountsInterface from '@/server/accounts/interface';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 describe('Listing union for reposted events (pv-hr72.4)', () => {
   let env: TestEnvironment;
@@ -71,6 +72,7 @@ describe('Listing union for reposted events (pv-hr72.4)', () => {
 
     eventBus = new EventEmitter();
     calendarInterface = new CalendarInterface(eventBus);
+    calendarInterface.setEventLifecycleRecorder(silentLifecycleRecorder);
 
     // Minimal AP interface stub. listEventInstancesForCalendar fans into:
     //   - EventService.listEventIdsForCalendar -> getSharedEventStatusMap
@@ -89,6 +91,7 @@ describe('Listing union for reposted events (pv-hr72.4)', () => {
       new AccountsInterface(eventBus),
     );
     calendarInterface.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       getSharedEventStatusMap: async (calendarId: string) => {
         const rows = await SharedEventEntity.findAll({
           where: { calendar_id: calendarId },

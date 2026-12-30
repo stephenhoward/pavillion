@@ -17,6 +17,7 @@ import SetupInterface from '@/server/setup/interface';
 import { EventEntity, EventScheduleEntity } from '@/server/calendar/entity/event';
 import { EventRepostEntity } from '@/server/calendar/entity/event_repost';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 /**
  * Cancelling and restoring a whole event, against a real (in-memory) database
@@ -41,6 +42,7 @@ describe('Whole-event cancel and restore (service integration, real DB)', () => 
     eventBus = new EventEmitter();
     calendarInterface = new CalendarInterface(eventBus);
     calendarInterface.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       getSharedEventIds: async () => [],
       getSharedEventStatusMap: async () => new Map(),
       findCalendarActorByCalendarId: async () => null,
@@ -67,6 +69,13 @@ describe('Whole-event cancel and restore (service integration, real DB)', () => 
     eventBus.off('eventUpdated', updatedSpy);
     sinon.restore();
   });
+
+  /** The `eventUpdated` calls so far, once any emit due after a commit has fired. */
+  async function updatedCallCount(): Promise<number> {
+    // The emit is a setImmediate queued at commit, so it runs before this one.
+    await new Promise(resolve => setImmediate(resolve));
+    return updatedSpy.callCount;
+  }
 
   /** A start `days` from now at 14:00 in a zone that is never at UTC. */
   function upcomingStart(days: number): DateTime {
@@ -128,20 +137,20 @@ describe('Whole-event cancel and restore (service integration, real DB)', () => 
     const event = await createEvent();
 
     await calendarInterface.restoreEvent(owner, event.id);
-    expect(updatedSpy.callCount).toBe(0);
+    expect(await updatedCallCount()).toBe(0);
 
     await calendarInterface.cancelEvent(owner, event.id);
-    expect(updatedSpy.callCount).toBe(1);
+    expect(await updatedCallCount()).toBe(1);
 
     const repeat = await calendarInterface.cancelEvent(owner, event.id);
     expect(repeat.status).toBe('cancelled');
-    expect(updatedSpy.callCount).toBe(1);
+    expect(await updatedCallCount()).toBe(1);
 
     await calendarInterface.restoreEvent(owner, event.id);
-    expect(updatedSpy.callCount).toBe(2);
+    expect(await updatedCallCount()).toBe(2);
 
     updatedSpy.args.forEach(([payload], i) => {
-      expect(Object.keys(payload).sort()).toEqual(['calendar', 'event', 'skipRebuild']);
+      expect(Object.keys(payload).sort()).toEqual(['calendar', 'event', 'outboxIds', 'skipRebuild']);
       expect(payload.calendar.id).toBe(calendar.id);
       expect(payload.skipRebuild).toBe(true);
       expect(payload.event.status).toBe(['cancelled', 'scheduled'][i]);
@@ -161,7 +170,7 @@ describe('Whole-event cancel and restore (service integration, real DB)', () => 
       await expect(calendarInterface.restoreEvent(account, eventId)).rejects.toBeInstanceOf(error);
       expect(await storedStatus(eventId)).toBe('cancelled');
 
-      expect(updatedSpy.callCount).toBe(0);
+      expect(await updatedCallCount()).toBe(0);
     }
 
     it('refuses an account that cannot edit the calendar', async () => {
@@ -190,7 +199,7 @@ describe('Whole-event cancel and restore (service integration, real DB)', () => 
       await expect(calendarInterface.cancelEvent(owner, uuidv4())).rejects.toBeInstanceOf(EventNotFoundError);
       await expect(calendarInterface.restoreEvent(owner, uuidv4())).rejects.toBeInstanceOf(EventNotFoundError);
       await expect(calendarInterface.cancelEvent(owner, 'not-a-uuid')).rejects.toBeInstanceOf(ValidationError);
-      expect(updatedSpy.callCount).toBe(0);
+      expect(await updatedCallCount()).toBe(0);
     });
   });
 
@@ -209,7 +218,7 @@ describe('Whole-event cancel and restore (service integration, real DB)', () => 
       expect(cancelled.schedules.filter(s => s.isExclusion)).toEqual([]);
       expect(await storedExclusions(event.id)).toEqual([]);
       expect(await storedSchedules(event.id)).toEqual([positive]);
-      expect(updatedSpy.callCount).toBe(1);
+      expect(await updatedCallCount()).toBe(1);
       expect(updatedSpy.firstCall.args[0].event.schedules).toHaveLength(1);
     });
 
@@ -258,7 +267,7 @@ describe('Whole-event cancel and restore (service integration, real DB)', () => 
       expect(destroy.callCount).toBe(1);
       expect(await storedStatus(event.id)).toBe('scheduled');
       expect(await storedSchedules(event.id)).toEqual(before);
-      expect(updatedSpy.callCount).toBe(0);
+      expect(await updatedCallCount()).toBe(0);
     });
 
     it('keeps the hidden date cancellation of a one-off event', async () => {

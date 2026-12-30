@@ -13,6 +13,7 @@ import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
 import { EventRepostEntity } from '@/server/calendar/entity/event_repost';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 /**
  * What the public API shows of a cancelled event, on the calendar that owns it
@@ -36,6 +37,7 @@ describe('Public listing of a cancelled event (integration, real DB)', () => {
     const eventBus = new EventEmitter();
     calendarInterface = new CalendarInterface(eventBus);
     calendarInterface.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       getSharedEventStatusMap: async () => new Map(),
       findCalendarActorByCalendarId: async () => null,
       getEventSourceActors: async () => new Map(),

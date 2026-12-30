@@ -9,6 +9,7 @@ import { EventImportOriginEntity } from '@/server/calendar/entity/event_import_o
 import EventService from '@/server/calendar/service/events';
 import { InvalidExternalUrlError } from '@/common/exceptions/calendar';
 import { ValidationError } from '@/common/exceptions/base';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 /**
  * Tests for externalUrl / urlPrompt validation wired through createEvent and
@@ -24,6 +25,7 @@ describe('EventService externalUrl + urlPrompt validation (via createEvent)', ()
 
   beforeEach(() => {
     service = new EventService(new EventEmitter());
+    service.setEventLifecycleRecorder(silentLifecycleRecorder);
     sandbox.stub(service['calendarService'], 'editableCalendarsForUser').resolves([cal]);
     sandbox.stub(service['calendarService'], 'getCalendar').resolves(cal);
     sandbox.stub(EventEntity.prototype, 'save');
@@ -284,6 +286,7 @@ describe('EventService externalUrl + urlPrompt validation (via updateEvent)', ()
 
   beforeEach(() => {
     service = new EventService(new EventEmitter());
+    service.setEventLifecycleRecorder(silentLifecycleRecorder);
     sandbox.stub(service['calendarService'], 'editableCalendarsForUser').resolves([cal]);
     sandbox.stub(service['calendarService'], 'getCalendar').resolves(cal);
     sandbox.stub(EventEntity, 'findByPk').resolves(

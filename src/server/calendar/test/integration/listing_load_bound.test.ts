@@ -41,6 +41,7 @@ import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 import { EventInstanceEntity } from '@/server/calendar/entity/event_instance';
 import { EventScheduleEntity } from '@/server/calendar/entity/event';
 import db from '@/server/common/entity/db';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 type Projection = {
   eventId: string;
@@ -123,6 +124,7 @@ describe('Calendar listing load bound', () => {
     const eventBus = new EventEmitter();
     calendarInterface = new CalendarInterface(eventBus);
     calendarInterface.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       getSharedEventIds: async () => [],
       getSharedEventStatusMap: async () => new Map(),
       findCalendarActorByCalendarId: async () => null,

@@ -14,6 +14,7 @@ import { SpaceLocationMismatchError } from '@/common/exceptions/calendar';
 import EventService from '@/server/calendar/service/events';
 import type ActivityPubInterface from '@/server/activitypub/interface';
 import type MediaInterface from '@/server/media/interface';
+import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 describe('createEvent', () => {
   let service: EventService;
@@ -24,6 +25,7 @@ describe('createEvent', () => {
 
   beforeEach(() => {
     service = new EventService(new EventEmitter());
+    service.setEventLifecycleRecorder(silentLifecycleRecorder);
     editableCalendarsStub = sandbox.stub(service['calendarService'], 'editableCalendarsForUser');
     editableCalendarsStub.resolves([cal]);
   });
@@ -117,6 +119,7 @@ describe('createEvent with mediaId', () => {
 
   beforeEach(() => {
     service = new EventService(new EventEmitter());
+    service.setEventLifecycleRecorder(silentLifecycleRecorder);
     sandbox.stub(service['calendarService'], 'editableCalendarsForUser').resolves([cal]);
     sandbox.stub(service['calendarService'], 'getCalendar').resolves(cal);
     sandbox.stub(EventEntity.prototype, 'save').resolves();
@@ -171,6 +174,7 @@ describe('createEvent Space/Place invariant', () => {
 
   beforeEach(() => {
     service = new EventService(new EventEmitter());
+    service.setEventLifecycleRecorder(silentLifecycleRecorder);
     sandbox.stub(service['calendarService'], 'editableCalendarsForUser').resolves([cal]);
     sandbox.stub(service['calendarService'], 'getCalendar').resolves(cal);
     sandbox.stub(EventEntity.prototype, 'save').resolves();
@@ -351,6 +355,7 @@ describe('createEvent on a remote calendar', () => {
     const service = new EventService(new EventEmitter());
     const publishEventCreate = sandbox.stub().resolves();
     service.setActivityPubInterface({
+      ...silentLifecycleRecorder,
       findCalendarActorByCalendarId: sandbox.stub().resolves({ id: 'actor-id' }),
       publishEventCreate,
     } as unknown as ActivityPubInterface);

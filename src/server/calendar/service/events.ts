@@ -25,6 +25,7 @@ import { createLogger } from '@/server/common/helper/logger';
 import { isValidUuidV4, looksLikeUuid } from '@/server/common/helper/uuid';
 import type MediaInterface from '@/server/media/interface';
 import type ActivityPubInterface from '@/server/activitypub/interface';
+import type { EventLifecycleRecorder } from '@/server/activitypub/interface';
 import { EventNotFoundError, InsufficientCalendarPermissionsError, CalendarNotFoundError, BulkEventsNotFoundError, MixedCalendarEventsError, CategoriesNotFoundError, LocationValidationError, SpaceLocationMismatchError } from '@/common/exceptions/calendar';
 import { ValidationError } from '@/common/exceptions/base';
 import { EventAudience, isEventAudience } from '@/common/model/events';
@@ -45,7 +46,7 @@ import { EventCategoryAssignmentEntity } from '@/server/calendar/entity/event_ca
 import { EventInstanceEntity } from '@/server/calendar/entity/event_instance';
 import { EventRepostEntity } from '@/server/calendar/entity/event_repost';
 import db from '@/server/common/entity/db';
-import { Op, where, fn, col, Transaction } from 'sequelize';
+import { Op, where, fn, col, Transaction, type LOCK } from 'sequelize';
 
 export { validateMediaTransform } from './media_transform';
 export { validateSchedulesByDay, validateSchedulesEndTime } from './schedule_by_day';
@@ -272,6 +273,14 @@ function storedDateInZone(stored: Date | null, fromZone: string | null, toZone: 
   return EventScheduleEntity.toStorageDate(wall.setZone(toZone)) ?? stored;
 }
 
+/** The status and audience held in an event row, as the model types them. */
+function storedState(row: EventEntity): Pick<CalendarEvent, 'status' | 'audience'> {
+  return {
+    status: EVENT_STATUS_VALUES.find(status => status === row.status) ?? 'scheduled',
+    audience: isEventAudience(row.audience) ? row.audience : 'open',
+  };
+}
+
 const DEFAULT_ORIGINATOR_CONTEXT: EventOriginatorContext = { source: 'user' };
 
 /**
@@ -287,6 +296,7 @@ class EventService {
   private eventBus: EventEmitter;
   private mediaInterface?: MediaInterface;
   private activityPubInterface?: ActivityPubInterface;
+  private eventLifecycleRecorder?: EventLifecycleRecorder;
 
   constructor(eventBus: EventEmitter) {
     this.locationService = new LocationService();
@@ -299,8 +309,74 @@ class EventService {
     this.mediaInterface = mediaInterface;
   }
 
+  /** Injects the ActivityPub interface, which is also the lifecycle recorder. */
   setActivityPubInterface(apInterface: ActivityPubInterface): void {
     this.activityPubInterface = apInterface;
+    this.setEventLifecycleRecorder(apInterface);
+  }
+
+  /**
+   * Sets what records a local event's lifecycle activities, for a process that
+   * has no ActivityPub interface to inject.
+   */
+  setEventLifecycleRecorder(recorder: EventLifecycleRecorder): void {
+    this.eventLifecycleRecorder = recorder;
+  }
+
+  /**
+   * The lifecycle recorder. Every local write calls this before it writes
+   * anything, so a process wired without a recorder fails instead of changing
+   * an event that peers would never hear about.
+   */
+  private requireLifecycleRecorder(): EventLifecycleRecorder {
+    if (!this.eventLifecycleRecorder) {
+      throw new Error('EventService has no lifecycle recorder; refusing to change a local event');
+    }
+    return this.eventLifecycleRecorder;
+  }
+
+  /**
+   * Runs one recorder call, logging a failure before rethrowing it so that the
+   * surrounding transaction rolls back. The log names the event by id only.
+   */
+  private async recordLifecycle(event: CalendarEvent, record: () => Promise<string[]>): Promise<string[]> {
+    try {
+      return await record();
+    }
+    catch (err) {
+      logger.error(
+        { calendarId: event.calendarId, eventId: event.id, err },
+        'Could not record event lifecycle activities; rolling back the change',
+      );
+      throw err;
+    }
+  }
+
+  /**
+   * Locks a local event's row until the transaction ends and returns the
+   * status and audience stored in it.
+   *
+   * An event is federated as passed to the recorder, so a write whose model was
+   * loaded before its transaction must take these from here: a cancel or an
+   * audience change may have committed in between, and without the lock another
+   * could commit before this transaction does. SQLite ignores the lock.
+   *
+   * @throws EventNotFoundError if the event was deleted in the meantime
+   */
+  private async lockStoredState(
+    eventId: string,
+    transaction: Transaction,
+    lock: LOCK,
+  ): Promise<Pick<CalendarEvent, 'status' | 'audience'>> {
+    const stored = await EventEntity.findByPk(eventId, {
+      attributes: ['id', 'status', 'audience'],
+      transaction,
+      lock,
+    });
+    if (!stored) {
+      throw new EventNotFoundError('Event not found');
+    }
+    return storedState(stored);
   }
 
   /**
@@ -538,10 +614,7 @@ class EventService {
     if (!event) {
       return null;
     }
-    return {
-      status: EVENT_STATUS_VALUES.find(status => status === event.status) ?? 'scheduled',
-      audience: isEventAudience(event.audience) ? event.audience : 'open',
-    };
+    return storedState(event);
   }
 
   /**
@@ -830,8 +903,15 @@ class EventService {
      * EventImportOriginEntity written by the orchestrator in the same
      * transaction.
      *
+     * Atomicity: the event row, its content and schedules, and the outbox rows
+     * that announce it commit together or not at all, in the caller's
+     * transaction or in one opened here, and `eventCreated` fires only after
+     * commit. Location, space and media resolution run before it because
+     * `findOrCreateLocation` opens its own transaction.
+     *
      * @param account - account the event belongs to
      * @param eventParams - the parameters for the new event
+     * @param tx - optional transaction to join instead of opening one
      * @returns a promise that resolves to the created Event
      */
   async createEvent(
@@ -852,9 +932,8 @@ class EventService {
     }
 
     // Validate every language's imageAlt before the event row or any content
-    // row is written — the per-language loop below throws, and this method
-    // holds no transaction when called without one. Import writes normalize
-    // instead of throwing, so they skip the pre-pass.
+    // row is written, so a refusal never costs a rolled-back write. Import
+    // writes normalize instead of throwing, so they skip the pre-pass.
     if (!untrusted) {
       validateContentLanguages(eventParams.content);
       validateContentImageAlts(eventParams.content);
@@ -895,6 +974,8 @@ class EventService {
 
       throw new CalendarNotFoundError('Calendar for event does not exist');
     }
+
+    const recorder = this.requireLifecycleRecorder();
 
     eventParams.id = this.generateEventId();
     eventParams.calendarId = calendar.id;
@@ -1006,28 +1087,39 @@ class EventService {
       event.media = media;
     }
 
-    await eventEntity.save({ transaction: tx });
+    const run = async (t: Transaction) => {
+      await eventEntity.save({ transaction: t });
 
-    // Notify media domain that media has been attached to an event.
-    if (eventEntity.media_id) {
-      const mediaId = eventEntity.media_id;
-      emitAfterTx(this.eventBus, 'mediaAttachedToEvent', { mediaId, eventId: event.id }, tx);
-    }
-
-    if ( eventParams.content ) {
-      for( let [language,content] of Object.entries(eventParams.content) ) {
-        event.addContent(await this.createEventContent(event.id, language, content as Record<string,any>, tx, { untrusted }));
+      // Notify media domain that media has been attached to an event.
+      if (eventEntity.media_id) {
+        const mediaId = eventEntity.media_id;
+        emitAfterTx(this.eventBus, 'mediaAttachedToEvent', { mediaId, eventId: event.id }, t);
       }
-    }
 
-    if ( eventParams.schedules ) {
-      event.schedules = []; // "fromObject" auto-creates schedules, but we need to create them in the db
-      for( let schedule of eventParams.schedules ) {
-        event.addSchedule(await this.createEventSchedule(event.id, schedule as Record<string,any>, tx));
+      if ( eventParams.content ) {
+        for( let [language,content] of Object.entries(eventParams.content) ) {
+          event.addContent(await this.createEventContent(event.id, language, content as Record<string,any>, t, { untrusted }));
+        }
       }
+
+      if ( eventParams.schedules ) {
+        event.schedules = []; // "fromObject" auto-creates schedules, but we need to create them in the db
+        for( let schedule of eventParams.schedules ) {
+          event.addSchedule(await this.createEventSchedule(event.id, schedule as Record<string,any>, t));
+        }
+      }
+
+      const outboxIds = await this.recordLifecycle(event, () => recorder.recordEventCreated(calendar, event, t));
+      emitAfterTx(this.eventBus, 'eventCreated', { calendar, event, outboxIds }, t);
+    };
+
+    if (tx) {
+      await run(tx);
+    }
+    else {
+      await db.transaction(run);
     }
 
-    emitAfterTx(this.eventBus, 'eventCreated', { calendar, event }, tx);
     return event;
   }
 
@@ -1130,11 +1222,11 @@ class EventService {
    * the schedule edit requires.
    *
    * Atomicity: when the caller passes no transaction, the update opens its
-   * own, so content, schedule, cancellation and event-row writes commit
-   * together or not at all, and `eventUpdated` fires only after commit. A
-   * caller-supplied transaction is used as given. Location, space and media
-   * resolution run before the transaction opens because `findOrCreateLocation`
-   * opens its own.
+   * own, so content, schedule, cancellation and event-row writes, and the
+   * outbox rows that announce them, commit together or not at all, and
+   * `eventUpdated` fires only after commit. A caller-supplied transaction is
+   * used as given. Location, space and media resolution run before the
+   * transaction opens because `findOrCreateLocation` opens its own.
    *
    * @param eventId - the id of the event to update
    * @param eventParams - the parameters and values to update for the event
@@ -1220,6 +1312,8 @@ class EventService {
       throw new InsufficientCalendarPermissionsError('Insufficient permissions to modify events in this calendar');
     }
 
+    const recorder = this.requireLifecycleRecorder();
+
     let event = eventEntity.toModel();
 
     // Validate + normalize externalUrl / urlPrompt pair. Only consider a field
@@ -1239,7 +1333,8 @@ class EventService {
       eventEntity.url_prompt = validatedUrlPrompt;
     }
 
-    if (Object.prototype.hasOwnProperty.call(eventParams, 'audience')) {
+    const audienceEdited = Object.prototype.hasOwnProperty.call(eventParams, 'audience');
+    if (audienceEdited) {
       event.audience = validateAudience(eventParams.audience);
       eventEntity.audience = event.audience;
     }
@@ -1379,6 +1474,17 @@ class EventService {
     // resolution happen above: findOrCreateLocation opens its own transaction,
     // which must not nest inside this one.
     const run = async (t: Transaction) => {
+      const stored = await this.lockStoredState(eventId, t, Transaction.LOCK.NO_KEY_UPDATE);
+      event.status = stored.status;
+      if (!audienceEdited) {
+        event.audience = stored.audience;
+      }
+      else if (event.audience !== stored.audience) {
+        // The entity compares with the audience it loaded, so an edit back to
+        // that value would otherwise not be written over a newer one.
+        eventEntity.changed('audience', true);
+      }
+
       if ( eventParams.content ) {
         for( let [language,content] of Object.entries(eventParams.content) ) {
           let contentEntity = await EventContentEntity.findOne({
@@ -1467,7 +1573,8 @@ class EventService {
         emitAfterTx(this.eventBus, 'mediaAttachedToEvent', { mediaId, eventId: event.id }, t);
       }
 
-      emitAfterTx(this.eventBus, 'eventUpdated', { calendar, event }, t);
+      const outboxIds = await this.recordLifecycle(event, () => recorder.recordEventUpdated(calendar, event, t));
+      emitAfterTx(this.eventBus, 'eventUpdated', { calendar, event, outboxIds }, t);
     };
 
     if (tx) {
@@ -1514,7 +1621,9 @@ class EventService {
   }
 
   /**
-   * Writes an event's status and emits one `eventUpdated` if it changed.
+   * Writes an event's status. If it changed, the outbox rows that announce it
+   * are written in the same transaction and one `eventUpdated` follows the
+   * commit.
    */
   private async setEventStatus(account: Account, eventId: string, status: EventStatus): Promise<CalendarEvent> {
     if (!eventId || (typeof eventId === 'string' && eventId.trim() === '')) {
@@ -1545,7 +1654,9 @@ class EventService {
       throw new InsufficientCalendarPermissionsError('Insufficient permissions to modify events in this calendar');
     }
 
-    const changed = await db.transaction(async (transaction) => {
+    const recorder = this.requireLifecycleRecorder();
+
+    return db.transaction(async (transaction) => {
       // Read under a row lock, so of two concurrent requests only one sees a
       // change to make and only one emits.
       const current = await EventEntity.findByPk(eventId, {
@@ -1556,22 +1667,22 @@ class EventService {
         throw new EventNotFoundError('Event not found');
       }
       if (current.status === status) {
-        return false;
+        return this.getEventById(eventId, undefined, transaction);
       }
 
       await current.update({ status }, { transaction });
       if (status === 'cancelled') {
         await this.removeOneOffDateCancellation(eventId, transaction);
       }
-      return true;
-    });
 
-    const event = await this.getEventById(eventId);
-    if (changed) {
+      const event = await this.getEventById(eventId, undefined, transaction);
+      const outboxIds = await this.recordLifecycle(
+        event, () => recorder.recordEventUpdated(calendar, event, transaction),
+      );
       // Instance rows hold no status, so they need no rebuild.
-      this.eventBus.emit('eventUpdated', { calendar, event, skipRebuild: true });
-    }
-    return event;
+      emitAfterTx(this.eventBus, 'eventUpdated', { calendar, event, outboxIds, skipRebuild: true }, transaction);
+      return event;
+    });
   }
 
   /**
@@ -2200,8 +2311,9 @@ class EventService {
    *   events display the reposting calendar's category mappings rather than
    *   the originating calendar's. The public detail handler resolves this
    *   from the `?calendar=urlName` query param.
+   * @param tx - Optional transaction to read in
    */
-  async getEventById(eventId: string, displayCalendarId?: string): Promise<CalendarEvent> {
+  async getEventById(eventId: string, displayCalendarId?: string, tx?: Transaction): Promise<CalendarEvent> {
     // Validate eventId parameter
     if (!eventId || (typeof eventId === 'string' && eventId.trim() === '')) {
       throw new ValidationError('eventId is required');
@@ -2226,6 +2338,7 @@ class EventService {
         MediaEntity,
         { model: EventSeriesEntity, include: [EventSeriesContentEntity] },
       ],
+      transaction: tx,
     });
 
     if ( ! event ) {
@@ -2253,7 +2366,7 @@ class EventService {
       e.media = event.media.toModel();
     }
 
-    e.categories = await this.categoryService.getEventCategories(event.id, displayCalendarId);
+    e.categories = await this.categoryService.getEventCategories(event.id, displayCalendarId, tx);
 
     return e;
   }
@@ -2699,7 +2812,8 @@ class EventService {
   }
 
   /**
-   * Delete an event
+   * Delete an event. The outbox rows that announce the deletion are written in
+   * the same transaction, so if they cannot be written the event is kept.
    * @param account - The account attempting to delete the event
    * @param eventId - The ID of the event to delete
    * @param calendarId - Optional calendar ID, required for remote calendar events
@@ -2761,10 +2875,17 @@ class EventService {
       throw new InsufficientCalendarPermissionsError(`User does not have permission to delete events in calendar ${calendar.urlName}`);
     }
 
+    const recorder = this.requireLifecycleRecorder();
+
     // Capture the CalendarEvent model before the deletion transaction destroys the entity
     const event = eventEntity.toModel();
 
     await db.transaction(async (transaction) => {
+      // The lock the destroy below needs, taken first: NO_KEY_UPDATE would let
+      // another transaction add a child row meanwhile, and the two could
+      // deadlock when this one came to delete the event.
+      Object.assign(event, await this.lockStoredState(eventId, transaction, Transaction.LOCK.UPDATE));
+
       // Delete related records in correct order to satisfy foreign key constraints
       // 1. Delete event instances first
       await EventInstanceEntity.destroy({
@@ -2792,17 +2913,14 @@ class EventService {
 
       // 5. Finally, delete the main event entity
       await eventEntity.destroy({ transaction });
-    });
 
-    // Emit event for ActivityPub federation. Safe to emit directly here
-    // because the internally-managed transaction is already committed above;
-    // if deleteEvent ever takes a caller-supplied tx, route this through
-    // emitAfterTx instead to defer past commit (see its CLS rationale).
-    this.eventBus.emit('eventDeleted', {
-      calendar,
-      event,
+      const outboxIds = await this.recordLifecycle(
+        event, () => recorder.recordEventDeleted(calendar, event, transaction),
+      );
+      emitAfterTx(this.eventBus, 'eventDeleted', { calendar, event, outboxIds }, transaction);
     });
   }
+
   /**
    * Retrieves events from calendars that the given calendar is following.
    * This is the calendar domain's implementation of the feed query, exposing
