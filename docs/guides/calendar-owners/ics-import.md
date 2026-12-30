@@ -130,15 +130,21 @@ A few rules are specific to uploading a file again:
 
 ## When events may not have finished processing
 
-After an import saves your events, Pavillion does some follow-up work on each new or changed one, mainly getting it ready to send to the calendars that follow yours. The import waits a short while for that work before it reports. If some of it failed, or was still running when the wait ran out, the notification ends with a sentence like this one:
+After an import saves your events, Pavillion does some follow-up work on each new or changed one, mainly working out its dates for your public page and getting it ready to send to the calendars that follow yours. The import waits a short while for that work before it reports. If some of it failed, or was still running when the wait ran out, the notification ends with a sentence like this one:
 
 *3 events may not have finished processing. If they are missing for your followers, contact your instance administrator.*
 
-The events are on your calendar either way. The sentence is about whether Pavillion finished getting them ready to send to the calendars that follow yours.
+The events are saved, and you'll find them in your own list of events when you're logged in. If the follow-up work failed or is still going, two things can be wrong: an event's dates can be missing or out of date on your public page, and the event may not have reached the calendars that follow yours.
 
-A large import can show this sentence while the work is still going, because a big file can need longer than the import waits. Wait a few minutes before contacting anyone, then look for the events on a calendar that follows yours. If they still haven't arrived, contact your instance administrator and send them the calendar's name and the time the import ran. With those two facts they can find your import in the server's logs and see what went wrong — the [troubleshooting guide](/guides/instance-administrators/troubleshooting#an-import-says-events-may-not-have-finished-processing) covers what to look for. If you run your own instance, that's you.
+A large import can show this sentence while the work is still going, because a big file can need longer than the import waits. Wait a few minutes, then check both places.
 
-Importing the same file or syncing the same feed again won't resend those events. A second import leaves events that haven't changed at the source as they are.
+**On your public page.** If an event or some of its dates are missing, or it still shows its old dates, open the event from your own list and click <Btn>Save Changes</Btn>. You don't need to change anything: saving makes Pavillion work out the dates again. It also counts as an edit, so later imports will leave that event alone. If you want the source to stay in charge of the event, leave it for now. Pavillion works out every event's dates again once a week. If the dates are still wrong after you save, contact your instance administrator.
+
+**On a calendar that follows yours.** If the events still haven't arrived, contact your instance administrator.
+
+When you contact them, send the calendar's name and the time the import ran. With those two facts they can find your import in the server's logs and see what went wrong — the [troubleshooting guide](/guides/instance-administrators/troubleshooting#an-import-says-events-may-not-have-finished-processing) covers what to look for. If you run your own instance, that's you.
+
+Importing the same file or syncing the same feed again won't fix the dates or resend those events. A second import leaves events that haven't changed at the source as they are.
 
 ## Things that trip people up
 

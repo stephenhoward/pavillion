@@ -12,16 +12,17 @@ A symptom-indexed troubleshooting guide. Each entry names the visible failure, t
 
 A calendar owner's ICS import notification ends with *3 events may not have finished processing. If they are missing for your followers, contact your instance administrator.* That sentence tells the owner to contact you. If you run the instance and own the calendar, you're reading the right guide.
 
-The events are saved on the calendar. After an import saves its events, Pavillion runs follow-up work on each new or changed one, mainly writing it to the calendar's outbox so it reaches the calendar's followers. The import waits for that work for up to `database.pool.acquire` plus 15 seconds (45 seconds with the default 30-second acquire timeout), then reports. The number in the sentence counts the events whose follow-up work failed, plus those whose work was still running when the wait ran out. It says nothing about delivery to other instances; [Outbound federation delivery](./monitoring-and-logs#outbound-federation-delivery) covers that.
+The events are saved on the calendar. After an import saves its events, Pavillion runs follow-up work on each new or changed one, mainly two things: working out its dates for the public page, and writing it to the calendar's outbox so it reaches the calendar's followers. The import waits for that work for up to `database.pool.acquire` plus 15 seconds (45 seconds with the default 30-second acquire timeout), then reports. The number in the sentence counts the events whose follow-up work failed, plus those whose work was still running when the wait ran out. It says nothing about delivery to other instances; [Outbound federation delivery](./monitoring-and-logs#outbound-federation-delivery) covers that.
 
-Look in the app container's log for four lines:
+Look in the app container's log for five lines:
 
 ```bash
-docker compose logs app | grep -E 'dispatch_incomplete|late_settled|Domain-event handler failed|Unguarded domain-event listener failed'
+docker compose logs app | grep -E 'dispatch_incomplete|late_settled|Instance rebuild failed|Domain-event handler failed|Unguarded domain-event listener failed'
 ```
 
 - **`ics.sync.dispatch_incomplete`**, a warning, one per import that reported a non-zero number. It carries the `importSourceId` and `calendarId` and, as `eventsDispatchIncomplete`, the number the owner saw.
-- **`[ActivityPub] Domain-event handler failed`**, an error, in the `context` field. An import writes one per failed event, and the log message is the error itself. This line tells you why the work failed.
+- **`[ActivityPub] Domain-event handler failed`**, an error, in the `context` field. The event may not have been made ready to send to followers. An import writes one per event that failed this way, and the log message is the error itself, which tells you why the work failed.
+- **`[Calendar] Instance rebuild failed for event`**, followed by the event's id, an error, in the `context` field. Pavillion couldn't finish working out that event's dates, so on this instance's public pages they may be missing or out of date. The log message is the error itself. One event can have both this line and the one above, and counts once in the number.
 - **`[Events] Unguarded domain-event listener failed`**, an error, in the `context` field. Same meaning, from a step that failed outside the usual error handling. Report it as a bug, with the error message.
 - **`events.dispatch.late_settled`**, a warning, written only when the wait ran out before the work finished, once the last of it has finished. Its `incomplete` field is the final number of events whose work failed. If it reads `0`, everything finished in the end and nothing is missing. It carries the same `importSourceId` and `calendarId` as the import's `dispatch_incomplete` line, so match the two by those ids.
 
@@ -34,14 +35,23 @@ docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c \
   "SELECT id FROM calendar WHERE url_name = '"'"'their-calendar'"'"';"'
 ```
 
-Then find the `ics.sync.dispatch_incomplete` line with that `calendarId` whose time (the `time` field, in milliseconds since 1970) falls at the import's time. The `importSourceId` on it is how you match that import's `late_settled` and error lines. The error lines carry no ids of their own, so read them by when they were written, around the import's time.
+Then find the `ics.sync.dispatch_incomplete` line with that `calendarId` whose time (the `time` field, in milliseconds since 1970) falls at the import's time. The `importSourceId` on it is how you match that import's `late_settled` line. The error lines don't carry those ids, so read them by when they were written, around the import's time. The `Instance rebuild failed` line does carry the event's id. Use it to look up the event's name and the calendar it's on:
+
+```bash
+docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c \
+  "SELECT e.calendar_id, c.language, c.name FROM event e JOIN event_content c ON c.event_id = e.id WHERE e.id = '"'"'the-event-id'"'"';"'
+```
 
 **What to tell the owner:**
 
 - **Everything finished after all.** The matching `late_settled` line reads `incomplete: 0`. Nothing is missing; the sentence appeared because the wait ran out first.
-- **Some events failed.** The `late_settled` line reads more than `0`, or there is none and error lines sit around the import's time. Tell the owner that those events are saved on their calendar but didn't all get ready to send to their followers, and give the reason the error line names. Pavillion won't retry them.
+- **Some events failed.** The `late_settled` line reads more than `0`, or there is none and error lines sit around the import's time. Tell the owner that those events are saved, and give the reason the error line names. What else to say depends on the line:
+  - `[ActivityPub] Domain-event handler failed`: the events didn't all get ready to send to their followers. Pavillion won't retry that.
+  - `Instance rebuild failed`: the events' dates may be missing or out of date on the public page. Name the events, and tell the owner that opening each one and saving it works its dates out again. [When events may not have finished processing](/guides/calendar-owners/ics-import#when-events-may-not-have-finished-processing) covers what saving does to later imports.
 
-There is no automatic remedy yet. Pavillion doesn't retry the failed work, and running the same import again won't either: an event that hasn't changed at the source is left as it is, so its follow-up work doesn't run a second time. Fix the cause the error lines name before the owner's next import.
+Fix the cause the error lines name first, before the owner saves those events or imports again. Running the same import again doesn't repeat the failed work: an event that hasn't changed at the source is left as it is.
+
+**Dates correct themselves within a week.** A weekly job in the worker container works out the dates of every event again, by default on Sunday morning. When it's done it logs `Event instance refresh completed`, with the number of events that `failed`. Each of those has its own `Event instance refresh failed` line with the `eventId`. The job sends nothing to followers, and nothing retries the events that didn't get ready to send.
 
 ## Planned scope
 
