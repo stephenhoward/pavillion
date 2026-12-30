@@ -305,7 +305,8 @@ function formatDatePrefix(start: DateTime, zone: string, language: string): stri
  *   reveals a hidden date (DEC-023). A failed lookup is caught here so the
  *   rest of the meta tags survive it.
  * - An undated one-off states its start, unless a cancellation row (hidden or
- *   shown) sits on that start.
+ *   shown) sits on that start or any cancellation repeats. A repeating one
+ *   could cover the start, and its rule is not expanded here to find out.
  */
 async function resolvePreviewStart(
   iface: PublicCalendarInterface,
@@ -333,7 +334,7 @@ async function resolvePreviewStart(
 
   const baseStart = base.startDate!;
   const cancelled = schedules.some(s =>
-    s.isExclusion && s.startDate && s.startDate.toMillis() === baseStart.toMillis(),
+    s.isExclusion && (s.frequency || s.startDate?.toMillis() === baseStart.toMillis()),
   );
   return cancelled ? null : baseStart;
 }
