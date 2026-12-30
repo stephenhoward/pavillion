@@ -94,6 +94,18 @@ So send the curator your calendar's public address, in the form `calendar-name@d
 
 The <Btn>Inbox</Btn> in the main navigation tells you when a calendar follows yours and when one of your events is reposted. A change you make to an event, including cancelling it, reaches the calendars that follow yours and reposted it. The curator decides what their calendar lists, and if they unpost one of your events, it stays unposted.
 
+### Remove and block a follower
+
+Follows are accepted automatically, so a calendar or a person you don't want can start following yours without asking. To end that, open **Feed > Followers**, find the follower and click <Btn>Remove and block</Btn>. The calendar's owner and its editors can all do this.
+
+The follow ends, and the follower is told that it was removed. If it tries to follow your calendar again, it is refused, and told so, until you undo the block.
+
+The block covers following only. Your public page stays open to everyone, and a calendar that already reposted one of your events keeps that event and still receives your changes to it. The block also names a single follower: the same person can follow you from another calendar or account. If the trouble comes from a whole server, ask your instance's administrator, who can block the server.
+
+To undo a block, find the follower under **Removed followers** on the same tab and click <Btn>Undo</Btn>. The follower can then follow your calendar again, but the old follow isn't restored, so they have to follow you again themselves.
+
+The **Removed followers** list keeps the follower's address until you undo the block or the calendar is deleted. Undoing takes the address off that list only. Your instance's stored records of its exchanges with other servers can still contain it.
+
 ## Aggregation vs. curation: a framing decision
 
 Most calendar owners who repost events face this choice within their first few weeks of running a calendar. It's a question you'll probably revisit a few times as your calendar grows.
