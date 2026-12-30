@@ -96,7 +96,7 @@ The <Btn>Inbox</Btn> in the main navigation tells you when a calendar follows yo
 
 ### Remove and block a follower
 
-Follows are accepted automatically, so a calendar or a person you don't want can start following yours without asking. To end that, open **Feed > Followers**, find the follower, click <Btn>Remove and block</Btn>, and confirm. The calendar's owner, its editors and an instance administrator can all do this.
+Follows are accepted automatically, so a calendar or a person you don't want can start following yours without asking. To end that, open **Feed > Followers**, find the follower, click <Btn>Remove and block</Btn>, and confirm. The calendar's owner and its editors can all do this.
 
 The follow ends, and the follower is told that it was removed. If it tries to follow your calendar again while the block is in place, it is refused, and told so.
 
