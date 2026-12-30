@@ -190,10 +190,9 @@ export function mixedByDayNeverMatches(
   if ((frequency !== EventFrequency.MONTHLY && frequency !== EventFrequency.YEARLY) || !byDay) {
     return false;
   }
-  const parsed = byDay.flatMap((entry) => parseByDayEntry(entry) ?? []);
-  const plain = new Set(parsed.filter((p) => p.ordinal === null).map((p) => p.dayCode));
-  const ordinal = parsed.filter((p) => p.ordinal !== null);
-  return plain.size > 0 && ordinal.length > 0 && !ordinal.some((p) => plain.has(p.dayCode));
+  // Ordinals alone always match themselves, so none left means a plain weekday ruled them out.
+  return byDay.some((entry) => (parseByDayEntry(entry)?.ordinal ?? null) !== null)
+    && matchableOrdinals(byDay).length === 0;
 }
 
 /**

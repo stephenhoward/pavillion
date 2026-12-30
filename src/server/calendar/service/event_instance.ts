@@ -469,6 +469,10 @@ const FREQUENCY_MAP: Record<EventFrequency, number> = {
  * options as an RFC 5545 RRULE and `assertSerializable()` refuses what they
  * cannot express (`src/server/calendar/service/export/ics_serializer.ts`).
  * Change all three together.
+ *
+ * The rule is the schedule's as stored. {@link withinCountedSteps} may end it
+ * sooner here; neither mirror applies that limit, and the export writes the
+ * full COUNT.
  */
 function buildScheduleRule(schedule: CalendarEventSchedule, frame: WallClockFrame): InstanceType<typeof RRule> | null {
   const frequency = schedule.frequency !== null
@@ -490,7 +494,9 @@ function buildScheduleRule(schedule: CalendarEventSchedule, frame: WallClockFram
   if ( count !== null ) {
     options.count = count;
   }
-  else if ( schedule.endDate ) {
+  // An exclusion with an unusable count hides without end rather than up to an
+  // end date a count would have overridden: that could reveal hidden dates.
+  else if ( schedule.endDate && !(schedule.isExclusion && schedule.count) ) {
     options.until = frame.toFloating(schedule.endDate);
   }
   if ( schedule.byDay?.length ) {
@@ -612,6 +618,11 @@ export function expandScheduleOccurrences(
  * The rule is searched across a slack-widened floating window and each
  * candidate compared as a true instant, because a wall time skipped by a
  * daylight-saving change occurs at an instant whose own wall time differs.
+ *
+ * A counted schedule gets all of MAX_COUNTED_STEPS to itself, where an event's
+ * occurrence set shares them between its schedules. The export, which asks
+ * this, writes each series with its full COUNT, so a date the shared budget
+ * dropped is still one of the exported series' dates.
  */
 export function scheduleOccursAt(
   schedule: CalendarEventSchedule,
@@ -1178,9 +1189,7 @@ export default class EventInstanceService {
    * bounded: occurrences are looked for only in a window from
    * {@link HAS_ENDED_LOOKBACK_MS} (or the occurrence length, if shorter)
    * before `now` to {@link HAS_ENDED_LOOKAHEAD_MS} after it, the same kind of
-   * bounded expansion that materializing instances does. Never the
-   * open-ended `after()`, which a rule cancelled by an identical hidden rule
-   * would walk to year 9999. So an event whose next occurrence is more than
+   * bounded expansion that materializing instances does. So an event whose next occurrence is more than
    * the lookahead away, or whose current one began more than the lookback
    * ago, counts as ended.
    *
@@ -1227,10 +1236,9 @@ export default class EventInstanceService {
 
   /**
    * Additional pre-flight margin: an unbounded recurring schedule (no
-   * UNTIL / COUNT) cannot be probed beyond the generation horizon plus this
-   * many months from "now" without calling into rrule. Bounds the RRuleSet
-   * walk so a far-future timestamp against an unbounded schedule is rejected
-   * before any expensive expansion runs.
+   * UNTIL / COUNT) is not probed beyond the generation horizon plus this
+   * many months from "now", so its distant dates are never materialized. See
+   * {@link exceedsUnboundedHorizon}.
    */
   private static readonly UNBOUNDED_PREFLIGHT_MARGIN_MONTHS = 12;
 
@@ -1839,12 +1847,15 @@ export default class EventInstanceService {
    * one-off cancellations) keep their exact instants.
    *
    * Counted rules share MAX_COUNTED_STEPS, spent in start order so that the
-   * result does not depend on load order either.
+   * result does not depend on load order either. A later one can lose some or
+   * all of its dates to that; how many schedules did is logged at debug level,
+   * since this runs on every anonymous request.
    */
   private rrules(event: CalendarEvent): ZonedOccurrenceSet {
     const frame = WallClockFrame.of(event.baseSchedule());
     const occurrences = new ZonedOccurrenceSet(frame, event.id);
     let stepsLeft = MAX_COUNTED_STEPS;
+    let schedulesCut = 0;
 
     for (const schedule of [...event.schedules].sort(compareSchedulesByStart)) {
       // Only hidden cancellations (is_exclusion=true AND hide_from_public=true)
@@ -1865,6 +1876,9 @@ export default class EventInstanceService {
       if ( rule ) {
         const bounded = withinCountedSteps(schedule, rule, stepsLeft);
         stepsLeft -= bounded.steps;
+        if (!schedule.isExclusion && bounded.rule !== rule) {
+          schedulesCut++;
+        }
         if (bounded.rule) {
           occurrences.addRule(bounded.rule, isHiddenCancellation);
         }
@@ -1872,6 +1886,9 @@ export default class EventInstanceService {
       else if (schedule.startDate) {
         occurrences.addDate(schedule.startDate, isHiddenCancellation);
       }
+    }
+    if (schedulesCut > 0) {
+      logger.debug({ eventId: event.id, schedulesCut }, 'counted schedules cut short');
     }
     return occurrences;
   }
@@ -1954,6 +1971,10 @@ export default class EventInstanceService {
    *   1. Does not persist — results are transient DTOs for UI consumption.
    *   2. Not bound by the generation horizon — the caller supplies the
    *      window via (afterDate, limit).
+   *
+   * The search ends 50 years after afterDate, or sooner once one window of it
+   * has visited MAX_WALK_DATES dates (see UPCOMING_WINDOW_YEARS). Occurrences
+   * past that are neither returned nor counted in hasMore.
    *
    * Each occurrence is tagged with a state:
    *   - 'active': produced by the rrule, no matching exclusion row

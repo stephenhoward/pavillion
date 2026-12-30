@@ -19,9 +19,9 @@ export const INSTANCE_SLUG_PATTERN = '\\d{8}-\\d{4}';
 
 const SLUG_REGEX = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})$/;
 
-// Defense-in-depth year bounds to prevent distant timestamps from reaching
-// rrule.between, which walks the occurrence series between dtstart and the
-// probe point. These bounds widely accommodate legitimate bookmarks.
+// Defense-in-depth year bounds that keep distant timestamps out of occurrence
+// lookups. The lookups bound their own cost, whatever date they are given.
+// These bounds widely accommodate legitimate bookmarks.
 const YEAR_LOOKBACK = 5;
 const YEAR_LOOKAHEAD = 10;
 

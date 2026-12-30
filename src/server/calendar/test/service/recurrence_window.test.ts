@@ -5,10 +5,10 @@ import rrule from 'rrule';
 import sinon from 'sinon';
 import { v4 as uuidv4 } from 'uuid';
 
-const { warnMock } = vi.hoisted(() => ({ warnMock: vi.fn() }));
+const { warnMock, debugMock } = vi.hoisted(() => ({ warnMock: vi.fn(), debugMock: vi.fn() }));
 vi.mock('@/server/common/helper/logger', () => ({
-  default: { info: vi.fn(), error: vi.fn(), warn: warnMock, debug: vi.fn() },
-  createLogger: () => ({ info: vi.fn(), error: vi.fn(), warn: warnMock, debug: vi.fn() }),
+  default: { info: vi.fn(), error: vi.fn(), warn: warnMock, debug: debugMock },
+  createLogger: () => ({ info: vi.fn(), error: vi.fn(), warn: warnMock, debug: debugMock }),
 }));
 
 import { CalendarEvent, CalendarEventSchedule, EventFrequency } from '@/common/model/events';
@@ -70,11 +70,12 @@ describe('ruleOccurrencesBetween', () => {
     });
   });
 
-  it('matches plain rrule for 200 generated rules', () => {
-    const pick = seeded(20261230);
+  // 200 rules in blocks of 20, each from its own seed.
+  it.each(Array.from({ length: 10 }, (_, block) => 20261230 + block))('matches plain rrule for 20 rules generated from seed %i', (seed) => {
+    const pick = seeded(seed);
     const weekdays = [RRule.MO, RRule.TU, RRule.WE, RRule.TH, RRule.FR, RRule.SA, RRule.SU];
     let found = 0;
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 20; i++) {
       const freq = [RRule.DAILY, RRule.WEEKLY, RRule.MONTHLY, RRule.YEARLY][i % 4];
       const day = pick(2) ? 29 + pick(3) : 1 + pick(28);
       const dtstart = new Date(Date.UTC(1990 + pick(40), pick(12), day, pick(24), pick(60)));
@@ -94,7 +95,31 @@ describe('ruleOccurrencesBetween', () => {
       const lo = new Date(dtstart.getTime() + (pick(60 * 365) - 365) * DAY_MS);
       found += expectSameAsPlain(options, lo, new Date(lo.getTime() + (1 + pick(1500)) * DAY_MS));
     }
-    expect(found).toBeGreaterThan(1000);
+    expect(found).toBeGreaterThan(100);
+  });
+
+  describe('the dates visited for one day of a series from the year 100', () => {
+    let sandbox: sinon.SinonSandbox;
+
+    beforeEach(() => {
+      sandbox = sinon.createSandbox();
+    });
+
+    afterEach(() => {
+      sandbox.restore();
+    });
+
+    it.each<[string, RuleOptions, string]>([
+      ['monthly', { freq: RRule.MONTHLY, dtstart: utc('0100-01-31T10:00:00') }, '2026-12-31'],
+      ['yearly', { freq: RRule.YEARLY, dtstart: utc('0100-07-04T10:00:00') }, '2026-07-04'],
+    ])('are fewer than 10: %s', (_name, options, day) => {
+      const visits = spyOnRRuleVisits(sandbox);
+      const { dates } = ruleOccurrencesBetween(new RRule(options), utc(`${day}T00:00:00`), utc(`${day}T23:59:59`));
+
+      expect(dates).toEqual([utc(`${day}T10:00:00`)]);
+      expect(visits).toHaveLength(1);
+      expect(visits[0]).toBeLessThan(10);
+    });
   });
 
   it.each<[string, RuleOptions]>([
@@ -236,5 +261,41 @@ describe('the walk backstop', () => {
     expect(warnMock.mock.calls).toEqual([
       [{ eventId: event.id, visited: MAX_WALK_DATES }, 'recurrence walk cut short'],
     ]);
+  });
+});
+
+describe('the log of counted schedules cut short', () => {
+  const now = DateTime.fromISO('2026-12-15T10:00', { zone: 'utc' });
+
+  beforeEach(() => {
+    debugMock.mockReset();
+    warnMock.mockReset();
+  });
+
+  /** An event of daily schedules on Mondays to Fridays, one for each count. */
+  function eventWithCounts(...counts: number[]): CalendarEvent {
+    const event = new CalendarEvent(uuidv4(), uuidv4());
+    event.schedules = counts.map((count, i) => Object.assign(
+      new CalendarEventSchedule(uuidv4(), DateTime.fromISO(`2026-01-05T${10 + i}:00`, { zone: 'utc' })),
+      { frequency: EventFrequency.DAILY, interval: 1, count, byDay: ['MO', 'TU', 'WE', 'TH', 'FR'] },
+    ));
+    return event;
+  }
+
+  it('is one debug line per event, with its id and how many were cut or dropped', () => {
+    // 3,500 steps each at worst: two fit, the third is cut and the fourth dropped.
+    const event = eventWithCounts(500, 500, 500, 500);
+    new EventInstanceService(new EventEmitter()).hasEnded(event, now);
+
+    expect(debugMock.mock.calls).toEqual([[{ eventId: event.id, schedulesCut: 2 }, 'counted schedules cut short']]);
+    expect(warnMock).not.toHaveBeenCalled();
+  });
+
+  it('is silent when every schedule fits, or only an exclusion does not', () => {
+    const event = eventWithCounts(500, 500, 2000);
+    event.schedules[2].isExclusion = true;
+    new EventInstanceService(new EventEmitter()).hasEnded(event, now);
+
+    expect(debugMock).not.toHaveBeenCalled();
   });
 });

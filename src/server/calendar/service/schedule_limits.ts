@@ -17,8 +17,13 @@ import { hasOnlyLastPossibleOrdinals, parseByDayEntry } from '@/common/utils/rec
 export const MAX_COUNTED_STEPS = 10000;
 
 /**
- * The most dates one rrule call may visit. Every rule is meant to stay well
- * under it; it cuts short a rule the other bounds missed.
+ * The most dates one rrule call may visit when a window is expanded. It cuts
+ * short a rule the other bounds missed, and relies on windows staying under
+ * about 54 years: a daily rule reaches it in a longer one.
+ *
+ * The search for the next occurrences also stops widening once all the rules of
+ * one window have together visited this many. `expandScheduleOccurrences` does
+ * not use it; its caller's limit bounds that walk.
  */
 export const MAX_WALK_DATES = 20000;
 

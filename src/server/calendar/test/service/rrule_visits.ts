@@ -25,10 +25,15 @@ export function spyOnRRuleVisits(sandbox: sinon.SinonSandbox): number[] {
   return visits;
 }
 
+/** Far past any bound under test, so that a missing one fails rather than hangs. */
+const YIELD_LIMIT = 1_000_000;
+
 /** Replaces rrule's iterator with one that yields `date` for as long as it is asked to. */
 export function yieldWithoutEnd(sandbox: sinon.SinonSandbox, date: Date): void {
   sandbox.stub(prototype, '_iter').callsFake((result: IterResult) => {
-    while (result.accept(date));
-    return result.getValue();
+    for (let i = 0; i < YIELD_LIMIT; i++) {
+      if (!result.accept(date)) return result.getValue();
+    }
+    throw new Error(`the walk was not stopped within ${YIELD_LIMIT} dates`);
   });
 }

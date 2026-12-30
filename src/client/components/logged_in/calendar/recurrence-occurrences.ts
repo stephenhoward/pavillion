@@ -85,8 +85,7 @@ function ruleInterval(interval: number): number {
 
 /** The count a rule ends after, or null unless the stored one is a positive integer. */
 function ruleCount(count: number | null | undefined): number | null {
-  const value = Number(count);
-  return Number.isInteger(value) && value > 0 ? value : null;
+  return typeof count === 'number' && Number.isInteger(count) && count > 0 ? count : null;
 }
 
 /** Whether a date is present and readable. */
@@ -163,6 +162,10 @@ function buildRule(fields: RuleFields, zone: string): RRule | null {
  * Check it before `buildRule()`: rrule would walk such a rule to year 9999,
  * whatever its end or count, and no occurrence limit stops a walk that yields
  * nothing.
+ *
+ * The server also recognises a fifth weekday that only lands on Februaries
+ * without one (`fifthWeekdayNeverMatches()`). Left out here: the walk finds no
+ * date either, only more slowly.
  */
 function neverMatches(fields: RuleFields, zone: string): boolean {
   const frequency = fields.frequency as EventFrequency | null;

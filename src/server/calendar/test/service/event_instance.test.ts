@@ -3232,6 +3232,18 @@ describe('EventInstanceService expansion cost', () => {
     expect(starts.slice(0, 2)).toEqual(['2027-03-09T01:00:00.000Z', '2027-03-16T00:00:00.000Z']);
   });
 
+  it('keeps an old monthly or yearly series\' day and wall time in a daylight-saving zone', () => {
+    const newYear = DateTime.fromISO('2027-01-01T00:00', { zone: CHICAGO });
+
+    // 19:00 on 31 January (standard time), then 31 March and 31 May (daylight time).
+    expect(generate(eventWith(schedule('1950-01-31T19:00', { frequency: MONTHLY }, CHICAGO)), newYear))
+      .toEqual(['2027-02-01T01:00:00.000Z', '2027-04-01T00:00:00.000Z', '2027-06-01T00:00:00.000Z']);
+    // 20 March was in standard time in 1950 and is in daylight time in 2027.
+    expect(generate(eventWith(schedule('1950-03-20T19:00', { frequency: YEARLY }, CHICAGO)), newYear))
+      .toEqual(['2027-03-21T00:00:00.000Z']);
+    expect(Math.max(...visits)).toBeLessThan(15);
+  });
+
   describe('a rule that can never match a date', () => {
     // 2026-12-10 is a Thursday.
     const never: [string, string, ScheduleFields][] = [
@@ -3331,6 +3343,16 @@ describe('EventInstanceService expansion cost', () => {
       expect(scheduleOccursAt(weekdays, weekdays, next.toJSDate())).toBe(false);
     });
 
+    it('can end a series before its count does', () => {
+      // Every seventh step is a Monday, so 10,000 steps hold 1,429 of the 5,000.
+      const start = DateTime.fromISO('2000-01-03T10:00', { zone: 'utc' });
+      const mondays = schedule('2000-01-03T10:00', { frequency: DAILY, byDay: ['MO'], count: 5000 });
+      const dates = service['rrules'](eventWith(mondays)).between(start.toJSDate(), new Date('2060-01-01T00:00:00Z'));
+
+      expect(dates).toHaveLength(1429);
+      expect(dates.at(-1)).toEqual(start.plus({ weeks: 1428 }).toJSDate());
+    });
+
     it('are shared in start order, whatever order the schedules load in', () => {
       const build = (): CalendarEventSchedule[] => [
         schedule('2000-01-01T10:00', { id: 'a', frequency: DAILY, count: 6000 }),
@@ -3364,6 +3386,8 @@ describe('EventInstanceService expansion cost', () => {
 
       expect(hasNth(event, 1)).toBe(false);
       expect(hasNth(event, 11999)).toBe(false);
+      // Past its own count too: it has lost its end.
+      expect(hasNth(event, 12005)).toBe(false);
       expect(Math.max(...visits)).toBeLessThan(MAX_COUNTED_STEPS);
     });
 
@@ -3396,6 +3420,22 @@ describe('EventInstanceService expansion cost', () => {
       expect(starts).toEqual(['2026-12-15T10:00:00.000Z', '2026-12-16T10:00:00.000Z']);
     });
 
+    it.each([-1, 1.5])('keeps an exclusion with a count of %s hiding past its end date', async (count) => {
+      const event = stored({ interval: 1, count, end_date: new Date('2026-12-17T10:00:00Z') });
+      event.schedules[0].isExclusion = true;
+      event.schedules.push(schedule('2026-12-15T10:00', { frequency: DAILY }));
+
+      expect(generate(event)).toEqual([]);
+    });
+
+    it('ends an exclusion with no count on its end date', () => {
+      const event = stored({ interval: 1, count: 0, end_date: new Date('2026-12-17T10:00:00Z') });
+      event.schedules[0].isExclusion = true;
+      event.schedules.push(schedule('2026-12-15T10:00', { frequency: DAILY }));
+
+      expect(generate(event)[0]).toBe('2026-12-18T10:00:00.000Z');
+    });
+
     it.each([-1, 1.5])('ignores a count of %s and ends on its end date', async (count) => {
       const event = stored({ interval: 1, count, end_date: new Date('2026-12-17T10:00:00Z') });
       expect(await upcoming(event, 10)).toEqual({
@@ -3417,6 +3457,18 @@ describe('EventInstanceService expansion cost', () => {
       // Both rules once per window: never once per hidden date.
       expect(visits).toHaveLength(2 * UPCOMING_WINDOW_YEARS.length);
       expect(Math.max(...visits)).toBeLessThan(MAX_WALK_DATES);
+    });
+
+    it('stop widening the search once a window has visited MAX_WALK_DATES dates', async () => {
+      const event = eventWith(
+        ...Array.from({ length: 3 }, () => schedule('2020-01-01T10:00', { frequency: DAILY })),
+        schedule('2020-01-01T10:00', { frequency: DAILY, isExclusion: true, hideFromPublic: true }),
+      );
+
+      expect((await upcoming(event, 10)).starts).toEqual([]);
+      // Four rules a window: the 25-year one visits about 36,000 dates.
+      expect(visits).toHaveLength(4 * 3);
+      expect(UPCOMING_WINDOW_YEARS.length).toBeGreaterThan(3);
     });
 
     it('say whether there are more at the edge of the limit', async () => {
