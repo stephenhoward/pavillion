@@ -1,12 +1,14 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { createMemoryHistory, createRouter, Router } from 'vue-router';
+import { createMemoryHistory, createRouter, createWebHistory, Router, RouterView } from 'vue-router';
 import { RouteRecordRaw } from 'vue-router';
 import { createPinia, setActivePinia, Pinia } from 'pinia';
 import { nextTick } from 'vue';
 import { flushPromises } from '@vue/test-utils';
 import sinon from 'sinon';
+import { DateTime } from 'luxon';
 
 import { Calendar } from '@/common/model/calendar';
+import { EventLocation } from '@/common/model/location';
 import { mountComponent } from '@/client/test/lib/vue';
 import EditEvent from '@/client/components/logged_in/calendar/edit_event.vue';
 import CategorySelector from '@/client/components/logged_in/calendar/category-selector.vue';
@@ -14,6 +16,7 @@ import LanguagePicker from '@/client/components/common/language-picker.vue';
 import LanguageTabSelector from '@/client/components/common/language-tab-selector.vue';
 import CalendarService from '@/client/service/calendar';
 import ModelService from '@/client/service/models';
+import enEventEditor from '@/client/locales/en/event_editor.json';
 
 // Mock useCalendarStore
 vi.mock('@/client/stores/calendarStore', () => ({
@@ -82,13 +85,38 @@ const routes: RouteRecordRaw[] = [
   { path: '/event/:eventId', component: EditEvent, name: 'event_edit', props: true },
 ];
 
-const mountEditorOnRoute = async (routePath: string, calendars: Calendar[] = []) => {
+// What the current test mounted, for afterEach to take down.
+let mountedRoot: ReturnType<typeof mountComponent> | null = null;
+let mountedRouter: Router | null = null;
+
+interface MountOptions {
+  /** Browser history records the entry behind each one; memory history does not. */
+  webHistory?: boolean;
+  /** In-app pages visited before the editor. */
+  visited?: string[];
+  /** Render the leave dialog, so its buttons can be clicked. */
+  realDialog?: boolean;
+}
+
+/** Mounts the editor through a RouterView, so its route guards are registered. */
+const mountEditorOnRoute = async (
+  routePath: string,
+  calendars: Calendar[] = [],
+  { webHistory = false, visited = [], realDialog = false }: MountOptions = {},
+) => {
+  if (webHistory) {
+    // A null state is a fresh page load: vue-router starts its own record.
+    window.history.replaceState(null, '', '/event');
+  }
   const router: Router = createRouter({
-    history: createMemoryHistory(),
+    history: webHistory ? createWebHistory() : createMemoryHistory(),
     routes: routes,
   });
+  mountedRouter = router;
 
-  // Navigate to the specified route first
+  for (const path of visited) {
+    await router.push(path);
+  }
   await router.push(routePath);
   await router.isReady();
 
@@ -98,7 +126,7 @@ const mountEditorOnRoute = async (routePath: string, calendars: Calendar[] = [])
   const pinia = createPinia();
   setActivePinia(pinia);
 
-  const wrapper = mountComponent(EditEvent, router, {
+  mountedRoot = mountComponent(RouterView, router, {
     pinia,
     provide: {
       site_config: {
@@ -110,7 +138,7 @@ const mountEditorOnRoute = async (routePath: string, calendars: Calendar[] = [])
       languagePicker: true,
       ImageUpload: true,
       CategorySelector: true,
-      ModalLayout: true,
+      ModalLayout: !realDialog,
     },
   });
 
@@ -123,7 +151,7 @@ const mountEditorOnRoute = async (routePath: string, calendars: Calendar[] = [])
   await nextTick();
 
   return {
-    wrapper,
+    wrapper: mountedRoot.findComponent(EditEvent),
     router,
     pinia,
   };
@@ -152,7 +180,6 @@ const storedEvent = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe('Unsaved Changes Detection', () => {
-  let currentWrapper: any = null;
   let pinia: Pinia;
 
   beforeEach(() => {
@@ -165,11 +192,12 @@ describe('Unsaved Changes Detection', () => {
 
   afterEach(async () => {
     sinon.restore();
-    if (currentWrapper) {
-      currentWrapper.unmount();
-      currentWrapper = null;
-      await nextTick();
-    }
+    mountedRoot?.unmount();
+    mountedRoot = null;
+    mountedRouter?.options.history.destroy();
+    mountedRouter = null;
+    window.history.replaceState(null, '', '/');
+    await nextTick();
   });
 
   describe('isDirty flag detection', () => {
@@ -178,7 +206,6 @@ describe('Unsaved Changes Detection', () => {
       calendar.addContent({ language: 'en', name: 'Test Calendar', description: '' });
 
       const { wrapper } = await mountEditorOnRoute('/event', [calendar]);
-      currentWrapper = wrapper;
 
       // The component should expose isDirty
       const vm = wrapper.vm as any;
@@ -190,7 +217,6 @@ describe('Unsaved Changes Detection', () => {
       calendar.addContent({ language: 'en', name: 'Test Calendar', description: '' });
 
       const { wrapper } = await mountEditorOnRoute('/event', [calendar]);
-      currentWrapper = wrapper;
 
       const vm = wrapper.vm as any;
 
@@ -215,7 +241,6 @@ describe('Unsaved Changes Detection', () => {
       calendar.addContent({ language: 'en', name: 'Test Calendar', description: '' });
 
       const { wrapper } = await mountEditorOnRoute('/event', [calendar]);
-      currentWrapper = wrapper;
 
       const vm = wrapper.vm as any;
 
@@ -243,7 +268,6 @@ describe('Unsaved Changes Detection', () => {
       calendar.defaultEventAudience = 'not_open';
 
       const { wrapper } = await mountEditorOnRoute('/event', [calendar]);
-      currentWrapper = wrapper;
       const vm = wrapper.vm as any;
       await waitForSnapshotReady(vm);
 
@@ -268,7 +292,6 @@ describe('Unsaved Changes Detection', () => {
       calendar.addContent({ language: 'en', name: 'Test Calendar', description: '' });
 
       const { wrapper } = await mountEditorOnRoute('/event', [calendar]);
-      currentWrapper = wrapper;
 
       const vm = wrapper.vm as any;
       expect(vm.showUnsavedChangesDialog).toBe(false);
@@ -279,7 +302,6 @@ describe('Unsaved Changes Detection', () => {
       calendar.addContent({ language: 'en', name: 'Test Calendar', description: '' });
 
       const { wrapper} = await mountEditorOnRoute('/event', [calendar]);
-      currentWrapper = wrapper;
 
       const vm = wrapper.vm as any;
 
@@ -299,7 +321,7 @@ describe('Unsaved Changes Detection', () => {
       // Click the back button - should show dialog instead of navigating
       const backButton = wrapper.find('.back-button');
       await backButton.trigger('click');
-      await nextTick();
+      await flushPromises();
 
       expect(vm.showUnsavedChangesDialog).toBe(true);
     });
@@ -309,7 +331,6 @@ describe('Unsaved Changes Detection', () => {
       calendar.addContent({ language: 'en', name: 'Test Calendar', description: '' });
 
       const { wrapper } = await mountEditorOnRoute('/event', [calendar]);
-      currentWrapper = wrapper;
 
       const vm = wrapper.vm as any;
 
@@ -334,11 +355,6 @@ describe('Unsaved Changes Detection', () => {
       // Check immediately after confirmLeave(), before watchers can re-run
       expect(vm.showUnsavedChangesDialog).toBe(false);
       expect(vm.isDirty).toBe(false);
-
-      // In real usage, navigation would occur here and component would unmount
-      // Unmount to simulate post-navigation state
-      wrapper.unmount();
-      currentWrapper = null;
     });
 
     it('cancelLeave should close dialog but keep isDirty true', async () => {
@@ -346,7 +362,6 @@ describe('Unsaved Changes Detection', () => {
       calendar.addContent({ language: 'en', name: 'Test Calendar', description: '' });
 
       const { wrapper } = await mountEditorOnRoute('/event', [calendar]);
-      currentWrapper = wrapper;
 
       const vm = wrapper.vm as any;
 
@@ -379,8 +394,7 @@ describe('Unsaved Changes Detection', () => {
       const calendar = new Calendar('testCalendarId', 'testName');
       calendar.addContent({ language: 'en', name: 'Test Calendar', description: '' });
 
-      const { wrapper } = await mountEditorOnRoute('/event', [calendar]);
-      currentWrapper = wrapper;
+      const { wrapper, router } = await mountEditorOnRoute('/event', [calendar]);
 
       const vm = wrapper.vm as any;
       expect(vm.isDirty).toBe(false);
@@ -388,10 +402,11 @@ describe('Unsaved Changes Detection', () => {
       // Click the back button - should not show dialog
       const backButton = wrapper.find('.back-button');
       await backButton.trigger('click');
-      await nextTick();
+      await flushPromises();
 
       // No dialog should be shown because isDirty is false
       expect(vm.showUnsavedChangesDialog).toBe(false);
+      expect(router.currentRoute.value.fullPath).toBe('/calendar');
     });
   });
 
@@ -401,16 +416,18 @@ describe('Unsaved Changes Detection', () => {
         sinon.stub(ModelService, 'getModel').resolves(event);
       }
       const { wrapper } = await mountEditorOnRoute(path, [testCalendar()]);
-      currentWrapper = wrapper;
       await waitForSnapshotReady(wrapper.vm);
       return wrapper;
     };
 
     /** Clicks Back and reports whether the editor asked first. */
     const asksOnBack = async (wrapper: any): Promise<boolean> => {
+      const url = mountedRouter!.currentRoute.value.fullPath;
       await wrapper.find('.back-button').trigger('click');
-      await nextTick();
-      return wrapper.vm.showUnsavedChangesDialog;
+      await flushPromises();
+      const asked = wrapper.vm.showUnsavedChangesDialog;
+      expect(mountedRouter!.currentRoute.value.fullPath).toBe(asked ? url : '/calendar');
+      return asked;
     };
 
     const failSave = async (wrapper: any) => {
@@ -464,7 +481,7 @@ describe('Unsaved Changes Detection', () => {
       expect(await asksOnBack(wrapper)).toBe(true);
     });
 
-    it('should leave without asking after a change is saved', async () => {
+    it('should navigate without asking after a change is saved', async () => {
       const wrapper = await mountReady('/event/event-1', storedEvent());
       const vm = wrapper.vm as any;
 
@@ -476,8 +493,8 @@ describe('Unsaved Changes Detection', () => {
       expect(mockSaveEvent).toHaveBeenCalledOnce();
       expect(vm.state.err).toBe('');
 
-      expect(vm.isDirty).toBe(false);
-      expect(await asksOnBack(wrapper)).toBe(false);
+      expect(vm.showUnsavedChangesDialog).toBe(false);
+      expect(mountedRouter!.currentRoute.value.fullPath).toBe('/calendar/testName');
     });
 
     it('should leave without asking after a failed save that normalized an empty location', async () => {
@@ -498,6 +515,123 @@ describe('Unsaved Changes Detection', () => {
       expect((wrapper.vm as any).state.event.mediaId).toBe('media-1');
 
       expect(await asksOnBack(wrapper)).toBe(false);
+    });
+  });
+
+  describe('one leave path', () => {
+    const START = DateTime.fromISO('2030-06-01T10:00:00', { zone: 'America/Los_Angeles' });
+
+    const currentUrl = () => mountedRouter!.currentRoute.value.fullPath;
+    const dialog = () => mountedRoot!.find('.unsaved-changes-confirmation');
+
+    /** Opens the editor with the real dialog and fills in a title, a date and a place. */
+    const mountFilled = async (options: MountOptions = {}) => {
+      const { wrapper, router } = await mountEditorOnRoute('/event', [testCalendar()], { realDialog: true, ...options });
+      const vm = wrapper.vm as any;
+      await waitForSnapshotReady(vm);
+
+      await wrapper.find('#event-name-en').setValue('Spring Fair');
+      vm.state.event.schedules[0].startDate = START;
+      vm.state.event.location = new EventLocation('place-1', 'Town Hall', '1 Main St');
+      await nextTick();
+      return { wrapper, router };
+    };
+
+    const clickButton = async (within: string, label: string) => {
+      const button = mountedRoot!.findAll(`${within} button`).find(b => b.text() === label);
+      expect(button, `the "${label}" button`).toBeDefined();
+      await button!.trigger('click');
+      await flushPromises();
+    };
+    const pressCancel = () => clickButton('.header-actions', enEventEditor.editor.cancel_button);
+    const stay = () => clickButton('.unsaved-changes-confirmation', enEventEditor.editor.unsaved_changes_cancel);
+    const confirmLeaving = () => clickButton('.unsaved-changes-confirmation', enEventEditor.editor.unsaved_changes_confirm);
+
+    /**
+     * Runs an action that moves through browser history and waits for the move.
+     * It waits for popstate, not for the navigation, which the guard may hold open.
+     */
+    const traverse = async (act: () => unknown) => {
+      const moved = new Promise(resolve => window.addEventListener('popstate', resolve, { once: true }));
+      await act();
+      await moved;
+      await flushPromises();
+    };
+
+    const expectFieldsKept = (wrapper: any) => {
+      expect(wrapper.find('#event-name-en').element.value).toBe('Spring Fair');
+      expect(wrapper.vm.state.event.schedules[0].startDate.toISO()).toBe(START.toISO());
+      expect(wrapper.vm.state.event.location.name).toBe('Town Hall');
+    };
+
+    it('should ask before leaving when Cancel is pressed on a new event with a title, a date and a place', async () => {
+      await mountFilled();
+
+      await pressCancel();
+
+      expect(dialog().exists()).toBe(true);
+      expect(currentUrl()).toBe('/event');
+    });
+
+    it.each([
+      ['Cancel', pressCancel],
+      ['the back arrow', () => mountedRoot!.find('.back-button').trigger('click')],
+      ['browser Back', () => mountedRouter!.back()],
+    ])('should ask once and honour the answer when leaving by %s', async (_trigger, leave) => {
+      const { wrapper, router } = await mountFilled({
+        webHistory: true,
+        visited: ['/calendar', '/calendar/testName'],
+      });
+
+      await traverse(leave);
+      expect(dialog().exists()).toBe(true);
+      expect(currentUrl()).toBe('/event');
+
+      // vue-router moves forward again to undo the held Back.
+      await traverse(stay);
+      expect(dialog().exists()).toBe(false);
+      expect(currentUrl()).toBe('/event');
+      expect(window.location.pathname).toBe('/event');
+      expectFieldsKept(wrapper);
+
+      await traverse(leave);
+      expect(dialog().exists()).toBe(true);
+      await confirmLeaving();
+      expect(dialog().exists()).toBe(false);
+      expect(currentUrl()).toBe('/calendar/testName');
+      expect(window.location.pathname).toBe('/calendar/testName');
+
+      await traverse(() => router.back());
+      expect(currentUrl()).toBe('/calendar');
+    });
+
+    it('should ask and then go to the calendar when no in-app page is behind the editor', async () => {
+      // The tab showed another site's page first; the editor loads on top of it.
+      window.history.pushState(null, '', '/');
+      const { router } = await mountFilled({ webHistory: true });
+      expect(router.options.history.state.back).toBeNull();
+
+      await pressCancel();
+      expect(dialog().exists()).toBe(true);
+      expect(currentUrl()).toBe('/event');
+
+      await confirmLeaving();
+      expect(currentUrl()).toBe('/calendar');
+      // Pushed from the editor, not a step back out of the app.
+      expect(router.options.history.state.back).toBe('/event');
+    });
+
+    it('should ask when only the event to duplicate changes in the URL', async () => {
+      const { wrapper, router } = await mountFilled();
+
+      router.push('/event?from=event-1');
+      await flushPromises();
+      expect(dialog().exists()).toBe(true);
+      expect(currentUrl()).toBe('/event');
+
+      await stay();
+      expect(currentUrl()).toBe('/event');
+      expectFieldsKept(wrapper);
     });
   });
 });

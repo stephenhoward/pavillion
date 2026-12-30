@@ -73,8 +73,6 @@ export function useUnsavedChanges() {
   const snapshotReady = ref(false);
   const showUnsavedChangesDialog = ref(false);
   const originalEventSnapshot = ref<string | null>(null);
-  // Navigation handleBack held back; confirmLeave runs it.
-  const pendingNavigation = ref<(() => void) | null>(null);
   // Resolver for the route guard's promise; vue-router is waiting on it.
   let resolvePendingGuard: ((leave: boolean) => void) | null = null;
 
@@ -115,42 +113,28 @@ export function useUnsavedChanges() {
   };
 
   /**
-   * Handle back button navigation with unsaved changes check
+   * Go back to the previous page in the app, or to the calendar when there is
+   * none. This only navigates: the route guard asks about unsaved changes.
    */
   const handleBack = (router: Router) => {
-    if (isDirty.value) {
-      // Show confirmation dialog
-      showUnsavedChangesDialog.value = true;
-      pendingNavigation.value = () => {
-        if (window.history.length > 1) {
-          router.back();
-        }
-        else {
-          // 'calendars' is the bare /calendar route, which resolves to the current calendar.
-          router.push({ name: 'calendars' });
-        }
-      };
+    // vue-router's own record of the entry behind this one. window.history
+    // also counts other sites' pages, and going back to one unloads the app.
+    if (router.options.history.state.back) {
+      router.back();
     }
     else {
-      // Navigate back directly
-      if (window.history.length > 1) {
-        router.back();
-      }
-      else {
-        router.push({ name: 'calendars' });
-      }
+      // 'calendars' is the bare /calendar route, which resolves to the current calendar.
+      router.push({ name: 'calendars' });
     }
   };
 
   /**
    * Answer the route guard's pending promise, if there is one
-   * @returns Whether a guard was waiting
    */
-  const settlePendingGuard = (leave: boolean): boolean => {
+  const settlePendingGuard = (leave: boolean) => {
     const resolve = resolvePendingGuard;
     resolvePendingGuard = null;
     resolve?.(leave);
-    return resolve !== null;
   };
 
   /**
@@ -158,16 +142,10 @@ export function useUnsavedChanges() {
    */
   const confirmLeave = () => {
     showUnsavedChangesDialog.value = false;
-    isDirty.value = false; // Reset dirty state to allow navigation
-
-    const navigate = pendingNavigation.value;
-    pendingNavigation.value = null;
-
-    // vue-router completes a guarded navigation itself; only handleBack's
-    // has to be started here.
-    if (!settlePendingGuard(true)) {
-      navigate?.();
-    }
+    // A redirect on the way out (/calendar to /calendar/:name) runs the guard
+    // again, and it must not ask twice.
+    isDirty.value = false;
+    settlePendingGuard(true);
   };
 
   /**
@@ -175,13 +153,13 @@ export function useUnsavedChanges() {
    */
   const cancelLeave = () => {
     showUnsavedChangesDialog.value = false;
-    pendingNavigation.value = null;
     settlePendingGuard(false);
   };
 
   /**
    * Navigation guard to check for unsaved changes
-   * Call this function with onBeforeRouteLeave from the component, returning its result
+   * Call this function from the component's onBeforeRouteLeave (and onBeforeRouteUpdate,
+   * when a route change can reuse the component), returning its result
    *
    * When there are unsaved changes the returned promise waits for the owner's
    * choice, so vue-router completes or cancels the original navigation.
@@ -191,14 +169,10 @@ export function useUnsavedChanges() {
     _from: RouteLocationNormalized,
   ): boolean | Promise<boolean> => {
     // A newer navigation replaces the one the dialog was opened for.
-    const superseded = settlePendingGuard(false);
+    settlePendingGuard(false);
 
     if (!isDirty.value) {
       return true;
-    }
-    if (showUnsavedChangesDialog.value && !superseded) {
-      // The dialog is already asking about a handleBack navigation
-      return false;
     }
 
     showUnsavedChangesDialog.value = true;
