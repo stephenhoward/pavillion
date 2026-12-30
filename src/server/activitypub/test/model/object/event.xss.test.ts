@@ -407,6 +407,7 @@ describe('EventObject.parseInboundEvent — federated XSS strip path', () => {
         startTime: '2030-01-01T10:00:00Z',
       });
       expect(Object.keys(r).sort()).toEqual([
+        'audience',
         'categories',
         'content',
         'createdAt',

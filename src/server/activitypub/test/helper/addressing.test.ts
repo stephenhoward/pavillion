@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { isPublicAddress, isPubliclyAddressed } from '@/server/activitypub/helper/addressing';
+import { isPublicAddress, isPubliclyAddressed, isQuietlyAddressed } from '@/server/activitypub/helper/addressing';
 import { AS_PUBLIC } from '@/server/activitypub/model/base';
 
 const FOLLOWERS = 'https://peer.example/calendars/source/followers';
@@ -49,5 +49,38 @@ describe('isPubliclyAddressed', () => {
 
   it.each(cases)('$name', ({ activity, object, expected }) => {
     expect(isPubliclyAddressed(activity, object)).toBe(expected);
+  });
+});
+
+describe('isQuietlyAddressed', () => {
+  const cases: Array<{ name: string; activity: unknown; object?: unknown; expected: boolean }> = [
+    { name: 'treats as:Public in cc only as quiet', activity: publicCc, object: publicCc, expected: true },
+    { name: 'treats the as:Public form in cc as quiet', activity: { cc: ['as:Public'] }, expected: true },
+    { name: 'treats the Public form in cc as quiet', activity: { cc: ['Public'] }, expected: true },
+    { name: 'reads a string-valued to and cc', activity: { to: FOLLOWERS, cc: AS_PUBLIC }, expected: true },
+    { name: 'treats as:Public in to as not quiet', activity: publicTo, object: publicTo, expected: false },
+    { name: 'treats as:Public in both to and cc as not quiet', activity: { to: [AS_PUBLIC], cc: [AS_PUBLIC] }, expected: false },
+    { name: 'compares to and cc across the forms of as:Public', activity: { to: 'Public', cc: [AS_PUBLIC] }, expected: false },
+    { name: 'treats a followers-only copy as not quiet', activity: followersOnly, object: followersOnly, expected: false },
+    { name: 'lets a quiet object decide inside a public envelope', activity: publicTo, object: publicCc, expected: true },
+    { name: 'lets a public object decide inside a quiet envelope', activity: publicCc, object: publicTo, expected: false },
+    { name: 'lets a followers-only object decide inside a quiet envelope', activity: publicCc, object: followersOnly, expected: false },
+    { name: 'lets a quiet envelope decide when the object is unaddressed', activity: publicCc, object: { type: 'Event' }, expected: true },
+    { name: 'lets a quiet envelope decide when the object has empty addressing', activity: publicCc, object: emptyAddressing, expected: true },
+    { name: 'lets a quiet envelope decide when the object is a string', activity: publicCc, object: 'https://peer.example/events/1', expected: true },
+    { name: 'lets a quiet envelope decide when the object holds only malformed entries', activity: publicCc, object: { to: [{ id: AS_PUBLIC }, null] }, expected: true },
+    { name: 'lets a public envelope decide when the object is unaddressed', activity: publicTo, object: { type: 'Event' }, expected: false },
+    { name: 'treats no addressing on either copy as not quiet', activity: { type: 'Create' }, object: { type: 'Event' }, expected: false },
+    { name: 'ignores as:Public in bto and bcc', activity: { to: [FOLLOWERS], bto: [AS_PUBLIC], bcc: [AS_PUBLIC] }, expected: false },
+    { name: 'ignores as:Public in bto beside a quiet cc', activity: { bto: [AS_PUBLIC], cc: [AS_PUBLIC] }, expected: true },
+    { name: 'ignores entries that are not strings', activity: { to: [FOLLOWERS], cc: [{ id: AS_PUBLIC }, null, 7] }, expected: false },
+    { name: 'reads the string entries beside malformed ones', activity: { cc: [null, 7, AS_PUBLIC] }, expected: true },
+    { name: 'treats a null activity and object as not quiet', activity: null, object: null, expected: false },
+    { name: 'treats an undefined activity and object as not quiet', activity: undefined, object: undefined, expected: false },
+    { name: 'treats a non-object activity and object as not quiet', activity: 7, object: true, expected: false },
+  ];
+
+  it.each(cases)('$name', ({ activity, object, expected }) => {
+    expect(isQuietlyAddressed(activity, object)).toBe(expected);
   });
 });

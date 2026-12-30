@@ -3274,6 +3274,59 @@ describe('EventObject', () => {
 
     });
 
+    describe('audience', () => {
+
+      const label = (audienceType: unknown) => ({ type: 'sc:Audience', 'sc:audienceType': audienceType });
+
+      beforeEach(() => {
+        mockWarn.mockClear();
+      });
+
+      it.each([
+        { name: 'no label, not quiet', wire: {}, quietlyAddressed: false, expected: 'open' },
+        { name: 'no label, option absent', wire: {}, quietlyAddressed: undefined, expected: 'open' },
+        { name: 'no label, quiet', wire: {}, quietlyAddressed: true, expected: 'not_open' },
+        { name: 'labelled open, not quiet', wire: { 'sc:audience': label('open') }, quietlyAddressed: false, expected: 'open' },
+        { name: 'labelled open, quiet', wire: { 'sc:audience': label('open') }, quietlyAddressed: true, expected: 'not_open' },
+        { name: 'labelled not_open, not quiet', wire: { 'sc:audience': label('not_open') }, quietlyAddressed: false, expected: 'not_open' },
+        { name: 'labelled not_open, quiet', wire: { 'sc:audience': label('not_open') }, quietlyAddressed: true, expected: 'not_open' },
+        { name: 'not_open first in an array', wire: { 'sc:audience': [label('not_open'), label('open')] }, quietlyAddressed: false, expected: 'not_open' },
+      ])('should resolve $name to $expected', ({ wire, quietlyAddressed, expected }) => {
+        expect(EventObject.parseInboundEvent({ name: 'Test', ...wire }, { quietlyAddressed }).audience).toBe(expected);
+      });
+
+      it.each([
+        { name: 'not_open after the first array element', wire: { 'sc:audience': [label('open'), label('not_open')] } },
+        { name: 'an oversized array', wire: { 'sc:audience': [null, ...Array(10000).fill(label('not_open'))] } },
+        { name: 'an empty array', wire: { 'sc:audience': [] } },
+        { name: 'a nested array', wire: { 'sc:audience': [[label('not_open')]] } },
+        { name: 'a bare string', wire: { 'sc:audience': 'not_open' } },
+        { name: 'null', wire: { 'sc:audience': null } },
+        { name: 'a number', wire: { 'sc:audience': 7 } },
+        { name: 'an unknown token', wire: { 'sc:audience': label('members') } },
+        { name: 'a token in another case', wire: { 'sc:audience': label('NOT_OPEN') } },
+        { name: 'a padded token', wire: { 'sc:audience': label(' not_open ') } },
+        { name: 'an array token', wire: { 'sc:audience': label(['not_open']) } },
+        { name: 'an object token', wire: { 'sc:audience': label({ '@value': 'not_open' }) } },
+        { name: 'a bare audienceType key', wire: { 'sc:audience': { audienceType: 'not_open' } } },
+        { name: 'a bare audience object', wire: { audience: label('not_open') } },
+        { name: 'a bare audience string', wire: { audience: 'not_open' } },
+      ])('should ignore $name and log nothing', ({ wire }) => {
+        expect(EventObject.parseInboundEvent({ name: 'Test', ...wire }).audience).toBe('open');
+        expect(mockWarn).not.toHaveBeenCalled();
+      });
+
+      it.each(['open', 'not_open'] as const)('should read back the %s label this instance emits', (audience) => {
+        const event = new CalendarEvent('event-uuid', 'calendar-uuid');
+        event.addContent(new CalendarEventContent('en', 'Labelled', ''));
+        event.audience = audience;
+        const wire = new EventObject(new Calendar('calendar-uuid', 'mycal'), event).toActivityPubObject();
+
+        expect(EventObject.parseInboundEvent(wire).audience).toBe(audience);
+      });
+
+    });
+
   });
 
 });

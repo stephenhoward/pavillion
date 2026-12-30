@@ -41,7 +41,7 @@ import { addToOutbox } from "@/server/activitypub/helper/outbox";
 import { canonicalActorUri } from "@/server/activitypub/helper/actor-uri";
 import { isActorBlocked, lockActorFollows } from "@/server/activitypub/helper/blocked-actor";
 import { isHostBlocked } from "@/server/activitypub/helper/blocked-host";
-import { isPubliclyAddressed as isActivityPubliclyAddressed } from "@/server/activitypub/helper/addressing";
+import { isPubliclyAddressed as isActivityPubliclyAddressed, isQuietlyAddressed } from "@/server/activitypub/helper/addressing";
 import { fetchRemoteObject } from "@/server/activitypub/helper/remote-fetch";
 import { findOrCreateLocalEventObject } from "@/server/activitypub/helper/local-event-object";
 import { parseInboundFepCategories, resolveFepCategoriesToLocalIds } from "@/server/activitypub/helper/fep_category_map";
@@ -1325,6 +1325,7 @@ class ProcessInboxService {
       ...EventObject.parseInboundEvent(message.object, {
         actorUri,
         verifiedOrigin: isPersonActor ? null : options.authOrigin,
+        quietlyAddressed: isQuietlyAddressed(message, message.object),
       }),
       id: localEventId,
       eventSourceUrl: apObjectId,
@@ -3262,10 +3263,16 @@ class ProcessInboxService {
       // only stick when the owning-actor domain matches the event origin.
       // The verified origin is the URL actually fetched (no redirects are
       // followed), not anything the fetched object says about itself.
+      // Only the fetched object's addressing is read: the Announce's own is
+      // the reposter's, not the event's.
       const eventParams = {
         ...EventObject.parseInboundEvent(
           remoteData as Record<string, any>,
-          { actorUri: attributedTo, verifiedOrigin: apObjectId },
+          {
+            actorUri: attributedTo,
+            verifiedOrigin: apObjectId,
+            quietlyAddressed: isQuietlyAddressed(remoteData),
+          },
         ),
         id: localEventId,
         eventSourceUrl: apObjectId,
