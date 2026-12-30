@@ -40,7 +40,7 @@ date -d "$(docker inspect pavillion-worker --format '{{.State.StartedAt}}')" +%s
 
 On a healthy instance the series is the larger of the two numbers.
 
-A series with nothing to report is **missing, not zero**. On a fresh instance the backup series appear after the first nightly backup and the `backups` disk series after the worker's first hourly check. On an instance that stores media in S3 the `volume="media"` samples never appear, because there's no local disk to measure.
+A series with nothing to report is **missing, not zero**. On a fresh instance the two `pavillion_backup_last_success_*` series appear after the first nightly backup and the `backups` disk series after the worker's first hourly check. On an instance that stores media in S3 the `volume="media"` samples never appear, because there's no local disk to measure.
 
 Nothing in the endpoint describes your calendars, your events, or the people who visit them. No series or label is derived from any of those. By design, instance metrics are about system health, not service content.
 
@@ -251,14 +251,16 @@ Whichever route you choose, glance at your proxy's access log for that path now 
 
 **You turned the off-host copy on, but its series are missing.** The **Off-host copy** card in the admin panel is missing too. Look at `docker compose logs worker | grep 'Off-host'`:
 
-- **There's no `Off-host backup copy` line at all.** This is the likelier cause: the settings never reached the worker. Run `docker compose up -d --force-recreate worker`, which applies them whether you set them in `.env` or in `config/local.yaml`, then follow [Check the setup](./backups#check-the-setup).
-- **There's an `Off-host copy state not recorded` line.** The settings arrived, but the worker couldn't save its state to the database. Copies may still be running. Once the database is healthy, run `docker compose restart worker` to try again.
+- **There's no `Off-host backup copy` line at all.** This is the likelier cause: the settings never reached the worker. Run `docker compose up -d --force-recreate worker`, which applies changes to `.env` and to `config/local.yaml`, then follow [Check the setup](./backups#check-the-setup). Never put the access key or its secret in `config/local.yaml`, because the app container reads that file too. [Backups](./backups#copy-backups-off-the-server) shows where they go.
+- **There's an `Off-host backup copy` line and an `Off-host copy state not recorded` line.** The settings arrived, but the worker couldn't save its state to the database. Copies may still be running. Once the database is healthy, run `docker compose restart worker` to try again.
+
+The worker saves its state even when the off-host copy is off, so an `Off-host copy state not recorded` line on its own doesn't show that the settings arrived. Start with the first bullet in that case.
 
 If neither fits, the app may be unable to read the state from the database. The series and the card return when it can.
 
 **`docker compose down` on Pavillion while the scraper is attached.** Compose can't remove a network that another project's container is still using, so the command complains about the network. Stop the scraper first (`docker compose down` in `~/pavillion-monitoring`), then take Pavillion down, then bring the scraper back up after Pavillion is running again — a recreated network is a new network, and the scraper has to rejoin it. Routine upgrades through `./bin/deploy.sh` don't remove the network, so they don't hit this.
 
-**Expecting zeros on a fresh install.** Missing backup series mean no backup has run yet, not that something's broken. Don't write alerts that treat absence and zero as the same thing.
+**Expecting zeros on a fresh install.** Missing `pavillion_backup_last_success_*` series mean no backup has succeeded yet, not that something's broken. Don't write alerts that treat absence and zero as the same thing.
 
 ## Outbound federation delivery
 

@@ -344,7 +344,7 @@ A failed copy never fails the backup. The local dump is kept and recorded as usu
 
 Pavillion sends no email about a failed copy. You can notice one in two places:
 
-- **The admin panel.** While the off-host copy is on, the **Off-host copy** card in the **System Status** panel, under **Settings → Instance → General**, shows when a copy last succeeded, or "No off-host copy has succeeded yet". The card doesn't show a warning, so compare its date with the **Last Backup** card.
+- **The admin panel.** While the off-host copy is on, the **Off-host copy** card in the **System Status** panel, under **Settings → Instance → General**, shows when a copy last succeeded, or "No off-host copy has succeeded yet". The panel starts collapsed, so select its **System Status** heading to see the cards. The panel's **Healthy** badge covers disk space only and stays the same when copies fail, so compare the card's date with the **Last Backup** card.
 - **Your monitoring tool.** The metrics endpoint reports the same date as `pavillion_backup_offsite_last_success_timestamp_seconds`, and `pavillion_backup_offsite_enabled` while the off-host copy is on. [What to alert on first](./monitoring-and-logs#what-to-alert-on-first) has an alert that fires when copies stop succeeding.
 
 If the card or the series are missing after you turn the off-host copy on, see [Things that trip people up](./monitoring-and-logs#things-that-trip-people-up) in the monitoring guide.
