@@ -2,7 +2,9 @@
  * What an event sends to other servers, by audience.
  *
  * One event goes through create, update and delete on a source calendar with a
- * remote follower and a same-instance follower that auto-reposts originals.
+ * remote follower and a same-instance follower that auto-reposts originals,
+ * not-open ones included. Both calendars' audience settings are at their
+ * non-default values, so a setting that leaked into an activity would show.
  *
  * Golden gate, for an ordinary (open) event: every activity stored in the two
  * calendars' outboxes must equal fixtures/event-audience-open-golden.json
@@ -21,8 +23,10 @@ import { v4 as uuidv4 } from 'uuid';
 
 import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
+import type { EventAudience } from '@/common/model/events';
 import CalendarInterface from '@/server/calendar/interface';
 import EventService from '@/server/calendar/service/events';
+import { CalendarEntity } from '@/server/calendar/entity/calendar';
 import { EventScheduleEntity } from '@/server/calendar/entity/event';
 import { LocationEntity, LocationContentEntity } from '@/server/calendar/entity/location';
 import AccountsInterface from '@/server/accounts/interface';
@@ -45,6 +49,7 @@ import openEventGolden from '@/server/activitypub/test/fixtures/event-audience-o
 
 const OPEN_EVENT_ID = '11111111-1111-4111-8111-111111111111';
 const NOT_OPEN_EVENT_ID = '33333333-3333-4333-8333-333333333333';
+const REPOSTED_NOT_OPEN_EVENT_ID = '44444444-4444-4444-8444-444444444444';
 const LOCATION_ID = '22222222-2222-4222-8222-222222222222';
 
 const CREATED_AT = new Date('2026-04-01T09:00:00.000Z');
@@ -195,7 +200,12 @@ describe('Outbound activities of an event, by audience', () => {
       calendar_id: follower.id,
       auto_repost_originals: true,
       auto_repost_reposts: false,
+      auto_repost_not_open: true,
     });
+    await CalendarEntity.update(
+      { default_event_audience: 'not_open' },
+      { where: { id: [source.id, follower.id] } },
+    );
     for (const actor of [followerActor, remoteActor]) {
       await FollowerCalendarEntity.create({
         id: uuidv4(),
@@ -291,11 +301,11 @@ describe('Outbound activities of an event, by audience', () => {
    * @returns The stored schedule id after the create and after the update
    */
   async function runLifecycle(
-    eventId: string, createParams: Record<string, unknown> = {},
+    eventId: string, audience: EventAudience,
   ): Promise<{ created: string; updated: string }> {
     sandbox.stub(EventService.prototype, 'generateEventId').returns(eventId);
     await calendarInterface.createEvent(account, {
-      ...createParams,
+      audience,
       calendarId: source.id,
       locationId: LOCATION_ID,
       externalUrl: 'https://tickets.example/spring-concert',
@@ -345,8 +355,16 @@ describe('Outbound activities of an event, by audience', () => {
       .toStrictEqual(peerForm(sourceOutbox.map(([, row]) => row.message as StoredActivity)));
   }
 
+  /** No activity names the calendar or follow setting that chose its audience. */
+  function expectNoAudienceSettings(outbox: [string, ActivityPubOutboxMessageEntity][]): void {
+    for (const [label, row] of outbox) {
+      expect(JSON.stringify(row.message), label)
+        .not.toMatch(/defaultEventAudience|default_event_audience|autoRepostNotOpen|auto_repost_not_open/);
+    }
+  }
+
   it('match the committed golden for an open event, apart from its audience label', async () => {
-    const scheduleIds = await runLifecycle(OPEN_EVENT_ID);
+    const scheduleIds = await runLifecycle(OPEN_EVENT_ID, 'open');
 
     const sourceOutbox = await storedOutbox(source);
     const followerOutbox = await storedOutbox(follower);
@@ -370,11 +388,12 @@ describe('Outbound activities of an event, by audience', () => {
         .toStrictEqual({ type: 'sc:Audience', 'sc:audienceType': 'open' });
     }
 
+    expectNoAudienceSettings([...sourceOutbox, ...followerOutbox]);
     expectDeliveredToRemote(sourceOutbox);
   });
 
   it('go out quiet and labelled for a not-open event, and still reach every follower', async () => {
-    await runLifecycle(NOT_OPEN_EVENT_ID, { audience: 'not_open' });
+    await runLifecycle(NOT_OPEN_EVENT_ID, 'not_open');
 
     const sourceOutbox = await storedOutbox(source);
     expect(sourceOutbox.map(([label]) => label)).toStrictEqual(SOURCE_LABELS);
@@ -409,5 +428,25 @@ describe('Outbound activities of an event, by audience', () => {
     for (const [label, row] of sourceOutbox) {
       expect(inboxStatus.get(row.id), label).toBe(label === 'Delete(Event)' ? 'error' : 'ok');
     }
+  });
+
+  it('go out quiet from a calendar that auto-reposts a not-open event', async () => {
+    await runLifecycle(REPOSTED_NOT_OPEN_EVENT_ID, 'not_open');
+
+    const followerOutbox = await storedOutbox(follower);
+    expect(followerOutbox.map(([label]) => label)).toStrictEqual(['Announce(Event)', 'Create(Note)']);
+
+    const quiet = { to: [ActivityPubActor.followersUrl(follower)], cc: [AS_PUBLIC] };
+    for (const [label, row] of followerOutbox) {
+      expect(row.message, label).toMatchObject(quiet);
+      expect(row.is_public, label).toBe(true);
+    }
+
+    const [announce, createNote] = followerOutbox.map(([, row]) => row.message as StoredActivity);
+    // The IRI only: a repost carries neither the event nor its label (DEC-014).
+    expect(announce.object).toBe(`${ActivityPubActor.actorUrl(source)}/events/${REPOSTED_NOT_OPEN_EVENT_ID}`);
+    expect(createNote.object).toMatchObject(quiet);
+
+    expectNoAudienceSettings([...await storedOutbox(source), ...followerOutbox]);
   });
 });

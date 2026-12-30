@@ -1490,9 +1490,12 @@ class ProcessInboxService {
     }
     logger.info('Creating SharedEventEntity and adding to outbox...');
 
-    // Create SharedEventEntity with auto_posted: true
+    // Create SharedEventEntity with auto_posted: true. With no event to read
+    // the audience from, the Announce is addressed quietly: if the event is not
+    // open, public addressing would reach further than its owner chose.
+    const followersUrl = ActivityPubActor.followersUrl(calendar);
     const announceActivity = new AnnounceActivity(localActorUrl, eventApId)
-      .addressPublic(`${localActorUrl}/followers`);
+      .addressForAudience(followersUrl, event?.audience ?? 'not_open');
     await SharedEventEntity.create({
       id: announceActivity.id,
       event_id: eventObject.event_id,  // Use local event UUID, not AP URL
@@ -1516,7 +1519,7 @@ class ProcessInboxService {
       const noteActivity = new CreateActivity(
         localActorUrl,
         new NoteObject(calendar, event, { urlOverride: eventApId }),
-      ).addressPublic(`${localActorUrl}/followers`);
+      ).addressForAudience(followersUrl, event.audience);
       await addToOutbox(this.eventBus, calendar, noteActivity);
     }
 
@@ -2160,7 +2163,7 @@ class ProcessInboxService {
           new UpdateActivity(
             actorUrl,
             new NoteObject(calendar, updatedEvent, { urlOverride: apObjectId }),
-          ).addressPublic(`${actorUrl}/followers`),
+          ).addressForAudience(ActivityPubActor.followersUrl(calendar), updatedEvent.audience),
         );
       }
     }
@@ -2483,7 +2486,7 @@ class ProcessInboxService {
           await addToOutboxOnce(
             shareCalendar,
             new DeleteActivity(actorUrl, NoteObject.noteUrl(shareCalendar, event))
-              .addressPublic(`${actorUrl}/followers`),
+              .addressForAudience(ActivityPubActor.followersUrl(shareCalendar), event.audience),
           );
         }
         else {

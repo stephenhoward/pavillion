@@ -9,6 +9,7 @@ const logger = createLogger('activitypub');
 
 import { Account } from "@/common/model/account";
 import { Calendar } from "@/common/model/calendar";
+import { CalendarEvent } from "@/common/model/events";
 import { FollowingCalendar, FollowerCalendar, BlockedActor } from "@/common/model/follow";
 import { ActivityPubActivity, ActivityPubActor } from "@/server/activitypub/model/base";
 import FollowActivity from "@/server/activitypub/model/action/follow";
@@ -411,8 +412,11 @@ class ActivityPubService {
     }
 
     let actor = await this.actorUrl(calendar);
+    const event = await this.readEventForShare(localEventId, eventUrl);
+    // An event that cannot be read is addressed quietly: if it is not open,
+    // public addressing would reach further than its owner chose.
     let shareActivity = new AnnounceActivity(actor, canonicalEventUrl)
-      .addressPublic(`${actor}/followers`);
+      .addressForAudience(ActivityPubActor.followersUrl(calendar), event?.audience ?? 'not_open');
 
     // A manual (or auto) share is an explicit opt-in that supersedes any prior
     // dismissal. Delete any existing RepostDismissalEntity for this
@@ -449,7 +453,6 @@ class ActivityPubService {
     // hang off this event — under the single-producer model (pv-hr72) the
     // originating calendar's rows already exist and listing derives repost
     // visibility through the visible-id union.
-    const event = await this.calendarService.getEventById(localEventId);
     if (event && event.calendarId !== null) {
       const payload: ActivityPubEventRepostedPayload = {
         eventId: event.id,
@@ -466,6 +469,28 @@ class ActivityPubService {
         reposterCalendarId: calendar.id,
       };
       this.eventBus.emit('activitypub:event:reposted', payload);
+    }
+  }
+
+  /**
+   * Reads the event a share announces. A failed read must not stop the share,
+   * so it is logged by its error class and answered with null.
+   */
+  private async readEventForShare(eventId: string, eventUrl: string): Promise<CalendarEvent | null> {
+    const unreadable = 'shareEvent: event could not be read, sharing it with quiet addressing';
+    try {
+      const event = await this.calendarService.getEventById(eventId);
+      if (!event) {
+        logger.warn({ eventUrl }, unreadable);
+      }
+      return event;
+    }
+    catch (error) {
+      logger.warn({
+        eventUrl,
+        errorName: error instanceof Error ? error.constructor.name : typeof error,
+      }, unreadable);
+      return null;
     }
   }
 

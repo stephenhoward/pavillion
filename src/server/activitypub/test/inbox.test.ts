@@ -41,7 +41,7 @@ import UndoActivity from '@/server/activitypub/model/action/undo';
 import { NoteObject } from '@/server/activitypub/model/object/note';
 import { ActivityPubActor, AS_PUBLIC } from '@/server/activitypub/model/base';
 import { Calendar, CalendarContent } from '@/common/model/calendar';
-import { CalendarEvent, CalendarEventContent } from '@/common/model/events';
+import { CalendarEvent, CalendarEventContent, type EventAudience } from '@/common/model/events';
 import { EventNotFoundError } from '@/common/exceptions/calendar';
 import { CalendarEntity } from '@/server/calendar/entity/calendar';
 import { EventEmitter } from 'events';
@@ -55,6 +55,14 @@ type InboxInternals = {
   isPersonActorUri: ProcessInboxService['isPersonActorUri'];
 };
 const inboxInternals = (s: ProcessInboxService) => s as unknown as InboxInternals;
+
+/** What a calendar's own activity about an event is addressed to, by audience. */
+function addressingFor(calendar: Calendar, audience: EventAudience): { to: string[]; cc: string[] } {
+  const followersUrl = ActivityPubActor.followersUrl(calendar);
+  return audience === 'not_open'
+    ? { to: [followersUrl], cc: [AS_PUBLIC] }
+    : { to: [AS_PUBLIC], cc: [followersUrl] };
+}
 
 async function createCalendarRow(urlName: string): Promise<Calendar> {
   const calendar = new Calendar(uuidv4(), urlName);
@@ -1820,6 +1828,41 @@ describe('ProcessInboxService - checkAndPerformAutoRepost paired Note emission',
     expect(apForm.url).toBe(eventApId);
   });
 
+  it.each(['open', 'not_open'] as const)('addresses the Announce and Create(Note) of an event with audience %s', async (audience) => {
+    const eventId = uuidv4();
+    const eventApId = `https://remote.instance/events/${eventId}`;
+    await seedAutoRepostPrerequisites(eventId, eventApId);
+    const event = buildReconstitutedEvent(eventId);
+    event.audience = audience;
+    sandbox.stub(calendarInterface.categoryMappingService, 'assignAutoRepostCategories').resolves();
+    sandbox.stub(calendarInterface, 'getEventById').resolves(event);
+    const enqueued: any[] = [];
+    eventBus.on('outboxMessageAdded', (activity) => enqueued.push(activity));
+
+    await inboxInternals(inboxService).checkAndPerformAutoRepost(testCalendar, sourceActorUri, eventApId, true, true);
+
+    const addressing = addressingFor(testCalendar, audience);
+    expect(enqueued.map(activity => activity.type)).toEqual(['Announce', 'Create']);
+    expect(enqueued[0]).toMatchObject({ object: eventApId, ...addressing });
+    expect(enqueued[1]).toMatchObject(addressing);
+    expect(enqueued[1].object.toActivityPubObject()).toMatchObject({ type: 'Note', ...addressing });
+  });
+
+  it('addresses the Announce quietly when the event cannot be found', async () => {
+    const eventId = uuidv4();
+    const eventApId = `https://remote.instance/events/${eventId}`;
+    await seedAutoRepostPrerequisites(eventId, eventApId);
+    sandbox.stub(calendarInterface.categoryMappingService, 'assignAutoRepostCategories').resolves();
+    sandbox.stub(calendarInterface, 'getEventById').resolves(null as any);
+    const enqueued: any[] = [];
+    eventBus.on('outboxMessageAdded', (activity) => enqueued.push(activity));
+
+    await inboxInternals(inboxService).checkAndPerformAutoRepost(testCalendar, sourceActorUri, eventApId, true, true);
+
+    expect(enqueued).toHaveLength(1);
+    expect(enqueued[0]).toMatchObject({ type: 'Announce', ...addressingFor(testCalendar, 'not_open') });
+  });
+
   it('suppresses both Announce(Event) and Create(Note) when a DEC-008 dismissal exists', async () => {
     // Arrange
     const eventId = uuidv4();
@@ -2089,6 +2132,31 @@ describe('ProcessInboxService - inbox-originated lifecycle Note cascade (pv-taf2
     expect(noteUpdate.object.toActivityPubObject().url).toBe(eventApId);
   });
 
+  it.each(['open', 'not_open'] as const)('addresses the Update(Note) of an event with audience %s', async (audience) => {
+    const eventId = uuidv4();
+    const eventApId = `https://remote.instance/events/${eventId}`;
+    await seedEventObject(eventId, eventApId);
+    await seedShare(eventId);
+    const updatedEvent = buildReconstitutedEvent(eventId);
+    updatedEvent.audience = audience;
+    sandbox.stub(inboxInternals(inboxService), 'isPersonActorUri').resolves(false);
+    sandbox.stub(calendarInterface, 'getEventById').resolves(buildReconstitutedEvent(eventId));
+    sandbox.stub(calendarInterface, 'updateRemoteEvent').resolves(updatedEvent);
+    const enqueued: any[] = [];
+    eventBus.on('outboxMessageAdded', (activity) => enqueued.push(activity));
+
+    await inboxService.processUpdateEvent(testCalendar, UpdateActivity.fromObject({
+      type: 'Update',
+      actor: sourceActorUri,
+      object: { id: eventApId, type: 'Event', name: 'Updated Event' },
+    })!);
+
+    const addressing = addressingFor(testCalendar, audience);
+    expect(enqueued).toHaveLength(1);
+    expect(enqueued[0]).toMatchObject({ type: 'Update', ...addressing });
+    expect(enqueued[0].object.toActivityPubObject()).toMatchObject({ type: 'Note', ...addressing });
+  });
+
   // AC2: no share row → no Update(Note); failed update → no Update(Note).
   it('emits no Update(Note) when the event is not re-shared', async () => {
     const eventId = uuidv4();
@@ -2168,6 +2236,31 @@ describe('ProcessInboxService - inbox-originated lifecycle Note cascade (pv-taf2
     expect(noteDelete.object).toBe(NoteObject.noteUrl(testCalendar, existingEvent));
     expect(noteDelete.to).toContain('https://www.w3.org/ns/activitystreams#Public');
     expect(noteDelete.cc[0]).toContain('/calendars/test-calendar/followers');
+  });
+
+  it.each(['open', 'not_open'] as const)('addresses each calendar\'s Delete(Note) of an event with audience %s', async (audience) => {
+    const eventId = uuidv4();
+    const eventApId = `https://remote.instance/events/${eventId}`;
+    await seedEventObject(eventId, eventApId);
+    const otherCalendar = await createCalendarRow('other-calendar');
+    await seedShare(eventId);
+    await seedShare(eventId, otherCalendar.id);
+    const existingEvent = buildReconstitutedEvent(eventId);
+    existingEvent.audience = audience;
+    sandbox.stub(inboxInternals(inboxService), 'isPersonActorUri').resolves(false);
+    sandbox.stub(calendarInterface, 'getEventById').resolves(existingEvent);
+    sandbox.stub(calendarInterface, 'deleteRemoteEvent').resolves();
+
+    await inboxService.processDeleteEvent(testCalendar, new DeleteActivity(sourceActorUri, eventApId));
+
+    for (const calendar of [testCalendar, otherCalendar]) {
+      const deletes = await ActivityPubOutboxMessageEntity.findAll({ where: { calendar_id: calendar.id, type: 'Delete' } });
+      expect(deletes).toHaveLength(1);
+      expect(deletes[0].message).toMatchObject({
+        object: NoteObject.noteUrl(calendar, eventId),
+        ...addressingFor(calendar, audience),
+      });
+    }
   });
 
   describe('origin delete of a re-shared event retracts the Announce', () => {
