@@ -98,6 +98,15 @@
       ],
       "matchPackageNames": ["typescript"],
       "allowedVersions": "<7"
+    },
+    {
+      "description": [
+        "js-yaml stays on 4.x: node-config 3 loads it to parse every config/*.yaml file, including the config/local.yaml each operator writes.",
+        "Under 5.x an empty or comments-only file fails to load, and '<<' merge keys are left unmerged without an error; CI covers neither.",
+        "node-config 5 tries the 'yaml' package first, so decide the two upgrades together before lifting this."
+      ],
+      "matchPackageNames": ["js-yaml"],
+      "allowedVersions": "<5"
     }
   ]
 }
