@@ -1302,6 +1302,7 @@ class ActivityPubService {
         schedules,
         categoryIds,
         location,
+        audience: event.audience,
         repostStatus,
         sourceCalendarActorId,
         eventSourceUrl,

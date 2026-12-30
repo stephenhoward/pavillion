@@ -143,6 +143,7 @@ describe('Event Feed Integration Tests', () => {
             description: 'Second test event',
           },
         },
+        audience: 'not_open',
         start_date: '2026-03-02',
         start_time: '14:00',
         end_date: '2026-03-02',
@@ -183,6 +184,11 @@ describe('Event Feed Integration Tests', () => {
       const eventNames = events.map((e: any) => e.content?.en?.name || e.content?.en?.title || e.name);
       expect(eventNames).toContain('Test Event 1 from B');
       expect(eventNames).toContain('Test Event 2 from B');
+
+      // The audience a curator is shown before reposting
+      const audienceOf = (name: string) => events.find((e: any) => e.content?.en?.name === name)?.audience;
+      expect(audienceOf('Test Event 1 from B')).toBe('open');
+      expect(audienceOf('Test Event 2 from B')).toBe('not_open');
 
       // Verify event structure includes required fields
       events.forEach((event: any) => {

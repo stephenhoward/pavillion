@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vite
 import { mount, flushPromises, VueWrapper } from '@vue/test-utils';
 import I18NextVue from 'i18next-vue';
 import i18next from 'i18next';
-import { CalendarEvent } from '@/common/model/events';
+import { CalendarEvent, type EventAudience } from '@/common/model/events';
 import type { FeedEvent } from '@/client/service/feed';
 import FeedEventDetailModal from '@/client/components/logged_in/feed/feed-event-detail-modal.vue';
 
@@ -25,11 +25,13 @@ const FEED_EVENTS_TRANSLATIONS: Record<string, string> = {
  */
 const makeEvent = (
   repostStatus: FeedEvent['repostStatus'] = 'none',
+  audience: EventAudience = 'open',
 ): FeedEvent => {
   const event = CalendarEvent.fromObject({
     id: 'event-1',
     calendarId: 'remote-cal-1',
     date: '2025-12-27',
+    audience,
     content: {
       en: {
         language: 'en',
@@ -62,6 +64,9 @@ describe('FeedEventDetailModal', () => {
         en: {
           feed: {
             events: FEED_EVENTS_TRANSLATIONS,
+          },
+          ui: {
+            audience: { not_open_badge: 'Not open to the public' },
           },
         },
       },
@@ -252,6 +257,32 @@ describe('FeedEventDetailModal', () => {
     const emitted = wrapper.emitted('repost');
     expect(emitted).toBeTruthy();
     expect(emitted![0][0]).toBeInstanceOf(MouseEvent);
+    wrapper.unmount();
+  });
+
+  it('shows the not-open badge before the Repost button, which it describes', async () => {
+    const wrapper = mountModal(makeEvent('none', 'not_open'));
+    await flushPromises();
+
+    const badge = wrapper.find('.ui-event-audience-badge');
+    const button = wrapper.find('[data-testid="modal-repost-button"]');
+    expect(badge.text()).toBe('Not open to the public');
+    expect(badge.attributes('id')).toBeTruthy();
+    expect(button.attributes('aria-describedby')).toBe(badge.attributes('id'));
+    expect(
+      badge.element.compareDocumentPosition(button.element) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    wrapper.unmount();
+  });
+
+  it('shows no badge and leaves the Repost button undescribed for an open event', async () => {
+    const wrapper = mountModal(makeEvent('none', 'open'));
+    await flushPromises();
+
+    expect(wrapper.find('.ui-event-audience-badge').exists()).toBe(false);
+    expect(
+      wrapper.find('[data-testid="modal-repost-button"]').attributes('aria-describedby'),
+    ).toBeUndefined();
     wrapper.unmount();
   });
 

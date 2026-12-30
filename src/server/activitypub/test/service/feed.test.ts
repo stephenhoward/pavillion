@@ -388,6 +388,21 @@ describe("getFeed repost status lookup", () => {
     expect(feed[0].repostStatus).toBe('manual');
   });
 
+  it('returns the audience of each event', async () => {
+    const openEvent = makeMockEvent({ id: 'aaaaaaaa-0000-0000-0000-00000000000a', calendarId: 'source-calendar-id' });
+    const notOpenEvent = makeMockEvent({ id: 'aaaaaaaa-0000-0000-0000-00000000000b', calendarId: null });
+    notOpenEvent.audience = 'not_open';
+
+    sandbox.stub(calendarInterface, 'getEventsFromFollowedSources').resolves([openEvent, notOpenEvent]);
+    sandbox.stub(SharedEventEntity, 'findAll').resolves([]);
+    sandbox.stub(CalendarActorEntity, 'findAll').resolves([]);
+    sandbox.stub(EventObjectEntity, 'findAll').resolves([]);
+
+    const feed = await service.getFeed(calendar);
+
+    expect(feed.map(row => row.audience)).toEqual(['open', 'not_open']);
+  });
+
   it('returns repostStatus=auto for a local event that was auto-posted (UUID key)', async () => {
     const localEventId = 'aaaaaaaa-0000-0000-0000-000000000002';
     const sourceCalendarId = 'source-calendar-id';

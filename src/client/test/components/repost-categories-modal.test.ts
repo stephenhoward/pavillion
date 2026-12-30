@@ -45,6 +45,7 @@ const MOCK_EVENT = {
   categories: [],
   location: null,
   eventSourceUrl: 'https://example.com/event',
+  audience: 'open',
 } as any;
 
 const mountModal = (props: Record<string, any> = {}): VueWrapper => {
@@ -76,6 +77,9 @@ describe('RepostCategoriesModal', () => {
       resources: {
         en: {
           feed: FEED_TRANSLATIONS,
+          ui: {
+            audience: { not_open_badge: 'Not open to the public' },
+          },
         },
       },
     });
@@ -164,6 +168,41 @@ describe('RepostCategoriesModal', () => {
 
       expect(wrapper.find('ul.category-list').exists()).toBe(false);
       expect(wrapper.find('p.no-categories').exists()).toBe(false);
+      wrapper.unmount();
+    });
+  });
+
+  describe('Audience badge', () => {
+    it('shows the not-open badge above the categories and describes the confirm button with it', async () => {
+      const wrapper = mountModal({ event: { ...MOCK_EVENT, audience: 'not_open' } });
+      await flushPromises();
+
+      const badge = wrapper.find('.event-details .ui-event-audience-badge');
+      const confirm = wrapper.find('.modal-actions .btn--primary');
+      expect(badge.text()).toBe('Not open to the public');
+      expect(badge.attributes('id')).toBeTruthy();
+      expect(confirm.attributes('aria-describedby')).toBe(badge.attributes('id'));
+      for (const later of [wrapper.find('.category-fieldset'), confirm]) {
+        expect(
+          badge.element.compareDocumentPosition(later.element) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      }
+      // A <dl> may not hold the badge directly
+      expect(wrapper.find('dl .ui-event-audience-badge').exists()).toBe(false);
+      wrapper.unmount();
+    });
+
+    it.each([
+      ['an open event', { event: MOCK_EVENT }],
+      ['no event', {}],
+    ])('shows no badge and leaves the confirm button undescribed for %s', async (_case, props) => {
+      const wrapper = mountModal(props);
+      await flushPromises();
+
+      expect(wrapper.find('.ui-event-audience-badge').exists()).toBe(false);
+      expect(
+        wrapper.find('.modal-actions .btn--primary').attributes('aria-describedby'),
+      ).toBeUndefined();
       wrapper.unmount();
     });
   });

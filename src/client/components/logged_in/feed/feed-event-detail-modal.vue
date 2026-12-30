@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, computed } from 'vue';
+import { ref, onMounted, onBeforeUnmount, computed, useId } from 'vue';
 import { useTranslation } from 'i18next-vue';
 import i18next from 'i18next';
 import { DateTime } from 'luxon';
 import { type FeedEvent } from '@/client/service/feed';
 import { useDialog } from '@/client/composables/useDialog';
+import EventAudienceBadge from '@/common/ui/components/EventAudienceBadge.vue';
 
 const { t } = useTranslation('feed', { keyPrefix: 'events' });
 
@@ -20,6 +21,7 @@ const emit = defineEmits<{
 }>();
 
 const dialogRef = ref<HTMLDialogElement | null>(null);
+const audienceBadgeId = useId();
 
 const { titleId, open, close, handleBackdropClick, cleanup } = useDialog(
   dialogRef,
@@ -146,6 +148,12 @@ defineExpose({ open, close });
           {{ eventLocation }}
         </p>
 
+        <EventAudienceBadge
+          :id="audienceBadgeId"
+          class="feed-detail-dialog__audience"
+          :audience="event.audience"
+        />
+
         <p
           v-if="eventDescription"
           class="feed-detail-dialog__description"
@@ -166,6 +174,7 @@ defineExpose({ open, close });
           class="repost-button"
           data-testid="modal-repost-button"
           :aria-label="t('repost_aria_label', { eventTitle })"
+          :aria-describedby="event.audience === 'not_open' ? audienceBadgeId : undefined"
           @click="emit('repost', $event)"
         >
           {{ t('repost_button') }}
@@ -295,6 +304,10 @@ defineExpose({ open, close });
   margin: 0;
   font-size: var(--pav-font-size-sm);
   color: var(--pav-text-secondary);
+}
+
+.feed-detail-dialog__audience {
+  align-self: flex-start;
 }
 
 .feed-detail-dialog__description {
