@@ -5,6 +5,7 @@ import { createPinia, setActivePinia, Pinia } from 'pinia';
 import { createMemoryHistory, createRouter, Router } from 'vue-router';
 import { mountComponent } from '@/client/test/lib/vue';
 import Root from '@/client/components/logged_in/feed/root.vue';
+import FollowersView from '@/client/components/logged_in/feed/followers.vue';
 import { useCalendarStore } from '@/client/stores/calendarStore';
 import { useFeedStore } from '@/client/stores/feedStore';
 import { Calendar } from '@/common/model/calendar';
@@ -40,9 +41,10 @@ describe('Feed Root', () => {
   let getFeed: sinon.SinonStub;
   let getFollows: sinon.SinonStub;
   let getFollowers: sinon.SinonStub;
+  let loadBlockedFollowers: sinon.SinonStub;
 
   /** Every FeedService request, flattened to the calendar ID it was made for. */
-  const requestedCalendarIds = () => [getFeed, getFollows, getFollowers]
+  const requestedCalendarIds = () => [getFeed, getFollows, getFollowers, loadBlockedFollowers]
     .flatMap((stub) => stub.getCalls().map((call) => call.args[0]));
 
   beforeEach(async () => {
@@ -62,6 +64,7 @@ describe('Feed Root', () => {
     getFeed = sandbox.stub(FeedService.prototype, 'getFeed').resolves({ events: [], hasMore: false });
     getFollows = sandbox.stub(FeedService.prototype, 'getFollows').resolves([]);
     getFollowers = sandbox.stub(FeedService.prototype, 'getFollowers').resolves([]);
+    loadBlockedFollowers = sandbox.stub(FeedService.prototype, 'loadBlockedFollowers').resolves([]);
 
     router = createRouter({
       history: createMemoryHistory(),
@@ -101,6 +104,7 @@ describe('Feed Root', () => {
     expect(getFeed.calledWith('o1')).toBe(true);
     expect(getFollows.calledWith('o1')).toBe(true);
     expect(getFollowers.calledWith('o1')).toBe(true);
+    expect(loadBlockedFollowers.calledWith('o1')).toBe(true);
     expect(useCalendarStore().selectedCalendarId).toBe('o1');
   });
 
@@ -193,6 +197,37 @@ describe('Feed Root', () => {
     await mountAt('/feed/first');
 
     expect(mockToastError).toHaveBeenCalledOnce();
+  });
+
+  it('reports a failed removed-followers load with its own message only', async () => {
+    loadBlockedFollowers.rejects(new Error('network'));
+
+    await mountAt('/feed/first');
+
+    expect(mockToastError).toHaveBeenCalledExactlyOnceWith('Could not load removed followers');
+  });
+
+  it('tells the followers view that the removed list failed, until the next load', async () => {
+    loadBlockedFollowers.withArgs('o1').rejects(new Error('network'));
+
+    const wrapper = await mountAt('/feed/first');
+    expect(wrapper.findComponent(FollowersView).props('removedLoadFailed')).toBe(true);
+
+    await router.push('/feed/second');
+    await flushPromises();
+    expect(wrapper.findComponent(FollowersView).props('removedLoadFailed')).toBe(false);
+  });
+
+  it('tells the followers view that the lists are loading until the removed list has loaded', async () => {
+    const blocked = deferred<[]>();
+    loadBlockedFollowers.returns(blocked.promise);
+
+    const wrapper = await mountAt('/feed/first');
+    expect(wrapper.findComponent(FollowersView).props('listsLoading')).toBe(true);
+
+    blocked.resolve([]);
+    await flushPromises();
+    expect(wrapper.findComponent(FollowersView).props('listsLoading')).toBe(false);
   });
 
   it('keeps the loading indicator until the second calendar loads when switched during the first load', async () => {

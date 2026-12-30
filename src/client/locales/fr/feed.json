@@ -12,9 +12,25 @@
   "load_error": "Échec du chargement des données du flux",
   "followers": {
     "title": "Abonnés",
-    "description": "Personnes qui vous suivent",
     "no_followers": "Vous n'avez pas d'abonnés",
-    "loading": "Chargement des abonnés..."
+    "loading": "Chargement des abonnés...",
+    "remove_and_block_button": "Retirer et bloquer",
+    "undo_button": "Annuler le retrait",
+    "cancel_button": "Annuler",
+    "confirm_remove_title": "Retirer et bloquer cet abonné ?",
+    "confirm_remove_message": "{follower} sera informé de son retrait de vos abonnés et ne pourra plus suivre ce calendrier tant que vous n'aurez pas annulé ce retrait.",
+    "removed_title": "Abonnés retirés",
+    "removed_empty": "Aucun abonné retiré",
+    "removed_help": "Annuler le retrait lève le blocage, sans rétablir l'abonné.",
+    "blocked_on": "Retiré le {{date}}",
+    "aria_remove_and_block": "Retirer et bloquer {{follower}}",
+    "aria_undo": "Annuler le retrait de {{follower}}",
+    "status_removed": "{{follower}} a été retiré et bloqué.",
+    "status_undone": "Votre calendrier ne bloque plus {{follower}}.",
+    "error_block": "Impossible de retirer et bloquer cet abonné",
+    "error_unblock": "Impossible d'annuler ce retrait",
+    "error_load_removed": "Impossible de charger les abonnés retirés",
+    "error_rate_limited": "Trop de demandes. Veuillez réessayer plus tard."
   },
   "follows": {
     "title": "Abonnements",

@@ -19,6 +19,7 @@ import {
   AlreadyFollowingError,
 } from '@/common/exceptions/activitypub';
 import { InsufficientCalendarPermissionsError } from '@/common/exceptions/calendar';
+import { RateLimitError } from '@/common/exceptions/report';
 import { handleApiError } from '@/client/service/utils';
 import { useFeedStore } from '@/client/stores/feedStore';
 
@@ -36,6 +37,7 @@ const errorMap = {
   SelfFollowError,
   AlreadyFollowingError,
   InsufficientCalendarPermissionsError,
+  RateLimitError,
   // The routes that update a follow's policy and that unfollow a calendar
   // report a refused permission under this name.
   InsufficientPermissionsError: InsufficientCalendarPermissionsError,
