@@ -1,7 +1,6 @@
 import { EventEmitter } from 'events';
 import config from 'config';
 import pLimit from 'p-limit';
-import type { Transaction } from 'sequelize';
 
 import { DomainEventHandlers } from '@/server/common/types/domain';
 import {
@@ -26,7 +25,6 @@ import {
   BACKFILL_EXPIRE_SECONDS,
 } from '@/server/activitypub/service/backfill';
 import { Account } from '@/common/model/account';
-import db from '@/server/common/entity/db';
 import { logError } from '@/server/common/helper/error-logger';
 import { guardEventHandler, type HandlerOutcome } from '@/server/common/helper/guard-event-handler';
 import { Calendar } from '@/common/model/calendar';
@@ -267,7 +265,7 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
     if (state === null) {
       return;
     }
-    await this.deliver(outboxIds, tx => this.service.recordEventCreated(calendar, withState(event, state), tx));
+    await this.deliver(outboxIds, () => this.service.recordEventCreated(calendar, withState(event, state), null));
   }
 
   /**
@@ -288,13 +286,13 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
     if (state === null) {
       return;
     }
-    await this.deliver(outboxIds, tx => this.service.recordEventUpdated(calendar, withState(event, state), tx));
+    await this.deliver(outboxIds, () => this.service.recordEventUpdated(calendar, withState(event, state), null));
   }
 
   /** Start delivery of a local event's Delete activities. */
   private async handleEventDeleted(payload: ActivityPubEventDeletedPayload): Promise<void> {
     const { calendar, event, outboxIds } = payload;
-    await this.deliver(outboxIds, tx => this.service.recordEventDeleted(calendar, event, tx));
+    await this.deliver(outboxIds, () => this.service.recordEventDeleted(calendar, event, null));
   }
 
   /**
@@ -303,17 +301,23 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
    *
    * @param outboxIds - The rows the emitter recorded with the change; absent
    *   when it recorded none
-   * @param record - Records the rows, for an emitter that did not
+   * @param record - Records the rows and starts their delivery, for an emitter
+   *   that did not
    */
   private async deliver(
     outboxIds: string[] | undefined,
-    record: (tx: Transaction) => Promise<string[]>,
+    record: () => Promise<string[]>,
   ): Promise<void> {
-    // Temporary fallback for an emitter that recorded nothing: write the rows
-    // here, and emit only once they are committed. pv-whz95 removes it.
-    const ids = outboxIds ?? await db.transaction(record);
+    if (!outboxIds) {
+      // Temporary fallback for an emitter that recorded nothing; pv-whz95
+      // removes it. Deliberately not in a transaction: in-memory SQLite has one
+      // connection, and a request's transaction may open while this runs.
+      // Without one, addToOutbox emits for each row itself.
+      await record();
+      return;
+    }
 
-    for (const id of ids) {
+    for (const id of outboxIds) {
       this.eventBus.emit('outboxMessageAdded', { id });
     }
   }

@@ -25,6 +25,11 @@ const logger = createLogger('activitypub');
  * caught here, because PostgreSQL refuses every statement after one in the
  * same transaction.
  *
+ * `tx` is null only for the ActivityPub listeners' temporary fallback, whose
+ * change has already committed: each row then commits on its own and
+ * `addToOutbox` starts its delivery, so the caller must not. pv-whz95 removes
+ * that caller and the null.
+ *
  * The event is federated as passed in and never re-read, so the caller must
  * pass its current status and audience.
  *
@@ -46,10 +51,10 @@ export default class EventLifecyclePublisherService {
    *
    * @param calendar - The local calendar that owns the event
    * @param event - The event as stored
-   * @param tx - The transaction that makes the change
+   * @param tx - The transaction that makes the change; null when there is none
    * @returns The ids of the outbox rows written, in order
    */
-  async recordEventCreated(calendar: Calendar, event: CalendarEvent, tx: Transaction): Promise<string[]> {
+  async recordEventCreated(calendar: Calendar, event: CalendarEvent, tx: Transaction | null): Promise<string[]> {
     if (!this.ownsEvent(calendar, event)) {
       return [];
     }
@@ -95,10 +100,10 @@ export default class EventLifecyclePublisherService {
    *
    * @param calendar - The local calendar that owns the event
    * @param event - The event as stored
-   * @param tx - The transaction that makes the change
+   * @param tx - The transaction that makes the change; null when there is none
    * @returns The ids of the outbox rows written, in order
    */
-  async recordEventUpdated(calendar: Calendar, event: CalendarEvent, tx: Transaction): Promise<string[]> {
+  async recordEventUpdated(calendar: Calendar, event: CalendarEvent, tx: Transaction | null): Promise<string[]> {
     if (!this.ownsEvent(calendar, event)) {
       return [];
     }
@@ -116,10 +121,10 @@ export default class EventLifecyclePublisherService {
    *
    * @param calendar - The local calendar that owned the event
    * @param event - The event as it stood before the delete
-   * @param tx - The transaction that makes the change
+   * @param tx - The transaction that makes the change; null when there is none
    * @returns The ids of the outbox rows written, in order
    */
-  async recordEventDeleted(calendar: Calendar, event: CalendarEvent, tx: Transaction): Promise<string[]> {
+  async recordEventDeleted(calendar: Calendar, event: CalendarEvent, tx: Transaction | null): Promise<string[]> {
     if (!this.ownsEvent(calendar, event)) {
       return [];
     }
@@ -154,7 +159,7 @@ export default class EventLifecyclePublisherService {
   private async record(
     calendar: Calendar,
     event: CalendarEvent,
-    tx: Transaction,
+    tx: Transaction | null,
     activities: ActivityPubActivity[],
   ): Promise<string[]> {
     const followersUrl = ActivityPubActor.followersUrl(calendar);
@@ -164,7 +169,7 @@ export default class EventLifecyclePublisherService {
         this.eventBus,
         calendar,
         activity.addressForAudience(followersUrl, event.audience),
-        tx,
+        tx ?? undefined,
       ));
     }
     return ids;

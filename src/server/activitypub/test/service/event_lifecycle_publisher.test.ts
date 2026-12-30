@@ -100,6 +100,16 @@ describe('EventLifecyclePublisherService', () => {
       expect(emitted.called).toBe(false);
     });
 
+    it('without a transaction, emits outboxMessageAdded once per row, after saving it', async () => {
+      const emitted: Array<{ id: string; saved: number }> = [];
+      eventBus.on('outboxMessageAdded', ({ id }) => emitted.push({ id, saved: save.callCount }));
+
+      const ids = await publisher[method](calendar, event, null);
+
+      expect(emitted).toEqual([{ id: ids[0], saved: 1 }, { id: ids[1], saved: 2 }]);
+      expect(save.getCalls().map(call => call.args[0].transaction)).toEqual([undefined, undefined]);
+    });
+
     it('passes the transaction it was given to every write', async () => {
       await publisher[method](calendar, event, tx);
 

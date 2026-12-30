@@ -95,17 +95,17 @@ export default class ActivityPubInterface implements EventLifecycleRecorder {
   }
 
   /** See {@link EventLifecycleRecorder}. */
-  async recordEventCreated(calendar: Calendar, event: CalendarEvent, tx: Transaction): Promise<string[]> {
+  async recordEventCreated(calendar: Calendar, event: CalendarEvent, tx: Transaction | null): Promise<string[]> {
     return this.eventLifecyclePublisher.recordEventCreated(calendar, event, tx);
   }
 
   /** See {@link EventLifecycleRecorder}. */
-  async recordEventUpdated(calendar: Calendar, event: CalendarEvent, tx: Transaction): Promise<string[]> {
+  async recordEventUpdated(calendar: Calendar, event: CalendarEvent, tx: Transaction | null): Promise<string[]> {
     return this.eventLifecyclePublisher.recordEventUpdated(calendar, event, tx);
   }
 
   /** See {@link EventLifecycleRecorder}. */
-  async recordEventDeleted(calendar: Calendar, event: CalendarEvent, tx: Transaction): Promise<string[]> {
+  async recordEventDeleted(calendar: Calendar, event: CalendarEvent, tx: Transaction | null): Promise<string[]> {
     return this.eventLifecyclePublisher.recordEventDeleted(calendar, event, tx);
   }
 

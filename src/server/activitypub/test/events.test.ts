@@ -2,7 +2,6 @@ import { EventEmitter } from 'events';
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import sinon from 'sinon';
 import { v4 as uuidv4 } from 'uuid';
-import type { Transaction } from 'sequelize';
 
 import ActivityPubEventHandlers from '@/server/activitypub/events';
 import ActivityPubInterface from '@/server/activitypub/interface';
@@ -249,9 +248,6 @@ describe('installed listener outcome', () => {
 
   it('on PostgreSQL, resolves the outcome of a lifecycle handler run through the limiter', async () => {
     install('postgres');
-    // In-memory SQLite has one connection, so it cannot hold the two
-    // transactions PostgreSQL would run side by side.
-    sandbox.stub(db, 'transaction').callsFake((async (work: (t: Transaction) => Promise<unknown>) => work({} as Transaction)) as any);
     const record = sandbox.stub(service, 'recordEventDeleted');
     record.onFirstCall().rejects(new Error('outbox write failed'));
     record.onSecondCall().resolves([]);
@@ -412,20 +408,16 @@ describe('lifecycle listeners', () => {
   const LIFECYCLE_EVENTS = ['eventCreated', 'eventUpdated', 'eventDeleted'] as const;
   const EXISTENCE_CHECKED = ['eventCreated', 'eventUpdated'] as const;
 
-  const tx = {} as Transaction;
   let sandbox: sinon.SinonSandbox;
   let eventBus: EventEmitter;
   let service: sinon.SinonStubbedInstance<ActivityPubInterface>;
   let handlers: ActivityPubEventHandlers;
   let storedStateStub: sinon.SinonStub;
   let transactionStub: sinon.SinonStub;
-  let committed: boolean;
-  /** Each `outboxMessageAdded` id, with whether the fallback transaction had committed. */
-  let emitted: Array<{ id: string; committed: boolean }>;
+  /** Each `outboxMessageAdded` id, in emission order. */
+  let emittedIds: string[];
   let calendar: Calendar;
   let event: CalendarEvent;
-
-  const emittedIds = () => emitted.map(({ id }) => id);
 
   beforeEach(() => {
     sandbox = sinon.createSandbox();
@@ -434,12 +426,7 @@ describe('lifecycle listeners', () => {
     const calendarInterface = sandbox.createStubInstance(CalendarInterface);
     storedStateStub = calendarInterface.getStoredEventState;
     storedStateStub.resolves({ status: 'scheduled', audience: 'open' });
-    committed = false;
-    transactionStub = sandbox.stub(db, 'transaction').callsFake((async (work: (t: Transaction) => Promise<unknown>) => {
-      const result = await work(tx);
-      committed = true;
-      return result;
-    }) as any);
+    transactionStub = sandbox.stub(db, 'transaction');
 
     // The installed delivery listener looks up every emitted id. Unstubbed, that
     // query can outlive the test and abort the process inside sqlite3.
@@ -447,8 +434,8 @@ describe('lifecycle listeners', () => {
 
     handlers = new ActivityPubEventHandlers(service, calendarInterface, { publishJob: async () => {} } as any);
     handlers.install(eventBus);
-    emitted = [];
-    eventBus.on('outboxMessageAdded', ({ id }) => emitted.push({ id, committed }));
+    emittedIds = [];
+    eventBus.on('outboxMessageAdded', ({ id }) => emittedIds.push(id));
 
     calendar = Calendar.fromObject({ id: uuidv4(), urlName: 'my_calendar' });
     event = CalendarEvent.fromObject({ id: uuidv4(), calendarId: calendar.id });
@@ -464,7 +451,7 @@ describe('lifecycle listeners', () => {
     it('with outboxIds, emits each id once in order and records nothing', async () => {
       await emitAndAwaitDispatch(eventBus, handlers, eventName, { calendar, event, outboxIds: ['row-b', 'row-a'] });
 
-      expect(emittedIds()).toEqual(['row-b', 'row-a']);
+      expect(emittedIds).toEqual(['row-b', 'row-a']);
       expect(service[RECORDERS[eventName]].called).toBe(false);
       expect(transactionStub.called).toBe(false);
     });
@@ -472,12 +459,14 @@ describe('lifecycle listeners', () => {
     it('with empty outboxIds, neither records nor emits', async () => {
       await emitAndAwaitDispatch(eventBus, handlers, eventName, { calendar, event, outboxIds: [] });
 
-      expect(emitted).toEqual([]);
+      expect(emittedIds).toEqual([]);
       expect(service[RECORDERS[eventName]].called).toBe(false);
       expect(transactionStub.called).toBe(false);
     });
 
-    it('without outboxIds, records in a transaction and emits each id once after the commit', async () => {
+    // A listener's transaction would collide with a request's on in-memory
+    // SQLite. With no transaction the recorder emits, so the listener must not.
+    it('without outboxIds, records outside any transaction and leaves the emits to the recorder', async () => {
       const record = service[RECORDERS[eventName]].resolves(['row-1', 'row-2']);
 
       await emitAndAwaitDispatch(eventBus, handlers, eventName, { calendar, event });
@@ -485,11 +474,9 @@ describe('lifecycle listeners', () => {
       expect(record.calledOnce).toBe(true);
       expect(record.firstCall.args[0]).toBe(calendar);
       expect(record.firstCall.args[1].id).toBe(event.id);
-      expect(record.firstCall.args[2]).toBe(tx);
-      expect(emitted).toEqual([
-        { id: 'row-1', committed: true },
-        { id: 'row-2', committed: true },
-      ]);
+      expect(record.firstCall.args[2]).toBeNull();
+      expect(transactionStub.called).toBe(false);
+      expect(emittedIds).toEqual([]);
     });
 
     it('without outboxIds, emits nothing when recording fails', async () => {
@@ -497,23 +484,23 @@ describe('lifecycle listeners', () => {
 
       await emitAndAwaitDispatch(eventBus, handlers, eventName, { calendar, event });
 
-      expect(emitted).toEqual([]);
+      expect(emittedIds).toEqual([]);
     });
   });
 
   // A deleted event has no stored row, so the check that stops a Create or
   // Update must never stop a Delete.
   it.each([
-    ['with outboxIds', { outboxIds: ['row-1', 'row-2'] }, 0],
-    ['without outboxIds', {}, 1],
-  ])('eventDeleted %s, still delivers when the event is gone', async (_name, ids, recordings) => {
+    ['with outboxIds, still delivers', { outboxIds: ['row-1', 'row-2'] }, 0, ['row-1', 'row-2']],
+    ['without outboxIds, still records', {}, 1, []],
+  ])('eventDeleted %s when the event is gone', async (_name, ids, recordings, emitted) => {
     storedStateStub.resolves(null);
     service.recordEventDeleted.resolves(['row-1', 'row-2']);
 
     await emitAndAwaitDispatch(eventBus, handlers, 'eventDeleted', { calendar, event, ...ids });
 
     expect(service.recordEventDeleted.callCount).toBe(recordings);
-    expect(emittedIds()).toEqual(['row-1', 'row-2']);
+    expect(emittedIds).toEqual(emitted);
   });
 
   describe.each(EXISTENCE_CHECKED)('%s', (eventName) => {
@@ -526,7 +513,7 @@ describe('lifecycle listeners', () => {
       await emitAndAwaitDispatch(eventBus, handlers, eventName, { calendar, event, ...ids });
 
       expect(storedStateStub.calledOnceWithExactly(event.id)).toBe(true);
-      expect(emitted).toEqual([]);
+      expect(emittedIds).toEqual([]);
       expect(service[RECORDERS[eventName]].called).toBe(false);
     });
 
@@ -538,7 +525,7 @@ describe('lifecycle listeners', () => {
       expect(storedStateStub.called).toBe(false);
       expect(service[RECORDERS[eventName]].called).toBe(false);
       expect(transactionStub.called).toBe(false);
-      expect(emitted).toEqual([]);
+      expect(emittedIds).toEqual([]);
     });
 
     it('records the stored status and audience when the emitted copy is older, leaving the payload unchanged', async () => {

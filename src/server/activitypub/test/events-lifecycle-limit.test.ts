@@ -2,7 +2,6 @@ import { EventEmitter } from 'events';
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import sinon from 'sinon';
 import config from 'config';
-import type { Transaction } from 'sequelize';
 
 const { warnMock, mockLogError } = vi.hoisted(() => ({ warnMock: vi.fn(), mockLogError: vi.fn() }));
 
@@ -33,7 +32,6 @@ import ActivityPubEventHandlers from '@/server/activitypub/events';
 import ActivityPubInterface from '@/server/activitypub/interface';
 import CalendarInterface from '@/server/calendar/interface';
 import { ActivityPubInboxMessageEntity, ActivityPubOutboxMessageEntity } from '@/server/activitypub/entity/activitypub';
-import db from '@/server/common/entity/db';
 import { Calendar } from '@/common/model/calendar';
 import { CalendarEvent } from '@/common/model/events';
 
@@ -93,14 +91,17 @@ describe('event-lifecycle handler concurrency', () => {
       async (eventId: string) => deletedEventIds.has(eventId) ? null : { status: 'scheduled', audience: 'open' },
     );
 
-    // SQLite's one connection cannot hold the concurrent transactions these
-    // cases need, and nothing is written.
-    sandbox.stub(db, 'transaction').callsFake((async (work: (t: Transaction) => Promise<unknown>) => work({} as Transaction)) as any);
-
     // Every handler for an existing local event records once, so a call marks
-    // a handler as started and its gate holds it in flight.
+    // a handler as started and its gate holds it in flight. Given no
+    // transaction, the recorder emits for its own rows.
     recordStub = sandbox.stub().callsFake((_calendar: Calendar, event: CalendarEvent) =>
-      new Promise<string[]>((resolve) => { gates.push(() => resolve([`${event.id}/event`, `${event.id}/note`])); }),
+      new Promise<string[]>((resolve) => {
+        gates.push(() => {
+          const ids = [`${event.id}/event`, `${event.id}/note`];
+          ids.forEach(id => eventBus.emit('outboxMessageAdded', { id }));
+          resolve(ids);
+        });
+      }),
     );
     for (const method of ['recordEventCreated', 'recordEventUpdated', 'recordEventDeleted'] as const) {
       sandbox.stub(service, method).callsFake(recordStub);
