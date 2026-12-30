@@ -19,7 +19,7 @@ rows, and each script accepts only its own labels as a write target.
 | Label | Meaning | Set by |
 |---|---|---|
 | `spec:drafted` | Description, design and acceptance written; advisors reviewed (or none applied — then without `advised`). Waiting for the maintainer to approve or revise. | this mode |
-| `spec:blocked` | Drafting or revising was refused in whole or part, an advisor still requested changes after one refinement, a revise reached an already-decomposed root, decomposition missed its gate three times, or a fix-route root needs more than one pull request (restarted as the `route:fix` paragraph below says). Waiting for the maintainer, who restarts it by setting a label, never by removing one: `spec:approved` if its notes hold a Planned hierarchy heading (the approved pass resumes it), otherwise `spec:revise` with a note. | this mode |
+| `spec:blocked` | Drafting or revising was refused in whole or part, an advisor still requested changes after one refinement, a revise reached an already-decomposed root, decomposition missed its gate three times, or a fix-route root needs more than one pull request. Waiting for the maintainer, who restarts it by setting a label, never by removing one: `spec:approved` if its notes hold a Planned hierarchy heading (the approved pass resumes it), otherwise `spec:revise` with a note. Exception: a stopped fix-route root needs a new Planned hierarchy block with a row per leaf before `spec:approved`, or it stops again (the `route:fix` paragraph below). | this mode |
 | `spec:revise` | The maintainer sent the spec back with a note in the notes field. The next run re-drafts it and ends it on an *Outcome labels* row (`spec:drafted`, or `spec:blocked` on a refusal). | maintainer only |
 | `spec:approved` | The maintainer approved the spec. The next run decomposes it. | maintainer only |
 | `spec:decomposing` | Decomposition or analysis is in progress, or was interrupted. The next run completes it rather than starting over. | this mode |
@@ -47,7 +47,8 @@ open `blocks` dependency. The label has three readers:
   as a single bead, whatever the sizing check says;
 - the build lanes ([`build-scheduled`](../build-scheduled/SKILL.md)) skip a
   sweep-owned fix root;
-- the fix tier of `/clear-backlog --scheduled` ships it.
+- the fix tier of `/clear-backlog --scheduled` ships a sweep-owned fix root,
+  subject to that tier's own checks.
 
 `/clear-backlog` Phase 0b is the one writer of `needs-human` on fix-route
 beads, when a fix's pull request closes unmerged.

@@ -123,12 +123,14 @@ gate.
 For a fix-route root, that prompt is followed by:
 
 > This is a fix-route root. Before Phase 4b.4, decide whether the change ships
-> as one pull request; if it needs more than one, write nothing to the bead
-> and return `NEEDS MORE THAN ONE PR:` and the reason.
+> as one pull request. Judge by the change itself, not by how many files the
+> text cites. If it needs more than one, write nothing to the bead and return
+> `NEEDS MORE THAN ONE PR:` and the reason.
 
-On that return, skip the gate and write no hierarchy and no children. In one
-call, append `## Decisions made for you (fix route)` with
-`- **Q:** Ship this fix as one bead? — **A:** stopped — <the analysis's reason>`
+On that return, skip the gate, create no children and append no other
+hierarchy block; the `- none` block from *Plan* step 3 stays. In one call,
+append `## Decisions made for you (fix route)` with
+`- **Q:** Ship this fix as one bead? — **A:** stopped — <the analysis's reason>. To restart: append a Planned hierarchy block with a row per leaf, then set spec:approved`
 and make a state write to `spec:blocked`. The maintainer restarts it as the
 `route:fix` paragraph in labels-and-blocks.md says. A cut before that call
 leaves no Implementation Context, so the next run analyses the root again.
@@ -183,6 +185,7 @@ For report.md: the leaf count (`1 (the root)` for a single-bead root), or the
 leaves still unanalysed if the root stays `spec:decomposing`; each `Decide:`
 leaf created, for the maintainer to decide; whether the gate bound blocked
 it, with what never completed; for each fix-route root,
-`fix route: single bead` or
-`fix route: stopped, needs more than one PR — <why>`; and roots skipped for
+`fix route: single bead` if it reached `spec:ready` or
+`fix route: stopped, needs more than one PR — <why>` if it was stopped (one
+left `spec:decomposing` is reported only as that); and roots skipped for
 also carrying `spec:revise`.
