@@ -4,7 +4,7 @@ import { DateTime } from 'luxon';
 import striptags from 'striptags';
 
 import { Calendar } from '@/common/model/calendar';
-import { CalendarEvent, CalendarEventSchedule, EventAudience, EventStatus, UrlPrompt, URL_PROMPT_VALUES } from '@/common/model/events';
+import { CalendarEvent, CalendarEventSchedule, EventAudience, EventStatus, UrlPrompt, URL_PROMPT_VALUES, isEventAudience } from '@/common/model/events';
 import { EventLocation, EventLocationSpace } from '@/common/model/location';
 import { ActivityPubActor, ActivityPubObject, AS_PUBLIC, quietAddressing } from '@/server/activitypub/model/base';
 import { SeriesObject } from '@/server/activitypub/model/object/series';
@@ -128,6 +128,12 @@ export interface RemoteEventParams {
    * origin that matches the event's own and the wire value was recognized.
    */
   status?: EventStatus;
+  /**
+   * Who the event is for, always set: `not_open` when the event is labelled so
+   * or was addressed quietly. `open` means "not marked not-open", not
+   * "declared open": an unlabelled followers-only event is `open` too.
+   */
+  audience: EventAudience;
 }
 
 /**
@@ -509,18 +515,30 @@ class EventObject extends ActivityPubObject {
    *   `verifiedOrigin` is the peer origin verified at the ingest boundary.
    *   `eventStatus` is read only when it matches the event's own origin (see
    *   {@link verifiedOriginMatchesEvent}); without it no status is returned.
+   *   `quietlyAddressed` is whether the event was addressed quietly (see
+   *   isQuietlyAddressed); absent means false. It makes the event `not_open`
+   *   whatever its label says.
    * @returns eventParams shape compatible with CalendarEvent.fromObject()
    */
   static parseInboundEvent(
     apObject: Record<string, any>,
-    options: { actorUri?: string; verifiedOrigin?: string | null } = {},
+    options: { actorUri?: string; verifiedOrigin?: string | null; quietlyAddressed?: boolean } = {},
   ): RemoteEventParams {
+    // Either audience signal alone makes the event not open, so a doubtful
+    // event is reposted less, not more.
+    const notOpen = options.quietlyAddressed === true
+      || EventObject._parseAudienceLabel(apObject['sc:audience']) === 'not_open';
+
     // Build the result from the normalized keys only — never a spread of the
     // wire object, so an unhandled wire key cannot reach eventParams.
     // externalUrl/urlPrompt are seeded null to satisfy their non-optional
     // typing; both are unconditionally re-assigned by the resolution block
     // below.
-    const result: RemoteEventParams = { externalUrl: null, urlPrompt: null };
+    const result: RemoteEventParams = {
+      externalUrl: null,
+      urlPrompt: null,
+      audience: notOpen ? 'not_open' : 'open',
+    };
 
     // --- Content resolution ---
     // Priority: pavillion:content > bare content (old format) > name/summary/nameMap/summaryMap
@@ -977,6 +995,19 @@ class EventObject extends ActivityPubObject {
       );
     }
     return status;
+  }
+
+  /**
+   * Reads the audience label (`sc:audience`). Of an array only the first
+   * element is read: the rest is unbounded peer input. Anything but an object
+   * whose `sc:audienceType` is exactly a known token is ignored, unlogged.
+   *
+   * @param raw - The wire value
+   */
+  private static _parseAudienceLabel(raw: unknown): EventAudience | undefined {
+    const label = Array.isArray(raw) ? raw[0] : raw;
+    const audienceType: unknown = isRecord(label) ? label['sc:audienceType'] : undefined;
+    return isEventAudience(audienceType) ? audienceType : undefined;
   }
 
   /**

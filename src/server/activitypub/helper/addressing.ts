@@ -50,3 +50,29 @@ export function isPubliclyAddressed(activity: unknown, object?: unknown): boolea
   return addressedCopies.length > 0
     && addressedCopies.every(addresses => addresses.some(isPublicAddress));
 }
+
+/**
+ * Whether an inbound event is addressed quietly: as:Public is named in `cc`
+ * and not in `to`.
+ *
+ * When the object carries addressing, the object decides; otherwise (absent,
+ * empty, or a string object) the envelope does. `bto`, `bcc` and entries that
+ * are not strings are ignored, and malformed input is false, never a throw.
+ *
+ * This is not the converse of {@link isPubliclyAddressed}, and the two must
+ * never be merged. That one asks whether an activity may be treated as public,
+ * so every addressed copy must agree. This one asks how the event's owner
+ * addressed the event, which the event's own copy answers alone.
+ *
+ * @param activity - The inbound activity, or the event itself when it was
+ *   fetched and has no envelope
+ * @param object - The object embedded in the activity, when it carries one
+ */
+export function isQuietlyAddressed(activity: unknown, object?: unknown): boolean {
+  const deciding = addressesOf(object).length > 0 ? object : activity;
+  if (typeof deciding !== 'object' || deciding === null) {
+    return false;
+  }
+  const { to, cc } = deciding as { to?: unknown; cc?: unknown };
+  return addressList(cc).some(isPublicAddress) && !addressList(to).some(isPublicAddress);
+}
