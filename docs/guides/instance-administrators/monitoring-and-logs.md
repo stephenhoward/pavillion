@@ -18,6 +18,9 @@ The `app` container serves [OpenMetrics](https://openmetrics.io/) text at `/metr
 |--------|-------------------|
 | `pavillion_backup_last_success_timestamp_seconds` | When the most recent verified database backup finished |
 | `pavillion_backup_last_success_size_bytes` | How large that backup was |
+| `pavillion_backup_offsite_last_success_timestamp_seconds` | When the most recent [off-host copy](./backups#copy-backups-off-the-server) of a backup succeeded. Missing until one has |
+| `pavillion_backup_offsite_enabled` | Always `1` while the off-host copy is on, and missing while it's off |
+| `pavillion_backup_offsite_state_written_timestamp_seconds` | When the worker last recorded the off-host copy's state, which it does each time it starts and after each successful copy |
 | `pavillion_restore_drill_last_success_timestamp_seconds` | When a restore drill last passed. Missing until one has; a failed drill does not move it |
 | `pavillion_disk_total_bytes`, `pavillion_disk_free_bytes`, `pavillion_disk_used_bytes` | Filesystem usage, one sample per `volume` label: `backups` and `media`. `total` includes blocks the filesystem reserves for the system, so `used` plus `free` can come to less than `total`, and the usage percentage that matches `df` and the disk alert email is used ÷ (used + free) |
 | `pavillion_disk_snapshot_timestamp_seconds` | When the background worker last measured a volume. Only `volume="backups"` carries it — see below |
@@ -28,6 +31,12 @@ The `app` container serves [OpenMetrics](https://openmetrics.io/) text at `/metr
 | `pavillion_federation_oldest_unprocessed_timestamp_seconds` | When the longest-waiting unprocessed activity was stored, per `direction`. Missing while nothing is waiting |
 
 The backup volume is mounted on the worker container, not the app, so the worker measures it once an hour and the app reports the last reading. That's why the backups volume has a snapshot timestamp and the media volume, which the app measures live on every scrape, doesn't.
+
+The three off-host copy series appear only while the off-host copy is on. `pavillion_backup_offsite_enabled` exists only to tell "never succeeded" from "off", because the last-success series is missing in both cases. If `pavillion_backup_offsite_state_written_timestamp_seconds` is older than the worker's last restart, the worker couldn't record its settings when it started, so don't trust the enabled marker. This command prints when the worker last started:
+
+```bash
+docker inspect pavillion-worker --format '{{.State.StartedAt}}'
+```
 
 A series with nothing to report is **missing, not zero**. On a fresh instance the backup series appear after the first nightly backup and the `backups` disk series after the worker's first hourly check. On an instance that stores media in S3 the `volume="media"` samples never appear, because there's no local disk to measure.
 
@@ -41,7 +50,7 @@ Docker Compose never publishes port 9464 to the host. Only containers on the sam
 
 The listener has **no built-in authentication**. Anyone who can reach the port can read it. That's fine while it stays unpublished, and it's the reason everything in [Exposing the metrics on purpose](#exposing-the-metrics-on-purpose) involves authentication.
 
-The data exposed is operational, not personal: the endpoint carries no visitor data, but it does describe your instance's internals to whoever reads it — how close the disks are to full, how big the database is, whether background jobs are failing. The backup timestamp deserves particular care. To someone planning to damage the instance, it says how much data a destructive act right now would cost you, and when the next backup window falls.
+The data exposed is operational, not personal: the endpoint carries no visitor data, but it does describe your instance's internals to whoever reads it — how close the disks are to full, how big the database is, whether background jobs are failing. The backup timestamp deserves particular care. To someone planning to damage the instance, it says how much data a destructive act right now would cost you, and when the next backup window falls. The off-host copy series add whether a copy exists away from the server and how old the newest one is. If you publish the port, you take on that exposure.
 
 Two settings in `config/local.yaml` (or their environment variables) shape the listener:
 
@@ -137,7 +146,7 @@ docker compose exec app node -e "fetch('http://localhost:9464/metrics').then(r =
 
 ### What to alert on first
 
-Two alerts cover the failures you can't see any other way. How they reach you — email, chat, a pager — is your monitoring tool's job; Pavillion ships no rule files.
+Start with these alerts. The third is only for instances that use the off-host copy. How they reach you — email, chat, a pager — is your monitoring tool's job; Pavillion ships no rule files.
 
 **First: the backup-disk snapshot going stale.**
 
@@ -154,6 +163,16 @@ up{job="pavillion"} == 0
 ```
 
 When the scraper can't reach the app, every other alert goes silent with it. This one is the alert that tells you the others can't fire.
+
+**Third: the off-host copy going stale.**
+
+```promql
+pavillion_backup_offsite_enabled == 1 unless (time() - pavillion_backup_offsite_last_success_timestamp_seconds < 3 * 86400)
+```
+
+This alert fires when the off-host copy is on and no copy has succeeded in the last three days, including when none has ever succeeded. Three days suits the default nightly backup; if yours runs less often, raise the number. The alert also fires between turning the off-host copy on and the first successful copy. Run `./scripts/backup.sh create` to make that first copy right away.
+
+The alert can fire only if `pavillion_backup_offsite_enabled` is there. After you turn the off-host copy on, follow the check in [Things that trip people up](#things-that-trip-people-up).
 
 ### Exposing the metrics on purpose
 
@@ -219,6 +238,8 @@ Whichever route you choose, glance at your proxy's access log for that path now 
 ### Things that trip people up
 
 **The backup-snapshot alert never fires on a new instance.** The expression above compares against a series that doesn't exist until the worker's first hourly check, and a missing series raises nothing. If the worker never comes up at all, the alert stays quiet forever. Once the instance has been running for more than an hour, `absent(pavillion_disk_snapshot_timestamp_seconds{volume="backups"})` catches that case.
+
+**The off-host copy is on, but its series are missing.** The worker records that the off-host copy is on when it starts. If the database refuses that write, the worker logs `Off-host copy state not recorded` and carries on. The copies may still run, but the series, the alert and the **Off-host copy** card in the admin panel can all stay absent, as if the off-host copy were off. After you turn the off-host copy on, restart the worker with `docker compose restart worker`, then check that `pavillion_backup_offsite_enabled` appears. If it doesn't, look for that log line and restart the worker again once the database is healthy. The series and the card also disappear while the app can't read the recorded state from the database, and return when it can.
 
 **`docker compose down` on Pavillion while the scraper is attached.** Compose can't remove a network that another project's container is still using, so the command complains about the network. Stop the scraper first (`docker compose down` in `~/pavillion-monitoring`), then take Pavillion down, then bring the scraper back up after Pavillion is running again — a recreated network is a new network, and the scraper has to rejoin it. Routine upgrades through `./bin/deploy.sh` don't remove the network, so they don't hit this.
 
