@@ -42,6 +42,7 @@ import { canonicalActorUri } from "@/server/activitypub/helper/actor-uri";
 import { isActorBlocked, lockActorFollows } from "@/server/activitypub/helper/blocked-actor";
 import { isHostBlocked } from "@/server/activitypub/helper/blocked-host";
 import { isPubliclyAddressed as isActivityPubliclyAddressed, isQuietlyAddressed } from "@/server/activitypub/helper/addressing";
+import { verifiedOriginMatchesEvent } from "@/server/activitypub/helper/event-origin";
 import { fetchRemoteObject } from "@/server/activitypub/helper/remote-fetch";
 import { findOrCreateLocalEventObject } from "@/server/activitypub/helper/local-event-object";
 import { parseInboundFepCategories, resolveFepCategoriesToLocalIds } from "@/server/activitypub/helper/fep_category_map";
@@ -1912,10 +1913,10 @@ class ProcessInboxService {
    * @param {UpdateActivity} message - The Update activity message
    * @param {{ trustLocalOrigin?: boolean; authOrigin?: string | null }} [options] -
    *   `authOrigin` is the ap_inbox row's verified origin (`auth_origin`);
-   *   without it the event's `eventStatus` is not applied. `trustLocalOrigin`
-   *   is accepted for signature parity with the dispatch helper and has no
-   *   effect: ownership is verified against the locally-stored `attributed_to`
-   *   column, not by a remote fetch.
+   *   without it the event's `eventStatus` and audience are not applied.
+   *   `trustLocalOrigin` is accepted for signature parity with the dispatch
+   *   helper and has no effect: ownership is verified against the
+   *   locally-stored `attributed_to` column, not by a remote fetch.
    * @returns {Promise<CalendarEvent | null>}
    */
   async processUpdateEvent(
@@ -2110,10 +2111,18 @@ class ProcessInboxService {
       ...EventObject.parseInboundEvent(message.object, {
         actorUri,
         verifiedOrigin: isPersonActor ? null : options.authOrigin,
+        quietlyAddressed: isQuietlyAddressed(message, message.object),
       }),
       id: apObject.event_id,
       eventSourceUrl: apObjectId,
     };
+
+    // SECURITY: the audience decides other calendars' reposts, so only the
+    // event's own calendar at its verified origin may change it. Without the
+    // key, updateRemoteEvent keeps the stored value.
+    if (isPersonActor || !verifiedOriginMatchesEvent(message.object, options.authOrigin)) {
+      delete eventParams.audience;
+    }
 
     // For Person actor updates, overlay what the remote-editor envelope may
     // set (parsed, never merged raw — see processCreateEvent).

@@ -1,5 +1,6 @@
 /**
- * Tests for EventService.updateRemoteEvent's calendar-ownership guard.
+ * Tests for EventService.updateRemoteEvent's calendar-ownership guard and its
+ * audience write.
  *
  * updateRemoteEvent is reached from the inbox Update handler on two paths:
  *
@@ -73,5 +74,58 @@ describe('EventService.updateRemoteEvent — calendar ownership', () => {
     await service.updateRemoteEvent(receivingCalendar, { id: EVENT_ID });
 
     expect(saveStub.calledOnce).toBe(true);
+  });
+});
+
+describe('EventService.updateRemoteEvent — audience', () => {
+  const EVENT_ID = '55555555-5555-4555-8555-555555555555';
+  const receivingCalendar = new Calendar('cal-a', 'calendara');
+
+  let service: EventService;
+  let sandbox: sinon.SinonSandbox;
+  let entity: EventEntity;
+  let savedAudience: string | undefined;
+
+  beforeEach(() => {
+    sandbox = sinon.createSandbox();
+    service = new EventService(new EventEmitter());
+    entity = EventEntity.build({ id: EVENT_ID, calendar_id: null });
+    savedAudience = undefined;
+    sandbox.stub(EventEntity, 'findByPk').resolves(entity);
+    sandbox.stub(EventEntity.prototype, 'save').callsFake(async function (this: EventEntity) {
+      savedAudience = this.audience;
+      return this;
+    });
+  });
+
+  afterEach(() => {
+    sandbox.restore();
+  });
+
+  it.each([
+    ['open', 'not_open'],
+    ['not_open', 'open'],
+  ] as const)('writes a change from %s to %s and returns it', async (before, after) => {
+    entity.audience = before;
+
+    const event = await service.updateRemoteEvent(receivingCalendar, { id: EVENT_ID, audience: after });
+
+    expect(savedAudience).toBe(after);
+    expect(event.audience).toBe(after);
+  });
+
+  it.each([
+    ['missing', {}],
+    ['undefined', { audience: undefined }],
+    ['null', { audience: null }],
+    ['unknown', { audience: 'members' }],
+    ['non-string', { audience: ['open'] }],
+  ])('keeps the stored value when the audience is %s', async (_label, params) => {
+    entity.audience = 'not_open';
+
+    const event = await service.updateRemoteEvent(receivingCalendar, { id: EVENT_ID, ...params });
+
+    expect(savedAudience).toBe('not_open');
+    expect(event.audience).toBe('not_open');
   });
 });
