@@ -478,14 +478,6 @@ describe('lifecycle listeners', () => {
       expect(transactionStub.called).toBe(false);
       expect(emittedIds).toEqual([]);
     });
-
-    it('without outboxIds, emits nothing when recording fails', async () => {
-      service[RECORDERS[eventName]].rejects(new Error('outbox write failed'));
-
-      await emitAndAwaitDispatch(eventBus, handlers, eventName, { calendar, event });
-
-      expect(emittedIds).toEqual([]);
-    });
   });
 
   // A deleted event has no stored row, so the check that stops a Create or

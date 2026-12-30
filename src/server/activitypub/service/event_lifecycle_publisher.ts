@@ -19,11 +19,11 @@ const logger = createLogger('activitypub');
  * Records the activities that announce a local event's creation, edit or
  * deletion. The only place these activities are built.
  *
- * Every method does database work only, all of it in the transaction it is
- * given: it contacts no peer and emits nothing. The caller starts delivery of
- * the returned rows once that transaction commits. A failed write is never
- * caught here, because PostgreSQL refuses every statement after one in the
- * same transaction.
+ * Given a transaction, every method does database work only, all of it in that
+ * transaction: it contacts no peer and emits nothing. The caller starts
+ * delivery of the returned rows once the transaction commits. A failed write
+ * is never caught here, because PostgreSQL refuses every statement after one
+ * in the same transaction.
  *
  * `tx` is null only for the ActivityPub listeners' temporary fallback, whose
  * change has already committed: each row then commits on its own and
@@ -34,8 +34,8 @@ const logger = createLogger('activitypub');
  * pass its current status and audience.
  *
  * An event that does not belong to the given calendar is not ours to publish:
- * a warning is logged, nothing is written and the result is empty. The actor comes from the
- * calendar alone, never from the event.
+ * a warning is logged, nothing is written and the result is empty. The actor
+ * comes from the calendar alone, never from the event.
  */
 export default class EventLifecyclePublisherService {
 

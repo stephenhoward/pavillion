@@ -125,6 +125,17 @@ describe('EventLifecyclePublisherService', () => {
       await expect(publisher[method](calendar, event, tx)).rejects.toBe(failure);
     });
 
+    it('without a transaction, rejects when the second write fails, having emitted only the first row', async () => {
+      const failure = new Error('outbox write failed');
+      save.onSecondCall().rejects(failure);
+      const emittedIds: string[] = [];
+      eventBus.on('outboxMessageAdded', ({ id }) => emittedIds.push(id));
+
+      await expect(publisher[method](calendar, event, null)).rejects.toBe(failure);
+
+      expect(emittedIds).toEqual([rows()[0].id]);
+    });
+
     it('addresses both activities to the public with followers in cc', async () => {
       await publisher[method](calendar, event, tx);
 

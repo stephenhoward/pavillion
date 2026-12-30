@@ -310,9 +310,9 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
   ): Promise<void> {
     if (!outboxIds) {
       // Temporary fallback for an emitter that recorded nothing; pv-whz95
-      // removes it. Deliberately not in a transaction: in-memory SQLite has one
-      // connection, and a request's transaction may open while this runs.
-      // Without one, addToOutbox emits for each row itself.
+      // removes it. The listener deliberately opens no transaction: in-memory
+      // SQLite has one connection, and a request's transaction may open while
+      // this runs. Without one, addToOutbox emits for each row itself.
       await record();
       return;
     }

@@ -94,7 +94,11 @@ export default class ActivityPubInterface implements EventLifecycleRecorder {
     this.eventLifecyclePublisher = new EventLifecyclePublisherService(eventBus);
   }
 
-  /** See {@link EventLifecycleRecorder}. */
+  /**
+   * See {@link EventLifecycleRecorder}. This and the two methods below also
+   * take a null `tx`: each row then commits and is delivered at once. Only the
+   * ActivityPub listeners' fallback passes it.
+   */
   async recordEventCreated(calendar: Calendar, event: CalendarEvent, tx: Transaction | null): Promise<string[]> {
     return this.eventLifecyclePublisher.recordEventCreated(calendar, event, tx);
   }
