@@ -454,7 +454,9 @@ describe('lifecycle listeners', () => {
     event = CalendarEvent.fromObject({ id: uuidv4(), calendarId: calendar.id });
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    // Delivery handlers queued while the lifecycle handler ran must finish before findByPk is unstubbed.
+    await (handlers as any)['dispatchQueue'];
     sandbox.restore();
   });
 
