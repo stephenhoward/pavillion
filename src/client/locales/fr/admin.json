@@ -400,7 +400,7 @@
   },
   "federation": {
     "subtitle": "Gérez la fédération avec les autres instances Pavillion",
-    "blocked_instances_title": "Instances bloquées",
+    "blocked_instances_title": "Blocages de fédération",
     "info_text": "Les instances bloquées ne peuvent pas envoyer d’évènements à votre instance ni en recevoir. Les utilisateurs des instances bloquées ne pourront pas suivre les calendriers de votre instance.",
     "manage_blocked_link": "Gérer les instances bloquées",
     "manage_blocked_description": "Consultez et gérez les instances bloquées depuis les paramètres de modération."
@@ -690,5 +690,36 @@
       "block_failed": "Échec du blocage de l’instance",
       "unblock_failed": "Échec du déblocage de l’instance"
     }
+  },
+  "blocked_from_following": {
+    "title": "Suivi bloqué",
+    "help": "Empêchez un acteur, comme un calendrier ou une personne d’un autre serveur, de suivre les calendriers de cette instance. Ses suivis actuels prennent fin et il en est informé. Le blocage ne concerne que le suivi : les autres activités de cet acteur et de son serveur continuent d’arriver.",
+    "input_label": "Identifiant ou URI d’acteur",
+    "input_help": "Saisissez d’abord un identifiant, comme calendrier@exemple.com. S’il est refusé, saisissez plutôt l’URI d’acteur. L’adresse d’une page de profil ou de calendrier n’est pas une URI d’acteur, et la bloquer n’a aucun effet.",
+    "add_button": "Bloquer le suivi",
+    "adding": "Blocage en cours…",
+    "loading": "Chargement des acteurs bloqués…",
+    "empty": "Aucun acteur n’est empêché de suivre",
+    "blocked_on": "Bloqué le {{date}}",
+    "unblock_button": "Débloquer",
+    "aria_unblock": "Débloquer {{actor}}",
+    "cancel_button": "Annuler",
+    "confirm_block_title": "Bloquer cet acteur ?",
+    "confirm_block_other_host": "{{handle}} mène à un acteur d’un autre serveur. L’acteur qui sera bloqué est :",
+    "confirm_block_local": "{{handle}} ne comporte pas de nom de serveur et désigne donc un calendrier de cette instance. L’acteur qui sera bloqué est :",
+    "confirm_unblock_title": "Débloquer cet acteur ?",
+    "confirm_unblock_message": "Cet acteur pourra de nouveau suivre les calendriers de cette instance. Les suivis auxquels le blocage a mis fin ne sont pas rétablis.",
+    "block_success": "Suivi bloqué : {{actor}}",
+    "unblock_success": "Débloqué : {{actor}}",
+    "error_required": "Saisissez un identifiant ou une URI d’acteur",
+    "error_invalid_identifier": "Ce n’est ni un identifiant ni une URI d’acteur qui puisse être bloqué. Si vous avez saisi un identifiant, essayez l’URI d’acteur.",
+    "error_not_found": "Aucun acteur ne correspond à cet identifiant. Vérifiez l’orthographe ou saisissez plutôt l’URI d’acteur.",
+    "error_unreachable": "Le serveur de cet identifiant est injoignable. Réessayez plus tard ou saisissez plutôt l’URI d’acteur.",
+    "error_not_supported": "Le serveur de cet identifiant ne prend pas en charge ActivityPub.",
+    "error_profile_fetch": "Le serveur n’a pas renvoyé les informations de cet acteur. Réessayez plus tard ou saisissez plutôt l’URI d’acteur.",
+    "error_rate_limited": "Trop de modifications en peu de temps. Réessayez plus tard.",
+    "error_block": "L’acteur n’a pas pu être bloqué. Réessayez.",
+    "error_unblock": "L’acteur n’a pas pu être débloqué. Réessayez.",
+    "error_load": "La liste des acteurs bloqués n’a pas pu être chargée. Rechargez la page pour réessayer."
   }
 }

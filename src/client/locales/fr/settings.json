@@ -10,7 +10,7 @@
     "instance": "Instance",
     "report_detail": "Détails du signalement",
     "moderation_settings": "Paramètres de modération",
-    "blocked_instances": "Instances bloquées"
+    "blocked_instances": "Blocages de fédération"
   },
   "nav": {
     "root": {

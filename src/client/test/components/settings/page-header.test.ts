@@ -137,7 +137,7 @@ describe('settings page header', () => {
       ['/settings/account/funding', 'Funding Plan'],
       ['/settings/calendar/riverside/reports/abc', 'Report Details'],
       ['/settings/admin/moderation/settings', 'Moderation Settings'],
-      ['/settings/admin/moderation/blocked-instances', 'Blocked Instances'],
+      ['/settings/admin/moderation/blocked-instances', 'Federation blocks'],
     ])('titles %s as "%s"', async (path, title) => {
       const w = await mountAt(path);
       expect(w.findAll('h1')).toHaveLength(1);

@@ -10,7 +10,7 @@
     "instance": "Instancia",
     "report_detail": "Detalles del reporte",
     "moderation_settings": "Configuración de moderación",
-    "blocked_instances": "Instancias bloqueadas"
+    "blocked_instances": "Bloqueos de federación"
   },
   "nav": {
     "root": {

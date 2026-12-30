@@ -400,7 +400,7 @@
   },
   "federation": {
     "subtitle": "Manage federation with other Pavillion instances",
-    "blocked_instances_title": "Blocked Instances",
+    "blocked_instances_title": "Federation blocks",
     "info_text": "Blocked instances cannot send events to or receive events from your instance. Users on blocked instances will not be able to follow calendars on your instance.",
     "manage_blocked_link": "Manage Blocked Instances",
     "manage_blocked_description": "View and manage blocked instances from the moderation settings."
@@ -690,5 +690,36 @@
       "block_failed": "Failed to block instance",
       "unblock_failed": "Failed to unblock instance"
     }
+  },
+  "blocked_from_following": {
+    "title": "Blocked from following",
+    "help": "Stop an actor, such as a calendar or a person on another server, from following any calendar on this instance. Its current follows end, and it is told. The block covers following only: other activity from this actor and its server still arrives.",
+    "input_label": "Handle or actor URI",
+    "input_help": "Enter a handle first, such as calendar@example.com. If the handle is refused, enter the actor URI instead. The address of a profile or calendar page is not an actor URI, and blocking it has no effect.",
+    "add_button": "Block from following",
+    "adding": "Blocking…",
+    "loading": "Loading blocked actors…",
+    "empty": "No actor is blocked from following",
+    "blocked_on": "Blocked on {{date}}",
+    "unblock_button": "Unblock",
+    "aria_unblock": "Unblock {{actor}}",
+    "cancel_button": "Cancel",
+    "confirm_block_title": "Block this actor?",
+    "confirm_block_other_host": "{{handle}} leads to an actor on a different server. The actor that will be blocked is:",
+    "confirm_block_local": "{{handle}} has no server name, so it names a calendar on this instance. The actor that will be blocked is:",
+    "confirm_unblock_title": "Unblock this actor?",
+    "confirm_unblock_message": "This actor will be able to follow calendars on this instance again. Follows that the block ended are not restored.",
+    "block_success": "Blocked from following: {{actor}}",
+    "unblock_success": "Unblocked: {{actor}}",
+    "error_required": "Enter a handle or an actor URI",
+    "error_invalid_identifier": "This is not a handle or actor URI that can be blocked. If you entered a handle, try the actor URI instead.",
+    "error_not_found": "No actor was found for this handle. Check the spelling, or enter the actor URI instead.",
+    "error_unreachable": "The server for this handle could not be reached. Try again later, or enter the actor URI instead.",
+    "error_not_supported": "The server for this handle does not support ActivityPub.",
+    "error_profile_fetch": "The server did not return the details of this actor. Try again later, or enter the actor URI instead.",
+    "error_rate_limited": "Too many changes in a short time. Try again later.",
+    "error_block": "The actor could not be blocked. Try again.",
+    "error_unblock": "The actor could not be unblocked. Try again.",
+    "error_load": "The list of blocked actors could not be loaded. Reload the page to try again."
   }
 }

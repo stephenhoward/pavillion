@@ -843,7 +843,7 @@ describe('settings routes on the real route table', () => {
 
     it.each([
       ['/settings/admin/moderation/settings', 'moderation_settings', 'Moderation Settings'],
-      ['/settings/admin/moderation/blocked-instances', 'blocked_instances', 'Blocked Instances'],
+      ['/settings/admin/moderation/blocked-instances', 'blocked_instances', 'Federation blocks'],
     ])('titles the sub-page %s as itself, with Moderation in the eyebrow and the back link', async (path, name, title) => {
       const { wrapper: w, router } = await headerAt(path);
 

@@ -2,6 +2,8 @@ import { defineStore } from 'pinia';
 
 import { Report } from '@/common/model/report';
 import { BlockedInstance } from '@/common/model/blocked_instance';
+import type { BlockedActor } from '@/common/model/follow';
+import { BlockedActorNotFoundError } from '@/common/exceptions/activitypub';
 import ModerationService from '@/client/service/moderation';
 import type {
   ReportFilters,
@@ -48,6 +50,11 @@ interface ModerationState {
   blockedInstances: BlockedInstance[];
   loadingBlockedInstances: boolean;
   blockingError: string | null;
+
+  // Actors blocked from following any calendar, newest first
+  blockedActors: BlockedActor[];
+  loadingBlockedActors: boolean;
+  blockedActorsError: string | null;
 }
 
 /** Shared service instance for all store actions. */
@@ -98,6 +105,11 @@ export const useModerationStore = defineStore('moderation', {
       blockedInstances: [],
       loadingBlockedInstances: false,
       blockingError: null,
+
+      // Blocked actors state
+      blockedActors: [],
+      loadingBlockedActors: false,
+      blockedActorsError: null,
     };
   },
 
@@ -651,6 +663,58 @@ export const useModerationStore = defineStore('moderation', {
         this.blockingError = error instanceof Error ? error.message : 'Failed to unblock instance';
         throw error;
       }
+    },
+
+    /**
+     * Fetches the actors blocked from following any calendar here.
+     */
+    async fetchBlockedActors() {
+      this.loadingBlockedActors = true;
+      this.blockedActorsError = null;
+
+      try {
+        this.blockedActors = await moderationService.listBlockedActors();
+      }
+      catch (error) {
+        this.blockedActorsError = error instanceof Error ? error.message : 'Failed to load blocked actors';
+        throw error;
+      }
+      finally {
+        this.loadingBlockedActors = false;
+      }
+    },
+
+    /**
+     * Blocks an actor from following any calendar here. An actor already
+     * listed is not listed twice.
+     *
+     * @param actor - The actor's URI, or a name@domain handle
+     * @returns The block, which may already have existed
+     */
+    async blockActor(actor: string): Promise<BlockedActor> {
+      const blockedActor = await moderationService.blockActor(actor);
+      if (!this.blockedActors.some((existing) => existing.id === blockedActor.id)) {
+        this.blockedActors = [blockedActor, ...this.blockedActors];
+      }
+      return blockedActor;
+    },
+
+    /**
+     * Lifts an instance-wide block. A block someone else has already lifted
+     * counts as lifted.
+     *
+     * @param blockId - The block ID
+     */
+    async unblockActor(blockId: string) {
+      try {
+        await moderationService.unblockActor(blockId);
+      }
+      catch (error) {
+        if (!(error instanceof BlockedActorNotFoundError)) {
+          throw error;
+        }
+      }
+      this.blockedActors = this.blockedActors.filter((blocked) => blocked.id !== blockId);
     },
 
     /**

@@ -4,7 +4,7 @@ import sinon from 'sinon';
 import i18next from 'i18next';
 import { createPinia, setActivePinia } from 'pinia';
 import FeedService, { FeedEvent, FollowRelationship } from '@/client/service/feed';
-import { BlockedActorNotFoundError, FollowRelationshipNotFoundError } from '@/common/exceptions/activitypub';
+import { BlockedActorNotFoundError, FollowRelationshipNotFoundError, RemoteCalendarNotFoundError } from '@/common/exceptions/activitypub';
 import { InsufficientCalendarPermissionsError } from '@/common/exceptions/calendar';
 import { RateLimitError } from '@/common/exceptions/report';
 import { BlockedActor, FollowerCalendar } from '@/common/model/follow';
@@ -413,6 +413,17 @@ describe('FeedService', () => {
       expect(result.domain).toBe('remote-instance.com');
       expect(result.actorUrl).toBe('https://remote-instance.com/u/calendar');
       expect(result.name).toBe('Test Calendar');
+    });
+
+    it('should report a 404 as a calendar that was not found', async () => {
+      sandbox.stub(console, 'error');
+      axiosGetStub.rejects({
+        isAxiosError: true,
+        response: { status: 404, data: { errorName: 'RemoteCalendarNotFoundError' } },
+      });
+
+      await expect(service.lookupRemoteCalendar('nobody@remote-instance.com'))
+        .rejects.toBeInstanceOf(RemoteCalendarNotFoundError);
     });
   });
 
