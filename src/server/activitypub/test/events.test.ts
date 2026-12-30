@@ -441,6 +441,10 @@ describe('lifecycle listeners', () => {
       return result;
     }) as any);
 
+    // The installed delivery listener looks up every emitted id. Unstubbed, that
+    // query can outlive the test and abort the process inside sqlite3.
+    sandbox.stub(ActivityPubOutboxMessageEntity, 'findByPk').resolves(null);
+
     handlers = new ActivityPubEventHandlers(service, calendarInterface, { publishJob: async () => {} } as any);
     handlers.install(eventBus);
     emitted = [];
@@ -493,6 +497,21 @@ describe('lifecycle listeners', () => {
 
       expect(emitted).toEqual([]);
     });
+  });
+
+  // A deleted event has no stored row, so the check that stops a Create or
+  // Update must never stop a Delete.
+  it.each([
+    ['with outboxIds', { outboxIds: ['row-1', 'row-2'] }, 0],
+    ['without outboxIds', {}, 1],
+  ])('eventDeleted %s, still delivers when the event is gone', async (_name, ids, recordings) => {
+    storedStateStub.resolves(null);
+    service.recordEventDeleted.resolves(['row-1', 'row-2']);
+
+    await emitAndAwaitDispatch(eventBus, handlers, 'eventDeleted', { calendar, event, ...ids });
+
+    expect(service.recordEventDeleted.callCount).toBe(recordings);
+    expect(emittedIds()).toEqual(['row-1', 'row-2']);
   });
 
   describe.each(EXISTENCE_CHECKED)('%s', (eventName) => {

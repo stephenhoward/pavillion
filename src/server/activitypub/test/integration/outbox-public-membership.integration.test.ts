@@ -99,12 +99,16 @@ describe('Public-outbox membership', () => {
       accountsInterface = new AccountsInterface(eventBus, configurationInterface, new SetupInterface(), new EmailInterface());
       calendarInterface = new CalendarInterface(eventBus, accountsInterface, configurationInterface);
       apInterface = new ActivityPubInterface(eventBus, calendarInterface, accountsInterface);
-      // Constructed, not installed: the test calls each handler itself.
+      // Installed on a bus of their own with the listeners removed: the test
+      // calls each handler itself, and the rows they emit are not delivered.
       handlers = new ActivityPubEventHandlers(
         apInterface,
         calendarInterface,
         { publishJob: async () => {} } as unknown as HousekeepingInterface,
       );
+      const silentBus = new EventEmitter();
+      handlers.install(silentBus);
+      silentBus.removeAllListeners();
     });
 
     it('writes every Create, Update, Delete and share of a local event as public', async () => {

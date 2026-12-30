@@ -66,22 +66,18 @@ describe('EventLifecyclePublisherService', () => {
   });
 
   describe.each(METHODS)('%s', (method) => {
-    it('writes nothing and returns [] for an event of another calendar', async () => {
-      event.calendarId = uuidv4();
+    it.each([
+      ['an event of another calendar', uuidv4()],
+      ['a remote event', null],
+    ])('logs the ids, writes nothing and returns [] for %s', async (_name, eventCalendarId) => {
+      event.calendarId = eventCalendarId;
 
       expect(await publisher[method](calendar, event, tx)).toEqual([]);
 
       expect(findOrCreate.called).toBe(false);
       expect(save.called).toBe(false);
-    });
-
-    it('writes nothing and returns [] for a remote event', async () => {
-      event.calendarId = null;
-
-      expect(await publisher[method](calendar, event, tx)).toEqual([]);
-
-      expect(findOrCreate.called).toBe(false);
-      expect(save.called).toBe(false);
+      expect(warnMock).toHaveBeenCalledTimes(1);
+      expect(warnMock.mock.calls[0][0]).toEqual({ eventId: event.id, calendarId: calendar.id, eventCalendarId });
     });
 
     it('takes the actor from the calendar, whatever the event carries', async () => {

@@ -29,7 +29,7 @@ const logger = createLogger('activitypub');
  * pass its current status and audience.
  *
  * An event that does not belong to the given calendar is not ours to publish:
- * nothing is written and the result is empty. The actor comes from the
+ * a warning is logged, nothing is written and the result is empty. The actor comes from the
  * calendar alone, never from the event.
  */
 export default class EventLifecyclePublisherService {
@@ -50,7 +50,7 @@ export default class EventLifecyclePublisherService {
    * @returns The ids of the outbox rows written, in order
    */
   async recordEventCreated(calendar: Calendar, event: CalendarEvent, tx: Transaction): Promise<string[]> {
-    if (event.calendarId !== calendar.id) {
+    if (!this.ownsEvent(calendar, event)) {
       return [];
     }
     const actorUrl = ActivityPubActor.actorUrl(calendar);
@@ -99,7 +99,7 @@ export default class EventLifecyclePublisherService {
    * @returns The ids of the outbox rows written, in order
    */
   async recordEventUpdated(calendar: Calendar, event: CalendarEvent, tx: Transaction): Promise<string[]> {
-    if (event.calendarId !== calendar.id) {
+    if (!this.ownsEvent(calendar, event)) {
       return [];
     }
     const actorUrl = ActivityPubActor.actorUrl(calendar);
@@ -120,7 +120,7 @@ export default class EventLifecyclePublisherService {
    * @returns The ids of the outbox rows written, in order
    */
   async recordEventDeleted(calendar: Calendar, event: CalendarEvent, tx: Transaction): Promise<string[]> {
-    if (event.calendarId !== calendar.id) {
+    if (!this.ownsEvent(calendar, event)) {
       return [];
     }
     const actorUrl = ActivityPubActor.actorUrl(calendar);
@@ -129,6 +129,21 @@ export default class EventLifecyclePublisherService {
       new DeleteActivity(actorUrl, EventObject.eventUrl(calendar, event)),
       new DeleteActivity(actorUrl, NoteObject.noteUrl(calendar, event)),
     ]);
+  }
+
+  /**
+   * Whether the event belongs to the calendar. A mismatch is a caller's
+   * mistake that the empty result would otherwise hide, so it is logged.
+   */
+  private ownsEvent(calendar: Calendar, event: CalendarEvent): boolean {
+    if (event.calendarId === calendar.id) {
+      return true;
+    }
+    logger.warn(
+      { eventId: event.id, calendarId: calendar.id, eventCalendarId: event.calendarId },
+      '[ActivityPub] Event does not belong to the calendar given; not recording its lifecycle activities',
+    );
+    return false;
   }
 
   /**

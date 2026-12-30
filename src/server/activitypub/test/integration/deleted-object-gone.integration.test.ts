@@ -63,6 +63,11 @@ describe('Deleted object IRIs answer 410 Gone', () => {
       calendarInterface,
       { publishJob: async () => {} } as unknown as HousekeepingInterface,
     );
+    // The handlers need a bus to emit on; without listeners the Delete rows
+    // stay unprocessed.
+    const silentBus = new EventEmitter();
+    handlers.install(silentBus);
+    silentBus.removeAllListeners();
     routes = new ActivityPubServerRoutes(apInterface, calendarInterface);
 
     owner = await accountsInterface.registerNewAccount('gone-owner@pavillion.dev') as Account;

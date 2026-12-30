@@ -48,8 +48,13 @@ export interface UnprocessedActivityStats {
  * Each method writes the outbox rows in `tx` and returns their ids in order,
  * or an empty list when the event does not belong to the calendar. Nothing is
  * delivered: after the commit, the ids go out as `outboxIds` on the lifecycle
- * event. The event is federated as passed in, so it must carry the status and
- * audience the transaction leaves stored. A failed write rejects.
+ * event. A failed write rejects.
+ *
+ * The event is federated as passed in. For a create or an update it must carry
+ * the status and audience the transaction leaves stored: read them in `tx`
+ * under a row lock on the event that is held to commit, because a plain
+ * re-read can go stale before the commit. A delete passes the event as it
+ * stood before the delete.
  */
 export interface EventLifecycleRecorder {
   recordEventCreated(calendar: Calendar, event: CalendarEvent, tx: Transaction): Promise<string[]>;

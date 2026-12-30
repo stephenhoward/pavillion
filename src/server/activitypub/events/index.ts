@@ -74,8 +74,8 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
   private calendarActorService: CalendarActorService;
   private housekeepingInterface: HousekeepingInterface;
   private calendarInterface: CalendarInterface;
-  /** The bus the handlers are installed on; null until {@link install}. */
-  private eventBus: EventEmitter | null = null;
+  /** The bus the handlers are installed on; set by {@link install}. */
+  private eventBus!: EventEmitter;
 
   /**
    * @param housekeepingInterface Cross-domain handle used to publish
@@ -314,7 +314,7 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
     const ids = outboxIds ?? await db.transaction(record);
 
     for (const id of ids) {
-      this.eventBus?.emit('outboxMessageAdded', { id });
+      this.eventBus.emit('outboxMessageAdded', { id });
     }
   }
 

@@ -1188,7 +1188,8 @@ class ProcessInboxService {
       // this calendar, so the event is not ingested again while this
       // calendar's auto-repost still runs:
       //   - On the local in-process dispatch path (`trustLocalOrigin`), the
-      //     EventObjectEntity is written by handleEventCreated BEFORE the
+      //     EventObjectEntity is written by
+      //     EventLifecyclePublisherService.recordEventCreated BEFORE the
       //     outbox fans the Create out to same-instance followers. Local
       //     originals federate as Create(Event) (Announce is reserved for
       //     reposts), so this is where their followers' cascade is driven.
@@ -1549,8 +1550,8 @@ class ProcessInboxService {
     // emits `eventUpdated` with `calendar: null` (which the outbox handler
     // returns from early), and `processDeleteEvent` makes no bus emission.
     // The paired Note Update/Delete propagation for locally-owned events lives
-    // in the outbox event handlers (handleEventUpdated/handleEventDeleted) and
-    // is covered by sibling pv-l35p.2.
+    // in EventLifecyclePublisherService (recordEventUpdated/recordEventDeleted)
+    // and is covered by sibling pv-l35p.2.
     if (event && event.calendarId !== null) {
       const repostedPayload: ActivityPubEventRepostedPayload = {
         eventId: event.id,
