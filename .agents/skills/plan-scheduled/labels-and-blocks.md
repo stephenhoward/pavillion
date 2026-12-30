@@ -19,7 +19,7 @@ rows, and each script accepts only its own labels as a write target.
 | Label | Meaning | Set by |
 |---|---|---|
 | `spec:drafted` | Description, design and acceptance written; advisors reviewed (or none applied — then without `advised`). Waiting for the maintainer to approve or revise. | this mode |
-| `spec:blocked` | Drafting or revising was refused in whole or part, an advisor still requested changes after one refinement, a revise reached an already-decomposed root, or decomposition missed its gate three times. Waiting for the maintainer, who restarts it by setting a label, never by removing one: `spec:approved` if its notes hold a Planned hierarchy heading (the approved pass resumes it), otherwise `spec:revise` with a note. | this mode |
+| `spec:blocked` | Drafting or revising was refused in whole or part, an advisor still requested changes after one refinement, a revise reached an already-decomposed root, decomposition missed its gate three times, or a fix-route root needs more than one pull request. Waiting for the maintainer, who restarts it by setting a label, never by removing one: `spec:approved` if its notes hold a Planned hierarchy heading (the approved pass resumes it), otherwise `spec:revise` with a note. Exception: a stopped fix-route root needs a new Planned hierarchy block with a row per leaf before `spec:approved`, or it stops again (the `route:fix` paragraph below). | this mode |
 | `spec:revise` | The maintainer sent the spec back with a note in the notes field. The next run re-drafts it and ends it on an *Outcome labels* row (`spec:drafted`, or `spec:blocked` on a refusal). | maintainer only |
 | `spec:approved` | The maintainer approved the spec. The next run decomposes it. | maintainer only |
 | `spec:decomposing` | Decomposition or analysis is in progress, or was interrupted. The next run completes it rather than starting over. | this mode |
@@ -36,6 +36,30 @@ the build labels travel with are written and parsed only by
 (`formatBuildState`, `formatStallBlock` and `parseBuildState` in
 `scripts/lib/build.ts`); `build.ts build-state <root>` prints a root's last
 block as JSON.
+
+`route:fix` is not a state label and no pass writes or removes it: the
+maintainer, or tooling outside this repo, sets it on a root whose approval is
+its design review. A **sweep-owned fix root** is a root (no parent) that is
+open, carries `route:fix` and `spec:ready`, has no child of any status and no
+open `blocks` dependency. The label has three readers:
+
+- the approved pass (approved-pass.md) analyses a childless `route:fix` root
+  as a single bead, whatever the sizing check says;
+- the build lanes ([`build-scheduled`](../build-scheduled/SKILL.md)) skip a
+  sweep-owned fix root;
+- the fix tier of `/clear-backlog --scheduled` ships a sweep-owned fix root,
+  subject to that tier's own checks.
+
+`/clear-backlog` Phase 0b is the one writer of `needs-human` on fix-route
+beads, when a fix's pull request closes unmerged.
+
+A fix-route root the approved pass stopped for needing more than one pull
+request is decomposed by hand: the maintainer appends a new
+`## Planned hierarchy` block with a row per leaf (approved-pass.md, *Plan*
+step 2), then sets `spec:approved`, and the approved pass creates any child
+that does not exist yet. Setting `spec:approved` alone repeats the
+single-bead analysis, because the last block is still the `- none` line, and
+the revise pass refuses `spec:revise` on any root with that heading.
 
 ## Outcome labels
 
