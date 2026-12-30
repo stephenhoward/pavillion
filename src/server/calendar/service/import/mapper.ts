@@ -49,8 +49,8 @@ export const MAX_EXTERNAL_UID_LENGTH = 512;
 export const MAX_LOCATION_LENGTH = 1024;
 /**
  * Max skipped dates (EXDATEs, stored as exclusion schedules) kept per event.
- * The one limit for every way an event arrives: written by an author, received
- * from a federated peer, or imported here.
+ * This is the shared limit for the author, peer and import paths: a path that
+ * applies it imports it from here rather than declaring another.
  */
 export const MAX_EXDATES_PER_EVENT = 1000;
 

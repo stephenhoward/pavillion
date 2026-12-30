@@ -623,11 +623,18 @@ describe('ICS mapper: mapVEvent', () => {
       return exdate;
     }
 
-    it('keeps the first 1,000 distinct EXDATEs and logs one warn with only the UID length and dropped count', async () => {
+    it('keeps the first 1,000 distinct EXDATEs in feed order and logs one warn with only the UID length and dropped count', async () => {
       const { default: logger } = await import('@/server/common/helper/logger');
       const warnSpy = sandbox.spy(logger, 'warn');
       const uid = 'private-uid@example.com';
-      const exdate = makeDailyExdates(1003);
+      // Latest date first, so feed order and date order differ.
+      const feed = Object.entries(makeDailyExdates(1003)).reverse();
+      const exdate: Record<string, DateWithTimeZone> = {};
+      for (const [iso, date] of feed) {
+        // Both of node-ical's keys, so the dropped dates are repeated too.
+        exdate[iso.slice(0, 10)] = date;
+        exdate[iso] = date;
+      }
 
       const out = mapVEvent({
         vevent: makeVEvent({ uid, exdate: exdate as unknown as VEvent['exdate'] }),
@@ -636,7 +643,7 @@ describe('ICS mapper: mapVEvent', () => {
 
       expect(MAX_EXDATES_PER_EVENT).toBe(1000);
       expect(out.exclusions.map((e) => e.startDate!.toUTC().toISO()))
-        .toEqual(Object.keys(exdate).slice(0, 1000));
+        .toEqual(feed.slice(0, 1000).map(([iso]) => iso));
       expect(warnSpy.callCount).toBe(1);
       expect(warnSpy.firstCall.args).toEqual([
         { externalUidLength: uid.length, dropped: 3 },
