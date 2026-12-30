@@ -1,6 +1,6 @@
 import axios from 'axios';
 import { Calendar, DefaultDateRange } from '@/common/model/calendar';
-import { CalendarEvent } from '@/common/model/events';
+import { CalendarEvent, type EventAudience } from '@/common/model/events';
 import { CalendarEditor } from '@/common/model/calendar_editor';
 import { CalendarInfo } from '@/common/model/calendar_info';
 import { WidgetConfig } from '@/common/model/widget_config';
@@ -473,6 +473,7 @@ export default class CalendarService {
       defaultDateRange?: DefaultDateRange;
       defaultEventImageId?: string | null;
       listed?: boolean;
+      defaultEventAudience?: EventAudience;
       content?: Record<string, { name?: string; description?: string; imageAlt?: string } | null>;
     },
   ): Promise<Calendar> {

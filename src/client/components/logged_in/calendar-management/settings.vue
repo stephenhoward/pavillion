@@ -97,6 +97,17 @@
           </select>
         </div>
 
+        <!-- Default audience for new events. The group's legend is the card's heading. -->
+        <div class="setting-card">
+          <AudienceRadioGroup
+            v-model="state.defaultEventAudience"
+            :legend="t('default_audience_label')"
+            heading-class="setting-label"
+            aria-describedby="defaultAudience-help"
+          />
+          <p id="defaultAudience-help" class="input-description">{{ t('default_audience_help') }}</p>
+        </div>
+
         <!--
           Listed on the instance's calendar list (/discover).
 
@@ -310,6 +321,7 @@ import iso6391 from 'iso-639-1-dir';
 import { languageDisplayName } from '@/common/i18n/language-names';
 import { Calendar, CalendarContent, DEFAULT_DATE_RANGES } from '@/common/model/calendar';
 import type { DefaultDateRange } from '@/common/model/calendar';
+import type { EventAudience } from '@/common/model/events';
 import type { Media } from '@/common/model/media';
 import type { FundingGatedFeature } from '@/common/model/funding-plan';
 import { ValidationError } from '@/common/exceptions/base';
@@ -321,6 +333,7 @@ import { useUnsavedChanges } from '@/client/composables/useUnsavedChanges';
 import LoadingMessage from '@/client/components/common/loading_message.vue';
 import ModalLayout from '@/client/components/common/modal.vue';
 import PillButton from '@/client/components/common/pill-button.vue';
+import AudienceRadioGroup from '@/client/components/common/audience-radio-group.vue';
 import ImageUpload from '@/client/components/common/media/image-upload.vue';
 import EventImage from '@/client/components/common/media/event-image.vue';
 import ImageAltEditor from '@/client/components/common/media/ImageAltEditor.vue';
@@ -386,6 +399,8 @@ const state = reactive<{
   defaultDateRange: DefaultDateRange | '';
   /** Whether the calendar appears on the instance's public calendar list. */
   listed: boolean;
+  /** The audience a new event on this calendar starts on. */
+  defaultEventAudience: EventAudience;
   /** The default image as staged here; `defaultEventImageId` is what Save sends. */
   defaultEventImage: Media | null;
   defaultEventImageId: string | null;
@@ -403,6 +418,7 @@ const state = reactive<{
   success: '',
   defaultDateRange: '',
   listed: true,
+  defaultEventAudience: 'open',
   defaultEventImage: null,
   defaultEventImageId: null,
   uploadPreviewUrl: null,
@@ -534,6 +550,7 @@ const loadSettings = async () => {
       localCalendar.value = calendar.clone();
       state.defaultDateRange = calendar.defaultDateRange || '';
       state.listed = calendar.listed;
+      state.defaultEventAudience = calendar.defaultEventAudience;
       state.defaultEventImage = calendar.defaultEventImage || null;
       state.defaultEventImageId = calendar.defaultEventImage?.id ?? null;
 
@@ -609,6 +626,7 @@ type SettingsState = {
   content: Record<string, SettingsContent | null>;
   defaultDateRange: DefaultDateRange | '';
   listed: boolean;
+  defaultEventAudience: EventAudience;
   defaultEventImageId: string | null;
 };
 
@@ -621,6 +639,7 @@ const currentSettingsState = (): SettingsState => ({
   content: buildContentPayload(),
   defaultDateRange: state.defaultDateRange,
   listed: state.listed,
+  defaultEventAudience: state.defaultEventAudience,
   defaultEventImageId: state.defaultEventImageId,
 });
 
@@ -649,6 +668,7 @@ const settingsSnapshot = (s: SettingsState): string => {
     content,
     defaultDateRange: s.defaultDateRange,
     listed: s.listed,
+    defaultEventAudience: s.defaultEventAudience,
     defaultEventImageId: s.defaultEventImageId,
   });
 };
@@ -760,7 +780,7 @@ const saveErrorText = computed(() => {
  * Save the screen's settings.
  *
  * Content is always sent: the server replaces `imageAlt` rather than patching
- * it, so every language travels on every Save. The other three settings are
+ * it, so every language travels on every Save. The other settings are
  * sent only when they differ from what was last saved, which keeps a date
  * range the owner never chose from being sent — while it is unset the public
  * site falls back to the instance default.
@@ -795,6 +815,9 @@ const saveSettings = async () => {
   }
   if (sent.listed !== saved.listed) {
     payload.listed = sent.listed;
+  }
+  if (sent.defaultEventAudience !== saved.defaultEventAudience) {
+    payload.defaultEventAudience = sent.defaultEventAudience;
   }
   if (sent.defaultEventImageId !== saved.defaultEventImageId) {
     payload.defaultEventImageId = sent.defaultEventImageId;
@@ -959,11 +982,22 @@ onMounted(() => {
   }
 }
 
-.setting-label {
+// :deep() reaches the heading AudienceRadioGroup renders from its headingClass.
+.setting-label,
+.setting-card :deep(.audience-radio-group .setting-label) {
   font-size: 1rem;
   font-weight: 500;
   color: var(--pav-text-primary);
-  margin: 0 0 var(--pav-space-2) 0;
+  margin: 0;
+}
+
+// Not for the group's heading, which its legend spaces.
+.setting-label {
+  margin-block-end: var(--pav-space-2);
+}
+
+.audience-radio-group + .input-description {
+  margin: var(--pav-space-2) 0 0;
 }
 
 .setting-checkbox-row {
