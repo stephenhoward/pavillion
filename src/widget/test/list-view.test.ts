@@ -1,5 +1,5 @@
 /**
- * Tests for the widget list view's event-detail links.
+ * Tests for the widget list view's event-detail links and audience badge.
  *
  * The link's calendar comes from the route the list is rendered under, not
  * from the widget store: the router guard updates the store's calendar before
@@ -15,6 +15,8 @@ import i18next from 'i18next';
 import I18NextVue from 'i18next-vue';
 import { DateTime } from 'luxon';
 
+import type { EventAudience } from '@/common/model/events';
+import { uiResources } from '@/common/ui/locales';
 import { INSTANCE_SLUG_PATTERN } from '@/common/utils/instance-slug';
 import ListView from '@/widget/components/list-view.vue';
 import { useWidgetStore } from '@/widget/stores/widgetStore';
@@ -34,7 +36,7 @@ function buildRouter() {
  * A list instance satisfying day grouping, the site EventCard and
  * formatInstanceSlug.
  */
-function buildInstance() {
+function buildInstance({ audience = 'open' }: { audience?: EventAudience } = {}) {
   const start = DateTime.fromISO('2026-01-06T18:00:00.000Z', { zone: 'utc' });
   return {
     id: '1',
@@ -56,6 +58,7 @@ function buildInstance() {
       isRecurring: false,
       repostStatus: 'none',
       sourceCalendar: null,
+      audience,
     },
   };
 }
@@ -64,6 +67,7 @@ beforeAll(async () => {
   if (!i18next.isInitialized) {
     await i18next.init({ lng: 'en', resources: { en: { system: {} } } });
   }
+  i18next.addResourceBundle('en', 'ui', uiResources.en.ui, true, true);
 });
 
 describe('widget list view detail links', () => {
@@ -102,6 +106,25 @@ describe('widget list view detail links', () => {
     const href = wrapper.find('ul.day-events a[href*="/events/"]').attributes('href')!;
     const query = new URL(href, 'http://widget.test').searchParams;
     expect(Object.fromEntries(query)).toEqual({ colorMode: 'dark', accentColor: '#77bb41', lang: 'es' });
+    wrapper.unmount();
+  });
+});
+
+describe('widget list view audience badge', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+  });
+
+  it('labels a not-open event in the list', async () => {
+    const router = buildRouter();
+    await router.push('/widget/shown_cal');
+    usePublicCalendarStore().allEvents = [buildInstance({ audience: 'not_open' })] as any;
+
+    const wrapper = mount(ListView, {
+      global: { plugins: [[I18NextVue, { i18next }], router] },
+    });
+
+    expect(wrapper.find('ul.day-events .audience-badge').text()).toBe('Not open to the public');
     wrapper.unmount();
   });
 });

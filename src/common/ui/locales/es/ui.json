@@ -12,6 +12,9 @@
   "no_events_this_week": "No hay eventos esta semana",
   "no_events_this_month": "No hay eventos este mes",
   "loading": "Cargando...",
+  "audience": {
+    "not_open_badge": "No abierto al público"
+  },
   "share_link": {
     "share_button": "Compartir",
     "copy_link_button": "Copiar enlace",

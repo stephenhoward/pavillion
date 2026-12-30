@@ -17,6 +17,7 @@
  * - Remote source calendar links open in new tab.
  * - Cancelled badge renders when instance.isCancelled is true; hidden otherwise.
  * - Card receives a cancelled de-emphasis class when instance.isCancelled is true.
+ * - Audience badge renders in the card content for a not-open event; hidden otherwise.
  * - Image alt text describes the image actually shown: the event's own alt for
  *   the event's media, the calendar's alt for the calendar default image, and
  *   '' (decorative) otherwise. The event name is never used as alt text.
@@ -36,6 +37,7 @@ import { CalendarEvent } from '@/common/model/events';
 import CalendarEventInstance from '@/common/model/event_instance';
 import { EventLocationSpace, EventLocationSpaceContent } from '@/common/model/location';
 import { INSTANCE_SLUG_PATTERN } from '@/common/utils/instance-slug';
+import { uiResources } from '@/common/ui/locales';
 
 // ---------------------------------------------------------------------------
 // Mocks — declared before component import
@@ -93,6 +95,7 @@ function makeEvent(overrides: Record<string, any> = {}): CalendarEvent {
     categories: overrides.categories ?? [],
     isRecurring: overrides.isRecurring ?? false,
     repostStatus: overrides.repostStatus ?? 'none',
+    audience: overrides.audience ?? 'open',
     sourceCalendar: overrides.sourceCalendar ?? null,
     series: null,
   };
@@ -252,6 +255,7 @@ beforeAll(async () => {
   else {
     i18next.addResourceBundle('en', 'system', systemBundle, true, true);
   }
+  i18next.addResourceBundle('en', 'ui', uiResources.en.ui, true, true);
 });
 
 // ---------------------------------------------------------------------------
@@ -718,6 +722,36 @@ describe('EventCard', () => {
       const wrapper = await mountEventCard(instance);
 
       expect(wrapper.find('.source-calendar-pill').exists()).toBe(false);
+      wrapper.unmount();
+    });
+  });
+
+  describe('audience badge', () => {
+    it('should render the badge in the card content for a not-open event', async () => {
+      const instance = makeInstance(makeEvent({ audience: 'not_open' }), '2026-07-15T19:00:00');
+      const wrapper = await mountEventCard(instance);
+
+      expect(wrapper.findAll('.audience-badge')).toHaveLength(1);
+      expect(wrapper.find('.card-content .audience-badge').text()).toBe('Not open to the public');
+      wrapper.unmount();
+    });
+
+    it('should not render the badge for an open event', async () => {
+      const instance = makeInstance(makeEvent({ audience: 'open' }), '2026-07-15T19:00:00');
+      const wrapper = await mountEventCard(instance);
+
+      expect(wrapper.find('.audience-badge').exists()).toBe(false);
+      expect(wrapper.text()).not.toContain('Not open to the public');
+      wrapper.unmount();
+    });
+
+    it('should render both badges for a cancelled, not-open event', async () => {
+      const event = makeEvent({ audience: 'not_open' });
+      const instance = makeInstance(event, '2026-07-15T19:00:00', undefined, { isCancelled: true });
+      const wrapper = await mountEventCard(instance);
+
+      expect(wrapper.find('.card-image .cancelled-badge').exists()).toBe(true);
+      expect(wrapper.find('.card-content .audience-badge').exists()).toBe(true);
       wrapper.unmount();
     });
   });

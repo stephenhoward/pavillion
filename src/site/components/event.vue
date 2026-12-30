@@ -12,6 +12,7 @@ import NotFound from './not-found.vue';
 import EventImage from './event-image.vue';
 import ReportEvent from './report-event.vue';
 import LinkifiedText from './LinkifiedText.vue';
+import EventAudienceBadge from '@/common/ui/components/EventAudienceBadge.vue';
 import ShareLink from '@/common/ui/components/ShareLink.vue';
 import { useLocale } from '@/site/composables/useLocale';
 import { useViewerEditsCalendar } from '@/site/composables/useViewerEditsCalendar';
@@ -283,6 +284,9 @@ function closeReportModal() {
         <span>{{ t('event_cancelled') }}</span>
       </div>
 
+      <!-- Audience badge -->
+      <EventAudienceBadge class="audience-badge" :audience="state.event.audience" />
+
       <!-- Source calendar pill -->
       <a
         v-if="sourceCalendar"
@@ -516,6 +520,18 @@ function closeReportModal() {
   font-size: $public-font-size-sm;
   margin-bottom: $public-space-md;
   margin-inline-end: $public-space-sm;
+}
+
+// ================================================================
+// AUDIENCE BADGE
+// ================================================================
+
+// Top-aligned: the icon badges beside it take their baseline from the icon,
+// so baseline alignment would set this text-only pill lower than them.
+.audience-badge {
+  margin-block-end: $public-space-md;
+  margin-inline-end: $public-space-sm;
+  vertical-align: top;
 }
 
 // ================================================================

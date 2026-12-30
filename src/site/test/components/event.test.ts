@@ -18,6 +18,7 @@
  * - Source calendar pill renders for reposted events with sourceCalendar data.
  * - Source calendar pill does NOT render when sourceCalendar is null.
  * - Cancelled badge renders for a cancelled event and not for a scheduled one.
+ * - Audience badge renders for a not-open event, with or without categories, and not for an open one.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises, VueWrapper } from '@vue/test-utils';
@@ -26,7 +27,8 @@ import { createMemoryHistory, createRouter, Router, RouteRecordRaw } from 'vue-r
 import { createPinia } from 'pinia';
 import I18NextVue from 'i18next-vue';
 import i18next from 'i18next';
-import type { EventStatus } from '@/common/model/events';
+import { uiResources } from '@/common/ui/locales';
+import type { EventAudience, EventStatus } from '@/common/model/events';
 
 // ---------------------------------------------------------------------------
 // Mocks — declared before component import
@@ -85,6 +87,9 @@ let mockSourceCalendar: {
 // Mutable event status so tests can inject a cancelled event
 let mockStatus: EventStatus = 'scheduled';
 
+// Mutable audience so tests can inject an event that is not open to the public
+let mockAudience: EventAudience = 'open';
+
 // Mutable externalUrl / urlPrompt so tests can inject external CTA data
 // Report-control gating (viewer-edits lookup)
 let mockRepostStatus: 'none' | 'manual' | 'auto' = 'none';
@@ -135,6 +140,7 @@ vi.mock('@/site/service/calendar', () => {
             sourceCalendar: mockSourceCalendar,
             repostStatus: mockRepostStatus,
             status: mockStatus,
+            audience: mockAudience,
             externalUrl: mockExternalUrl,
             urlPrompt: mockUrlPrompt,
           }),
@@ -343,6 +349,7 @@ beforeAll(async () => {
   else {
     i18next.addResourceBundle('en', 'system', resources, true, true);
   }
+  i18next.addResourceBundle('en', 'ui', uiResources.en.ui, true, true);
 });
 
 // ---------------------------------------------------------------------------
@@ -1300,6 +1307,61 @@ describe('event cancelled badge', () => {
 
     expect(wrapper.find('.event-title').exists()).toBe(true);
     expect(wrapper.find('.cancelled-badge').exists()).toBe(false);
+  });
+});
+
+describe('event audience badge', () => {
+  let wrapper: VueWrapper;
+
+  beforeEach(() => {
+    mockLocalizedPath.mockReset();
+    mockCurrentLocale.value = 'en';
+  });
+
+  afterEach(() => {
+    wrapper?.unmount();
+    mockAudience = 'open';
+    mockStatus = 'scheduled';
+    mockCategories = [];
+  });
+
+  it('should show the badge for a not-open event with no categories', async () => {
+    mockAudience = 'not_open';
+
+    wrapper = await mountEvent('/test_calendar/events/evt-1', (path) => path);
+
+    expect(wrapper.find('.categories-section').exists()).toBe(false);
+    expect(wrapper.find('.audience-badge').text()).toBe('Not open to the public');
+  });
+
+  it('should show the badge outside the category list for a not-open event with categories', async () => {
+    mockAudience = 'not_open';
+    mockCategories = [makeCategoryObject('cat-1', { en: 'Music' })];
+
+    wrapper = await mountEvent('/test_calendar/events/evt-1', (path) => path);
+
+    expect(wrapper.find('.categories-section').exists()).toBe(true);
+    expect(wrapper.findAll('.audience-badge')).toHaveLength(1);
+    expect(wrapper.find('.categories-section .audience-badge').exists()).toBe(false);
+  });
+
+  it('should show both badges above the title, cancelled first, for a cancelled, not-open event', async () => {
+    mockAudience = 'not_open';
+    mockStatus = 'cancelled';
+
+    wrapper = await mountEvent('/test_calendar/events/evt-1', (path) => path);
+
+    const order = wrapper.findAll('.cancelled-badge, .audience-badge, h1')
+      .map(el => el.classes().find(name => /^(cancelled-badge|audience-badge|event-title)$/.test(name)));
+    expect(order).toEqual(['cancelled-badge', 'audience-badge', 'event-title']);
+  });
+
+  it('should show no badge for an open event', async () => {
+    wrapper = await mountEvent('/test_calendar/events/evt-1', (path) => path);
+
+    expect(wrapper.find('.event-title').exists()).toBe(true);
+    expect(wrapper.find('.audience-badge').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('Not open to the public');
   });
 });
 
