@@ -174,13 +174,15 @@ pavillion_backup_offsite_enabled == 1 unless (time() - pavillion_backup_offsite_
 
 This alert fires when the off-host copy is on and no copy has succeeded in the last three days, including when none has ever succeeded. Three days suits the default nightly backup; if yours runs less often, raise the number. The alert also fires between turning the off-host copy on and the first successful copy. Run `./scripts/backup.sh create` to make that first copy right away.
 
+The alert can fire only while `pavillion_backup_offsite_enabled` exists. After you turn the off-host copy on and apply the settings to the worker, check that this series appears. If it doesn't, see [Things that trip people up](#things-that-trip-people-up).
+
 If the off-host copy is turned off by accident, say by a lost `.env` line, `pavillion_backup_offsite_enabled` disappears and this alert goes silent. Add a companion check:
 
 ```promql
 absent(pavillion_backup_offsite_enabled)
 ```
 
-It also fires when the scrape itself fails, so if both alerts arrive, fix the scrape first. If you turn the off-host copy off on purpose, remove this check.
+It also fires when the scrape itself fails, so if this check and the `up` alert fire together, fix the scrape first. If you turn the off-host copy off on purpose, remove this check.
 
 ### Exposing the metrics on purpose
 
@@ -249,7 +251,7 @@ Whichever route you choose, glance at your proxy's access log for that path now 
 
 **You turned the off-host copy on, but its series are missing.** The **Off-host copy** card in the admin panel is missing too. Look at `docker compose logs worker | grep 'Off-host'`:
 
-- **There's no `Off-host backup copy enabled` line.** This is the likelier cause: the settings never reached the worker. Run `docker compose up -d worker` to apply them (`docker compose restart` doesn't), then follow [Check the setup](./backups#check-the-setup).
+- **There's no `Off-host backup copy` line at all.** This is the likelier cause: the settings never reached the worker. Run `docker compose up -d --force-recreate worker`, which applies them whether you set them in `.env` or in `config/local.yaml`, then follow [Check the setup](./backups#check-the-setup).
 - **There's an `Off-host copy state not recorded` line.** The settings arrived, but the worker couldn't save its state to the database. Copies may still be running. Once the database is healthy, run `docker compose restart worker` to try again.
 
 If neither fits, the app may be unable to read the state from the database. The series and the card return when it can.
