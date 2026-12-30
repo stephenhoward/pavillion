@@ -324,9 +324,11 @@ class EventService {
   }
 
   /**
-   * The lifecycle recorder. Every local write calls this before it writes
-   * anything, so a process wired without a recorder fails instead of changing
-   * an event that peers would never hear about.
+   * The lifecycle recorder. Creating, editing, deleting, cancelling or
+   * restoring a local event calls this before it writes anything, so a process
+   * wired without a recorder fails instead of changing an event that peers
+   * would never hear about. Cancelling or restoring a single date does not
+   * call it.
    */
   private requireLifecycleRecorder(): EventLifecycleRecorder {
     if (!this.eventLifecycleRecorder) {
@@ -2883,7 +2885,9 @@ class EventService {
     await db.transaction(async (transaction) => {
       // The lock the destroy below needs, taken first: NO_KEY_UPDATE would let
       // another transaction add a child row meanwhile, and the two could
-      // deadlock when this one came to delete the event.
+      // deadlock when this one came to delete the event. A writer that locks
+      // child rows first (category replacement, instance rebuild) can still
+      // deadlock with this; PostgreSQL then aborts one of the two.
       Object.assign(event, await this.lockStoredState(eventId, transaction, Transaction.LOCK.UPDATE));
 
       // Delete related records in correct order to satisfy foreign key constraints

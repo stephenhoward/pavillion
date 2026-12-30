@@ -56,6 +56,9 @@ import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
 import EventRoutes from '@/server/calendar/api/v1/events';
 import CalendarInterface from '@/server/calendar/interface';
 import { EventContentEntity, EventEntity, EventScheduleEntity } from '@/server/calendar/entity/event';
+import { EventCategoryAssignmentEntity } from '@/server/calendar/entity/event_category_assignment';
+import { EventCategoryEntity } from '@/server/calendar/entity/event_category';
+import { EventInstanceEntity } from '@/server/calendar/entity/event_instance';
 import { ImportSourceEntity } from '@/server/calendar/entity/import_source';
 import { MediaEntity } from '@/server/media/entity/media';
 import ConfigurationInterface from '@/server/configuration/interface';
@@ -159,6 +162,22 @@ describe('A local event change and its outbox rows are written together', () => 
     return event;
   }
 
+  /**
+   * Gives an event one instance and one category. No listener builds instances
+   * here, so without this a rollback check would compare empty lists.
+   */
+  async function addInstanceAndCategory(event: CalendarEvent): Promise<void> {
+    await EventInstanceEntity.create({
+      id: uuidv4(),
+      event_id: event.id,
+      calendar_id: calendar.id,
+      start_time: new Date('2030-06-01T18:00:00Z'),
+      end_time: new Date('2030-06-01T19:00:00Z'),
+    });
+    const category = await EventCategoryEntity.create({ id: uuidv4(), calendar_id: calendar.id });
+    await EventCategoryAssignmentEntity.create({ id: uuidv4(), event_id: event.id, category_id: category.id });
+  }
+
   const objectId = (message: Message): string => typeof message.object === 'string' ? message.object : message.object.id;
 
   /** The messages stored in the outbox about an event, its Event activity before its Note. */
@@ -176,6 +195,8 @@ describe('A local event change and its outbox rows are written together', () => 
       event: plain(await EventEntity.findAll({ where: { id: eventId } })),
       content: plain(await EventContentEntity.findAll({ where, order: [['id', 'ASC']] })),
       schedules: plain(await EventScheduleEntity.findAll({ where, order: [['id', 'ASC']] })),
+      instances: plain(await EventInstanceEntity.findAll({ where, order: [['id', 'ASC']] })),
+      categories: plain(await EventCategoryAssignmentEntity.findAll({ where, order: [['id', 'ASC']] })),
       objects: plain(await EventObjectEntity.findAll({ where })),
     };
   }
@@ -335,6 +356,7 @@ describe('A local event change and its outbox rows are written together', () => 
 
     it.each(CHANGES)('$change: the event stays as it was, with no row and no emit', async ({ prepare, make }) => {
       const event = await prepare();
+      await addInstanceAndCategory(event);
       const before = await snapshot(event.id);
       failOutboxInsert(2);
 
@@ -369,6 +391,7 @@ describe('A local event change and its outbox rows are written together', () => 
 
     it('the delete route answers a generic 500, and neither it nor the log carries the activity or the content', async () => {
       const event = await existingEvent({ content: { en: { name: 'Unlisted Supper', description: 'Behind the bakery' } } });
+      await addInstanceAndCategory(event);
       const before = await snapshot(event.id);
       failOutboxInsert(2);
       const app = express();
@@ -510,6 +533,8 @@ describe('A local event change and its outbox rows are written together', () => 
 
       expect(await EventEntity.findByPk(eventId)).toBeNull();
       expect(await ActivityPubOutboxMessageEntity.count()).toBe(0);
+      await afterCommitEmits();
+      expect(emitted.map(({ name }) => name)).toContain('eventCreated');
       expect(emitted.filter(({ payload }) => payload.calendar !== null || payload.outboxIds !== undefined)).toEqual([]);
     });
   });

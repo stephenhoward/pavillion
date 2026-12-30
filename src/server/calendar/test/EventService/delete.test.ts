@@ -14,7 +14,6 @@ import { EventCategoryAssignmentEntity } from '../../entity/event_category_assig
 import { CalendarMemberEntity } from '../../entity/calendar_member';
 import { EventNotFoundError, InsufficientCalendarPermissionsError, CalendarNotFoundError } from '@/common/exceptions/calendar';
 import db from '@/server/common/entity/db';
-import { waitFor } from '@/server/common/test/helpers/emit-and-settle';
 import { silentLifecycleRecorder } from '@/server/calendar/test/helpers/lifecycle-recorder';
 
 describe('EventService.deleteEvent', () => {
@@ -98,7 +97,7 @@ describe('EventService.deleteEvent', () => {
     expect(transactionStub.calledOnce).toBe(true);
 
     // Verify event bus emission uses camelCase name and correct payload
-    await waitFor(() => eventBusEmitSpy.called);
+    await new Promise(resolve => setImmediate(resolve));
     expect(eventBusEmitSpy.calledOnce).toBe(true);
     expect(eventBusEmitSpy.firstCall.args[0]).toBe('eventDeleted');
     const payload = eventBusEmitSpy.firstCall.args[1];
@@ -106,7 +105,7 @@ describe('EventService.deleteEvent', () => {
     expect(payload.event).toEqual(mockEventEntity.toModel());
   });
 
-  it('locks the event for deletion before it deletes anything', async () => {
+  it('should lock the event for deletion before it deletes anything', async () => {
     const account = new Account('account-123', 'test@example.com', 'test@example.com');
     const eventId = '11111111-1111-4111-8111-111111111111';
     const findByPk = sandbox.stub(EventEntity, 'findByPk')

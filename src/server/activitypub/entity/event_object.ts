@@ -31,9 +31,9 @@ import db from '@/server/common/entity/db';
  * or wrote it. Consumers must not treat the column as proof of identity.
  *
  * Lifecycle: the row exists before the event is dispatched anywhere. Local
- * events get their row in the eventCreated handler (see
- * src/server/activitypub/events/index.ts) before any outbox dispatch; remote
- * events get theirs at inbox-ingest time. The dispatch path reads
+ * events get their row from EventLifecyclePublisherService.recordEventCreated,
+ * before their outbox rows are written; remote events get theirs at
+ * inbox-ingest time. The dispatch path reads
  * attributed_to for attribution and loop-guard checks, so a missing row is
  * never a valid state for a dispatched event — do not treat EventObjectEntity
  * as present only for federated inbox events.

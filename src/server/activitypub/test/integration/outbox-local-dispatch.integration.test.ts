@@ -378,7 +378,7 @@ describe('Outbox Local Dispatch (cross-hop remote follower regression)', () => {
   });
 
   it('emits paired Create(Event) + Create(Note) rows in A outbox with matching public addressing', async () => {
-    // Paired-emission contract (pv-2p29.5): handleEventCreated queues a
+    // Paired-emission contract (pv-2p29.5): creating an event queues a
     // Create(Event) with the full embedded Event object (Pavillion-native and
     // FEP-8a8e event-platform consumers — Mobilizon/Gancio) AND a Create(Note)
     // (Mastodon-class peer rendering). Announce is reserved for reposts. Both
@@ -401,26 +401,22 @@ describe('Outbox Local Dispatch (cross-hop remote follower regression)', () => {
     const publicCollection = 'https://www.w3.org/ns/activitystreams#Public';
     const followersCollection = `${actorUrlA}/followers`;
 
-    // Poll until both the Create(Event) and the Create(Note) are queued.
-    // handleEventCreated awaits the two addToOutbox calls sequentially, so
-    // observing the second row guarantees the first is also present. Each
-    // filter is scoped to this event's specific Event/Note IRI so prior
-    // tests in this file (which also create events on A) cannot accidentally
-    // satisfy the assertion.
+    // Both rows commit with the event, so their presence says nothing about
+    // the eventCreated listener. Only that listener starts their delivery, so
+    // once both are processed it has run, and a second pair it wrongly
+    // recorded would be counted below. The filter is scoped to this event's
+    // Event and Note IRIs because other tests here also create events on A.
     await waitFor(
       async () => {
         const messages = await ActivityPubOutboxMessageEntity.findAll({
           where: { calendar_id: calendarA.id },
         });
-        const createEvent = messages.find(
-          m => m.type === 'Create' && (m.message as any)?.object?.type === 'Event' && (m.message as any)?.object?.id === eventUrl,
+        const creates = messages.filter(
+          m => m.type === 'Create' && [eventUrl, noteUrl].includes((m.message as any)?.object?.id),
         );
-        const createNote = messages.find(
-          m => m.type === 'Create' && (m.message as any)?.object?.type === 'Note' && (m.message as any)?.object?.id === noteUrl,
-        );
-        return createEvent && createNote ? { createEvent, createNote } : null;
+        return creates.length >= 2 && creates.every(m => m.processed_time !== null);
       },
-      { label: 'paired Create(Event) + Create(Note) rows in A outbox' },
+      { label: 'delivery of the paired Create(Event) + Create(Note) rows in A outbox' },
     );
 
     const aOutboxMessages = await ActivityPubOutboxMessageEntity.findAll({

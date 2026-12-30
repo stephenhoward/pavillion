@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import sinon from 'sinon';
 import { EventEmitter } from 'events';
-import type { Transaction } from 'sequelize';
+import { Transaction } from 'sequelize';
 
 const { errorMock } = vi.hoisted(() => ({ errorMock: vi.fn() }));
 
@@ -46,6 +46,8 @@ describe('EventService lifecycle recording', () => {
   let recorder: sinon.SinonStubbedInstance<EventLifecyclePublisherService>;
   let openTransaction: sinon.SinonStub;
   let writes: sinon.SinonStub[];
+  let findByPk: sinon.SinonStub;
+  let storedStatus: string;
 
   const CHANGES = [
     {
@@ -57,6 +59,13 @@ describe('EventService lifecycle recording', () => {
     { change: 'edit', method: 'recordEventUpdated' as const, make: () => service.updateEvent(account, EVENT_ID, {}) },
     { change: 'delete', method: 'recordEventDeleted' as const, make: () => service.deleteEvent(account, EVENT_ID) },
     { change: 'cancel', method: 'recordEventUpdated' as const, make: () => service.cancelEvent(account, EVENT_ID) },
+    {
+      change: 'restore', method: 'recordEventUpdated' as const,
+      make: () => {
+        storedStatus = 'cancelled';
+        return service.restoreEvent(account, EVENT_ID);
+      },
+    },
   ];
 
   beforeEach(() => {
@@ -69,8 +78,9 @@ describe('EventService lifecycle recording', () => {
     sandbox.stub(service['calendarService'], 'userCanModifyCalendar').resolves(true);
     openTransaction = sandbox.stub(db, 'transaction').callsFake((async (run: (t: Transaction) => unknown) => run(tx)) as never);
 
-    const stored = () => EventEntity.build({ id: EVENT_ID, calendar_id: CALENDAR_ID });
-    sandbox.stub(EventEntity, 'findByPk').callsFake(async () => stored());
+    storedStatus = 'scheduled';
+    const stored = () => EventEntity.build({ id: EVENT_ID, calendar_id: CALENDAR_ID, status: storedStatus });
+    findByPk = sandbox.stub(EventEntity, 'findByPk').callsFake(async () => stored());
     sandbox.stub(EventEntity, 'findOne').callsFake(async () => stored());
     sandbox.stub(EventImportOriginEntity, 'findOne').resolves(null);
     sandbox.stub(EventScheduleEntity, 'findAll').resolves([]);
@@ -110,7 +120,7 @@ describe('EventService lifecycle recording', () => {
     expect(writeCount()).toBe(writesWhenRecorded);
   });
 
-  it('records in the caller\'s transaction when it is given one', async () => {
+  it('locks and records in the caller\'s transaction when it is given one', async () => {
     service.setEventLifecycleRecorder(recorder);
     recorder.recordEventCreated.resolves([]);
     recorder.recordEventUpdated.resolves([]);
@@ -121,6 +131,10 @@ describe('EventService lifecycle recording', () => {
 
     expect(recorder.recordEventCreated.firstCall.args[2]).toBe(callersTx);
     expect(recorder.recordEventUpdated.firstCall.args[2]).toBe(callersTx);
+    const lockingReads = findByPk.getCalls().map(call => call.args[1]).filter(options => options?.lock);
+    expect(lockingReads).toHaveLength(1);
+    expect(lockingReads[0].lock).toBe(Transaction.LOCK.NO_KEY_UPDATE);
+    expect(lockingReads[0].transaction).toBe(callersTx);
     expect(openTransaction.callCount).toBe(0);
   });
 

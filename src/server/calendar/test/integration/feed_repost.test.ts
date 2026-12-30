@@ -53,7 +53,6 @@ describe('Feed includes reposts from followed local calendars (pv-ru1j)', () => 
     calendarInterface = new CalendarInterface(eventBus, accountsInterface, configurationInterface);
     calendarInterface.setEventLifecycleRecorder(silentLifecycleRecorder);
     eventService = new EventService(eventBus);
-    eventService.setEventLifecycleRecorder(silentLifecycleRecorder);
     const accountService = new AccountService(eventBus, configurationInterface, setupInterface);
 
     // Create three accounts with calendars

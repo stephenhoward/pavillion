@@ -1,9 +1,10 @@
 import type { EventLifecycleRecorder } from '@/server/activitypub/interface';
 
 /**
- * A lifecycle recorder that records nothing, for tests that write local events
- * but are not about federation. EventService refuses a local write without a
- * recorder.
+ * A lifecycle recorder that records nothing, for tests that change local events
+ * but are not about federation. Without a recorder, EventService refuses to
+ * create, edit, delete, cancel or restore a local event; single-date changes
+ * do not need one.
  *
  * Pass it to `setEventLifecycleRecorder`, or spread it into the partial object
  * a test gives `setActivityPubInterface`, which also sets the recorder. A test

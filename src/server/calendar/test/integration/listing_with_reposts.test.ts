@@ -72,7 +72,6 @@ describe('Listing union for reposted events (pv-hr72.4)', () => {
 
     eventBus = new EventEmitter();
     calendarInterface = new CalendarInterface(eventBus);
-    calendarInterface.setEventLifecycleRecorder(silentLifecycleRecorder);
 
     // Minimal AP interface stub. listEventInstancesForCalendar fans into:
     //   - EventService.listEventIdsForCalendar -> getSharedEventStatusMap

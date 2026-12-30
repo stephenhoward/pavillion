@@ -38,7 +38,6 @@ import SetupInterface from '@/server/setup/interface';
 import ActivityPubInterface from '@/server/activitypub/interface';
 import ActivityPubEventHandlers from '@/server/activitypub/events';
 import CalendarActorService from '@/server/activitypub/service/calendar_actor';
-import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
 // Test-only cross-domain import: the image cases wire the real Media domain.
 import MediaDomain from '@/server/media';
 import { DispatchTally } from '@/server/common/helper/emit-after-tx';
@@ -852,6 +851,8 @@ describe('SyncService integration', () => {
     });
 
     it('a clean two-event import returns 0 after both handlers finished, one emission per event', async () => {
+      const emitSpy = sandbox.spy(apBus, 'emit');
+
       const { source, run } = await apCalendarInterface.createImportSourceFromFile(
         testAccount, apCalendar.id, icsFile(['clean-a@example.test', 'clean-b@example.test']), 'clean.ics',
       );
@@ -861,11 +862,12 @@ describe('SyncService integration', () => {
       expect(beginSpy.callCount).toBe(2);
       expect(dispatchIncompleteWarnings()).toHaveLength(0);
 
-      // The import returned only after its listeners settled, so both events'
-      // ActivityPub objects already exist — no polling.
-      const origins = await EventImportOriginEntity.findAll({ where: { import_source_id: source.id } });
-      expect(origins).toHaveLength(2);
-      expect(await EventObjectEntity.count({ where: { event_id: origins.map((o) => o.event_id) } })).toBe(2);
+      expect(await EventImportOriginEntity.count({ where: { import_source_id: source.id } })).toBe(2);
+
+      // Only the eventCreated listeners start delivery, one emit for each
+      // event's Create(Event) and Create(Note). All four have already fired,
+      // with no polling, so the import returned after its listeners settled.
+      expect(emitSpy.getCalls().filter((call) => call.args[0] === 'outboxMessageAdded')).toHaveLength(4);
     });
 
     it('a file whose VEVENT carries STATUS:CANCELLED imports a scheduled event', async () => {
