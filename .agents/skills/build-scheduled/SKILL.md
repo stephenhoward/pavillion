@@ -62,7 +62,11 @@ none to resume, the highest-priority `spec:ready` root starts, earliest
 ready among equals. Time ready is a label-event time when bd supplies one,
 else the root's last `## Spec state` line (written by the planner's
 `spec:ready` write), else its `updated_at`; the selection and the gate
-reading name the pick's priority and which source its time came from.
+reading name the pick's priority and which source its time came from. An open
+`spec:ready` root that carries `route:fix`, has no child of any status and no
+open `blocks` dependency is skipped as `fix route: the backlog sweep ships it`
+(the `route:fix` paragraph in
+[`labels-and-blocks.md`](../plan-scheduled/labels-and-blocks.md)).
 
 **Parked.** A `spec:building` root is parked when no unfinished chain can
 build its next leaf and at least one waits on something only the maintainer
