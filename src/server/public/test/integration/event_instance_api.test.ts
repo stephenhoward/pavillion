@@ -2,12 +2,14 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import request from 'supertest';
 import { EventEmitter } from 'events';
 import { DateTime } from 'luxon';
+import { v4 as uuidv4 } from 'uuid';
 
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 import AccountService from '@/server/accounts/service/account';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
-import { EventEntity } from '@/server/calendar/entity/event';
+import { formatInstanceSlug } from '@/common/utils/instance-slug';
+import { EventContentEntity, EventEntity, EventScheduleEntity } from '@/server/calendar/entity/event';
 import { EventInstanceEntity } from '@/server/calendar/entity/event_instance';
 
 /**
@@ -225,6 +227,46 @@ describe('GET /api/public/v1/events/:eventId/instances/:startTime', () => {
       },
     });
     expect(after).not.toBeNull();
+  });
+
+  describe('a daily series on another server\'s copy that began in 1900 and ends in 9999', () => {
+    // The latest year parseInstanceSlug admits.
+    const probe = DateTime.utc(DateTime.utc().year + 10, 6, 15, 10);
+    const slug = formatInstanceSlug(probe);
+    const eventId = uuidv4();
+
+    beforeAll(async () => {
+      await EventEntity.create({ id: eventId, calendar_id: null, event_source_url: `https://peer.example/events/${eventId}` });
+      await EventContentEntity.create({ id: uuidv4(), event_id: eventId, language: 'en', name: 'Far Until', description: '' });
+      await EventScheduleEntity.create({
+        id: uuidv4(),
+        event_id: eventId,
+        timezone: 'UTC',
+        start_date: new Date('1900-01-01T10:00:00Z'),
+        end_date: new Date('9999-12-30T00:00:00Z'),
+        frequency: 'daily',
+        interval: 1,
+        count: 0,
+        is_exclusion: false,
+      });
+    });
+
+    it('answers ?sameDayAs= with the occurrence', async () => {
+      const response = await request(env.app)
+        .get(`/api/public/v1/events/${eventId}`)
+        .query({ sameDayAs: slug });
+
+      expect(response.status).toBe(200);
+      expect(DateTime.fromISO(response.body.sameDayOccurrenceStart).toMillis()).toBe(probe.toMillis());
+    });
+
+    it('answers the dated instance route with the occurrence', async () => {
+      const response = await request(env.app)
+        .get(`/api/public/v1/events/${eventId}/instances/${slug}`);
+
+      expect(response.status).toBe(200);
+      expect(DateTime.fromISO(response.body.start).toMillis()).toBe(probe.toMillis());
+    });
   });
 
   it('concurrent misses for the same slug produce exactly one DB row', async () => {
