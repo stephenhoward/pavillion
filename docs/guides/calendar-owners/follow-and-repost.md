@@ -39,7 +39,7 @@ Click <Btn>Follow</Btn>. Once the source server accepts the request (usually imm
 To disconnect entirely, find the row in the **Following** tab and click <Btn>Unfollow</Btn>. This removes their events from your feed and forgets any auto-repost rules you chose.
 
 ::: tip <Lightbulb /> A note on the optional category-matching step.
-Right after a successful connection, a second step in the dialog offers to match the source calendar's categories to your own — *their* `Live Music` to *your* `Concerts`, for example. Setting these up now means any event you repost from this calendar — by hand or by rule — lands in the right category on yours without re-tagging. Saving matching rules also updates the events you have already reposted from this calendar, so it's okay if the first batch of events repost before you finish this step. You can skip the step and configure it later from the **Match categories** link on the calendar's row in your Following tab; the category-matching guide covers the details.
+Right after a successful connection, a second step in the dialog offers to match the source calendar's categories to your own — *their* `Live Music` to *your* `Concerts`, for example. Setting these up now means any event you repost from this calendar — by hand or by rule — lands in the right category on yours without re-tagging. Saving matching rules also updates the events you have already reposted from this calendar, so it's okay if the first batch of events repost before you finish this step. You can skip the step and configure it later from the **Category mappings** link on the calendar's row in your Following tab; the category-matching guide covers the details.
 :::
 
 ## What lands in your feed
@@ -96,15 +96,17 @@ The <Btn>Inbox</Btn> in the main navigation tells you when a calendar follows yo
 
 ### Remove and block a follower
 
-Follows are accepted automatically, so a calendar or a person you don't want can start following yours without asking. To end that, open **Feed > Followers**, find the follower and click <Btn>Remove and block</Btn>. The calendar's owner and its editors can all do this.
+Follows are accepted automatically, so a calendar or a person you don't want can start following yours without asking. To end that, open **Feed > Followers**, find the follower, click <Btn>Remove and block</Btn>, and confirm. The calendar's owner, its editors and an instance administrator can all do this.
 
-The follow ends, and the follower is told that it was removed. If it tries to follow your calendar again, it is refused, and told so, until you undo the block.
+The follow ends, and the follower is told that it was removed. If it tries to follow your calendar again while the block is in place, it is refused, and told so.
 
-The block covers following only. Your public page stays open to everyone, and a calendar that already reposted one of your events keeps that event and still receives your changes to it. The block also names a single follower: the same person can follow you from another calendar or account. If the trouble comes from a whole server, ask your instance's administrator, who can block the server.
+The block covers following only. Your public page stays open to everyone, and a calendar that already reposted one of your events can keep listing it. If that calendar is on another instance, its copy may go out of date, because your later changes may no longer reach it. That includes cancelling or deleting the event, so if a cancellation matters to its visitors, message its owner.
 
-To undo a block, find the follower under **Removed followers** on the same tab and click <Btn>Undo</Btn>. The follower can then follow your calendar again, but the old follow isn't restored, so they have to follow you again themselves.
+A block names a single follower, and the same person can follow you from another calendar or account. If the trouble comes from a whole instance, ask your own instance's administrator, who can block that instance.
 
-The **Removed followers** list keeps the follower's address until you undo the block or the calendar is deleted. Undoing takes the address off that list only. Your instance's stored records of its exchanges with other servers can still contain it.
+To undo a block, find the follower under **Removed followers** on the same tab and click <Btn>Undo</Btn>. This doesn't bring the old follow back. The follower can follow your calendar again, unless your instance's administrator has blocked it too.
+
+The **Removed followers** list keeps the follower's address until the block is undone. Your instance's records of its exchanges with other servers can still contain the address after that.
 
 ## Aggregation vs. curation: a framing decision
 

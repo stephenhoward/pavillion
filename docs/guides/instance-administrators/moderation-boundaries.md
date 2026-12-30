@@ -20,21 +20,19 @@ Open **Settings → Instance → Federation**, click <Btn>Manage Blocked Instanc
 
 The actor's current follows on your instance end, and it is told. Any later attempt to follow is refused. Calendar owners don't see your block in their own **Removed followers** list, so tell the owners whose calendars lose a follower.
 
-To undo the block, click <Btn>Unblock</Btn> beside the actor. It can follow calendars on your instance again, but the follows that the block ended are not restored. A block that a calendar made for itself stays in force.
+To undo the block, click <Btn>Unblock</Btn> beside the actor and confirm. The actor can then follow calendars on your instance again, except any calendar that has blocked it separately. The follows that your block ended are not restored.
 
 ### Choose between this and an instance block
 
-The same page has a **Block New Instance** form, which does something much broader:
+The quick test: is the problem one follower, or the instance it comes from? For one follower, use **Blocked from following**. For a whole instance, use the **Block New Instance** form on the same page. It also cuts off every other calendar on that instance, including ones your calendar owners follow.
 
 | | **Blocked from following** | Instance block |
 |---|---|---|
-| Who it applies to | One calendar or person | Everyone on a domain and its subdomains |
-| What it stops | Following calendars on your instance | Following, and sending events to or receiving events from your instance |
-| What still arrives | The actor's other activity, and everything from the rest of its server | Nothing from that domain |
-
-Because the first block covers following only, a blocked calendar that already reposted an event from your instance still receives changes to that event.
-
-The quick test: is the problem one follower, or the server it comes from? For one follower, use **Blocked from following**. An instance block also cuts off every other calendar on that server, including ones your calendar owners follow.
+| Who it applies to | One calendar or person | A whole domain, even if you enter [one of its subdomains](./federation-policy) |
+| What it stops | Following calendars on your instance | Following calendars on your instance, and events sent in either direction |
+| Follows already in place | They end, and the actor is told | They stay on record, and the instance isn't told |
+| What still arrives | The actor's other activity, and everything from the rest of its instance | Nothing that instance sends to your calendars |
+| Events it already reposted from yours | It can keep listing them, but its copy may go out of date | The same |
 
 ## Planned scope
 
