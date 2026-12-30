@@ -19,7 +19,13 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  (e: 'policy-change', followId: string, autoRepostOriginals: boolean, autoRepostReposts: boolean): void;
+  (
+    e: 'policy-change',
+    followId: string,
+    autoRepostOriginals: boolean,
+    autoRepostReposts: boolean,
+    autoRepostNotOpen: boolean,
+  ): void;
   (e: 'unfollow', followId: string): void;
 }>();
 
@@ -43,13 +49,18 @@ const localCalendarName = computed(() => {
 const localCalendarUrlName = computed(() => calendarStore.getCalendarById(props.follow.calendarId)?.urlName ?? null);
 
 const handleOriginalsToggle = (value: boolean) => {
-  // If turning off originals, also turn off reposts
+  // Turning off originals also turns off reposts. The not-open choice is kept,
+  // so it is restored when originals is turned back on.
   const newReposts = value ? props.follow.autoRepostReposts : false;
-  emit('policy-change', props.follow.id, value, newReposts);
+  emit('policy-change', props.follow.id, value, newReposts, props.follow.autoRepostNotOpen);
+};
+
+const handleNotOpenToggle = (value: boolean) => {
+  emit('policy-change', props.follow.id, props.follow.autoRepostOriginals, props.follow.autoRepostReposts, value);
 };
 
 const handleRepostsToggle = (value: boolean) => {
-  emit('policy-change', props.follow.id, props.follow.autoRepostOriginals, value);
+  emit('policy-change', props.follow.id, props.follow.autoRepostOriginals, value, props.follow.autoRepostNotOpen);
 };
 
 const handleUnfollow = () => {
@@ -79,6 +90,14 @@ const handleUnfollow = () => {
           :label="t('auto_repost_originals')"
           :help-text="t('auto_repost_originals_help')"
           @update:model-value="handleOriginalsToggle"
+        />
+
+        <ToggleSwitch
+          v-if="follow.autoRepostOriginals"
+          :id="`auto-repost-not-open-${follow.id}`"
+          :model-value="follow.autoRepostNotOpen"
+          :label="t('auto_repost_not_open')"
+          @update:model-value="handleNotOpenToggle"
         />
 
         <ToggleSwitch

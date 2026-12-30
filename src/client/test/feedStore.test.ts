@@ -60,7 +60,7 @@ describe('FeedStore', () => {
 
     it('should clear cached data when setSelectedCalendar is called', () => {
       feedStore.follows = [
-        { id: 'follow-1', calendarActorId: 'remote@example.com', calendarActorUuid: '', calendarId: 'cal-1', autoRepostOriginals: false, autoRepostReposts: false },
+        { id: 'follow-1', calendarActorId: 'remote@example.com', calendarActorUuid: '', calendarId: 'cal-1', autoRepostOriginals: false, autoRepostReposts: false, autoRepostNotOpen: false },
       ];
       feedStore.events = [
         { id: 'event-1', title: 'Test Event', repostStatus: 'none' },
@@ -78,8 +78,8 @@ describe('FeedStore', () => {
   describe('clearFeedData action', () => {
     it('should clear all feed state when data is populated', () => {
       feedStore.follows = [
-        { id: 'follow-1', calendarActorId: 'remote@example.com', calendarActorUuid: '', calendarId: 'cal-1', autoRepostOriginals: true, autoRepostReposts: false },
-        { id: 'follow-2', calendarActorId: 'remote2@example.com', calendarActorUuid: '', calendarId: 'cal-1', autoRepostOriginals: false, autoRepostReposts: true },
+        { id: 'follow-1', calendarActorId: 'remote@example.com', calendarActorUuid: '', calendarId: 'cal-1', autoRepostOriginals: true, autoRepostReposts: false, autoRepostNotOpen: false },
+        { id: 'follow-2', calendarActorId: 'remote2@example.com', calendarActorUuid: '', calendarId: 'cal-1', autoRepostOriginals: false, autoRepostReposts: true, autoRepostNotOpen: false },
       ];
       feedStore.followers = [
         { id: 'follower-1', calendarActorId: 'follower1@example.com' },
@@ -123,8 +123,8 @@ describe('FeedStore', () => {
   describe('mutation actions', () => {
     it('should set follows via setFollows', () => {
       const follows = [
-        { id: 'follow-1', calendarActorId: 'remote1@example.com', calendarActorUuid: 'uuid-1', calendarId: 'cal-1', autoRepostOriginals: false, autoRepostReposts: false },
-        { id: 'follow-2', calendarActorId: 'remote2@example.com', calendarActorUuid: 'uuid-2', calendarId: 'cal-1', autoRepostOriginals: true, autoRepostReposts: true },
+        { id: 'follow-1', calendarActorId: 'remote1@example.com', calendarActorUuid: 'uuid-1', calendarId: 'cal-1', autoRepostOriginals: false, autoRepostReposts: false, autoRepostNotOpen: false },
+        { id: 'follow-2', calendarActorId: 'remote2@example.com', calendarActorUuid: 'uuid-2', calendarId: 'cal-1', autoRepostOriginals: true, autoRepostReposts: true, autoRepostNotOpen: false },
       ];
 
       feedStore.setFollows(follows);

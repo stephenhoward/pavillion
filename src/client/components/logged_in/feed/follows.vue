@@ -20,9 +20,14 @@ const addModalTriggerRef = ref<HTMLElement | null>(null);
 
 const follows = computed(() => feedStore.follows);
 
-const handlePolicyChange = async (followId: string, autoRepostOriginals: boolean, autoRepostReposts: boolean) => {
+const handlePolicyChange = async (
+  followId: string,
+  autoRepostOriginals: boolean,
+  autoRepostReposts: boolean,
+  autoRepostNotOpen: boolean,
+) => {
   try {
-    await updateFollowPolicy(followId, autoRepostOriginals, autoRepostReposts);
+    await updateFollowPolicy(followId, autoRepostOriginals, autoRepostReposts, autoRepostNotOpen);
   }
   catch (error) {
     console.error('Error updating follow policy:', error);

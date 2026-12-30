@@ -71,6 +71,7 @@ describe('Following Tab', () => {
               loading: 'Loading follows...',
               auto_repost_originals: 'Auto-repost original events',
               auto_repost_originals_help: 'Automatically share events posted by this calendar',
+              auto_repost_not_open: 'Also repost events that are not open to the public',
               auto_repost_reposts: 'Also auto-repost shared events',
               auto_repost_reposts_help: 'Also share events this calendar has reposted from others',
               unfollow_button: 'Unfollow',
@@ -116,6 +117,7 @@ describe('Following Tab', () => {
         calendarId: 'test-calendar',
         autoRepostOriginals: false,
         autoRepostReposts: false,
+        autoRepostNotOpen: false,
       },
       {
         id: 'follow-2',
@@ -124,6 +126,7 @@ describe('Following Tab', () => {
         calendarId: 'test-calendar',
         autoRepostOriginals: true,
         autoRepostReposts: true,
+        autoRepostNotOpen: false,
       },
     ];
 
@@ -160,6 +163,7 @@ describe('Following Tab', () => {
         calendarId: 'local-cal-id',
         autoRepostOriginals: false,
         autoRepostReposts: false,
+        autoRepostNotOpen: false,
       },
     ];
 
@@ -186,6 +190,7 @@ describe('Following Tab', () => {
         calendarId: 'unknown-calendar-id',
         autoRepostOriginals: false,
         autoRepostReposts: false,
+        autoRepostNotOpen: false,
       },
     ];
 
@@ -211,6 +216,7 @@ describe('Following Tab', () => {
         calendarId: 'test-calendar',
         autoRepostOriginals: false,
         autoRepostReposts: false,
+        autoRepostNotOpen: false,
       },
     ];
 
@@ -230,8 +236,8 @@ describe('Following Tab', () => {
     await toggleButton.trigger('click');
 
     expect(mockUpdateFollowPolicy).toHaveBeenCalledOnce();
-    // Should be called with followId, autoRepostOriginals=true, autoRepostReposts=false
-    expect(mockUpdateFollowPolicy).toHaveBeenCalledWith('follow-1', true, false);
+    // Should be called with followId, autoRepostOriginals=true, autoRepostReposts=false, autoRepostNotOpen=false
+    expect(mockUpdateFollowPolicy).toHaveBeenCalledWith('follow-1', true, false, false);
   });
 
   it('removes calendar from list when unfollow button is clicked', async () => {
@@ -244,6 +250,7 @@ describe('Following Tab', () => {
         calendarId: 'test-calendar',
         autoRepostOriginals: false,
         autoRepostReposts: false,
+        autoRepostNotOpen: false,
       },
     ];
 
@@ -320,7 +327,7 @@ describe('Following Tab', () => {
     expect(wrapper.vm.showAddModal).toBe(false);
   });
 
-  it('shows second toggle only when first toggle is enabled', async () => {
+  it('shows the dependent toggles only when first toggle is enabled', async () => {
     const feedStore = useFeedStore();
     feedStore.follows = [
       {
@@ -330,6 +337,7 @@ describe('Following Tab', () => {
         calendarId: 'test-calendar',
         autoRepostOriginals: false,
         autoRepostReposts: false,
+        autoRepostNotOpen: false,
       },
     ];
 
@@ -350,12 +358,12 @@ describe('Following Tab', () => {
     feedStore.follows[0].autoRepostOriginals = true;
     await wrapper.vm.$nextTick();
 
-    // Now both toggle switches should be visible
+    // Now all three toggle switches should be visible
     toggleSwitches = wrapper.findAll('button[role="switch"]');
-    expect(toggleSwitches).toHaveLength(2);
+    expect(toggleSwitches).toHaveLength(3);
   });
 
-  it('auto-disables second toggle when first toggle is turned off', async () => {
+  it('auto-disables the reposts toggle when first toggle is turned off', async () => {
     const feedStore = useFeedStore();
     feedStore.follows = [
       {
@@ -365,6 +373,7 @@ describe('Following Tab', () => {
         calendarId: 'test-calendar',
         autoRepostOriginals: true,
         autoRepostReposts: true,
+        autoRepostNotOpen: false,
       },
     ];
 
@@ -379,15 +388,44 @@ describe('Following Tab', () => {
       },
     });
 
-    // Both toggles should be visible initially
-    let toggleSwitches = wrapper.findAll('button[role="switch"]');
-    expect(toggleSwitches).toHaveLength(2);
+    // All three toggles should be visible initially
+    const toggleSwitches = wrapper.findAll('button[role="switch"]');
+    expect(toggleSwitches).toHaveLength(3);
 
     // Click the first toggle to turn it off
     await toggleSwitches[0].trigger('click');
 
-    // Should update with both values set to false (turning off originals also turns off reposts)
+    // Turning off originals also turns off reposts
     expect(mockUpdateFollowPolicy).toHaveBeenCalledOnce();
-    expect(mockUpdateFollowPolicy).toHaveBeenCalledWith('follow-1', false, false);
+    expect(mockUpdateFollowPolicy).toHaveBeenCalledWith('follow-1', false, false, false);
+  });
+
+  it('saves all three values when the not-open toggle changes', async () => {
+    useFeedStore().follows = [
+      {
+        id: 'follow-1',
+        calendarActorId: 'calendar@remote.com',
+        calendarActorUuid: 'uuid-1',
+        calendarId: 'test-calendar',
+        autoRepostOriginals: true,
+        autoRepostReposts: false,
+        autoRepostNotOpen: false,
+      },
+    ];
+    mockUpdateFollowPolicy.mockResolvedValue(undefined);
+
+    const wrapper = mount(Follows, {
+      global: {
+        plugins: [pinia, [I18NextVue, { i18next }]],
+        stubs: {
+          AddCalendarModal: true,
+        },
+      },
+    });
+
+    await wrapper.find('#auto-repost-not-open-follow-1').trigger('click');
+
+    expect(mockUpdateFollowPolicy).toHaveBeenCalledOnce();
+    expect(mockUpdateFollowPolicy).toHaveBeenCalledWith('follow-1', true, false, true);
   });
 });

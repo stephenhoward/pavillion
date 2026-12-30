@@ -40,6 +40,7 @@
     "loading": "Chargement des abonnements...",
     "auto_repost_originals": "Repartager automatiquement les événements originaux",
     "auto_repost_originals_help": "Partager automatiquement les événements publiés par ce calendrier",
+    "auto_repost_not_open": "Repartager aussi les événements non ouverts au public",
     "auto_repost_reposts": "Repartager aussi les événements partagés",
     "auto_repost_reposts_help": "Partager aussi les événements que ce calendrier a repartagés depuis d'autres",
     "unfollow_button": "Ne plus suivre",

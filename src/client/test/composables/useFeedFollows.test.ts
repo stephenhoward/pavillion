@@ -13,6 +13,7 @@ const follow = (id: string, calendarActorUuid: string): FollowRelationship => ({
   calendarId: 'cal-a',
   autoRepostOriginals: false,
   autoRepostReposts: false,
+  autoRepostNotOpen: false,
 });
 
 /** A promise plus the function that resolves it, for holding a request in flight. */
@@ -54,6 +55,51 @@ describe('useFeedFollows', () => {
       // follow is found in the reloaded list rather than in the store.
       expect(useFeedStore().follows).toEqual([follow('existing', 'uuid-existing')]);
       expect(result).toBe('uuid-new');
+    });
+  });
+
+  describe('updateFollowPolicy', () => {
+    /** A follow holding the given policy, in the order the composable takes it. */
+    const followWith = (originals: boolean, reposts: boolean, notOpen: boolean): FollowRelationship => ({
+      ...follow('follow-1', 'uuid-1'),
+      autoRepostOriginals: originals,
+      autoRepostReposts: reposts,
+      autoRepostNotOpen: notOpen,
+    });
+
+    it.each([
+      { originals: true, reposts: false, notOpen: true },
+      { originals: true, reposts: true, notOpen: false },
+    ])('shows the new values at once and sends all three ($originals, $reposts, $notOpen)', async ({ originals, reposts, notOpen }) => {
+      const pending = deferred<FollowRelationship>();
+      const update = sandbox.stub(FeedService.prototype, 'updateFollowPolicy').returns(pending.promise);
+      useFeedStore().setFollows([followWith(false, false, false)]);
+
+      const saving = useFeedFollows().updateFollowPolicy('follow-1', originals, reposts, notOpen);
+
+      // The response has not arrived, so this is the optimistic row
+      expect(useFeedStore().follows[0]).toEqual(followWith(originals, reposts, notOpen));
+      expect(update.firstCall.args).toEqual(['follow-1', originals, reposts, notOpen, 'cal-a']);
+
+      // A response that differs from the optimistic row replaces it
+      const saved = { ...followWith(originals, reposts, notOpen), calendarActorId: 'renamed@remote.example' };
+      pending.resolve(saved);
+      await saving;
+      expect(useFeedStore().follows[0]).toEqual(saved);
+    });
+
+    it.each([
+      { before: [false, true, false], attempted: [true, false, true] },
+      { before: [true, true, false], attempted: [false, false, true] },
+    ] as { before: [boolean, boolean, boolean]; attempted: [boolean, boolean, boolean] }[],
+    )('puts all three values back when the save fails (from $before)', async ({ before, attempted }) => {
+      const failure = new Error('save failed');
+      sandbox.stub(FeedService.prototype, 'updateFollowPolicy').rejects(failure);
+      useFeedStore().setFollows([followWith(...before)]);
+
+      await expect(useFeedFollows().updateFollowPolicy('follow-1', ...attempted)).rejects.toBe(failure);
+
+      expect(useFeedStore().follows[0]).toEqual(followWith(...before));
     });
   });
 
