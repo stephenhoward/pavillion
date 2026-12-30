@@ -2,15 +2,18 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import config from 'config';
 import { DateTime } from 'luxon';
 
-// Hoisted logger mock so we can assert on warn calls. The real logger is
+// Hoisted logger mock so we can assert on log calls. The real logger is
 // silent in test mode anyway, so this swap does not affect other tests.
-const { mockWarn } = vi.hoisted(() => ({
+const { mockWarn, mockError, mockInfo, mockDebug } = vi.hoisted(() => ({
   mockWarn: vi.fn(),
+  mockError: vi.fn(),
+  mockInfo: vi.fn(),
+  mockDebug: vi.fn(),
 }));
 
 vi.mock('@/server/common/helper/logger', () => ({
-  default: { child: () => ({ warn: mockWarn, error: vi.fn(), info: vi.fn(), debug: vi.fn() }) },
-  createLogger: () => ({ warn: mockWarn, error: vi.fn(), info: vi.fn(), debug: vi.fn() }),
+  default: { child: () => ({ warn: mockWarn, error: mockError, info: mockInfo, debug: mockDebug }) },
+  createLogger: () => ({ warn: mockWarn, error: mockError, info: mockInfo, debug: mockDebug }),
 }));
 
 import { Calendar, CalendarContent } from '@/common/model/calendar';
@@ -3277,9 +3280,10 @@ describe('EventObject', () => {
     describe('audience', () => {
 
       const label = (audienceType: unknown) => ({ type: 'sc:Audience', 'sc:audienceType': audienceType });
+      const logMocks = [mockWarn, mockError, mockInfo, mockDebug];
 
       beforeEach(() => {
-        mockWarn.mockClear();
+        logMocks.forEach(mock => mock.mockClear());
       });
 
       it.each([
@@ -3313,7 +3317,9 @@ describe('EventObject', () => {
         { name: 'a bare audience string', wire: { audience: 'not_open' } },
       ])('should ignore $name and log nothing', ({ wire }) => {
         expect(EventObject.parseInboundEvent({ name: 'Test', ...wire }).audience).toBe('open');
-        expect(mockWarn).not.toHaveBeenCalled();
+        for (const mock of logMocks) {
+          expect(mock).not.toHaveBeenCalled();
+        }
       });
 
       it.each(['open', 'not_open'] as const)('should read back the %s label this instance emits', (audience) => {

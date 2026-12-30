@@ -28,6 +28,15 @@ import { ActivityPubInboxMessageEntity } from '@/server/activitypub/entity/activ
 import CalendarInterface from '@/server/calendar/interface';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
+import ProcessInboxService from '@/server/activitypub/service/inbox';
+import CreateActivity from '@/server/activitypub/model/action/create';
+
+// Private members these tests stub; a rename fails under `tsc` instead of at runtime.
+type InboxInternals = {
+  isAuthorizedRemoteEditor: ProcessInboxService['isAuthorizedRemoteEditor'];
+  isPersonActorUri: ProcessInboxService['isPersonActorUri'];
+};
+const inboxInternals = (s: ProcessInboxService) => s as unknown as InboxInternals;
 
 const AS_PUBLIC = 'https://www.w3.org/ns/activitystreams#Public';
 const REMOTE_DOMAIN = 'peer.example';
@@ -84,6 +93,7 @@ describe('ActivityPub inbox: stored audience of a new remote event', () => {
   let env: TestEnvironment;
   let account: Account;
   let calendarInterface: CalendarInterface;
+  let inboxService: ProcessInboxService;
   const sandbox: sinon.SinonSandbox = sinon.createSandbox();
 
   beforeAll(async () => {
@@ -92,6 +102,7 @@ describe('ActivityPub inbox: stored audience of a new remote event', () => {
 
     const eventBus = new EventEmitter();
     calendarInterface = new CalendarInterface(eventBus);
+    inboxService = new ProcessInboxService(eventBus, calendarInterface);
     const accountService = new AccountService(eventBus, new ConfigurationInterface(), new SetupInterface());
     account = (await accountService._setupAccount('audience@pavillion.dev', 'testpassword')).account;
   });
@@ -171,5 +182,39 @@ describe('ActivityPub inbox: stored audience of a new remote event', () => {
   it.each(ANNOUNCE_CASES)('stores the first sighting by Announce as $expected: $name', async (testCase) => {
     const stored = await deliver('Announce', testCase);
     expect(stored.audience).toBe(testCase.expected);
+  });
+
+  // The Person-actor classification and the editor-membership lookup are
+  // stubbed; everything downstream of them is real.
+  it.each([
+    { name: 'cc-only as:Public, no label', key: 'equiet', addressing: quiet, envelopeAudience: {}, expected: 'not_open' },
+    { name: 'public in to, not_open only in eventParams', key: 'eparams', addressing: publicTo, envelopeAudience: { audience: 'not_open' }, expected: 'open' },
+  ])('stores a remote editor\'s Create as $expected: $name', async ({ key, addressing, envelopeAudience, expected }) => {
+    const editorUri = 'https://editor.example/users/alice';
+    const eventUrl = `https://editor.example/events/${key}`;
+    const calendar = await calendarInterface.createCalendar(account, `edited${key}`);
+    sandbox.stub(inboxInternals(inboxService), 'isPersonActorUri').resolves(true);
+    sandbox.stub(inboxInternals(inboxService), 'isAuthorizedRemoteEditor').resolves(true);
+
+    const addressed = addressing(`${editorUri}/followers`);
+    await inboxService.processCreateEvent(calendar, CreateActivity.fromObject({
+      type: 'Create',
+      actor: editorUri,
+      ...addressed,
+      object: {
+        type: 'Event',
+        id: eventUrl,
+        name: 'Remote Event',
+        attributedTo: editorUri,
+        ...addressed,
+        eventParams: { content: { en: { name: 'From the envelope' } }, ...envelopeAudience },
+      },
+    })!);
+
+    const stored = await EventEntity.findOne({ where: { event_source_url: eventUrl } });
+    expect(stored, 'event stored').not.toBeNull();
+    // Only a Person actor's event belongs to the receiving calendar.
+    expect(stored!.calendar_id, 'stored as a remote editor\'s event').toBe(calendar.id);
+    expect(stored!.audience).toBe(expected);
   });
 });
