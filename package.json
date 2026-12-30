@@ -88,7 +88,7 @@
     "ipaddr.js": "^2.3.0",
     "iso-639-1-dir": "^3.0.5",
     "isomorphic-dompurify": "^3.11.0",
-    "js-yaml": "^4.1.0",
+    "js-yaml": "^5.0.0",
     "jsonwebtoken": "^9.0.2",
     "lucide-vue-next": "^0.577.0",
     "luxon": "^3.5.0",
