@@ -15,8 +15,10 @@ import { formatInstanceSlug } from '@/common/utils/instance-slug';
  * events in calendar settings, and the public page labels only the event that
  * is not open. Each screen is also scanned with axe in light and in dark.
  *
- * One logged-in page and two events are shared by serial tests: the first test
- * creates the events, and the last cancels the one that is not open. That a
+ * The owner's logged-in page, a signed-out visitor's page and two events are
+ * shared by serial tests: the first test creates the events, and the last
+ * cancels the one that is not open. Public pages are read signed out, because
+ * the badge is for visitors and the event page differs for an owner. That a
  * not-open default is preselected in the editor is a component test.
  *
  * Runs in the Chromium project and, through its testMatch entry, the WebKit
@@ -34,8 +36,9 @@ const NOT_OPEN_HELP = "Still shown on your calendar. Community calendars on Pavi
 
 /*
  * Contrast failures of the brand orange that predate this feature, tracked as
- * pv-jqa4 and excluded by selector, never by disabling color-contrast. Drop
- * each when pv-jqa4 lands.
+ * pv-jqa4 and excluded by selector, never by disabling color-contrast for the
+ * page. exclude() skips every rule on the matched elements, not only contrast,
+ * so nothing else about them is checked either. Drop each when pv-jqa4 lands.
  */
 
 /** The editor's Save button: white on `#F97316`, 2.8:1. */
@@ -54,7 +57,11 @@ const START = DateTime.local().plus({ days: 7 }).set({ hour: 14, minute: 0, seco
 
 let env: TestEnvironment;
 let context: BrowserContext;
+let visitorContext: BrowserContext;
+/** The owner's page, logged in: the editor and settings. */
 let page: Page;
+/** A visitor's page, never logged in: the public pages. */
+let visitor: Page;
 let openEventId: string;
 let notOpenEventId: string;
 
@@ -83,27 +90,27 @@ async function saveEvent(title: string): Promise<string> {
 }
 
 async function openPublicPage(path: string, title: string): Promise<void> {
-  await page.goto(env.baseURL + path);
-  await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible({ timeout: 15000 });
+  await visitor.goto(env.baseURL + path);
+  await expect(visitor.getByRole('heading', { level: 1, name: title })).toBeVisible({ timeout: 15000 });
 }
 
 function badge(text: string): Locator {
-  return page.getByRole('main').getByText(text, { exact: true });
+  return visitor.getByRole('main').getByText(text, { exact: true });
 }
 
 /** Both badges are above the title, cancelled first, and do not overlap. */
 async function expectBadgesApart(): Promise<void> {
-  const cancelled = page.locator('.cancelled-badge');
+  const cancelled = visitor.locator('.cancelled-badge');
   await expect(cancelled).toBeVisible();
   await expect(cancelled).toHaveText('Cancelled');
   await expect(badge(NOT_OPEN)).toBeVisible();
 
   // The audience badge comes straight after the cancelled one in the page.
-  await expect(page.locator('.cancelled-badge + *')).toHaveText(NOT_OPEN);
+  await expect(visitor.locator('.cancelled-badge + *')).toHaveText(NOT_OPEN);
 
   const a = (await cancelled.boundingBox())!;
   const b = (await badge(NOT_OPEN).boundingBox())!;
-  const title = (await page.getByRole('heading', { level: 1 }).boundingBox())!;
+  const title = (await visitor.getByRole('heading', { level: 1 }).boundingBox())!;
   const intersects = a.x < b.x + b.width && b.x < a.x + a.width
     && a.y < b.y + b.height && b.y < a.y + a.height;
   expect(intersects, 'badges overlap').toBe(false);
@@ -114,8 +121,8 @@ async function expectBadgesApart(): Promise<void> {
  * The whole page, less any known failures, has no WCAG 2.1 AA violations,
  * reported as "rule: targets".
  */
-async function expectNoAxeViolations(exclude: string[] = []): Promise<void> {
-  const builder = new AxeBuilder({ page }).withTags(WCAG_TAGS);
+async function expectNoAxeViolations(target: Page, exclude: string[] = []): Promise<void> {
+  const builder = new AxeBuilder({ page: target }).withTags(WCAG_TAGS);
   for (const selector of exclude) {
     builder.exclude(selector);
   }
@@ -129,17 +136,19 @@ test.describe('Event audience at phone width', () => {
   test.beforeAll(async ({ browser }, testInfo) => {
     env = await startTestServer();
     // A context made by hand does not take the project's options, so the
-    // device and this file's viewport are passed on.
+    // device and this file's viewport are passed on to both.
     const { isMobile, hasTouch, userAgent, deviceScaleFactor } = testInfo.project.use;
-    context = await browser.newContext({
-      isMobile, hasTouch, userAgent, deviceScaleFactor, viewport: PHONE,
-    });
+    const device = { isMobile, hasTouch, userAgent, deviceScaleFactor, viewport: PHONE };
+    context = await browser.newContext(device);
     page = await context.newPage();
+    visitorContext = await browser.newContext(device);
+    visitor = await visitorContext.newPage();
     await loginAsAdmin(page, env.baseURL);
   });
 
   test.afterAll(async () => {
     await context?.close();
+    await visitorContext?.close();
     await env?.cleanup();
   });
 
@@ -171,7 +180,7 @@ test.describe('Event audience at phone width', () => {
   test('the public page labels the not-open event and leaves the open one unlabelled', async () => {
     await openPublicPage(eventPath(ADMIN_CALENDAR, notOpenEventId), NOT_OPEN_TITLE);
     await expect(badge(NOT_OPEN)).toBeVisible();
-    await expect(page.locator('.cancelled-badge')).toHaveCount(0);
+    await expect(visitor.locator('.cancelled-badge')).toHaveCount(0);
 
     await openPublicPage(eventPath(ADMIN_CALENDAR, openEventId), OPEN_TITLE);
     await expect(badge(NOT_OPEN)).toHaveCount(0);
@@ -191,27 +200,34 @@ test.describe('Event audience at phone width', () => {
       // it is scanned.
       test.beforeEach(async () => {
         await page.emulateMedia({ colorScheme: theme });
+        await visitor.emulateMedia({ colorScheme: theme });
+      });
+
+      // The pages are shared, so the theme would carry into later tests.
+      test.afterEach(async () => {
+        await page.emulateMedia({ colorScheme: null });
+        await visitor.emulateMedia({ colorScheme: null });
       });
 
       test('the editor has no WCAG violations', async () => {
         await openEditor(`/event/${notOpenEventId}`);
         await expect(audienceQuestion().getByRole('radio', { name: NOT_OPEN, exact: true })).toBeChecked();
         await expectThemedSurface(page, '#event-form', theme);
-        await expectNoAxeViolations([KNOWN_SAVE_BUTTON_CONTRAST, ...KNOWN_SELECTED_TAB_CONTRAST[theme]]);
+        await expectNoAxeViolations(page, [KNOWN_SAVE_BUTTON_CONTRAST, ...KNOWN_SELECTED_TAB_CONTRAST[theme]]);
       });
 
       test('the settings page has no WCAG violations', async () => {
         await page.goto(env.baseURL + calendarLeafPath(ADMIN_CALENDAR, 'general'));
         await expect(page.getByRole('group', { name: 'Who can attend new events?' })).toBeVisible({ timeout: 15000 });
         await expectThemedSurface(page, '.setting-card', theme);
-        await expectNoAxeViolations(KNOWN_SELECTED_TAB_CONTRAST[theme]);
+        await expectNoAxeViolations(page, KNOWN_SELECTED_TAB_CONTRAST[theme]);
       });
 
       test('the public page has no WCAG violations', async () => {
         await openPublicPage(eventPath(ADMIN_CALENDAR, notOpenEventId), NOT_OPEN_TITLE);
         await expect(badge(NOT_OPEN)).toBeVisible();
-        await expectThemedSurface(page, '.audience-badge', theme);
-        await expectNoAxeViolations();
+        await expectThemedSurface(visitor, '.audience-badge', theme);
+        await expectNoAxeViolations(visitor);
       });
     });
   }
@@ -223,10 +239,14 @@ test.describe('Event audience at phone width', () => {
     await sheet.getByRole('button', { name: 'Cancel event' }).click();
     await expect(page.getByTestId('event-status-message')).toHaveText('This event is cancelled.');
 
-    const occurrence = eventPath(ADMIN_CALENDAR, notOpenEventId, formatInstanceSlug(START));
-    for (const path of [occurrence, eventPath(ADMIN_CALENDAR, notOpenEventId)]) {
-      await openPublicPage(path, NOT_OPEN_TITLE);
-      await expectBadgesApart();
-    }
+    const slug = formatInstanceSlug(START);
+    await openPublicPage(eventPath(ADMIN_CALENDAR, notOpenEventId, slug), NOT_OPEN_TITLE);
+    await expectBadgesApart();
+    // A date with no occurrence is replaced by the undated event page, which
+    // shows the same badges; still being on the dated URL rules that out.
+    expect(new URL(visitor.url()).pathname.endsWith(`/${slug}`), visitor.url()).toBe(true);
+
+    await openPublicPage(eventPath(ADMIN_CALENDAR, notOpenEventId), NOT_OPEN_TITLE);
+    await expectBadgesApart();
   });
 });
