@@ -758,6 +758,7 @@ form {
             <div class="section-card">
               <!-- Language Tabs -->
               <LanguageTabSelector
+                ref="contentLangTabs"
                 v-model="currentLanguage"
                 :languages="languages"
                 :errored-tabs="erroredTabs"
@@ -767,6 +768,9 @@ form {
 
               <!-- Event Content Fields (for selected language) -->
               <div
+                :id="contentLangTabs?.panelId(currentLanguage)"
+                role="tabpanel"
+                :aria-labelledby="contentLangTabs?.tabId(currentLanguage)"
                 :dir="iso6391.getDir(currentLanguage) === 'rtl' ? 'rtl' : 'ltr'"
                 class="event-fields translatable-form-fields"
               >
@@ -1326,6 +1330,9 @@ const {
     editorState.event?.dropContent(language);
   },
 });
+
+// Names the content panel after its language tab
+const contentLangTabs = ref(null);
 
 // Error container and sticky header refs for revealing errors
 const errorContainer = ref(null);
