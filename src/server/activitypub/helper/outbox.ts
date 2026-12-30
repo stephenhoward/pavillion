@@ -1,6 +1,6 @@
 import { DateTime } from "luxon";
 import { EventEmitter } from "events";
-import { Op, WhereOptions, literal } from "sequelize";
+import { Op, Transaction, WhereOptions, literal } from "sequelize";
 import { Calendar } from "@/common/model/calendar";
 import { ActivityPubActivity, ActivityPubActor, AS_PUBLIC } from "@/server/activitypub/model/base";
 import { ActivityPubOutboxMessageEntity } from "@/server/activitypub/entity/activitypub";
@@ -120,9 +120,14 @@ export function addressList(value: unknown): string[] {
 }
 
 /**
- * Shared helper for adding messages to the ActivityPub outbox.
- * This ensures that the outboxMessageAdded event is properly emitted
- * so that the outbox processor can handle delivery.
+ * Adds an activity to the ActivityPub outbox. The only writer of `ap_outbox`
+ * (DEC-024).
+ *
+ * Without a transaction the row is saved and `outboxMessageAdded` is emitted,
+ * which starts delivery. With one, the row is saved in that transaction and
+ * nothing is emitted, because the row is not visible to the delivery handler
+ * until commit: the caller must emit `outboxMessageAdded` with the returned id
+ * after the commit.
  *
  * The activity's `actor` field is preserved on the persisted message and
  * used by the outbox worker to resolve the signing key (calendar actor or
@@ -132,12 +137,15 @@ export function addressList(value: unknown): string[] {
  * @param eventBus - The event emitter to notify of new outbox messages
  * @param calendar - The local calendar to anchor the outbox message under
  * @param message - The ActivityPub activity to send
+ * @param tx - Transaction to write the row in; suppresses the emit
+ * @returns The id of the row written
  */
 export async function addToOutbox(
   eventBus: EventEmitter,
   calendar: Calendar,
   message: ActivityPubActivity,
-): Promise<void> {
+  tx?: Transaction,
+): Promise<string> {
   // Persist the SERIALIZED wire form (`toObject()`), not the live activity
   // instance. An embedded ActivityPubObject (EventObject / NoteObject) only
   // renders its full AP/FEP-8a8e representation — startTime, endTime,
@@ -160,8 +168,11 @@ export async function addToOutbox(
     message: serialized,
     is_public: isPublicOutboxActivity(calendar, serialized),
   });
-  await messageEntity.save();
+  await messageEntity.save({ transaction: tx });
 
-  // Emit the event to trigger asynchronous processing
-  eventBus.emit('outboxMessageAdded', message);
+  if (!tx) {
+    // Emit the event to trigger asynchronous processing
+    eventBus.emit('outboxMessageAdded', message);
+  }
+  return message.id;
 }

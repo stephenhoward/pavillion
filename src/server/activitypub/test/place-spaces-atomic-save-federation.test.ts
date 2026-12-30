@@ -1,13 +1,23 @@
 import { EventEmitter } from 'events';
-import { describe, expect, it, beforeEach, afterEach } from 'vitest';
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import sinon from 'sinon';
 import { v4 as uuidv4 } from 'uuid';
 import config from 'config';
+
+const { addToOutboxMock } = vi.hoisted(() => ({ addToOutboxMock: vi.fn() }));
+
+// The activities are captured where they reach the outbox writer, still as live
+// instances, so the wire shape can be compared object to object.
+vi.mock('@/server/activitypub/helper/outbox', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/server/activitypub/helper/outbox')>(),
+  addToOutbox: addToOutboxMock,
+}));
 
 import ActivityPubEventHandlers from '@/server/activitypub/events';
 import { waitFor } from '@/server/common/test/helpers/emit-and-settle';
 import ActivityPubInterface from '@/server/activitypub/interface';
 import CalendarInterface from '@/server/calendar/interface';
+import { ActivityPubOutboxMessageEntity } from '@/server/activitypub/entity/activitypub';
 import UpdateActivity from '@/server/activitypub/model/action/update';
 import { EventObject } from '@/server/activitypub/model/object/event';
 import { Calendar } from '@/common/model/calendar';
@@ -45,6 +55,9 @@ describe('Place+Spaces atomic save: federation regression', () => {
 
   beforeEach(() => {
     sandbox = sinon.createSandbox();
+    addToOutboxMock.mockReset();
+    addToOutboxMock.mockResolvedValue('outbox-row');
+    sandbox.stub(ActivityPubOutboxMessageEntity, 'findByPk').resolves(null);
     eventBus = new EventEmitter();
     service = new ActivityPubInterface(eventBus);
     const calendarInterface = new CalendarInterface(eventBus);
@@ -106,10 +119,6 @@ describe('Place+Spaces atomic save: federation regression', () => {
       spaceId,
     });
 
-    const actorUrl = `https://${domain}/calendars/mycal`;
-    sandbox.stub(service, 'actorUrl').resolves(actorUrl);
-    const addToOutboxStub = sandbox.stub(service, 'addToOutbox').resolves();
-
     // Act — the new atomic-save path, when Place changes a Space, emits one
     // `eventUpdated` per affected event (no new "Place activity" exists per
     // Architectural Decision 6). The handler under test fan-outs that to a
@@ -118,7 +127,7 @@ describe('Place+Spaces atomic save: federation regression', () => {
     // poll for the end-state the assertions below check: both outbox legs
     // enqueued.
     eventBus.emit('eventUpdated', { calendar, event });
-    await waitFor(() => addToOutboxStub.callCount >= 2);
+    await waitFor(() => addToOutboxMock.mock.calls.length >= 2);
 
     // Assert — paired Update(Event) + Update(Note) enqueued for the event.
     // The first call carries the Pavillion-native Update(Event) (which is the
@@ -126,12 +135,12 @@ describe('Place+Spaces atomic save: federation regression', () => {
     // Decision 6 forbids Place-level AP activities). The second call carries
     // the paired Update(Note) for Mastodon-class peers; it does not affect
     // the Place/Space wire shape this test pins.
-    expect(addToOutboxStub.calledTwice, 'paired Update(Event) + Update(Note) enqueued').toBe(true);
-    const eventCall = addToOutboxStub.getCalls().find(
-      call => (call.args[1] as any)?.object?.type === 'Event',
+    expect(addToOutboxMock, 'paired Update(Event) + Update(Note) enqueued').toHaveBeenCalledTimes(2);
+    const eventCall = addToOutboxMock.mock.calls.find(
+      call => (call[2] as any)?.object?.type === 'Event',
     );
     expect(eventCall, 'Update(Event) leg present in outbox calls').toBeDefined();
-    const [calendarArg, activity] = eventCall!.args;
+    const [, calendarArg, activity] = eventCall!;
     expect(calendarArg).toBe(calendar);
     expect(activity).toBeInstanceOf(UpdateActivity);
     expect((activity as UpdateActivity).type).toBe('Update');
@@ -201,22 +210,18 @@ describe('Place+Spaces atomic save: federation regression', () => {
     event.location = location;
     // No event.space — the Space row was deleted, FK SET NULL nulled the FK.
 
-    const actorUrl = `https://${domain}/calendars/mycal`;
-    sandbox.stub(service, 'actorUrl').resolves(actorUrl);
-    const addToOutboxStub = sandbox.stub(service, 'addToOutbox').resolves();
-
     // Fire-and-forget listeners (see above) — poll for both outbox legs.
     eventBus.emit('eventUpdated', { calendar, event });
-    await waitFor(() => addToOutboxStub.callCount >= 2);
+    await waitFor(() => addToOutboxMock.mock.calls.length >= 2);
 
     // Paired Update(Event) + Update(Note) emission — filter to the Event leg,
     // which is the one carrying the pavillion:place wire shape this test pins.
-    expect(addToOutboxStub.calledTwice).toBe(true);
-    const eventCall = addToOutboxStub.getCalls().find(
-      call => (call.args[1] as any)?.object?.type === 'Event',
+    expect(addToOutboxMock).toHaveBeenCalledTimes(2);
+    const eventCall = addToOutboxMock.mock.calls.find(
+      call => (call[2] as any)?.object?.type === 'Event',
     );
     expect(eventCall, 'Update(Event) leg present in outbox calls').toBeDefined();
-    const activity = eventCall!.args[1];
+    const activity = eventCall![2];
     const emittedAp = (activity as any).object.toActivityPubObject();
 
     expect(emittedAp['pavillion:place']).toBeDefined();

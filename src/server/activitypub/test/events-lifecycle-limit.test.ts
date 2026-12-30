@@ -2,6 +2,7 @@ import { EventEmitter } from 'events';
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import sinon from 'sinon';
 import config from 'config';
+import type { Transaction } from 'sequelize';
 
 const { warnMock, mockLogError } = vi.hoisted(() => ({ warnMock: vi.fn(), mockLogError: vi.fn() }));
 
@@ -32,15 +33,12 @@ import ActivityPubEventHandlers from '@/server/activitypub/events';
 import ActivityPubInterface from '@/server/activitypub/interface';
 import CalendarInterface from '@/server/calendar/interface';
 import { ActivityPubInboxMessageEntity, ActivityPubOutboxMessageEntity } from '@/server/activitypub/entity/activitypub';
-import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
-import { EventObject } from '@/server/activitypub/model/object/event';
-import { NoteObject } from '@/server/activitypub/model/object/note';
+import db from '@/server/common/entity/db';
 import { Calendar } from '@/common/model/calendar';
 import { CalendarEvent } from '@/common/model/events';
 
 const LIFECYCLE_EVENTS = ['eventCreated', 'eventUpdated', 'eventDeleted'] as const;
 const BOUND = 4;
-const ACTOR_URL = 'https://local.example/calendars/limit_test';
 
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
 
@@ -54,13 +52,15 @@ describe('event-lifecycle handler concurrency', () => {
   let eventBus: EventEmitter;
   let service: ActivityPubInterface;
   let handlers: ActivityPubEventHandlers;
-  let actorUrlStub: sinon.SinonStub;
-  let addToOutboxStub: sinon.SinonStub;
+  /** Stands in for all three recorder methods. */
+  let recordStub: sinon.SinonStub;
+  /** Ids emitted for delivery, two per handler that ran to completion. */
+  let deliveredIds: string[];
   let calendarInterface: CalendarInterface;
   let storedStateStub: sinon.SinonStub;
   /** Event ids the calendar store reports missing, as if deleted after emit. */
   let deletedEventIds: Set<string>;
-  /** One release function per lifecycle handler blocked in `actorUrl`, in start order. */
+  /** One release function per lifecycle handler blocked while recording, in start order. */
   let gates: Array<() => void>;
 
   /** Build handlers, optionally as if running on PostgreSQL, and install them. */
@@ -93,13 +93,23 @@ describe('event-lifecycle handler concurrency', () => {
       async (eventId: string) => deletedEventIds.has(eventId) ? null : { status: 'scheduled', audience: 'open' },
     );
 
-    // Every lifecycle handler with a calendar awaits actorUrl first, so a
-    // call to it marks a handler as started and its gate holds it in flight.
-    actorUrlStub = sandbox.stub(service, 'actorUrl').callsFake(
-      () => new Promise<string>((resolve) => { gates.push(() => resolve(ACTOR_URL)); }),
+    // SQLite's one connection cannot hold the concurrent transactions these
+    // cases need, and nothing is written.
+    sandbox.stub(db, 'transaction').callsFake((async (work: (t: Transaction) => Promise<unknown>) => work({} as Transaction)) as any);
+
+    // Every handler for an existing local event records once, so a call marks
+    // a handler as started and its gate holds it in flight.
+    recordStub = sandbox.stub().callsFake((_calendar: Calendar, event: CalendarEvent) =>
+      new Promise<string[]>((resolve) => { gates.push(() => resolve([`${event.id}/event`, `${event.id}/note`])); }),
     );
-    addToOutboxStub = sandbox.stub(service, 'addToOutbox').resolves();
-    sandbox.stub(EventObjectEntity, 'findOrCreate').resolves([{ attributed_to: ACTOR_URL } as any, true]);
+    for (const method of ['recordEventCreated', 'recordEventUpdated', 'recordEventDeleted'] as const) {
+      sandbox.stub(service, method).callsFake(recordStub);
+    }
+    deliveredIds = [];
+    sandbox.stub(ActivityPubOutboxMessageEntity, 'findByPk').callsFake((async (id: string) => {
+      deliveredIds.push(id);
+      return null;
+    }) as any);
   });
 
   afterEach(async () => {
@@ -117,18 +127,18 @@ describe('event-lifecycle handler concurrency', () => {
       }
       await flush();
 
-      expect(actorUrlStub.callCount, 'handlers in flight').toBe(BOUND);
+      expect(recordStub.callCount, 'handlers in flight').toBe(BOUND);
       expect(handlers.pendingDispatchCount, 'handlers queued').toBe(16);
 
       gates.shift()!();
       await flush();
-      expect(actorUrlStub.callCount, 'releasing one handler starts exactly one more').toBe(BOUND + 1);
+      expect(recordStub.callCount, 'releasing one handler starts exactly one more').toBe(BOUND + 1);
       expect(handlers.pendingDispatchCount).toBe(15);
 
       await releaseAll();
-      expect(actorUrlStub.callCount).toBe(20);
-      // Each handler writes a paired Event and Note activity.
-      expect(addToOutboxStub.callCount, 'every handler completed').toBe(40);
+      expect(recordStub.callCount).toBe(20);
+      // Each handler delivers a paired Event and Note row.
+      expect(deliveredIds.length, 'every handler completed').toBe(40);
       expect(handlers.pendingDispatchCount).toBe(0);
     });
   });
@@ -143,20 +153,15 @@ describe('event-lifecycle handler concurrency', () => {
       }
       eventBus.emit(eventName, queued);
       await flush();
-      expect(actorUrlStub.callCount, 'limiter saturated').toBe(BOUND);
+      expect(recordStub.callCount, 'limiter saturated').toBe(BOUND);
       expect(handlers.pendingDispatchCount, 'the extra handler is queued').toBe(1);
     };
 
-    /** Types of the objects written to the outbox for `payload`'s event, in write order. */
-    const outboxObjectTypesFor = (payload: ReturnType<typeof lifecyclePayload>): string[] => {
-      const ids = [EventObject.eventUrl(payload.calendar, payload.event), NoteObject.noteUrl(payload.calendar, payload.event)];
-      return addToOutboxStub.getCalls()
-        .map(call => call.args[1].object)
-        .filter(object => ids.includes(object.id))
-        .map(object => object.type);
-    };
+    /** Rows delivered for `payload`'s event, in emission order. */
+    const deliveredFor = (payload: ReturnType<typeof lifecyclePayload>): string[] =>
+      deliveredIds.filter(id => id.startsWith(`${payload.event.id}/`));
 
-    it('writes nothing when its event was deleted before its slot freed', async () => {
+    it('delivers nothing when its event was deleted before its slot freed', async () => {
       const queued = lifecyclePayload(BOUND);
       await queueBehindSaturatedLimiter(queued);
 
@@ -165,27 +170,27 @@ describe('event-lifecycle handler concurrency', () => {
       await releaseAll();
 
       expect(storedStateStub.calledWith(queued.event.id), 'existence was checked when the slot freed').toBe(true);
-      expect(addToOutboxStub.callCount, 'only the four in-flight handlers wrote their paired activities').toBe(BOUND * 2);
-      expect(outboxObjectTypesFor(queued), 'nothing federated for the deleted event').toEqual([]);
+      expect(deliveredIds.length, 'only the four in-flight handlers delivered their paired rows').toBe(BOUND * 2);
+      expect(deliveredFor(queued), 'nothing federated for the deleted event').toEqual([]);
     });
 
-    it('writes the paired Event and Note activities when its event still exists', async () => {
+    it('delivers the paired Event and Note rows when its event still exists', async () => {
       const queued = lifecyclePayload(BOUND);
       await queueBehindSaturatedLimiter(queued);
 
       await releaseAll();
 
-      expect(outboxObjectTypesFor(queued)).toEqual(['Event', 'Note']);
-      expect(addToOutboxStub.callCount).toBe((BOUND + 1) * 2);
+      expect(deliveredFor(queued)).toEqual([`${queued.event.id}/event`, `${queued.event.id}/note`]);
+      expect(deliveredIds.length).toBe((BOUND + 1) * 2);
     });
 
-    it('writes nothing when its calendar is null', async () => {
+    it('delivers nothing when its calendar is null', async () => {
       await queueBehindSaturatedLimiter({ ...lifecyclePayload(BOUND), calendar: null as any });
 
       await releaseAll();
 
-      expect(addToOutboxStub.callCount, 'only the four in-flight handlers wrote').toBe(BOUND * 2);
-      expect(actorUrlStub.callCount, 'the null-calendar handler never resolved an actor').toBe(BOUND);
+      expect(deliveredIds.length, 'only the four in-flight handlers delivered').toBe(BOUND * 2);
+      expect(recordStub.callCount, 'the null-calendar handler never recorded').toBe(BOUND);
     });
   });
 
@@ -197,19 +202,19 @@ describe('event-lifecycle handler concurrency', () => {
       process.on('unhandledRejection', unhandled);
       try {
         const failure = new Error('outbox write failed');
-        addToOutboxStub.onFirstCall().rejects(failure);
+        recordStub.onFirstCall().callsFake(() => new Promise((_resolve, reject) => { gates.push(() => reject(failure)); }));
 
         for (let i = 0; i <= BOUND; i++) {
           eventBus.emit('eventDeleted', lifecyclePayload(i));
         }
         await flush();
-        expect(actorUrlStub.callCount).toBe(BOUND);
+        expect(recordStub.callCount).toBe(BOUND);
 
         gates.shift()!();
         await flush();
 
         expect(mockLogError).toHaveBeenCalledWith(failure, '[ActivityPub] Domain-event handler failed');
-        expect(actorUrlStub.callCount, 'the queued handler takes the freed slot').toBe(BOUND + 1);
+        expect(recordStub.callCount, 'the queued handler takes the freed slot').toBe(BOUND + 1);
         expect(unhandled).not.toHaveBeenCalled();
       }
       finally {
@@ -222,10 +227,9 @@ describe('event-lifecycle handler concurrency', () => {
         eventBus.emit('eventCreated', lifecyclePayload(i));
       }
       await flush();
-      expect(actorUrlStub.callCount).toBe(BOUND);
+      expect(recordStub.callCount).toBe(BOUND);
       expect(handlers.pendingDispatchCount).toBe(3);
 
-      const outboxLookup = sandbox.stub(ActivityPubOutboxMessageEntity, 'findByPk').resolves(null);
       const inboxLookup = sandbox.stub(ActivityPubInboxMessageEntity, 'findOne').resolves(null);
       const createActor = sandbox.stub((handlers as any).calendarActorService, 'createActor').resolves();
       const task = sandbox.stub().resolves();
@@ -236,7 +240,7 @@ describe('event-lifecycle handler concurrency', () => {
       const run = handlers.runSerialized(task);
       await flush();
 
-      expect(outboxLookup.calledOnce, 'outboxMessageAdded started').toBe(true);
+      expect(deliveredIds, 'outboxMessageAdded started').toEqual(['outbox-row']);
       expect(inboxLookup.calledOnce, 'inboxMessageAdded started').toBe(true);
       expect(createActor.calledOnce, 'calendar.created started').toBe(true);
       expect(task.calledOnce, 'runSerialized task started').toBe(true);
@@ -249,7 +253,7 @@ describe('event-lifecycle handler concurrency', () => {
         eventBus.emit('eventCreated', lifecyclePayload(i));
       }
       await flush();
-      expect(actorUrlStub.callCount, 'limiter saturated').toBe(BOUND);
+      expect(recordStub.callCount, 'limiter saturated').toBe(BOUND);
       expect(handlers.pendingDispatchCount).toBe(3);
 
       const invalidate = sandbox.stub(service, 'invalidateAuthorizationCache');
@@ -283,12 +287,12 @@ describe('event-lifecycle handler concurrency', () => {
       }
       await flush();
 
-      expect(actorUrlStub.callCount, 'handlers in flight').toBe(1);
+      expect(recordStub.callCount, 'handlers in flight').toBe(1);
       expect(handlers.pendingDispatchCount).toBe(0);
 
       await releaseAll();
       await (handlers as any)['dispatchQueue'];
-      expect(actorUrlStub.callCount).toBe(20);
+      expect(recordStub.callCount).toBe(20);
     });
   });
 });

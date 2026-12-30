@@ -2,19 +2,17 @@ import { EventEmitter } from 'events';
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import sinon from 'sinon';
 import { v4 as uuidv4 } from 'uuid';
+import type { Transaction } from 'sequelize';
 
 import ActivityPubEventHandlers from '@/server/activitypub/events';
 import ActivityPubInterface from '@/server/activitypub/interface';
 import CalendarInterface from '@/server/calendar/interface';
 import { ActivityPubInboxMessageEntity, ActivityPubOutboxMessageEntity } from '@/server/activitypub/entity/activitypub';
-import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
-import { ActivityPubActor } from '@/server/activitypub/model/base';
 import { EventObject } from '@/server/activitypub/model/object/event';
-import { NoteObject } from '@/server/activitypub/model/object/note';
 import { Calendar } from '@/common/model/calendar';
 import { CalendarEvent, CalendarEventContent } from '@/common/model/events';
 import { EventLocation, EventLocationContent, EventLocationSpace, EventLocationSpaceContent } from '@/common/model/location';
-import { setupActivityPubSchema, teardownActivityPubSchema } from '@/server/common/test/helpers/database';
+import db from '@/server/common/entity/db';
 import type { HandlerOutcome } from '@/server/common/helper/guard-event-handler';
 
 /**
@@ -251,10 +249,12 @@ describe('installed listener outcome', () => {
 
   it('on PostgreSQL, resolves the outcome of a lifecycle handler run through the limiter', async () => {
     install('postgres');
-    const actorUrl = sandbox.stub(service, 'actorUrl');
-    actorUrl.onFirstCall().rejects(new Error('actor lookup failed'));
-    actorUrl.onSecondCall().resolves('https://local.example/calendars/outcome_test');
-    const addToOutbox = sandbox.stub(service, 'addToOutbox').resolves();
+    // In-memory SQLite has one connection, so it cannot hold the two
+    // transactions PostgreSQL would run side by side.
+    sandbox.stub(db, 'transaction').callsFake((async (work: (t: Transaction) => Promise<unknown>) => work({} as Transaction)) as any);
+    const record = sandbox.stub(service, 'recordEventDeleted');
+    record.onFirstCall().rejects(new Error('outbox write failed'));
+    record.onSecondCall().resolves([]);
     const listener = listenerFor('eventDeleted');
     const payload = (id: string) => ({
       calendar: Calendar.fromObject({ id: 'outcome-calendar', urlName: 'outcome_test' }),
@@ -266,7 +266,7 @@ describe('installed listener outcome', () => {
 
     expect(await first).toBe('failed');
     expect(await second).toBe('completed');
-    expect(addToOutbox.callCount, 'the second handler wrote its paired Deletes').toBe(2);
+    expect(record.callCount).toBe(2);
   });
 });
 
@@ -335,6 +335,22 @@ describe('outbox event listener', () => {
 
     expect(processorStub.calledOnce).toBe(false);
   });
+
+  it('delivers nothing for a row that is already processed', async () => {
+    const processorStub = sandbox.stub(service, 'processOutboxMessage');
+    const markFailed = sandbox.stub(service, 'markOutboxMessageFailed');
+    sandbox.stub(ActivityPubOutboxMessageEntity, 'findByPk').resolves(
+      ActivityPubOutboxMessageEntity.build({
+        id: 'https://local.example/activities/drained',
+        calendar_id: 'testid', type: 'Create', message: {}, processed_time: new Date(), processed_status: 'ok',
+      }),
+    );
+
+    await emitAndAwaitDispatch(eventBus, eventHandler, 'outboxMessageAdded', { id: 'https://local.example/activities/drained' });
+
+    expect(processorStub.called).toBe(false);
+    expect(markFailed.called).toBe(false);
+  });
 });
 
 describe('follow accepted listener', () => {
@@ -387,379 +403,138 @@ describe('follow accepted listener', () => {
   });
 });
 
-describe('handleEventUpdated guard', () => {
-  let storedStateStub: sinon.SinonStub;
-  let service: ActivityPubInterface;
-  let eventHandler: ActivityPubEventHandlers;
-  let eventBus: EventEmitter;
-  let sandbox: sinon.SinonSandbox = sinon.createSandbox();
+describe('lifecycle listeners', () => {
+  const RECORDERS = {
+    eventCreated: 'recordEventCreated',
+    eventUpdated: 'recordEventUpdated',
+    eventDeleted: 'recordEventDeleted',
+  } as const;
+  const LIFECYCLE_EVENTS = ['eventCreated', 'eventUpdated', 'eventDeleted'] as const;
+  const EXISTENCE_CHECKED = ['eventCreated', 'eventUpdated'] as const;
 
-  beforeEach (() => {
-    eventBus = new EventEmitter();
-    service = new ActivityPubInterface(eventBus);
-    const calendarInterface = new CalendarInterface(eventBus);
-    // The events these cases emit are not stored; report them as existing.
-    storedStateStub = sandbox.stub(calendarInterface, 'getStoredEventState').resolves({ status: 'scheduled', audience: 'open' });
-    eventHandler = new ActivityPubEventHandlers(service, calendarInterface, { publishJob: async () => {} } as any);
-    eventHandler.install(eventBus);
-  });
-
-  afterEach(() => {
-    sandbox.restore();
-  });
-
-  it('should skip re-broadcasting when payload.calendar is null (remote event update)', async () => {
-    const actorUrlStub = sandbox.stub(service, 'actorUrl');
-    const addToOutboxStub = sandbox.stub(service, 'addToOutbox');
-
-    const event = CalendarEvent.fromObject({ id: 'remote-event-id' });
-
-    // Emit eventUpdated with null calendar (simulates remote event update)
-    await emitAndAwaitDispatch(eventBus, eventHandler, 'eventUpdated', { calendar: null, event });
-
-    // actorUrl and addToOutbox should never be called
-    expect(actorUrlStub.called).toBe(false);
-    expect(addToOutboxStub.called).toBe(false);
-  });
-
-  it('should skip re-broadcasting when payload.calendar is undefined (remote event update)', async () => {
-    const actorUrlStub = sandbox.stub(service, 'actorUrl');
-    const addToOutboxStub = sandbox.stub(service, 'addToOutbox');
-
-    const event = CalendarEvent.fromObject({ id: 'remote-event-id' });
-
-    // Emit eventUpdated with undefined calendar
-    await emitAndAwaitDispatch(eventBus, eventHandler, 'eventUpdated', { calendar: undefined, event });
-
-    expect(actorUrlStub.called).toBe(false);
-    expect(addToOutboxStub.called).toBe(false);
-  });
-
-  it('should broadcast paired Update(Event) + Update(Note) when payload.calendar is present (local event update)', async () => {
-    const calendar = Calendar.fromObject({ id: 'local-calendar-id', urlName: 'my_calendar' });
-    const event = CalendarEvent.fromObject({ id: 'local-event-id' });
-
-    const actorUrlStub = sandbox.stub(service, 'actorUrl');
-    actorUrlStub.resolves('https://example.com/calendars/my_calendar');
-
-    const addToOutboxStub = sandbox.stub(service, 'addToOutbox');
-    addToOutboxStub.resolves();
-
-    await emitAndAwaitDispatch(eventBus, eventHandler, 'eventUpdated', { calendar, event });
-
-    expect(actorUrlStub.calledOnce).toBe(true);
-    // Paired emission: Update(Event) + Update(Note) so Mastodon-class peers see
-    // the edit on profile timelines alongside the Pavillion-native Update(Event).
-    expect(addToOutboxStub.calledTwice).toBe(true);
-
-    const eventCall = addToOutboxStub.getCall(0);
-    expect(eventCall.args[0]).toBe(calendar);
-    const updateEvent = eventCall.args[1];
-    expect(updateEvent.type).toBe('Update');
-    expect(updateEvent.object.type).toBe('Event');
-    // Update activities must be addressed publicly so AP consumers (Mastodon
-    // included) treat them as visible profile timeline activity rather than
-    // private/addressless updates.
-    expect(updateEvent.to).toEqual(['https://www.w3.org/ns/activitystreams#Public']);
-    expect(updateEvent.cc).toEqual([ActivityPubActor.followersUrl(calendar)]);
-    expect(updateEvent.published).toBeInstanceOf(Date);
-
-    const noteCall = addToOutboxStub.getCall(1);
-    // Attribution invariant: the same calendar argument flows to both calls so
-    // outbox dispatcher attribution remains consistent across the pair.
-    expect(noteCall.args[0]).toBe(calendar);
-    const updateNote = noteCall.args[1];
-    expect(updateNote.type).toBe('Update');
-    expect(updateNote.object.type).toBe('Note');
-    expect(updateNote.to).toEqual(['https://www.w3.org/ns/activitystreams#Public']);
-    expect(updateNote.cc).toEqual([ActivityPubActor.followersUrl(calendar)]);
-    expect(updateNote.published).toBeInstanceOf(Date);
-  });
-
-  it('sends the stored status when the emitted copy is older', async () => {
-    const calendar = Calendar.fromObject({ id: 'local-calendar-id', urlName: 'my_calendar' });
-    const event = CalendarEvent.fromObject({ id: 'local-event-id', status: 'scheduled' });
-    storedStateStub.resolves({ status: 'cancelled', audience: 'open' });
-    sandbox.stub(service, 'actorUrl').resolves('https://example.com/calendars/my_calendar');
-    const addToOutboxStub = sandbox.stub(service, 'addToOutbox').resolves();
-
-    await emitAndAwaitDispatch(eventBus, eventHandler, 'eventUpdated', { calendar, event });
-
-    const updateEvent = addToOutboxStub.getCall(0).args[1];
-    expect((updateEvent.object as EventObject).toActivityPubObject().eventStatus).toBe('EventCancelled');
-  });
-
-  it('sends the stored audience when the emitted copy is older', async () => {
-    const calendar = Calendar.fromObject({ id: 'local-calendar-id', urlName: 'my_calendar' });
-    const event = CalendarEvent.fromObject({ id: 'local-event-id', audience: 'open' });
-    storedStateStub.resolves({ status: 'scheduled', audience: 'not_open' });
-    sandbox.stub(service, 'actorUrl').resolves(ActivityPubActor.actorUrl(calendar));
-    const addToOutboxStub = sandbox.stub(service, 'addToOutbox').resolves();
-
-    await emitAndAwaitDispatch(eventBus, eventHandler, 'eventUpdated', { calendar, event });
-
-    const followersUrl = ActivityPubActor.followersUrl(calendar);
-    const [sentEvent, sentNote] = addToOutboxStub.getCalls().map(call => call.args[1].toObject());
-    for (const sent of [sentEvent, sentEvent.object, sentNote, sentNote.object]) {
-      expect(sent.to).toEqual([followersUrl]);
-      expect(sent.cc).toEqual(['https://www.w3.org/ns/activitystreams#Public']);
-    }
-    expect(sentEvent.object['sc:audience']['sc:audienceType']).toBe('not_open');
-  });
-});
-
-describe('handleEventCreated', () => {
-  let storedStateStub: sinon.SinonStub;
-  let service: ActivityPubInterface;
-  let handlers: ActivityPubEventHandlers;
-  let eventBus: EventEmitter;
+  const tx = {} as Transaction;
   let sandbox: sinon.SinonSandbox;
-
-  beforeEach(async () => {
-    await setupActivityPubSchema();
-    sandbox = sinon.createSandbox();
-    eventBus = new EventEmitter();
-    service = new ActivityPubInterface(eventBus);
-    const calendarInterface = new CalendarInterface(eventBus);
-    // The events these cases emit are not stored; report them as existing.
-    storedStateStub = sandbox.stub(calendarInterface, 'getStoredEventState').resolves({ status: 'scheduled', audience: 'open' });
-    handlers = new ActivityPubEventHandlers(service, calendarInterface, { publishJob: async () => {} } as any);
-    handlers.install(eventBus);
-  });
-
-  afterEach(async () => {
-    sandbox.restore();
-    await teardownActivityPubSchema();
-  });
-
-  it('sends the stored status when the emitted copy is older', async () => {
-    const calendar = Calendar.fromObject({ id: uuidv4(), urlName: 'my_calendar' });
-    const event = CalendarEvent.fromObject({ id: uuidv4(), status: 'scheduled' });
-    storedStateStub.resolves({ status: 'cancelled', audience: 'open' });
-    sandbox.stub(service, 'actorUrl').resolves(ActivityPubActor.actorUrl(calendar));
-    const addToOutboxStub = sandbox.stub(service, 'addToOutbox').resolves();
-
-    await (handlers as any)['handleEventCreated']({ calendar, event });
-
-    const createEvent = addToOutboxStub.getCall(0).args[1];
-    expect((createEvent.object as EventObject).toActivityPubObject().eventStatus).toBe('EventCancelled');
-  });
-
-  it('sends the stored audience when the emitted copy is older', async () => {
-    const calendar = Calendar.fromObject({ id: uuidv4(), urlName: 'my_calendar' });
-    const event = CalendarEvent.fromObject({ id: uuidv4(), audience: 'open' });
-    storedStateStub.resolves({ status: 'scheduled', audience: 'not_open' });
-    sandbox.stub(service, 'actorUrl').resolves(ActivityPubActor.actorUrl(calendar));
-    const addToOutboxStub = sandbox.stub(service, 'addToOutbox').resolves();
-
-    await (handlers as any)['handleEventCreated']({ calendar, event });
-
-    const followersUrl = ActivityPubActor.followersUrl(calendar);
-    const [sentEvent, sentNote] = addToOutboxStub.getCalls().map(call => call.args[1].toObject());
-    for (const sent of [sentEvent, sentEvent.object, sentNote, sentNote.object]) {
-      expect(sent.to).toEqual([followersUrl]);
-      expect(sent.cc).toEqual(['https://www.w3.org/ns/activitystreams#Public']);
-    }
-    expect(sentEvent.object['sc:audience']['sc:audienceType']).toBe('not_open');
-  });
-
-  it('creates an EventObjectEntity for the local event before dispatching paired Create(Event) + Create(Note)', async () => {
-    const calendar = Calendar.fromObject({ id: uuidv4(), urlName: 'my_calendar' });
-    const event = CalendarEvent.fromObject({ id: uuidv4() });
-    const actorUrl = ActivityPubActor.actorUrl(calendar);
-    const eventUrl = EventObject.eventUrl(calendar, event);
-
-    // Stub the service methods that would otherwise hit the database / network
-    sandbox.stub(service, 'actorUrl').resolves(actorUrl);
-    const addToOutboxStub = sandbox.stub(service, 'addToOutbox').resolves();
-
-    // Invoke the private handler directly so we can deterministically assert
-    // on the persisted EventObjectEntity row.
-    await (handlers as any)['handleEventCreated']({ calendar, event });
-
-    const eventObject = await EventObjectEntity.findOne({ where: { event_id: event.id } });
-    expect(eventObject, 'EventObjectEntity must exist for local event').not.toBeNull();
-    expect(eventObject!.attributed_to).toBe(actorUrl);
-    // Paired emission: Create(Event) first, Create(Note) second, both with
-    // public addressing. New local originals federate as Create(Event) with the
-    // full embedded Event object (Announce is reserved for reposts); the paired
-    // Create(Note) lets Mastodon-class peers render the event on profile
-    // timelines.
-    expect(addToOutboxStub.calledTwice).toBe(true);
-
-    // Create(Event) envelope must embed the full Event object, carry the
-    // deterministic `{eventUrl}/create` id, and be addressed publicly with
-    // followers in cc and a populated published timestamp — without these,
-    // Mastodon/Mobilizon/Gancio ignore the activity or lose audience info.
-    const createEventCall = addToOutboxStub.getCall(0);
-    expect(createEventCall.args[0]).toBe(calendar);
-    const createEvent = createEventCall.args[1];
-    expect(createEvent.type).toBe('Create');
-    expect(createEvent.object.type).toBe('Event');
-    expect(createEvent.id).toBe(`${eventUrl}/create`);
-    expect(createEvent.to).toEqual(['https://www.w3.org/ns/activitystreams#Public']);
-    expect(createEvent.cc).toEqual([`${actorUrl}/followers`]);
-    expect(createEvent.published).toBeInstanceOf(Date);
-
-    // PRIVACY: the embedded Event object is now sent to federation (public +
-    // followers), so its serialized wire form must not leak internal
-    // identifiers. Actors are addressed by public URL (attributedTo), never by
-    // the internal calendar/account UUIDs. This guards against a regression
-    // that serializes internal ids onto the public payload.
-    const embeddedEvent = (createEvent.object as EventObject).toActivityPubObject();
-    expect(embeddedEvent).not.toHaveProperty('calendarId');
-    expect(embeddedEvent).not.toHaveProperty('accountId');
-    expect(embeddedEvent.attributedTo).toBe(actorUrl);
-
-    // No Announce is emitted for originals — Announce is repost-only.
-    const emittedTypes = addToOutboxStub.getCalls().map(c => c.args[1].type);
-    expect(emittedTypes).not.toContain('Announce');
-
-    // Paired Create(Note) emission with matching public addressing. The Note
-    // wraps the same canonical event so Mastodon-class peers render it on
-    // profile timelines.
-    const createCall = addToOutboxStub.getCall(1);
-    // Attribution invariant: the same calendar argument flows to both calls.
-    expect(createCall.args[0]).toBe(calendar);
-    const create = createCall.args[1];
-    expect(create.type).toBe('Create');
-    expect(create.object.type).toBe('Note');
-    expect(create.to).toEqual(['https://www.w3.org/ns/activitystreams#Public']);
-    expect(create.cc).toEqual([`${actorUrl}/followers`]);
-    expect(create.published).toBeInstanceOf(Date);
-  });
-
-  it('logs a warning but does not overwrite EventObjectEntity when a pre-existing row has mismatched attributed_to', async () => {
-    const calendar = Calendar.fromObject({ id: uuidv4(), urlName: 'my_calendar' });
-    const event = CalendarEvent.fromObject({ id: uuidv4() });
-    const actorUrl = ActivityPubActor.actorUrl(calendar);
-    const spoofAttributedTo = 'https://spoof.example/actors/attacker';
-
-    // Pre-create a row for this event_id with a DIFFERENT attributed_to. This
-    // simulates an integrity-violating scenario where a remote-looking row
-    // exists before the local event is emitted. The handler must detect the
-    // mismatch and refuse to overwrite it, while still proceeding with dispatch.
-    await EventObjectEntity.create({
-      event_id: event.id,
-      ap_id: 'https://pre-existing.example/events/spoof',
-      attributed_to: spoofAttributedTo,
-    });
-
-    // Stub service methods to prevent real network / persistence
-    sandbox.stub(service, 'actorUrl').resolves(actorUrl);
-    const addToOutboxStub = sandbox.stub(service, 'addToOutbox').resolves();
-
-    // Note: the events/index.ts module imports a pino child logger via
-    // createLogger('activitypub') at module scope. In test mode that logger
-    // runs at 'silent' level and the instance is not exported, so asserting
-    // on .warn calls would require monkey-patching pino internals. The
-    // behavioral contract is what matters for the security property: the
-    // pre-existing row must not be overwritten, and dispatch must still
-    // proceed. We assert those directly below.
-
-    // Invoke the handler
-    await (handlers as any)['handleEventCreated']({ calendar, event });
-
-    // Primary assertion: the pre-existing row is NOT overwritten. The defensive
-    // check in handleEventCreated must leave the spoof attributed_to intact.
-    const preserved = await EventObjectEntity.findOne({ where: { event_id: event.id } });
-    expect(preserved, 'row must still exist').not.toBeNull();
-    expect(
-      preserved!.attributed_to,
-      'pre-existing attributed_to must NOT be overwritten by handleEventCreated',
-    ).toBe(spoofAttributedTo);
-
-    // Secondary assertion: despite the integrity signal, the event is still
-    // dispatched to the outbox. This is the documented behavior — the warn is
-    // a signal, not a hard stop. Both legs of the paired emission run.
-    expect(
-      addToOutboxStub.calledTwice,
-      'addToOutbox must still be called for both legs of the pair so the event reaches federation',
-    ).toBe(true);
-  });
-
-  it('returns early without dispatching Create when payload.calendar is null (remote-origin event)', async () => {
-    // EventService.addRemoteEvent emits eventCreated with calendar:null so the
-    // calendar-domain buildEventInstances handler materializes canonical rows
-    // for inbound federated events. The AP handler must early-return on the
-    // same payload — without this guard, the handler would call
-    // EventObject.eventUrl(null, ...) (crash) and addToOutbox(null, ...)
-    // (re-Create a remote event back to federation, creating a loop).
-    const event = CalendarEvent.fromObject({ id: uuidv4() });
-
-    const actorUrlStub = sandbox.stub(service, 'actorUrl');
-    const addToOutboxStub = sandbox.stub(service, 'addToOutbox');
-
-    // Invoke the private handler directly so the guard's behavior is asserted
-    // deterministically without racing setImmediate hops.
-    await (handlers as any)['handleEventCreated']({ calendar: null, event });
-
-    expect(actorUrlStub.called, 'actorUrl must not be called for remote-origin events').toBe(false);
-    expect(addToOutboxStub.called, 'addToOutbox must not be called for remote-origin events').toBe(false);
-
-    // No EventObjectEntity row should be persisted either — the local server
-    // is not the AP origin for this event, so it has no actor to attribute.
-    const eventObject = await EventObjectEntity.findOne({ where: { event_id: event.id } });
-    expect(eventObject, 'no EventObjectEntity row for remote-origin event').toBeNull();
-  });
-
-});
-
-describe('handleEventDeleted', () => {
-  let service: ActivityPubInterface;
-  let handlers: ActivityPubEventHandlers;
   let eventBus: EventEmitter;
-  let sandbox: sinon.SinonSandbox = sinon.createSandbox();
+  let service: sinon.SinonStubbedInstance<ActivityPubInterface>;
+  let handlers: ActivityPubEventHandlers;
+  let storedStateStub: sinon.SinonStub;
+  let transactionStub: sinon.SinonStub;
+  let committed: boolean;
+  /** Each `outboxMessageAdded` id, with whether the fallback transaction had committed. */
+  let emitted: Array<{ id: string; committed: boolean }>;
+  let calendar: Calendar;
+  let event: CalendarEvent;
+
+  const emittedIds = () => emitted.map(({ id }) => id);
 
   beforeEach(() => {
+    sandbox = sinon.createSandbox();
     eventBus = new EventEmitter();
-    service = new ActivityPubInterface(eventBus);
-    handlers = new ActivityPubEventHandlers(service, new CalendarInterface(eventBus), { publishJob: async () => {} } as any);
+    service = sandbox.createStubInstance(ActivityPubInterface);
+    const calendarInterface = sandbox.createStubInstance(CalendarInterface);
+    storedStateStub = calendarInterface.getStoredEventState;
+    storedStateStub.resolves({ status: 'scheduled', audience: 'open' });
+    committed = false;
+    transactionStub = sandbox.stub(db, 'transaction').callsFake((async (work: (t: Transaction) => Promise<unknown>) => {
+      const result = await work(tx);
+      committed = true;
+      return result;
+    }) as any);
+
+    handlers = new ActivityPubEventHandlers(service, calendarInterface, { publishJob: async () => {} } as any);
     handlers.install(eventBus);
+    emitted = [];
+    eventBus.on('outboxMessageAdded', ({ id }) => emitted.push({ id, committed }));
+
+    calendar = Calendar.fromObject({ id: uuidv4(), urlName: 'my_calendar' });
+    event = CalendarEvent.fromObject({ id: uuidv4(), calendarId: calendar.id });
   });
 
   afterEach(() => {
     sandbox.restore();
   });
 
-  it('should broadcast paired Delete(Event) + Delete(Note) with public addressing and the same calendar arg', async () => {
-    const calendar = Calendar.fromObject({ id: uuidv4(), urlName: 'my_calendar' });
-    const event = CalendarEvent.fromObject({ id: uuidv4() });
-    const actorUrl = ActivityPubActor.actorUrl(calendar);
+  describe.each(LIFECYCLE_EVENTS)('%s', (eventName) => {
+    it('with outboxIds, emits each id once in order and records nothing', async () => {
+      await emitAndAwaitDispatch(eventBus, handlers, eventName, { calendar, event, outboxIds: ['row-b', 'row-a'] });
 
-    sandbox.stub(service, 'actorUrl').resolves(actorUrl);
-    const addToOutboxStub = sandbox.stub(service, 'addToOutbox').resolves();
+      expect(emittedIds()).toEqual(['row-b', 'row-a']);
+      expect(service[RECORDERS[eventName]].called).toBe(false);
+      expect(transactionStub.called).toBe(false);
+    });
 
-    // Invoke the private handler directly so the paired emission is asserted
-    // deterministically without racing setImmediate hops.
-    await (handlers as any)['handleEventDeleted']({ calendar, event });
+    it('with empty outboxIds, neither records nor emits', async () => {
+      await emitAndAwaitDispatch(eventBus, handlers, eventName, { calendar, event, outboxIds: [] });
 
-    // Paired emission: Delete(Event) first, Delete(Note) second.
-    expect(addToOutboxStub.calledTwice).toBe(true);
+      expect(emitted).toEqual([]);
+      expect(service[RECORDERS[eventName]].called).toBe(false);
+      expect(transactionStub.called).toBe(false);
+    });
 
-    const eventCall = addToOutboxStub.getCall(0);
-    expect(eventCall.args[0]).toBe(calendar);
-    const deleteEvent = eventCall.args[1];
-    expect(deleteEvent.type).toBe('Delete');
-    // Delete activities carry the object URL as a string (not an embedded
-    // object), so we assert the canonical Event IRI form.
-    expect(deleteEvent.object).toBe(EventObject.eventUrl(calendar, event));
-    expect(deleteEvent.to).toEqual(['https://www.w3.org/ns/activitystreams#Public']);
-    expect(deleteEvent.cc).toEqual([`${actorUrl}/followers`]);
-    expect(deleteEvent.published).toBeInstanceOf(Date);
+    it('without outboxIds, records in a transaction and emits each id once after the commit', async () => {
+      const record = service[RECORDERS[eventName]].resolves(['row-1', 'row-2']);
 
-    const noteCall = addToOutboxStub.getCall(1);
-    // Attribution invariant: the same calendar argument flows to both calls.
-    expect(noteCall.args[0]).toBe(calendar);
-    const deleteNote = noteCall.args[1];
-    expect(deleteNote.type).toBe('Delete');
-    // The Delete(Note) carries the Note IRI string form, NOT a Note object —
-    // mirroring the Event Delete shape.
-    expect(deleteNote.object).toBe(NoteObject.noteUrl(calendar, event));
-    expect(typeof deleteNote.object).toBe('string');
-    expect(deleteNote.to).toEqual(['https://www.w3.org/ns/activitystreams#Public']);
-    expect(deleteNote.cc).toEqual([`${actorUrl}/followers`]);
-    expect(deleteNote.published).toBeInstanceOf(Date);
+      await emitAndAwaitDispatch(eventBus, handlers, eventName, { calendar, event });
+
+      expect(record.calledOnce).toBe(true);
+      expect(record.firstCall.args[0]).toBe(calendar);
+      expect(record.firstCall.args[1].id).toBe(event.id);
+      expect(record.firstCall.args[2]).toBe(tx);
+      expect(emitted).toEqual([
+        { id: 'row-1', committed: true },
+        { id: 'row-2', committed: true },
+      ]);
+    });
+
+    it('without outboxIds, emits nothing when recording fails', async () => {
+      service[RECORDERS[eventName]].rejects(new Error('outbox write failed'));
+
+      await emitAndAwaitDispatch(eventBus, handlers, eventName, { calendar, event });
+
+      expect(emitted).toEqual([]);
+    });
+  });
+
+  describe.each(EXISTENCE_CHECKED)('%s', (eventName) => {
+    it.each([
+      ['with outboxIds', { outboxIds: ['row-1', 'row-2'] }],
+      ['without outboxIds', {}],
+    ])('%s, neither records nor emits when the event is gone', async (_name, ids) => {
+      storedStateStub.resolves(null);
+
+      await emitAndAwaitDispatch(eventBus, handlers, eventName, { calendar, event, ...ids });
+
+      expect(storedStateStub.calledOnceWithExactly(event.id)).toBe(true);
+      expect(emitted).toEqual([]);
+      expect(service[RECORDERS[eventName]].called).toBe(false);
+    });
+
+    // A null calendar marks an event that came from another instance;
+    // announcing it would loop it back to federation.
+    it.each([null, undefined])('does nothing when payload.calendar is %s (remote-origin event)', async (noCalendar) => {
+      await emitAndAwaitDispatch(eventBus, handlers, eventName, { calendar: noCalendar, event });
+
+      expect(storedStateStub.called).toBe(false);
+      expect(service[RECORDERS[eventName]].called).toBe(false);
+      expect(transactionStub.called).toBe(false);
+      expect(emitted).toEqual([]);
+    });
+
+    it('records the stored status and audience when the emitted copy is older, leaving the payload unchanged', async () => {
+      event.createdAt = new Date('2026-05-08T18:00:00Z');
+      storedStateStub.resolves({ status: 'cancelled', audience: 'not_open' });
+      const record = service[RECORDERS[eventName]].resolves([]);
+
+      await emitAndAwaitDispatch(eventBus, handlers, eventName, { calendar, event });
+
+      const recorded = record.firstCall.args[1];
+      expect(recorded).toBeInstanceOf(CalendarEvent);
+      expect(recorded.status).toBe('cancelled');
+      expect(recorded.audience).toBe('not_open');
+      expect(recorded.createdAt, 'federates as published').toEqual(event.createdAt);
+      expect(event.status, 'other listeners share the payload').toBe('scheduled');
+      expect(event.audience).toBe('open');
+    });
   });
 });
 

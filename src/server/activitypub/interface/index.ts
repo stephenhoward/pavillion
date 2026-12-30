@@ -1,4 +1,5 @@
 import { EventEmitter } from 'events';
+import { Transaction } from 'sequelize';
 import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
 import { Report } from '@/common/model/report';
@@ -17,6 +18,7 @@ import FederationPublisher, {
   FederationEventInput,
   FederationRemoteUserActor,
 } from '@/server/activitypub/service/federation_publisher';
+import EventLifecyclePublisherService from '@/server/activitypub/service/event_lifecycle_publisher';
 import { ActivityPubOutboxMessageEntity, ActivityPubInboxMessageEntity } from '@/server/activitypub/entity/activitypub';
 import { CalendarActor } from '@/server/activitypub/entity/calendar_actor';
 import CalendarInterface from '@/server/calendar/interface';
@@ -39,10 +41,27 @@ export interface UnprocessedActivityStats {
 }
 
 /**
+ * Records the activities announcing a local event's creation, edit or
+ * deletion inside the transaction that makes the change, so the two commit or
+ * roll back together.
+ *
+ * Each method writes the outbox rows in `tx` and returns their ids in order,
+ * or an empty list when the event does not belong to the calendar. Nothing is
+ * delivered: after the commit, the ids go out as `outboxIds` on the lifecycle
+ * event. The event is federated as passed in, so it must carry the status and
+ * audience the transaction leaves stored. A failed write rejects.
+ */
+export interface EventLifecycleRecorder {
+  recordEventCreated(calendar: Calendar, event: CalendarEvent, tx: Transaction): Promise<string[]>;
+  recordEventUpdated(calendar: Calendar, event: CalendarEvent, tx: Transaction): Promise<string[]>;
+  recordEventDeleted(calendar: Calendar, event: CalendarEvent, tx: Transaction): Promise<string[]>;
+}
+
+/**
  * Implementation of the ActivityPub internal API interface
  * Aggregates functionality from both member and server services
  */
-export default class ActivityPubInterface {
+export default class ActivityPubInterface implements EventLifecycleRecorder {
   private memberService: ActivityPubMemberService;
   private serverService: ActivityPubServerService;
   private userActorService: UserActorService;
@@ -50,6 +69,7 @@ export default class ActivityPubInterface {
   private inboxService: ProcessInboxService;
   private outboxService: ProcessOutboxService;
   private federationPublisher: FederationPublisher;
+  private eventLifecyclePublisher: EventLifecyclePublisherService;
   private calendarInterface: CalendarInterface;
 
   constructor(
@@ -66,6 +86,22 @@ export default class ActivityPubInterface {
     this.inboxService = new ProcessInboxService(eventBus, this.calendarInterface, moderationInterface);
     this.outboxService = new ProcessOutboxService(eventBus, this.inboxService, moderationInterface);
     this.federationPublisher = new FederationPublisher(eventBus, calendarInterface, this.outboxService);
+    this.eventLifecyclePublisher = new EventLifecyclePublisherService(eventBus);
+  }
+
+  /** See {@link EventLifecycleRecorder}. */
+  async recordEventCreated(calendar: Calendar, event: CalendarEvent, tx: Transaction): Promise<string[]> {
+    return this.eventLifecyclePublisher.recordEventCreated(calendar, event, tx);
+  }
+
+  /** See {@link EventLifecycleRecorder}. */
+  async recordEventUpdated(calendar: Calendar, event: CalendarEvent, tx: Transaction): Promise<string[]> {
+    return this.eventLifecyclePublisher.recordEventUpdated(calendar, event, tx);
+  }
+
+  /** See {@link EventLifecycleRecorder}. */
+  async recordEventDeleted(calendar: Calendar, event: CalendarEvent, tx: Transaction): Promise<string[]> {
+    return this.eventLifecyclePublisher.recordEventDeleted(calendar, event, tx);
   }
 
   /**

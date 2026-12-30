@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
 import config from 'config';
 import pLimit from 'p-limit';
+import type { Transaction } from 'sequelize';
 
 import { DomainEventHandlers } from '@/server/common/types/domain';
 import {
@@ -13,14 +14,7 @@ import {
   ActivityPubFollowAcceptedPayload,
 } from './types';
 import ActivityPubInterface from '../interface';
-import CreateActivity from '../model/action/create';
-import UpdateActivity from '../model/action/update';
-import DeleteActivity from '../model/action/delete';
-import { ActivityPubActor } from '../model/base';
-import { EventObject } from '../model/object/event';
-import { NoteObject } from '../model/object/note';
 import { ActivityPubOutboxMessageEntity, ActivityPubInboxMessageEntity } from '@/server/activitypub/entity/activitypub';
-import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
 import UserActorService from '../service/user_actor';
 import CalendarActorService from '../service/calendar_actor';
 import CalendarInterface from '@/server/calendar/interface';
@@ -32,6 +26,7 @@ import {
   BACKFILL_EXPIRE_SECONDS,
 } from '@/server/activitypub/service/backfill';
 import { Account } from '@/common/model/account';
+import db from '@/server/common/entity/db';
 import { logError } from '@/server/common/helper/error-logger';
 import { guardEventHandler, type HandlerOutcome } from '@/server/common/helper/guard-event-handler';
 import { Calendar } from '@/common/model/calendar';
@@ -64,12 +59,23 @@ const MAX_CONCURRENT_EVENT_HANDLERS = 4;
  */
 const EVENT_HANDLER_BACKLOG_WARN = 1000;
 
+/**
+ * A copy of `event` carrying `state`. The payload is shared with every other
+ * listener, so it is not changed in place. `CalendarEvent.clone()` would lose
+ * `createdAt`, which federates as `published`.
+ */
+function withState(event: CalendarEvent, state: Pick<CalendarEvent, 'status' | 'audience'>): CalendarEvent {
+  return Object.assign(Object.create(Object.getPrototypeOf(event)), event, state);
+}
+
 export default class ActivityPubEventHandlers implements DomainEventHandlers {
   private service: ActivityPubInterface;
   private userActorService: UserActorService;
   private calendarActorService: CalendarActorService;
   private housekeepingInterface: HousekeepingInterface;
   private calendarInterface: CalendarInterface;
+  /** The bus the handlers are installed on; null until {@link install}. */
+  private eventBus: EventEmitter | null = null;
 
   /**
    * @param housekeepingInterface Cross-domain handle used to publish
@@ -203,6 +209,7 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
   }
 
   install(eventBus: EventEmitter): void {
+    this.eventBus = eventBus;
     eventBus.on('eventCreated', this.serializeLifecycle(this.handleEventCreated.bind(this)));
     eventBus.on('eventUpdated', this.serializeLifecycle(this.handleEventUpdated.bind(this)));
     eventBus.on('eventDeleted', this.serializeLifecycle(this.handleEventDeleted.bind(this)));
@@ -229,9 +236,9 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
    * wait behind {@link MAX_CONCURRENT_EVENT_HANDLERS} for the length of a
    * backlog.
    *
-   * The read and the outbox writes that follow are not atomic: a delete or
-   * cancel committed between them still lets one older Create or Update
-   * through.
+   * The read and the emit or outbox writes that follow are not atomic: a
+   * delete or cancel committed between them still lets one older Create or
+   * Update through.
    */
   private async currentState(eventId: string): Promise<Pick<CalendarEvent, 'status' | 'audience'> | null> {
     const state = await this.calendarInterface.getStoredEventState(eventId);
@@ -242,144 +249,73 @@ export default class ActivityPubEventHandlers implements DomainEventHandlers {
   }
 
   /**
-   * Dispatch an outbound Create(Event) for a locally-created event.
+   * Start delivery of a local event's Create activities.
    * Returns early when payload.calendar is null/undefined, which indicates
    * the event originated from a remote instance (incoming AP Create routed
    * via EventService.addRemoteEvent). Without this guard, processing a
    * remote create would trigger an outbound Create back to federation,
-   * creating a loop. Mirrors the handleEventUpdated guard. Also returns
-   * without writing when the event was deleted before this handler ran
+   * creating a loop. Mirrors the handleEventUpdated guard. Also sends nothing
+   * when the event was deleted before this handler ran
    * (see {@link currentState}).
    */
   private async handleEventCreated(payload: ActivityPubEventCreatedPayload): Promise<void> {
-    if (!payload.calendar) {
+    const { calendar, event, outboxIds } = payload;
+    if (!calendar) {
       return;
     }
-    const state = await this.currentState(payload.event.id);
+    const state = await this.currentState(event.id);
     if (state === null) {
       return;
     }
-
-    const actorUrl = await this.service.actorUrl(payload.calendar);
-    const followersUrl = ActivityPubActor.followersUrl(payload.calendar);
-    const eventUrl = EventObject.eventUrl(payload.calendar, payload.event);
-
-    // Ensure the AP identity for this event exists before dispatching.
-    // checkAndPerformAutoRepost() in the inbox pipeline relies on
-    // EventObjectEntity.attributed_to for attribution and loop-guard checks.
-    const [eventObject, created] = await EventObjectEntity.findOrCreate({
-      where: { event_id: payload.event.id },
-      defaults: {
-        event_id: payload.event.id,
-        ap_id: eventUrl,
-        attributed_to: actorUrl,
-      },
-    });
-
-    // SECURITY: If a row already existed (e.g., a remote Announce arrived
-    // for this event ID before its local creation), verify the attribution
-    // matches this calendar's actor URL. A mismatch is an integrity signal
-    // that must not be silently accepted.
-    if (!created && eventObject.attributed_to !== actorUrl) {
-      logger.warn(
-        {
-          eventId: payload.event.id,
-          expected: actorUrl,
-          found: eventObject.attributed_to,
-        },
-        '[EVENT-CREATED] Pre-existing EventObjectEntity has unexpected attributed_to — not updating',
-      );
-    }
-
-    // The outbox dispatcher fans out to both local and remote followers.
-    // Local followers are routed in-process via ProcessInboxService.
-    //
-    // New local events federate as Create with the full embedded Event object
-    // (deterministic id `{eventUrl}/create`), mirroring the Update(Event) shape
-    // emitted by handleEventUpdated. Announce is reserved for reposts (sharing
-    // another calendar's event) — see the auto-repost cascade in inbox.ts. Per
-    // FEP-8a8e, event platforms (Mobilizon, Gancio) ingest events via Create,
-    // so originals must be Create(Event), not a URL-only Announce.
-    await this.service.addToOutbox(
-      payload.calendar,
-      new CreateActivity(
-        actorUrl,
-        new EventObject(payload.calendar, payload.event, state),
-      ).addressForAudience(followersUrl, state.audience),
-    );
-
-    // Paired Create(Note) emission for Mastodon-class peers that ignore
-    // Event-typed activities on profile timelines. The Note wraps the same
-    // canonical event so the activity renders in Mastodon profile feeds.
-    await this.service.addToOutbox(
-      payload.calendar,
-      new CreateActivity(
-        actorUrl,
-        new NoteObject(payload.calendar, payload.event, { audience: state.audience }),
-      ).addressForAudience(followersUrl, state.audience),
-    );
+    await this.deliver(outboxIds, tx => this.service.recordEventCreated(calendar, withState(event, state), tx));
   }
 
   /**
-   * Re-broadcast a local event update to federation followers.
+   * Start delivery of a local event's Update activities.
    * Returns early when payload.calendar is null/undefined, which indicates
    * the event update originated from a remote instance (incoming AP Update).
    * Without this guard, processing a remote update would trigger an outbound
-   * Update back to federation, creating an infinite loop. Also returns
-   * without writing when the event was deleted before this handler ran
+   * Update back to federation, creating an infinite loop. Also sends nothing
+   * when the event was deleted before this handler ran
    * (see {@link currentState}).
    */
   private async handleEventUpdated(payload: ActivityPubEventUpdatedPayload): Promise<void> {
-    if (!payload.calendar) {
+    const { calendar, event, outboxIds } = payload;
+    if (!calendar) {
       return;
     }
-    const state = await this.currentState(payload.event.id);
+    const state = await this.currentState(event.id);
     if (state === null) {
       return;
     }
-
-    const actorUrl = await this.service.actorUrl(payload.calendar);
-    const followersUrl = ActivityPubActor.followersUrl(payload.calendar);
-    await this.service.addToOutbox(
-      payload.calendar,
-      new UpdateActivity(
-        actorUrl,
-        new EventObject(payload.calendar, payload.event, state),
-      ).addressForAudience(followersUrl, state.audience),
-    );
-
-    // Paired Update(Note) emission so Mastodon-class peers see edits reflected
-    // in profile timelines alongside the Pavillion-native Update(Event).
-    await this.service.addToOutbox(
-      payload.calendar,
-      new UpdateActivity(
-        actorUrl,
-        new NoteObject(payload.calendar, payload.event, { audience: state.audience }),
-      ).addressForAudience(followersUrl, state.audience),
-    );
+    await this.deliver(outboxIds, tx => this.service.recordEventUpdated(calendar, withState(event, state), tx));
   }
 
+  /** Start delivery of a local event's Delete activities. */
   private async handleEventDeleted(payload: ActivityPubEventDeletedPayload): Promise<void> {
-    const actorUrl = await this.service.actorUrl(payload.calendar);
-    const followersUrl = ActivityPubActor.followersUrl(payload.calendar);
-    await this.service.addToOutbox(
-      payload.calendar,
-      new DeleteActivity(
-        actorUrl,
-        EventObject.eventUrl(payload.calendar, payload.event),
-      ).addressForAudience(followersUrl, payload.event.audience),
-    );
+    const { calendar, event, outboxIds } = payload;
+    await this.deliver(outboxIds, tx => this.service.recordEventDeleted(calendar, event, tx));
+  }
 
-    // Paired Delete(Note) emission. Uses the Note IRI string form because
-    // DeleteActivity takes the object URL directly, mirroring the Event
-    // Delete shape.
-    await this.service.addToOutbox(
-      payload.calendar,
-      new DeleteActivity(
-        actorUrl,
-        NoteObject.noteUrl(payload.calendar, payload.event),
-      ).addressForAudience(followersUrl, payload.event.audience),
-    );
+  /**
+   * Emit `outboxMessageAdded` for each of a lifecycle change's outbox rows, in
+   * the order written.
+   *
+   * @param outboxIds - The rows the emitter recorded with the change; absent
+   *   when it recorded none
+   * @param record - Records the rows, for an emitter that did not
+   */
+  private async deliver(
+    outboxIds: string[] | undefined,
+    record: (tx: Transaction) => Promise<string[]>,
+  ): Promise<void> {
+    // Temporary fallback for an emitter that recorded nothing: write the rows
+    // here, and emit only once they are committed. pv-whz95 removes it.
+    const ids = outboxIds ?? await db.transaction(record);
+
+    for (const id of ids) {
+      this.eventBus?.emit('outboxMessageAdded', { id });
+    }
   }
 
   /**

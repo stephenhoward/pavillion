@@ -7,16 +7,34 @@ export interface ActivityPubEventCreatedPayload {
   // a remote event back to federation. Mirrors ActivityPubEventUpdatedPayload.
   calendar: Calendar | null;
   event: CalendarEvent;
+  /**
+   * Ids of the outbox rows already written for this change, in order. Absent
+   * means "not recorded"; empty means "recorded, nothing to send". Only the
+   * ActivityPub lifecycle listeners read it.
+   */
+  outboxIds?: string[];
 }
 
 export interface ActivityPubEventUpdatedPayload {
   calendar: Calendar | null;
   event: CalendarEvent;
+  /**
+   * Ids of the outbox rows already written for this change, in order. Absent
+   * means "not recorded"; empty means "recorded, nothing to send". Only the
+   * ActivityPub lifecycle listeners read it.
+   */
+  outboxIds?: string[];
 }
 
 export interface ActivityPubEventDeletedPayload {
   calendar: Calendar;
   event: CalendarEvent;
+  /**
+   * Ids of the outbox rows already written for this change, in order. Absent
+   * means "not recorded"; empty means "recorded, nothing to send". Only the
+   * ActivityPub lifecycle listeners read it.
+   */
+  outboxIds?: string[];
 }
 
 export interface AccountCreatedPayload {

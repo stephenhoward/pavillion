@@ -4,7 +4,7 @@ import sinon from 'sinon';
 import axios from 'axios';
 import config from 'config';
 import { EventEmitter } from 'events';
-import { Op } from 'sequelize';
+import { Op, type SaveOptions } from 'sequelize';
 import type { VEvent, DateWithTimeZone } from 'node-ical';
 
 import { Account } from '@/common/model/account';
@@ -39,7 +39,7 @@ import ActivityPubInterface from '@/server/activitypub/interface';
 import ActivityPubEventHandlers from '@/server/activitypub/events';
 import CalendarActorService from '@/server/activitypub/service/calendar_actor';
 import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
-import type { ActivityPubActivity } from '@/server/activitypub/model/base';
+import { ActivityPubOutboxMessageEntity } from '@/server/activitypub/entity/activitypub';
 // Test-only cross-domain import: the image cases wire the real Media domain.
 import MediaDomain from '@/server/media';
 import { DispatchTally } from '@/server/common/helper/emit-after-tx';
@@ -807,16 +807,19 @@ describe('SyncService integration', () => {
      * event's handler fails and every other write goes through.
      */
     function failFirstEventCreate(): void {
-      const realAddToOutbox = apInterface.addToOutbox.bind(apInterface);
+      const realSave = ActivityPubOutboxMessageEntity.prototype.save;
       let failed = false;
-      sandbox.stub(apInterface, 'addToOutbox').callsFake(async (calendar: Calendar, message: ActivityPubActivity) => {
-        const objectType = (message.object as { type?: string } | undefined)?.type;
-        if (!failed && message.type === 'Create' && objectType === 'Event') {
-          failed = true;
-          throw new Error('simulated outbox write failure');
-        }
-        return realAddToOutbox(calendar, message);
-      });
+      sandbox.stub(ActivityPubOutboxMessageEntity.prototype, 'save').callsFake(
+        async function (this: ActivityPubOutboxMessageEntity, options?: SaveOptions) {
+          const objectType = (this.message as { object?: { type?: string } }).object?.type;
+          // Inserts only: marking a delivered row processed also saves it.
+          if (!failed && this.isNewRecord && this.type === 'Create' && objectType === 'Event') {
+            failed = true;
+            throw new Error('simulated outbox write failure');
+          }
+          return realSave.call(this, options);
+        },
+      );
     }
 
     /** The context of every `ics.sync.dispatch_incomplete` warning logged. */
