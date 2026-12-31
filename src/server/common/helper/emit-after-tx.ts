@@ -64,10 +64,12 @@ export async function invokeListeners<T>(
  * that ran the transaction can wait, for a bounded time, for their listeners
  * after commit and learn how many did not complete.
  *
- * An emission is counted when {@link emitAfterTx} is called, before commit,
- * and settles when every listener it reached has settled. The tally holds
- * counts only — never an event name, payload or listener — so nothing about
- * the operation leaves it but a number.
+ * An emission is counted before commit: when {@link emitAfterTx} is called on
+ * the root transaction, or, for one raised in a savepoint, when the commits of
+ * the savepoints around it hand it to the root. A rolled-back savepoint's
+ * emissions are never counted. An emission settles when every listener it
+ * reached has settled. The tally holds counts only — never an event name,
+ * payload or listener — so nothing about the operation leaves it but a number.
  *
  * Obtain one through {@link trackDispatch}, not the constructor.
  */
@@ -128,20 +130,36 @@ export class DispatchTally {
   }
 }
 
+/**
+ * The transaction a savepoint was opened in, or undefined for a root
+ * transaction. Sequelize sets `parent` on every transaction but leaves it out
+ * of its type definitions.
+ */
+function parentOf(tx: Transaction): Transaction | undefined {
+  return (tx as Transaction & { parent?: Transaction }).parent;
+}
+
+/** Tallies by root transaction; a savepoint never has an entry of its own. */
 const tallies = new WeakMap<Transaction, DispatchTally>();
 
 /**
  * Opts a transaction into dispatch tallying and returns its tally.
  *
- * Idempotent: the same transaction always yields the same tally. The registry
- * is keyed by transaction identity, which holds because transactions are
- * passed explicitly rather than looked up through CLS, and is weakly held, so
- * a tally lives no longer than its transaction.
+ * Idempotent: the same transaction always yields the same tally, and a
+ * savepoint yields the tally of its root transaction. The registry is keyed by
+ * transaction identity, which holds because transactions are passed explicitly
+ * rather than looked up through CLS, and is weakly held, so a tally lives no
+ * longer than its transaction.
  *
  * @param tx - Transaction whose emissions to count
- * @returns The transaction's tally
+ * @returns The root transaction's tally
  */
 export function trackDispatch(tx: Transaction): DispatchTally {
+  const parent = parentOf(tx);
+  if (parent) {
+    return trackDispatch(parent);
+  }
+
   let tally = tallies.get(tx);
   if (!tally) {
     tally = new DispatchTally();
@@ -161,12 +179,28 @@ export function trackDispatch(tx: Transaction): DispatchTally {
  * Sequelize's implicit transaction lookup picks it up, causing
  * "commit has been called on this transaction" errors.
  *
+ * Inside a savepoint (a nested transaction) the emit waits for the outermost
+ * commit. Calling `commit()` on a savepoint object sends no SQL, but Sequelize
+ * runs its `afterCommit` hooks then, while the root can still roll back. So the
+ * hook only hands the emission to the parent, level by level, until it reaches
+ * the root. A savepoint that rolls back never runs its hooks, which drops its
+ * emissions.
+ *
+ * Emissions are held at any depth, but use only one level of savepoints where
+ * data must roll back. Sequelize names a savepoint from the root's id and its
+ * direct parent's child count, so a root's first savepoint and that savepoint's
+ * own first child share a name. Rolling back the outer one then returns only to
+ * the inner one, and rows the outer wrote before opening it are kept.
+ * `Model.findOrCreate({ transaction: savepoint })` opens such a hidden inner
+ * savepoint.
+ *
  * Without a transaction, the emit fires synchronously.
  *
- * When the transaction has a tally ({@link trackDispatch}), the emission is
- * counted on it at call time, and after commit the listeners are called through
- * {@link invokeListeners} instead of `eventBus.emit`, so their outcome settles
- * the count. Without a tally, the event goes through `eventBus.emit`.
+ * When the root transaction has a tally ({@link trackDispatch}), the emission
+ * is counted on it on reaching the root, and after commit the listeners are
+ * called through {@link invokeListeners} instead of `eventBus.emit`, so their
+ * outcome settles the count. Without a tally, the event goes through
+ * `eventBus.emit`.
  *
  * Lives in `common/` rather than in either service because the calendar and
  * funding domains both need it and neither may import the other. It depends on
@@ -184,6 +218,12 @@ export function emitAfterTx<T>(
   payload: T,
   tx?: Transaction,
 ): void {
+  const parent = tx && parentOf(tx);
+  if (parent) {
+    tx.afterCommit(() => emitAfterTx(eventBus, event, payload, parent));
+    return;
+  }
+
   const tally = tx ? tallies.get(tx) : undefined;
   let dispatch = () => { eventBus.emit(event, payload); };
   if (tally) {

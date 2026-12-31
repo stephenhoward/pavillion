@@ -1,6 +1,8 @@
 import { EventEmitter } from 'events';
+import { Sequelize } from 'sequelize';
 import type { Transaction } from 'sequelize';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { Mock } from 'vitest';
 
 const { mockLogError, mockWarn } = vi.hoisted(() => ({ mockLogError: vi.fn(), mockWarn: vi.fn() }));
 
@@ -316,5 +318,131 @@ describe('emitAfterTx', () => {
       expect(vi.getTimerCount()).toBe(0);
       expect(mockWarn).not.toHaveBeenCalled();
     });
+  });
+});
+
+/**
+ * Runs against real Sequelize transactions rather than the fake above, because
+ * the behaviour under test exists to correct when Sequelize fires a
+ * savepoint's afterCommit hooks.
+ */
+describe('emitAfterTx inside a savepoint', () => {
+  let sequelize: Sequelize;
+  let eventBus: EventEmitter;
+  let listener: Mock<(payload: unknown) => unknown>;
+  let root: Transaction;
+
+  const savepointOf = (parent: Transaction) => sequelize.transaction({ transaction: parent });
+  /** Lets a dispatch queued on setImmediate run. */
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+
+  beforeEach(async () => {
+    sequelize = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
+    eventBus = new EventEmitter();
+    listener = vi.fn();
+    eventBus.on('thing', listener);
+    root = await sequelize.transaction();
+  });
+
+  afterEach(async () => {
+    await sequelize.close();
+  });
+
+  it('dispatches once, only after the root transaction commits', async () => {
+    const savepoint = await savepointOf(root);
+    emitAfterTx(eventBus, 'thing', { id: 'p1' }, savepoint);
+
+    await savepoint.commit();
+    await flush();
+    expect(listener).not.toHaveBeenCalled();
+
+    await root.commit();
+    await flush();
+    expect(listener).toHaveBeenCalledOnce();
+    expect(listener).toHaveBeenCalledWith({ id: 'p1' });
+  });
+
+  it('dispatches nothing when the root rolls back after the savepoint was released', async () => {
+    const savepoint = await savepointOf(root);
+    emitAfterTx(eventBus, 'thing', {}, savepoint);
+
+    await savepoint.commit();
+    await root.rollback();
+    await flush();
+
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('drops and does not count a rolled-back savepoint\'s emission, keeping the root\'s own', async () => {
+    const tally = trackDispatch(root);
+    const savepoint = await savepointOf(root);
+    emitAfterTx(eventBus, 'thing', { from: 'savepoint' }, savepoint);
+    emitAfterTx(eventBus, 'thing', { from: 'root' }, root);
+
+    await savepoint.rollback();
+    await root.commit();
+    await flush();
+
+    expect(listener).toHaveBeenCalledOnce();
+    expect(listener).toHaveBeenCalledWith({ from: 'root' });
+    // A counted but dropped emission would stay pending and resolve 1 here.
+    await expect(tally.settled(20)).resolves.toBe(0);
+  });
+
+  it('counts a released savepoint\'s emission on the root\'s tally', async () => {
+    const tally = trackDispatch(root);
+    listener.mockResolvedValue('failed' satisfies HandlerOutcome);
+    const savepoint = await savepointOf(root);
+    emitAfterTx(eventBus, 'thing', {}, savepoint);
+
+    await savepoint.commit();
+    await root.commit();
+
+    await expect(tally.settled(1000)).resolves.toBe(1);
+    expect(listener).toHaveBeenCalledOnce();
+  });
+
+  it('holds an emission two savepoints deep until the root commits', async () => {
+    const outer = await savepointOf(root);
+    const inner = await savepointOf(outer);
+    emitAfterTx(eventBus, 'thing', { id: 'p1' }, inner);
+
+    await inner.commit();
+    await outer.commit();
+    await flush();
+    expect(listener).not.toHaveBeenCalled();
+
+    await root.commit();
+    await flush();
+    expect(listener).toHaveBeenCalledOnce();
+    expect(listener).toHaveBeenCalledWith({ id: 'p1' });
+  });
+
+  it('drops an inner savepoint\'s emission when the savepoint around it rolls back', async () => {
+    // Covers events only, not rows: Sequelize gives these two savepoints the
+    // same name, so rows the outer wrote before the inner opened would be kept.
+    const tally = trackDispatch(root);
+    const outer = await savepointOf(root);
+    const inner = await savepointOf(outer);
+    emitAfterTx(eventBus, 'thing', {}, inner);
+
+    await inner.commit();
+    await outer.rollback();
+    await root.commit();
+    await flush();
+
+    expect(listener).not.toHaveBeenCalled();
+    await expect(tally.settled(20)).resolves.toBe(0);
+  });
+
+  it('shares one tally between a root and its savepoints', async () => {
+    const outer = await savepointOf(root);
+    const inner = await savepointOf(outer);
+
+    const tally = trackDispatch(inner);
+
+    expect(trackDispatch(root)).toBe(tally);
+    expect(trackDispatch(outer)).toBe(tally);
+    await root.rollback();
   });
 });
