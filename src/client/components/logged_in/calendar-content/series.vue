@@ -97,28 +97,9 @@ function openCreateEditor() {
  */
 function openEditEditor(series, event) {
   state.triggerElement = event?.currentTarget ?? null;
-  // Create a copy of the series for editing
-  const seriesToEdit = new EventSeries(
-    series.id,
-    series.calendarId,
-    series.urlName,
-    series.mediaId,
-  );
-
-  // Copy all content from the original series
-  const languages = series.getLanguages();
-  languages.forEach(lang => {
-    const content = series.content(lang);
-    if (content) {
-      seriesToEdit.addContent(EventSeriesContent.fromObject({
-        language: lang,
-        name: content.name,
-        description: content.description,
-      }));
-    }
-  });
-
-  state.seriesToEdit = seriesToEdit;
+  // The editor mutates what it is given, so hand it a copy. The model's round
+  // trip carries every field the save sends back.
+  state.seriesToEdit = EventSeries.fromObject(series.toObject());
   state.showEditor = true;
 }
 
