@@ -4,7 +4,7 @@ import { DateTime } from 'luxon';
 import { v4 as uuidv4 } from 'uuid';
 import sinon from 'sinon';
 import rrule from 'rrule';
-import { Op, Utils } from 'sequelize';
+import { Op, Utils, type Transaction } from 'sequelize';
 import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
 import { CalendarEvent, CalendarEventSchedule, EventFrequency, type EventStatus } from '@/common/model/events';
@@ -974,6 +974,23 @@ describe('EventService.createEventSchedules', () => {
     const rows = bulkCreate.firstCall.args[0];
     expect(rows.map((r: EventScheduleEntity) => [r.id, r.event_id])).toEqual(written.map(s => [s.id, eventId]));
     expect(rows[0].end_date).toEqual(new Date('2026-04-11T12:00:00Z'));
+  });
+
+  it('writes in the transaction it is given', async () => {
+    const tx = { id: 'tx' } as unknown as Transaction;
+    await service.createEventSchedules(uuidv4(), [{ start: '2026-04-11T10:00:00Z' }], tx);
+    expect(bulkCreate.firstCall.args[1].transaction).toBe(tx);
+  });
+
+  it('runs the model\'s checks, as a single save does, before any statement', async () => {
+    bulkCreate.restore();
+    const query = sandbox.stub(db, 'query').rejects(new Error('a statement was sent'));
+    sandbox.stub(EventScheduleEntity, 'fromModel').callsFake(() =>
+      EventScheduleEntity.build({ id: uuidv4(), hide_from_public: null }));
+
+    await expect(service.createEventSchedules(uuidv4(), [{ start: '2026-04-11T10:00:00Z' }]))
+      .rejects.toMatchObject({ name: 'AggregateError' });
+    expect(query.called).toBe(false);
   });
 
   it('writes nothing for an empty list', async () => {
@@ -3552,16 +3569,47 @@ describe('EventInstanceService expansion cost', () => {
       expect(own).not.toContainEqual(new Date('2090-01-01T10:00:00Z'));
     });
 
-    it('still marks dates cancelled by cancellations past the limit', () => {
-      const days = farDays(1001);
-      const cancelled = days.map(({ startDate }) =>
-        Object.assign(new CalendarEventSchedule(uuidv4(), startDate!), { isExclusion: true, hideFromPublic: true }));
-      const event = remoteWith(days[1000], ...cancelled);
-      const instance = new CalendarEventInstance(uuidv4(), event, days[1000].startDate!, null);
+    describe('with 1,001 cancellations, on the date of the one trimmed from the expansion', () => {
+      const last = DateTime.fromISO('2090-01-01T10:00', { zone: 'utc' }).plus({ days: 1000 });
 
-      // The cancellation of the last day is the one trimmed from the expansion.
-      expect(service['rrules'](event).between(...window)).toHaveLength(1);
-      expect(service['isHiddenCancellation'](instance)).toBe(true);
+      function cancelledEvent(hideFromPublic: boolean): CalendarEvent {
+        const days = farDays(1001);
+        const event = remoteWith(days[1000], ...days.map(({ startDate }) =>
+          Object.assign(new CalendarEventSchedule(uuidv4(), startDate!), { isExclusion: true, hideFromPublic })));
+        // The expansion no longer knows the date is cancelled; the readers below must.
+        expect(service['rrules'](event).between(...window)).toEqual([last.toJSDate()]);
+        return event;
+      }
+
+      it('still hides or marks a stored instance', () => {
+        const hidden = new CalendarEventInstance(uuidv4(), cancelledEvent(true), last, null);
+        expect(service['dropHiddenCancellations']([hidden])).toEqual([]);
+
+        const shown = new CalendarEventInstance(uuidv4(), cancelledEvent(false), last, null);
+        service['markShownCancellations']([shown]);
+        expect(shown.isCancelled).toBe(true);
+      });
+
+      it.each([[true, 'hidden'], [false, 'cancelled-shown']])('still lists it as cancelled when hidden is %s', async (hide, state) => {
+        const { occurrences } = await service.listUpcomingOccurrences(cancelledEvent(hide), last.minus({ hours: 1 }), 5);
+        expect(occurrences.map(o => [o.start.toISO(), o.state])).toEqual([[last.toISO(), state]]);
+      });
+
+      it.each([true, false])('is not stored as taking place by its dated page when hidden is %s', async (hide) => {
+        const source = cancelledEvent(hide);
+        const entity = EventEntity.build({ id: source.id, calendar_id: null });
+        entity.setDataValue('schedules', source.schedules.map(s => EventScheduleEntity.fromModel(s)) as never);
+        sandbox.stub(EventInstanceEntity, 'findOne').resolves(null);
+        sandbox.stub(EventEntity, 'findByPk').resolves(entity);
+        sandbox.stub(service['categoryService'], 'getEventCategories').resolves([]);
+        sandbox.stub(eventInstanceInternals(service), 'fetchRemoteSourceActorMap').resolves(new Map());
+        const count = sandbox.stub(EventInstanceEntity, 'count').rejects(new Error('about to store the date'));
+
+        const instance = await service.findOrMaterializeInstanceWithDetails(source.id, last);
+
+        expect(instance?.isCancelled ?? null).toBe(hide ? null : true);
+        expect(count.called).toBe(false);
+      });
     });
   });
 

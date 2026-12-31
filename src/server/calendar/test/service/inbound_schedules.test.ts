@@ -1,6 +1,12 @@
 import { describe, it, expect } from 'vitest';
 
-import { EARLIEST_SCHEDULE_YEAR, filterInboundSchedules } from '@/server/calendar/service/inbound_schedules';
+import {
+  EARLIEST_SCHEDULE_YEAR,
+  filterInboundSchedules,
+  matchedToStoredRows,
+  withBooleanExclusionFlags,
+} from '@/server/calendar/service/inbound_schedules';
+import { isExclusionEntry } from '@/server/calendar/service/schedule_zones';
 
 const NONE_DROPPED = { recurringExclusions: 0, ancientStarts: 0 };
 
@@ -93,5 +99,41 @@ describe('filterInboundSchedules', () => {
     expect(schedules[2]).toBe(oneOff);
     expect(dropped).toEqual({ recurringExclusions: 2, ancientStarts: 1 });
     expect(input).toHaveLength(6);
+  });
+});
+
+describe('withBooleanExclusionFlags', () => {
+  it.each([[0, true], ['', true], ['false', true], [1, true], ['true', true], [true, true], [false, false]])(
+    'reads a flag of %j as isExclusionEntry does', (isException, expected) => {
+      const entry = { ...weekly, isException };
+      expect(isExclusionEntry(entry)).toBe(expected);
+      expect(withBooleanExclusionFlags([entry])).toEqual([{ ...weekly, isException: expected }]);
+    });
+
+  it('leaves missing and null flags, and entries it cannot read, as they are', () => {
+    const entries = [weekly, { ...weekly, isException: null }, null, 'weekly', 7];
+    expect(withBooleanExclusionFlags(entries)).toEqual(entries);
+    expect('isException' in (withBooleanExclusionFlags(entries)[0] as object)).toBe(false);
+    expect(withBooleanExclusionFlags('weekly')).toBe('weekly');
+  });
+});
+
+describe('matchedToStoredRows', () => {
+  const kinds = new Map([['rule', false], ['skip', true]]);
+
+  it('gives an entry the kind of the row it names, whatever its flag', () => {
+    const entries = [{ id: 'skip' }, { id: 'rule', isException: true }, { id: 'other', isException: true }, { isException: true }];
+    expect(matchedToStoredRows(entries, kinds)).toEqual([
+      { id: 'skip', isException: true }, { id: 'rule', isException: false },
+      { id: 'other', isException: true }, { isException: true },
+    ]);
+  });
+
+  it('keeps the last of the entries with one id, and every entry without one', () => {
+    const entries = [{ id: 'rule', count: 1 }, { count: 2 }, null, { id: 'rule', count: 3 }, { count: 4 }];
+    expect(matchedToStoredRows(entries, kinds)).toEqual([
+      { count: 2 }, null, { id: 'rule', count: 3, isException: false }, { count: 4 },
+    ]);
+    expect(matchedToStoredRows('rule', kinds)).toBe('rule');
   });
 });

@@ -14,7 +14,7 @@
  * its owner. The inbox enforces that before calling in; this guard is the
  * service-layer backstop.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import sinon from 'sinon';
 import { EventEmitter } from 'events';
 
@@ -22,6 +22,14 @@ import { Calendar } from '@/common/model/calendar';
 import { EventEntity, EventScheduleEntity } from '@/server/calendar/entity/event';
 import { EventNotFoundError, InsufficientCalendarPermissionsError } from '@/common/exceptions/calendar';
 import EventService from '@/server/calendar/service/events';
+
+const { warnMock } = vi.hoisted(() => ({ warnMock: vi.fn() }));
+
+vi.mock('@/server/common/helper/logger', () => {
+  const stub: Record<string, unknown> = { info: vi.fn(), error: vi.fn(), warn: warnMock, debug: vi.fn() };
+  stub.child = () => stub;
+  return { createLogger: () => stub, default: stub };
+});
 
 describe('EventService.updateRemoteEvent — calendar ownership', () => {
   const EVENT_ID = '44444444-4444-4444-8444-444444444444';
@@ -169,6 +177,7 @@ describe('EventService.updateRemoteEvent — an owned event past the schedule li
   ])('keeps all of its %s and leaves out only a new one', async (_label, count, isException) => {
     const entries = storeRows(count, isException);
     const added = { start: '2089-01-01T10:00:00Z', timezone: 'UTC', isException };
+    warnMock.mockClear();
 
     const event = await service.updateRemoteEvent(owner, { id: EVENT_ID, schedules: [added, ...entries] });
 
@@ -176,6 +185,10 @@ describe('EventService.updateRemoteEvent — an owned event past the schedule li
     expect(update.callCount).toBe(count);
     expect(destroy.called).toBe(false);
     expect(bulkCreate.called).toBe(false);
+    expect(warnMock.mock.calls).toEqual([[
+      { eventId: EVENT_ID, droppedSchedules: isException ? 0 : 1, droppedExclusions: isException ? 1 : 0 },
+      expect.any(String),
+    ]]);
   });
 
   it('writes the new schedules in one call and returns every one in the order sent', async () => {
@@ -186,6 +199,9 @@ describe('EventService.updateRemoteEvent — an owned event past the schedule li
 
     expect(bulkCreate.callCount).toBe(1);
     expect(bulkCreate.firstCall.args[0]).toHaveLength(2);
+    const { transaction } = bulkCreate.firstCall.args[1];
+    expect(transaction).toBeTruthy();
+    expect(transaction).toBe(update.firstCall.args[1].transaction);
     expect(event.schedules.map(s => s.startDate!.toUTC().toISO()).filter((_, i) => i % 2 === 0)).toEqual(added.map(a => a.start));
     expect([event.schedules[1].id, event.schedules[3].id]).toEqual([first.id, second.id]);
   });

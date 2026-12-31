@@ -161,4 +161,15 @@ describe('EventInstanceService.findNextStoredOccurrence', () => {
     expect(await service.findNextStoredOccurrence(event, AFTER)).toBeNull();
     expect(findOne.called).toBe(false);
   });
+
+  it('skips a date of a remote copy that a cancellation past the limit covers', async () => {
+    const day = (n: number) => DateTime.fromISO('2090-01-01T10:00:00Z', { zone: 'utc' }).plus({ days: n });
+    event = new CalendarEvent(event.id, null);
+    event.schedules = [dailySchedule(), ...Array.from({ length: 1001 }, (_, n) => cancellation(day(n), true))];
+    await storeRows(day(1000), day(1001));
+
+    // Day 1000 is the cancellation furthest from now, so the one the expansion leaves out.
+    expect(service['rrules'](event).between(day(999).toJSDate(), day(1000).toJSDate())).toEqual([day(1000).toJSDate()]);
+    expectUtcStart(await service.findNextStoredOccurrence(event, day(-1)), day(1001));
+  });
 });

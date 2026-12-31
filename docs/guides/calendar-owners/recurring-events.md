@@ -91,9 +91,9 @@ If an older event is already past a limit, you can still edit the rest of it. Yo
 
 An imported event whose schedule has too many occurrences is saved as it came, but its dates stop showing on your calendar at the limit.
 
-If you edit an event on a calendar that lives on another server, these limits aren't checked when you save. The other server may leave out new schedules that go past a limit, and you won't see a message about it.
+If you edit an event on a calendar that lives on another server, these limits aren't checked when you save. The other server may leave out new schedules past 100 and new cancelled dates past 1,000, and you won't see a message about it.
 
-You can cancel as many single dates as you need to.
+For events on this server's calendars, you can cancel as many single dates as you need to.
 
 If you're running out of schedules because you're adding every date by hand, look for a repeating pattern that covers most of them, or split the event into a series.
 

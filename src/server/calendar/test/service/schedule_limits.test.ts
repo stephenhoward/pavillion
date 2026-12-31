@@ -295,17 +295,25 @@ describe('capInboundSchedules', () => {
     expect(capInboundSchedules([badExclusion, ...exclusions], NOW).schedules).toEqual(exclusions);
   });
 
+  it('does not throw on ids that are not strings', () => {
+    const odd = (n: number, isException: boolean) => copies(n, { ...oneOff(1), isException, id: { toString: 1 } });
+    const { schedules: kept, dropped } = capInboundSchedules([...odd(101, false), ...odd(1001, true)], NOW);
+
+    expect(kept).toHaveLength(1100);
+    expect(dropped).toEqual({ droppedSchedules: 1, droppedExclusions: 1 });
+  });
+
   it('keeps every entry it is asked to, and new ones only up to the limit', () => {
     const named = Array.from({ length: 99 }, (_, i) => oneOff(-500 - i, { id: `s${i}` }));
     const added = [oneOff(2), oneOff(1)];
-    const keepIds = new Set(named.map(s => s.id));
+    const keepIds = new Set(named.map(s => String(s.id)));
 
     expect(capInboundSchedules([...added, ...named], NOW, keepIds)).toEqual({
       schedules: [added[1], ...named], dropped: { droppedSchedules: 1, droppedExclusions: 0 },
     });
 
     const cancelled = Array.from({ length: 1001 }, (_, i) => exclusion(i, { id: `x${i}` }));
-    const ids = new Set(cancelled.map(s => s.id));
+    const ids = new Set(cancelled.map(s => String(s.id)));
     expect(capInboundSchedules(cancelled, NOW, ids).schedules).toBe(cancelled);
     expect(capInboundSchedules([exclusion(1), ...cancelled], NOW, ids).schedules).toEqual(cancelled);
   });

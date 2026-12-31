@@ -277,7 +277,7 @@ export function validateSchedulesWithinLimits(schedules: unknown, stored?: Calen
 }
 
 /** How many entries {@link capInboundSchedules} left out. */
-export interface CappedSchedules {
+export interface DroppedPastLimit {
   droppedSchedules: number;
   droppedExclusions: number;
 }
@@ -306,7 +306,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** An entry as a schedule with a valid start, or null when it has none that can be read. Never throws. */
 function readEntry(entry: any): CalendarEventSchedule | null {
   try {
-    const schedule = entry instanceof CalendarEventSchedule ? entry : parseEntry(entry, undefined);
+    const stored = entry instanceof CalendarEventSchedule;
+    const schedule = stored ? entry : parseEntry(entry, undefined);
+    if (!stored && typeof schedule.id !== 'string') {
+      // Ids break ties, and an object a peer sent may not compare.
+      schedule.id = '';
+    }
     return schedule.startDate?.isValid ? schedule : null;
   }
   catch {
@@ -401,9 +406,9 @@ function rankExclusions(schedules: Array<CalendarEventSchedule | null>, nowMs: n
 export function capInboundSchedules<T>(
   schedules: T,
   now: DateTime,
-  keepIds: ReadonlySet<unknown> = new Set(),
-): { schedules: T; dropped: CappedSchedules } {
-  const dropped: CappedSchedules = { droppedSchedules: 0, droppedExclusions: 0 };
+  keepIds: ReadonlySet<string> = new Set(),
+): { schedules: T; dropped: DroppedPastLimit } {
+  const dropped: DroppedPastLimit = { droppedSchedules: 0, droppedExclusions: 0 };
   if (!Array.isArray(schedules)) {
     return { schedules, dropped };
   }
