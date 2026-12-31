@@ -397,10 +397,9 @@ describe('emitAfterTx inside a savepoint', () => {
 
     await savepoint.commit();
     await root.commit();
-    await flush();
 
-    expect(listener).toHaveBeenCalledOnce();
     await expect(tally.settled(1000)).resolves.toBe(1);
+    expect(listener).toHaveBeenCalledOnce();
   });
 
   it('holds an emission two savepoints deep until the root commits', async () => {
@@ -420,6 +419,9 @@ describe('emitAfterTx inside a savepoint', () => {
   });
 
   it('drops an inner savepoint\'s emission when the savepoint around it rolls back', async () => {
+    // Covers events only, not rows: Sequelize gives these two savepoints the
+    // same name, so rows the outer wrote before the inner opened would be kept.
+    const tally = trackDispatch(root);
     const outer = await savepointOf(root);
     const inner = await savepointOf(outer);
     emitAfterTx(eventBus, 'thing', {}, inner);
@@ -430,9 +432,10 @@ describe('emitAfterTx inside a savepoint', () => {
     await flush();
 
     expect(listener).not.toHaveBeenCalled();
+    await expect(tally.settled(20)).resolves.toBe(0);
   });
 
-  it('shares one tally between a root and its savepoints, whichever is tracked first', async () => {
+  it('shares one tally between a root and its savepoints', async () => {
     const outer = await savepointOf(root);
     const inner = await savepointOf(outer);
 

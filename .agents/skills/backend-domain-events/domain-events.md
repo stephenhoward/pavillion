@@ -43,8 +43,8 @@ export default class CalendarEventHandlers implements DomainEventHandlers {
 
 One caller keeps the event and also waits on its listeners: the ICS import, which reports how many events it could not confirm. The wait is sanctioned only in this shape:
 
-- **Opt-in per transaction.** The operation calls `trackDispatch(tx)` (`src/server/common/helper/emit-after-tx.ts`) on its own transaction. Emissions under any other transaction go through `eventBus.emit` unchanged.
-- **Awaited only after commit.** `DispatchTally.settled()` is called once, after the transaction commits; listeners never run before it.
+- **Opt-in per transaction.** The operation calls `trackDispatch(tx)` (`src/server/common/helper/emit-after-tx.ts`) on its own transaction. The tally belongs to the root transaction and also counts the emissions of its savepoints, except those a rollback drops; calling `trackDispatch` on a savepoint opts in the whole root. Emissions under any other root transaction go through `eventBus.emit` unchanged.
+- **Awaited only after the root commits.** `DispatchTally.settled()` is called once, after the root transaction commits, never after only a savepoint's `commit()`; listeners never run before it.
 - **Bounded.** `settled(timeoutMs)` resolves at the deadline whether or not every listener has settled. Unsettled emissions count as incomplete, and the listeners keep running.
 - **An anonymous count only.** The tally yields a number of incomplete emissions. It never carries an event name, payload, listener, or per-listener or per-domain detail, and must not be extended to.
 - **Never control flow.** The count is reported to the person who ran the operation. Nothing branches, retries, or rolls back on it.

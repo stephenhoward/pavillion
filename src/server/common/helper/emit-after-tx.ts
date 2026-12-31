@@ -65,11 +65,11 @@ export async function invokeListeners<T>(
  * after commit and learn how many did not complete.
  *
  * An emission is counted before commit: when {@link emitAfterTx} is called on
- * the root transaction, or, for one raised in a savepoint, when its release
- * reaches the root. A rolled-back savepoint's emissions are never counted. An
- * emission settles when every listener it reached has settled. The tally holds
- * counts only — never an event name, payload or listener — so nothing about
- * the operation leaves it but a number.
+ * the root transaction, or, for one raised in a savepoint, when the commits of
+ * the savepoints around it hand it to the root. A rolled-back savepoint's
+ * emissions are never counted. An emission settles when every listener it
+ * reached has settled. The tally holds counts only — never an event name,
+ * payload or listener — so nothing about the operation leaves it but a number.
  *
  * Obtain one through {@link trackDispatch}, not the constructor.
  */
@@ -180,17 +180,27 @@ export function trackDispatch(tx: Transaction): DispatchTally {
  * "commit has been called on this transaction" errors.
  *
  * Inside a savepoint (a nested transaction) the emit waits for the outermost
- * commit. Sequelize runs a savepoint's `afterCommit` hooks when the savepoint
- * is released, while the root can still roll back, so the release only hands
- * the emission to the parent, level by level, until it reaches the root. A
- * savepoint that rolls back never runs its hooks, which drops its emissions.
+ * commit. Calling `commit()` on a savepoint object sends no SQL, but Sequelize
+ * runs its `afterCommit` hooks then, while the root can still roll back. So the
+ * hook only hands the emission to the parent, level by level, until it reaches
+ * the root. A savepoint that rolls back never runs its hooks, which drops its
+ * emissions.
+ *
+ * Emissions are held at any depth, but use only one level of savepoints where
+ * data must roll back. Sequelize names a savepoint from the root's id and its
+ * direct parent's child count, so a root's first savepoint and that savepoint's
+ * own first child share a name. Rolling back the outer one then returns only to
+ * the inner one, and rows the outer wrote before opening it are kept.
+ * `Model.findOrCreate({ transaction: savepoint })` opens such a hidden inner
+ * savepoint.
  *
  * Without a transaction, the emit fires synchronously.
  *
  * When the root transaction has a tally ({@link trackDispatch}), the emission
  * is counted on it on reaching the root, and after commit the listeners are
  * called through {@link invokeListeners} instead of `eventBus.emit`, so their
- * outcome settles the count. Without a tally, the event goes through `eventBus.emit`.
+ * outcome settles the count. Without a tally, the event goes through
+ * `eventBus.emit`.
  *
  * Lives in `common/` rather than in either service because the calendar and
  * funding domains both need it and neither may import the other. It depends on
