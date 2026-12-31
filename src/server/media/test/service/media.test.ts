@@ -4,7 +4,7 @@ import { EventEmitter } from 'events';
 import MediaService from '@/server/media/service/media';
 import { Media } from '@/common/model/media';
 import { MediaFileTooLargeError, MediaInvalidTypeError, MediaStorageError } from '@/common/exceptions/media';
-import { InsufficientCalendarPermissionsError } from '@/common/exceptions/calendar';
+import { CalendarNotFoundError, InsufficientCalendarPermissionsError } from '@/common/exceptions/calendar';
 import { MediaEntity } from '@/server/media/entity/media';
 import CalendarInterface from '@/server/calendar/interface';
 import { Account } from '@/common/model/account';
@@ -311,6 +311,27 @@ describe('uploadFile storage error handling', () => {
         'image/png',
       ),
     ).rejects.toThrow(MediaStorageError);
+  });
+
+  describe('assertUploadAccess', () => {
+    it('resolves for a calendar the account can edit', async () => {
+      await expect(mediaService.assertUploadAccess(testAccount, calendarId)).resolves.toBeUndefined();
+    });
+
+    it('throws CalendarNotFoundError for a missing calendar, even with nothing editable', async () => {
+      (calendarService.getCalendar as sinon.SinonStub).resolves(null);
+      (calendarService.editableCalendarsForUser as sinon.SinonStub).resolves([]);
+
+      await expect(mediaService.assertUploadAccess(testAccount, calendarId))
+        .rejects.toThrow(CalendarNotFoundError);
+    });
+
+    it('throws InsufficientCalendarPermissionsError for a calendar the account cannot edit', async () => {
+      (calendarService.editableCalendarsForUser as sinon.SinonStub).resolves([]);
+
+      await expect(mediaService.assertUploadAccess(testAccount, calendarId))
+        .rejects.toThrow(InsufficientCalendarPermissionsError);
+    });
   });
 
   describe('when the account cannot edit the target calendar', () => {

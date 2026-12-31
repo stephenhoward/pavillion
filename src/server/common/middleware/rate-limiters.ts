@@ -203,6 +203,19 @@ export const limitCalendarExportByAccount: RequestHandler = isRateLimitEnabled()
   : noOpMiddleware;
 
 /**
+ * Image upload rate limiter for authenticated users.
+ * Limits: 60 requests per account per 15 minutes (default config).
+ * Each upload is buffered into memory, up to media.maxFileSize.
+ */
+export const limitMediaUploadByAccount: RequestHandler = isRateLimitEnabled()
+  ? createAccountRateLimiter(
+    config.get<number>('rateLimit.mediaUpload.byAccount.max'),
+    config.get<number>('rateLimit.mediaUpload.byAccount.windowMs'),
+    'media-upload',
+  )
+  : noOpMiddleware;
+
+/**
  * Calendar funding plan rate limiter for authenticated users.
  * Limits: 30 requests per account per 15 minutes (default config).
  * Prevents abuse of calendar add/remove funding plan endpoints.

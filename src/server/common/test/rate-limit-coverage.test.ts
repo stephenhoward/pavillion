@@ -149,6 +149,9 @@ const HIGH_ABUSE_RISK_ROUTES: { method: string; path: string }[] = [
   // materializes event rows in one transaction (amplifiable side effect);
   // per-account limited (limitWidgetConfigByAccount).
   { method: 'POST', path: '/api/v1/calendars/:calendarId/import-sources/file' },
+  // Image upload — buffers the body (up to media.maxFileSize) into memory;
+  // per-account limited (limitMediaUploadByAccount).
+  { method: 'POST', path: '/api/v1/media/:calendarId' },
   // Follow / unfollow — a same-instance follow replays up to 1,000 outbox rows
   // through local dispatch; one shared per-account limiter (limitCalendarFollowByAccount).
   { method: 'POST', path: '/api/v1/social/follows' },
@@ -267,7 +270,6 @@ const REVIEWED_NO_LIMITER_ROUTES: { method: string; path: string; reason: string
   { method: 'POST', path: '/api/v1/calendars/:calendarId/import-sources/:id/sync', reason: 'per-source limited (limitImportSourceSyncBySource)' },
 
   // --- Media ---
-  { method: 'POST', path: '/api/v1/media/:calendarId', reason: 'authenticated CRUD (upload-abuse follow-up noted in audit; not high-risk)' },
 
   // --- Notifications ---
   { method: 'PATCH', path: '/api/v1/notification/:id', reason: 'authenticated CRUD (own notification)' },

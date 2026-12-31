@@ -189,6 +189,13 @@ rateLimit:
     byAccount:
       windowMs: 900000  # 15 minutes in milliseconds
       max: 100  # 100 requests per account per 15 minutes
+  # POST /api/v1/media/:calendarId. Each image is buffered into memory, up to
+  # media.maxFileSize. An event takes one image, so 60 leaves room for entering
+  # many events in one sitting.
+  mediaUpload:
+    byAccount:
+      windowMs: 900000  # 15 minutes in milliseconds
+      max: 60  # 60 image uploads per account per 15 minutes
   # GET /api/v1/calendars/:calendarId/export and /export/languages share this
   # bucket. One export can scan up to 64 time zones, at worst about 0.3-0.4 s
   # each (about 22 s per export), so it gets a tighter cap than the generic

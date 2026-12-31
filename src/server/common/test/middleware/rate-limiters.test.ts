@@ -141,6 +141,14 @@ describe('rate-limiters', () => {
       expect(windowMs).toBe(900000); // 15 minutes
     });
 
+    it('should use correct config values for media upload by account', () => {
+      const maxRequests = config.get<number>('rateLimit.mediaUpload.byAccount.max');
+      const windowMs = config.get<number>('rateLimit.mediaUpload.byAccount.windowMs');
+
+      expect(maxRequests).toBe(60);
+      expect(windowMs).toBe(900000); // 15 minutes
+    });
+
     it('should use correct config values for calendar funding plan by account', () => {
       const maxRequests = config.get<number>('rateLimit.calendarFundingPlan.byAccount.max');
       const windowMs = config.get<number>('rateLimit.calendarFundingPlan.byAccount.windowMs');
