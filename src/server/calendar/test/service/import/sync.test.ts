@@ -9,7 +9,7 @@ vi.mock('@/server/common/helper/logger', () => ({
 import sinon from 'sinon';
 import { DateTime } from 'luxon';
 import config from 'config';
-import type { Transaction } from 'sequelize';
+import { Op, type Transaction } from 'sequelize';
 import type { VEvent, DateWithTimeZone } from 'node-ical';
 
 import { Account } from '@/common/model/account';
@@ -32,6 +32,7 @@ import { Fetcher, type FetchPolicy } from '@/server/calendar/service/import/fetc
 import type MediaInterface from '@/server/media/interface';
 import { MediaFileTooLargeError, MediaInvalidTypeError, MediaStorageError } from '@/common/exceptions/media';
 import SyncService, {
+  IMPORT_RUN_RETENTION,
   MAX_IMAGES_PER_RUN,
   MAX_IMAGE_BYTES_PER_RUN,
   SYNC_PER_SOURCE_HOURLY_LIMIT,
@@ -740,6 +741,88 @@ describe('SyncService', () => {
       const result = await service.syncSource({ account, importSourceId: 'src-1' });
       expect(result.outcome).toBe('parse_error');
       expect(src.last_status).toBe('parse_error');
+    });
+  });
+
+  // --------------------------------------------------------------------------
+  // Run history trimming
+  // --------------------------------------------------------------------------
+
+  describe('run history trimming', () => {
+    const fetched = {
+      outcome: 'ok' as const,
+      httpStatus: 200,
+      body: Buffer.from('BEGIN:VCALENDAR'),
+      contentHash: 'HASH-FETCHED',
+      etag: undefined,
+      bytesReceived: 15,
+    };
+
+    it.each([
+      { run: 'a successful run', outcome: 'success', arrange: () => { fetcher.fetch.resolves(fetched); } },
+      {
+        run: 'a 304 response',
+        outcome: 'no_changes',
+        arrange: () => { fetcher.fetch.resolves({ outcome: 'not_modified', httpStatus: 304 }); },
+      },
+      {
+        run: 'unchanged content',
+        outcome: 'no_changes',
+        arrange: () => { fetcher.fetch.resolves({ ...fetched, contentHash: 'HASH-STORED' }); },
+      },
+      {
+        run: 'a failed fetch',
+        outcome: 'fetch_error',
+        arrange: () => { fetcher.fetch.rejects(new ImportSourceFetchError({ reason: 'network_error' })); },
+      },
+      {
+        run: 'a blocked address',
+        outcome: 'ssrf_blocked',
+        arrange: () => { fetcher.fetch.rejects(new ImportSourceSsrfBlockedError({ reason: 'private_ip_resolved' })); },
+      },
+      {
+        run: 'a feed that does not parse',
+        outcome: 'parse_error',
+        arrange: () => { fetcher.fetch.resolves(fetched); },
+        parseICS: () => { throw new Error('malformed calendar'); },
+      },
+      {
+        run: 'a rolled-back write',
+        outcome: 'parse_error',
+        arrange: () => {
+          fetcher.fetch.resolves(fetched);
+          eventService.createEvent.rejects(new Error('write failure'));
+        },
+      },
+    ])('trims after $run ($outcome)', async ({ outcome, arrange, parseICS }) => {
+      const src = makeSourceEntity({ content_hash: 'HASH-STORED' });
+      sandbox.stub(ImportSourceEntity, 'findByPk').resolves(src);
+      sandbox.stub(EventImportOriginEntity, 'findAll').resolves([]);
+      eventService.createEvent.resolves({ id: 'evt-1' } as never);
+      const findRuns = ImportRunEntity.findAll as sinon.SinonStub;
+      findRuns.resolves([{ id: 'run-kept' }]);
+      arrange();
+      service = new SyncService({
+        eventService: eventService as unknown as EventService,
+        calendarService: calendarService as unknown as CalendarService,
+        fetcher: fetcher as unknown as Fetcher,
+        rateLimiter,
+        parseICS: parseICS ?? (() => ({ a: makeVEvent() }) as never),
+      });
+
+      const result = await service.syncSource({ account, importSourceId: src.id });
+
+      expect(result.outcome).toBe(outcome);
+      expect(findRuns.calledOnce).toBe(true);
+      expect(findRuns.calledAfter(ImportRunEntity.create as sinon.SinonStub)).toBe(true);
+      expect(findRuns.firstCall.args[0]).toMatchObject({
+        where: { import_source_id: src.id },
+        order: [['started_at', 'DESC']],
+        limit: IMPORT_RUN_RETENTION,
+      });
+      sinon.assert.calledOnceWithExactly(ImportRunEntity.destroy as sinon.SinonStub, {
+        where: { import_source_id: src.id, id: { [Op.notIn]: ['run-kept'] } },
+      });
     });
   });
 

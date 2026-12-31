@@ -213,8 +213,7 @@ describe.skipIf(!onPostgres)('ICS import on PostgreSQL', () => {
   });
 
   describe('case 3: run history', () => {
-    // unskipped by pv-masdb.4
-    it.skip('keeps 50 run records after sixty unchanged syncs', async () => {
+    it('keeps 50 run records after sixty unchanged syncs', async () => {
       const calendar = await harness.createCalendar('runhistory');
       const feed = await harness.createVerifiedFeed(calendar);
       const body = vcalendar(vevent('steady'));

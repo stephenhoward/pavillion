@@ -1167,8 +1167,6 @@ class SyncService {
       );
     }
 
-    await this.purgeOldRuns(importSourceId);
-
     return result;
   }
 
@@ -1411,7 +1409,8 @@ class SyncService {
 
   /**
    * Write an ImportRun row (own transaction — outside the sync transaction
-   * so it survives rollback of event writes).
+   * so it survives rollback of event writes), then trim the source's history,
+   * whatever the run's outcome.
    */
   private async recordRun(input: {
     sourceId: string;
@@ -1448,6 +1447,7 @@ class SyncService {
       events_disappeared: input.counts.disappeared,
       error_message: input.errorMessage,
     });
+    await this.purgeOldRuns(input.sourceId);
 
     logger.info(
       {

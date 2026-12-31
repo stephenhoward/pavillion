@@ -656,11 +656,10 @@ describe('SyncService integration', () => {
   // --------------------------------------------------------------------------
 
   describe('ImportRun retention', () => {
-    it('purges older rows so at most 50 newest survive per source', async () => {
+    it('keeps the 50 newest rows per source after a run that changed nothing', async () => {
       const source = await createVerifiedSource();
 
-      // Pre-seed 55 runs spaced in time. The orchestrator's purge step runs
-      // after the 56th insert and should leave exactly 50.
+      // The sync below adds a 56th run.
       for (let i = 0; i < 55; i++) {
         await ImportRunEntity.create({
           import_source_id: source.id,
@@ -675,27 +674,16 @@ describe('SyncService integration', () => {
         });
       }
 
-      // Drive one sync (304 → records run → triggers purge of oldest beyond cap).
       fetcherStub.fetch.resolves({ outcome: 'not_modified', httpStatus: 304 });
-      // 304 short-circuit does NOT purge (purge only runs on the main path).
-      // So we drive a content-changed run instead.
-      parseICSFake = () => ({ a: makeVEvent({ uid: 'ret-a@example.test' }) });
-      fetcherStub.fetch.resolves({
-        outcome: 'ok',
-        httpStatus: 200,
-        body: Buffer.from('BEGIN:VCALENDAR'),
-        contentHash: 'HASH-RET',
-        etag: undefined,
-        bytesReceived: 1,
-      });
 
-      await syncService.syncSource({ account: testAccount, importSourceId: source.id });
+      const run = await syncService.syncSource({ account: testAccount, importSourceId: source.id });
 
       const rows = await ImportRunEntity.findAll({
         where: { import_source_id: source.id },
         order: [['started_at', 'DESC']],
       });
-      expect(rows.length).toBeLessThanOrEqual(IMPORT_RUN_RETENTION);
+      expect(rows).toHaveLength(IMPORT_RUN_RETENTION);
+      expect(rows[0].id).toBe(run.runId);
     });
   });
 
