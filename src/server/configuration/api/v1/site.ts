@@ -11,7 +11,7 @@ const logger = createLogger('configuration');
 const JSON_SETTINGS = new Set(['enabledLanguages']);
 
 // Allowlist of keys that may be updated via the API (key-value settings only)
-const ALLOWED_SETTINGS = new Set(['registrationMode', 'defaultLanguage', 'enabledLanguages', 'forceLanguage', 'siteTitle']);
+const ALLOWED_SETTINGS = new Set(['registrationMode', 'defaultLanguage', 'enabledLanguages', 'forceLanguage', 'siteTitle', 'defaultDateRange']);
 
 export default class SiteRouteHandlers {
   private service: ConfigurationInterface;

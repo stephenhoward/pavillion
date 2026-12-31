@@ -203,4 +203,40 @@ describe('Configuration site API — full stack', () => {
       expect(await load()).toEqual(before);
     });
   });
+
+  describe('POST /api/config/v1/site default date range', () => {
+    const save = (body: object) => request(env.app)
+      .post('/api/config/v1/site')
+      .set('Authorization', 'Bearer ' + adminAuthKey)
+      .send(body);
+    const load = async () => (await request(env.app).get('/api/config/v1/site')).body;
+    // Drop the cached instance so settings are re-read from the database
+    const restart = () => {
+      (ServiceSettings as unknown as { instance?: ServiceSettings }).instance = undefined;
+    };
+
+    it('stores the chosen range, also after a restart', async () => {
+      const response = await save({ defaultDateRange: '3months' });
+
+      expect(response.status).toBe(200);
+      expect((await load()).defaultDateRange).toBe('3months');
+
+      restart();
+      expect((await load()).defaultDateRange).toBe('3months');
+    });
+
+    it('rejects an unknown range and changes nothing', async () => {
+      expect((await save({ defaultDateRange: '1month', siteTitle: 'Before' })).status).toBe(200);
+      const before = await load();
+
+      const response = await save({ siteTitle: 'After', defaultDateRange: 'fortnight' });
+
+      expect(response.status).toBe(400);
+      expect(response.body.error).toContain('defaultDateRange');
+      expect(await load()).toEqual(before);
+
+      restart();
+      expect(await load()).toEqual(before);
+    });
+  });
 });
