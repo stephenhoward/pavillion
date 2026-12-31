@@ -45,10 +45,12 @@ import {
   MAX_COUNTED_STEPS,
   MAX_WALK_DATES,
   UPCOMING_WINDOW_YEARS,
+  capInboundSchedules,
   countedStepsNeeded,
   effectiveCount,
   effectiveInterval,
 } from './schedule_limits';
+import { filterInboundSchedules } from './inbound_schedules';
 
 const logger = createLogger('calendar');
 
@@ -1836,6 +1838,27 @@ export default class EventInstanceService {
   }
 
   /**
+   * The schedules an event's dates are expanded from: all of a local event's,
+   * and those of a copy of another server's event that would be stored if it
+   * arrived now. A copy stored before the inbound limits can hold more; its rows
+   * are left as they are, and readers that match a date against cancellations
+   * still read them all.
+   *
+   * Logged at debug level: this runs on every anonymous request.
+   */
+  private expandableSchedules(event: CalendarEvent): CalendarEventSchedule[] {
+    if (!event.isRemote()) {
+      return event.schedules;
+    }
+    const filtered = filterInboundSchedules(event.schedules);
+    const capped = capInboundSchedules(filtered.schedules, DateTime.now());
+    if (capped.schedules.length < event.schedules.length) {
+      logger.debug({ eventId: event.id, ...filtered.dropped, ...capped.dropped }, 'stored copy expanded from fewer schedules');
+    }
+    return capped.schedules;
+  }
+
+  /**
    * Builds the occurrence set from an event's schedules, distinguishing between
    * hidden (EXDATE-style) and shown (RECURRENCE-ID-style) cancellations.
    *
@@ -1862,14 +1885,17 @@ export default class EventInstanceService {
    * result does not depend on load order either. A later one can lose some or
    * all of its dates to that; how many schedules did is logged at debug level,
    * since this runs on every anonymous request.
+   *
+   * A copy of another server's event expands from {@link expandableSchedules}.
    */
   private rrules(event: CalendarEvent): ZonedOccurrenceSet {
-    const frame = WallClockFrame.of(event.baseSchedule());
+    const schedules = this.expandableSchedules(event);
+    const frame = WallClockFrame.of(CalendarEvent.baseScheduleOf(schedules));
     const occurrences = new ZonedOccurrenceSet(frame, event.id);
     let stepsLeft = MAX_COUNTED_STEPS;
     let schedulesCut = 0;
 
-    for (const schedule of [...event.schedules].sort(compareSchedulesByStart)) {
+    for (const schedule of [...schedules].sort(compareSchedulesByStart)) {
       // Only hidden cancellations (is_exclusion=true AND hide_from_public=true)
       // contribute suppression to the rrule set. Shown cancellations are no-ops
       // here — the underlying occurrence is still produced by the parent rule

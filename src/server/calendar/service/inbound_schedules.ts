@@ -1,4 +1,5 @@
 import { DateTime } from 'luxon';
+import { CalendarEventSchedule } from '@/common/model/events';
 import { isExclusionEntry } from '@/server/calendar/service/schedule_zones';
 
 /**
@@ -6,7 +7,8 @@ import { isExclusionEntry } from '@/server/calendar/service/schedule_zones';
  *
  * Works on wire records, as schedule_zones.ts does, and never throws on what
  * an unvalidated peer sends: anything it cannot read is passed through for
- * the write path's own checks to see.
+ * the write path's own checks to see. {@link filterInboundSchedules} also reads
+ * stored schedules, for copies written before it existed.
  */
 
 /** The earliest UTC year a recurring schedule may start in, or an occurrence may be named in. */
@@ -48,7 +50,7 @@ function startYear(start: any): number | null {
  * Kept entries are the same objects in the same order. Non-array input is
  * returned unchanged.
  *
- * @param schedules - the wire `schedules` value from a payload
+ * @param schedules - the wire `schedules` value from a payload, or an event's stored schedules
  * @returns the schedules to store, and how many were left out
  */
 export function filterInboundSchedules<T>(schedules: T): { schedules: T; dropped: DroppedSchedules } {
@@ -66,7 +68,9 @@ export function filterInboundSchedules<T>(schedules: T): { schedules: T; dropped
       dropped.recurringExclusions++;
       return false;
     }
-    const year = startYear(entry.start);
+    const year = entry instanceof CalendarEventSchedule
+      ? entry.startDate?.toUTC().year ?? null
+      : startYear(entry.start);
     if (year !== null && year < EARLIEST_SCHEDULE_YEAR) {
       dropped.ancientStarts++;
       return false;

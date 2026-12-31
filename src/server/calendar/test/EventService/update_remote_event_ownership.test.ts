@@ -1,6 +1,6 @@
 /**
  * Tests for EventService.updateRemoteEvent's calendar-ownership guard and its
- * audience write.
+ * audience write, and for which schedules of an owned event a limit leaves out.
  *
  * updateRemoteEvent is reached from the inbox Update handler on two paths:
  *
@@ -19,7 +19,7 @@ import sinon from 'sinon';
 import { EventEmitter } from 'events';
 
 import { Calendar } from '@/common/model/calendar';
-import { EventEntity } from '@/server/calendar/entity/event';
+import { EventEntity, EventScheduleEntity } from '@/server/calendar/entity/event';
 import { EventNotFoundError, InsufficientCalendarPermissionsError } from '@/common/exceptions/calendar';
 import EventService from '@/server/calendar/service/events';
 
@@ -127,5 +127,66 @@ describe('EventService.updateRemoteEvent — audience', () => {
 
     expect(savedAudience).toBe('not_open');
     expect(event.audience).toBe('not_open');
+  });
+});
+
+describe('EventService.updateRemoteEvent — an owned event past the schedule limits', () => {
+  const EVENT_ID = '66666666-6666-4666-8666-666666666666';
+  const owner = new Calendar('cal-a', 'calendara');
+
+  let service: EventService;
+  let sandbox: sinon.SinonSandbox;
+  let update: sinon.SinonStub;
+  let destroy: sinon.SinonStub;
+  let bulkCreate: sinon.SinonStub;
+
+  beforeEach(() => {
+    sandbox = sinon.createSandbox();
+    service = new EventService(new EventEmitter());
+    sandbox.stub(EventEntity, 'findByPk').resolves(EventEntity.build({ id: EVENT_ID, calendar_id: 'cal-a' }));
+    sandbox.stub(EventEntity.prototype, 'save').resolves();
+    update = sandbox.stub(EventScheduleEntity.prototype, 'update').resolves();
+    destroy = sandbox.stub(EventScheduleEntity, 'destroy').resolves(0);
+    bulkCreate = sandbox.stub(EventScheduleEntity, 'bulkCreate').resolves([]);
+  });
+
+  afterEach(() => {
+    sandbox.restore();
+  });
+
+  /** Stores `count` rows on successive days, and returns the entries that name them. */
+  function storeRows(count: number, isException: boolean): Record<string, any>[] {
+    const starts = Array.from({ length: count }, (_, i) => new Date(Date.UTC(2090, 0, 1 + i, 10)));
+    sandbox.stub(EventScheduleEntity, 'findAll').resolves(starts.map((start, i) => EventScheduleEntity.build({
+      id: `row-${i}`, event_id: EVENT_ID, timezone: 'UTC', start_date: start, is_exclusion: isException,
+    })));
+    return starts.map((start, i) => ({ id: `row-${i}`, start: start.toISOString(), timezone: 'UTC', isException }));
+  }
+
+  it.each([
+    ['1,001 cancellations', 1001, true],
+    ['150 schedules', 150, false],
+  ])('keeps all of its %s and leaves out only a new one', async (_label, count, isException) => {
+    const entries = storeRows(count, isException);
+    const added = { start: '2089-01-01T10:00:00Z', timezone: 'UTC', isException };
+
+    const event = await service.updateRemoteEvent(owner, { id: EVENT_ID, schedules: [added, ...entries] });
+
+    expect(event.schedules.map(s => s.id)).toEqual(entries.map(e => e.id));
+    expect(update.callCount).toBe(count);
+    expect(destroy.called).toBe(false);
+    expect(bulkCreate.called).toBe(false);
+  });
+
+  it('writes the new schedules in one call and returns every one in the order sent', async () => {
+    const [first, second] = storeRows(2, false);
+    const added = [3, 4].map(day => ({ start: `2089-01-0${day}T10:00:00.000Z`, timezone: 'UTC', isException: false }));
+
+    const event = await service.updateRemoteEvent(owner, { id: EVENT_ID, schedules: [added[0], first, added[1], second] });
+
+    expect(bulkCreate.callCount).toBe(1);
+    expect(bulkCreate.firstCall.args[0]).toHaveLength(2);
+    expect(event.schedules.map(s => s.startDate!.toUTC().toISO()).filter((_, i) => i % 2 === 0)).toEqual(added.map(a => a.start));
+    expect([event.schedules[1].id, event.schedules[3].id]).toEqual([first.id, second.id]);
   });
 });

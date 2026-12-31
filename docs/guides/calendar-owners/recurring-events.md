@@ -87,7 +87,11 @@ Most events never come near these limits:
 
 Pavillion won't save a new event that goes past one of the first three limits, or an edit that takes an event past one.
 
-If an older event is already past a limit, you can still edit the rest of it. You can remove schedules a few at a time, or bring down the shared total of occurrences in steps. If you change how often a schedule repeats, or the number of occurrences it ends after, the new number has to be within the limit.
+If an older event is already past a limit, you can still edit the rest of it. You can remove schedules a few at a time, or bring down the shared total of occurrences in steps. If you change how often a schedule repeats, or the number of occurrences it ends after, the new number has to be within the limit. You can't duplicate an event that's past a limit, because the copy is a new event.
+
+An imported event whose schedule has too many occurrences is saved as it came, but its dates stop showing on your calendar at the limit.
+
+If you edit an event on a calendar that lives on another server, these limits aren't checked when you save. The other server may leave out new schedules that go past a limit, and you won't see a message about it.
 
 You can cancel as many single dates as you need to.
 

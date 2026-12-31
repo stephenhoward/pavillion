@@ -943,6 +943,45 @@ describe('EventService.createEventSchedule — endDate/eventEndTime sync', () =>
   });
 });
 
+describe('EventService.createEventSchedules', () => {
+  let service: EventService;
+  let sandbox: sinon.SinonSandbox;
+  let bulkCreate: sinon.SinonStub;
+
+  beforeEach(() => {
+    sandbox = sinon.createSandbox();
+    service = new EventService(new EventEmitter());
+    bulkCreate = sandbox.stub(EventScheduleEntity, 'bulkCreate').resolves([]);
+  });
+
+  afterEach(() => {
+    sandbox.restore();
+  });
+
+  it('writes every schedule in one call, converted as a single one is, and returns them in order', async () => {
+    const eventId = uuidv4();
+    const sentId = uuidv4();
+    const written = await service.createEventSchedules(eventId, [
+      { id: sentId, start: '2026-04-11T10:00:00Z', eventEndTime: '2026-04-11T12:00:00Z', timezone: 'UTC' },
+      { start: '2026-04-10T10:00:00Z', end: '2026-06-10T10:00:00Z', eventEndTime: '2026-04-10T12:00:00Z', timezone: 'UTC', frequency: 'weekly', interval: 1 },
+    ]);
+
+    expect(written.map(s => s.startDate!.day)).toEqual([11, 10]);
+    expect(written.map(s => s.endDate!.toUTC().toISO())).toEqual(['2026-04-11T12:00:00.000Z', '2026-06-10T10:00:00.000Z']);
+    expect(written[0].id).not.toBe(sentId);
+
+    expect(bulkCreate.callCount).toBe(1);
+    const rows = bulkCreate.firstCall.args[0];
+    expect(rows.map((r: EventScheduleEntity) => [r.id, r.event_id])).toEqual(written.map(s => [s.id, eventId]));
+    expect(rows[0].end_date).toEqual(new Date('2026-04-11T12:00:00Z'));
+  });
+
+  it('writes nothing for an empty list', async () => {
+    expect(await service.createEventSchedules(uuidv4(), [])).toEqual([]);
+    expect(bulkCreate.called).toBe(false);
+  });
+});
+
 
 /**
  * Tests for EventInstanceService.listUpcomingOccurrences.
@@ -3469,6 +3508,60 @@ describe('EventInstanceService expansion cost', () => {
 
       expect(hasNth(event, 10)).toBe(false);
       expect(hasNth(event, 11)).toBe(true);
+    });
+  });
+
+  describe('a stored copy of another server\'s event', () => {
+    /** One-offs at 10:00 on successive days from 2090-01-01, after any run of these tests. */
+    const farDays = (n: number) => Array.from({ length: n }, (_, i) =>
+      schedule(DateTime.fromISO('2090-01-01T10:00').plus({ days: i }).toISO({ includeOffset: false })!));
+    const window = [new Date('1800-01-01T00:00:00Z'), new Date('2200-01-01T00:00:00Z')] as const;
+
+    function remoteWith(...schedules: CalendarEventSchedule[]): CalendarEvent {
+      const event = new CalendarEvent(uuidv4(), null);
+      event.schedules = schedules;
+      return event;
+    }
+
+    it('expands from 100 of 5,000 schedules and keeps all 5,000', () => {
+      const event = remoteWith(...farDays(5000).reverse());
+      const before = [...event.schedules];
+
+      const dates = service['rrules'](event).between(...window);
+
+      expect(dates).toHaveLength(100);
+      expect(dates[0]).toEqual(new Date('2090-01-01T10:00:00Z'));
+      expect(dates[99]).toEqual(new Date('2090-04-10T10:00:00Z'));
+      expect(event.schedules).toEqual(before);
+    });
+
+    it('expands from all 150 when the event is this server\'s own', () => {
+      expect(service['rrules'](eventWith(...farDays(150))).between(...window)).toHaveLength(150);
+    });
+
+    it('leaves out the schedules an inbound event may not store, and only there', () => {
+      const schedules = [
+        ...farDays(2),
+        schedule('1899-12-31T10:00', { frequency: YEARLY }),
+        schedule('2090-01-01T10:00', { frequency: DAILY, isExclusion: true, hideFromPublic: true }),
+      ];
+
+      expect(service['rrules'](remoteWith(...schedules)).between(...window)).toHaveLength(2);
+      const own = service['rrules'](eventWith(...schedules)).between(...window);
+      expect(own[0]).toEqual(new Date('1899-12-31T10:00:00Z'));
+      expect(own).not.toContainEqual(new Date('2090-01-01T10:00:00Z'));
+    });
+
+    it('still marks dates cancelled by cancellations past the limit', () => {
+      const days = farDays(1001);
+      const cancelled = days.map(({ startDate }) =>
+        Object.assign(new CalendarEventSchedule(uuidv4(), startDate!), { isExclusion: true, hideFromPublic: true }));
+      const event = remoteWith(days[1000], ...cancelled);
+      const instance = new CalendarEventInstance(uuidv4(), event, days[1000].startDate!, null);
+
+      // The cancellation of the last day is the one trimmed from the expansion.
+      expect(service['rrules'](event).between(...window)).toHaveLength(1);
+      expect(service['isHiddenCancellation'](instance)).toBe(true);
     });
   });
 

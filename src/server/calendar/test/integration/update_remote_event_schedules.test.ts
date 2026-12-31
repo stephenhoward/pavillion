@@ -247,7 +247,7 @@ describe('EventService.updateRemoteEvent — schedules (integration)', () => {
       };
     }
 
-    it('rolls back content, schedule and event-row writes when a later schedule write fails', async () => {
+    it('rolls back content, schedule and event-row writes when the schedule writes fail', async () => {
       const id = await seedFullRemoteCopy();
       const before = await storedState(id);
       expect(before.event?.location_id).toBeTruthy();
@@ -255,14 +255,16 @@ describe('EventService.updateRemoteEvent — schedules (integration)', () => {
       expect(before.schedules).toHaveLength(1);
 
       const { eventService } = calendarInterface as unknown as { eventService: EventService };
-      const createSchedule = sandbox.stub(eventService, 'createEventSchedule');
-      createSchedule.callThrough();
-      // The second call, so the content writes and one new schedule have run.
-      createSchedule.onSecondCall().rejects(new Error('simulated schedule write failure'));
+      const createSchedules = sandbox.stub(eventService, 'createEventSchedules');
+      // After the rows are written, so the content writes and the new schedules have run.
+      createSchedules.callsFake(async (...args) => {
+        await createSchedules.wrappedMethod.apply(eventService, args);
+        throw new Error('simulated schedule write failure');
+      });
 
       await expect(update(id, fullUpdate())).rejects.toThrow('simulated schedule write failure');
 
-      expect(createSchedule.callCount).toBe(2);
+      expect(createSchedules.callCount).toBe(1);
       expect(await storedState(id)).toEqual(before);
     });
 
