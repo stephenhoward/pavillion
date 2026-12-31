@@ -52,6 +52,7 @@ describe('Media API', () => {
 
     // Build a minimal MediaInterface stub (avoid real service/storage init)
     mediaInterface = {
+      assertUploadAccess: sandbox.stub().resolves(),
       uploadFile: sandbox.stub(),
       getMediaById: sandbox.stub(),
       checkFileSafety: sandbox.stub(),
@@ -92,6 +93,22 @@ describe('Media API', () => {
 
       expect(response.status).toBe(400);
       expect(response.body.errorName).toBe('ValidationError');
+    });
+
+    it.each([
+      [404, 'CalendarNotFoundError', new CalendarNotFoundError('Calendar not found')],
+      [403, 'InsufficientCalendarPermissionsError', new InsufficientCalendarPermissionsError('No permission')],
+    ])('answers %i %s before reading the body when access is refused', async (status, errorName, error) => {
+      (mediaInterface.assertUploadAccess as sinon.SinonStub).rejects(error);
+
+      // No file attached: the refusal must not depend on the body having been parsed.
+      const response = await request(app)
+        .post(`/api/v1/media/${VALID_CALENDAR_ID}`)
+        .field('eventId', 'some-event-id');
+
+      expect(response.status).toBe(status);
+      expect(response.body.errorName).toBe(errorName);
+      expect((mediaInterface.uploadFile as sinon.SinonStub).called).toBe(false);
     });
 
     it('returns 201 with media object on successful upload', async () => {

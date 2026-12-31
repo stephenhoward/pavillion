@@ -131,6 +131,26 @@ export default class MediaService {
   }
 
   /**
+   * Refuses an account that may not upload to a calendar. The HTTP route calls
+   * this before reading the request body, and uploadFile calls it again for
+   * callers that do not go through that route.
+   *
+   * @throws CalendarNotFoundError if the calendar does not exist
+   * @throws InsufficientCalendarPermissionsError if the account cannot edit it
+   */
+  async assertUploadAccess(account: Account, calendarId: string): Promise<void> {
+    const calendar = await this.calendarService.getCalendar(calendarId);
+    const calendars = await this.calendarService.editableCalendarsForUser(account);
+
+    if ( ! calendar ) {
+      throw new CalendarNotFoundError('Calendar for event does not exist');
+    }
+    if ( ! calendars.some(c => c.id == calendar.id) ) {
+      throw new InsufficientCalendarPermissionsError('Insufficient permissions to modify events in this calendar');
+    }
+  }
+
+  /**
    * Uploads a file to the staging storage area
    */
   async uploadFile(
@@ -142,16 +162,7 @@ export default class MediaService {
     eventId?: string,
   ): Promise<Media> {
 
-    const calendar = await this.calendarService.getCalendar(calendarId);
-    const calendars = await this.calendarService.editableCalendarsForUser(account);
-
-    if ( ! calendar ) {
-      throw new CalendarNotFoundError('Calendar for event does not exist');
-    }
-    if ( ! calendars.some(c => c.id == calendar.id) ) {
-      throw new InsufficientCalendarPermissionsError('Insufficient permissions to modify events in this calendar');
-    }
-
+    await this.assertUploadAccess(account, calendarId);
 
     // Validate the file
     this.validateFile(buffer, originalFilename, mimeType);

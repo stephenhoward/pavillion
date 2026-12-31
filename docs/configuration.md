@@ -491,6 +491,7 @@ behaviour.
 | `publicCalendarList.byIp` | IP address | 60 per minute |
 | `configSite.byIp` | IP address | 60 per minute |
 | `widgetConfig.byAccount` | Account | 100 per 15 minutes |
+| `mediaUpload.byAccount` | Account | 60 image uploads per 15 minutes |
 | `notifications.byAccount` | Account | 60 notification list requests per minute |
 | `calendarFollow.byAccount` | Account | 30 follow, unfollow, block or unblock requests, an administrator's instance-wide blocks included, per 15 minutes |
 | `eventStatusChange.byAccount` | Account | 30 cancel or restore requests per 15 minutes |

@@ -14,6 +14,10 @@ export default class MediaInterface {
     this.mediaService = new MediaService(eventBus, calendarInterface);
   }
 
+  async assertUploadAccess(account: Account, calendarId: string): Promise<void> {
+    return this.mediaService.assertUploadAccess(account, calendarId);
+  }
+
   async uploadFile(
     account: Account,
     calendarId: string,
