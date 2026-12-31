@@ -76,6 +76,19 @@ Past occurrences stay on the calendar as history. No new dates appear after the 
 If you set the end date earlier than what's already been published, occurrences past that new end date disappear from your public page and from calendars that follow yours and reposted the event. People who had those occurrences on their personal calendar may end up confused. If the recurrence is being shortened because plans changed, consider cancelling the affected occurrences with a "show as cancelled" instead — visitors get to see *that* the dates were dropped rather than have them quietly vanish.
 :::
 
+## Limits on a schedule
+
+Most events never come near these limits:
+
+- An event can have up to 100 schedules, counting each one-off date as a schedule.
+- A schedule can repeat every 1 to 1,000 days, weeks, months, or years.
+- A schedule can end after up to 10,000 occurrences. If several schedules on one event end after a number of occurrences, they share that total, and a schedule that often skips a turn, like a monthly event on the 5th Friday, uses it up faster. A schedule that ends on a date, or never ends, doesn't count toward it.
+- An event imported from an ICS file or feed keeps up to 1,000 of its skipped dates. Any skipped dates past that number show on your calendar as taking place.
+
+Pavillion won't save a new event that goes past one of the first three limits. If an older event is already past one, you can still edit it, as long as the edit doesn't take it further over. You can cancel as many single dates as you need to.
+
+If you're running out of schedules because you're adding every date by hand, look for a repeating pattern that covers most of them, or split the event into a series.
+
 ## When recurrence isn't the right tool
 
 A short decision aid: if the events you're planning share an *identity* — the same name, the same place, the same time, the same audience — and differ mostly in *date*, recurrence fits. If they share a *program* but differ in their substance — different speakers, different topics, different titles — a series is the better tool. A "Fall Lecture Series" with a different speaker each Thursday isn't one recurring event; it's seven distinct events grouped under a series name.

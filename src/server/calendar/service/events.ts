@@ -34,6 +34,7 @@ import { normalizeExternalUrl } from '@/server/calendar/service/external_url';
 import { validateContentLanguages, foldContentLanguages } from '@/server/calendar/service/language_code';
 import { validateMediaTransform } from '@/server/calendar/service/media_transform';
 import { validateSchedulesByDay, validateSchedulesEndTime } from '@/server/calendar/service/schedule_by_day';
+import { validateSchedulesWithinLimits } from '@/server/calendar/service/schedule_limits';
 import { remapCancellations } from '@/server/calendar/service/cancellation_remap';
 import { normalizeScheduleZones, withStoredStartAndZone } from '@/server/calendar/service/schedule_zones';
 import { filterInboundSchedules, withoutScheduleIds } from '@/server/calendar/service/inbound_schedules';
@@ -859,6 +860,7 @@ class EventService {
       validateContentLanguages(eventParams.content);
       validateContentImageAlts(eventParams.content);
       validateSchedulesByDay(eventParams.schedules);
+      validateSchedulesWithinLimits(eventParams.schedules);
       validateSchedulesEndTime(eventParams.schedules);
     }
 
@@ -1429,7 +1431,7 @@ class EventService {
       }
 
       if ( eventParams.schedules ) {
-        await this.reconcileSchedules(eventId, eventParams.schedules, event, t);
+        await this.reconcileSchedules(eventId, eventParams.schedules, event, t, { untrusted });
       }
 
       // Originator-aware locally_edited flip: a user-driven update to an
@@ -1647,12 +1649,16 @@ class EventService {
    * @param event - the CalendarEvent domain model being mutated; the written
    *        positives are added back to it, with the exclusions as they stand
    *        after the remap (moved rows at their new start, removed rows absent)
+   * @param tx - the transaction every read and write runs in
+   * @param options.untrusted - true for an import, whose schedules are stored
+   *        as the feed gave them instead of being refused past a limit
    */
   async reconcileSchedules(
     eventId: string,
     incomingSchedules: any[],
     event: CalendarEvent,
     tx?: Transaction,
+    options: { untrusted?: boolean } = {},
   ): Promise<void> {
     const rejectExclusion = () => new ValidationError(
       'Exclusion schedules cannot be created or modified through updateEvent',
@@ -1711,6 +1717,9 @@ class EventService {
     let unseenPositiveIds = existingPositives.map(s => s.id);
     // Snapshot before the loop: updating a row mutates its entity.
     const oldPositives = existingPositives.map(s => s.toModel());
+    if (!options.untrusted) {
+      validateSchedulesWithinLimits(incomingSchedules, oldPositives);
+    }
     const newPositives: CalendarEventSchedule[] = [];
 
     // One zone per event (DEC-023 rule 6), chosen after the merge with the stored

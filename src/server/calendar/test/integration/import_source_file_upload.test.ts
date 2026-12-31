@@ -1,11 +1,13 @@
 import { createHash } from 'crypto';
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { EventEmitter } from 'events';
+import { DateTime } from 'luxon';
 import type { Transaction } from 'sequelize';
 
 import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
-import { EventEntity } from '@/server/calendar/entity/event';
+import { EventEntity, EventScheduleEntity } from '@/server/calendar/entity/event';
+import { EventInstanceEntity } from '@/server/calendar/entity/event_instance';
 import { EventImportOriginEntity } from '@/server/calendar/entity/event_import_origin';
 import { ImportSourceEntity } from '@/server/calendar/entity/import_source';
 import { MediaEntity } from '@/server/media/entity/media';
@@ -336,6 +338,59 @@ describe('ImportSource file upload integration', () => {
       finally {
         eventBus.off('mediaAttachedToEvent', onAttached);
       }
+    });
+  });
+
+  // --------------------------------------------------------------------------
+  // Schedules an author could not enter still import
+  // --------------------------------------------------------------------------
+
+  describe('old and unusual schedules', () => {
+    async function importDaily(uid: string, dtstart: string, rrule: string): Promise<string> {
+      const ics = Buffer.from(
+        'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//pavillion//test//EN\r\n'
+        + 'BEGIN:VEVENT\r\n'
+        + `UID:${uid}\r\n`
+        + 'DTSTAMP:20260422T100000Z\r\n'
+        + `DTSTART:${dtstart}\r\n`
+        + `RRULE:${rrule}\r\n`
+        + 'SUMMARY:Daily Event\r\n'
+        + 'END:VEVENT\r\nEND:VCALENDAR\r\n',
+      );
+      const { source, run } = await calendarInterface.createImportSourceFromFile(account, calendarA.id, ics, 'daily.ics');
+      expect(run.eventsCreated).toBe(1);
+      const origin = await EventImportOriginEntity.findOne({ where: { import_source_id: source.id } });
+      return origin!.event_id;
+    }
+
+    it('imports a daily event from the year 100 with the right stored dates', async () => {
+      const eventId = await importDaily('year-100@example.test', '01000305T100000Z', 'FREQ=DAILY');
+
+      const schedules = await EventScheduleEntity.findAll({ where: { event_id: eventId } });
+      expect(schedules.map(s => s.start_date.toISOString())).toEqual(['0100-03-05T10:00:00.000Z']);
+      expect(schedules[0].frequency).toBe('daily');
+
+      const today = DateTime.utc().startOf('day');
+      await calendarInterface.buildEventInstances(await calendarInterface.getEventById(eventId));
+      const instances = await EventInstanceEntity.findAll({
+        where: { event_id: eventId },
+        order: [['start_time', 'ASC']],
+      });
+      const starts = instances.map(i => i.start_time.toISOString());
+      // From the day after tomorrow on, so the hour the suite runs at does not matter.
+      const expected = Array.from({ length: 30 }, (_, i) =>
+        today.plus({ days: i + 2, hours: 10 }).toJSDate().toISOString());
+      const from = starts.indexOf(expected[0]);
+      expect(starts.slice(from, from + 30)).toEqual(expected);
+    });
+
+    it('stores an interval and a count over an author\'s limits as the file gave them', async () => {
+      const eventId = await importDaily(
+        'over-limits@example.test', '20260422T100000Z', 'FREQ=DAILY;INTERVAL=5000;COUNT=20000',
+      );
+
+      const schedules = await EventScheduleEntity.findAll({ where: { event_id: eventId } });
+      expect(schedules.map(s => [s.interval, s.count])).toEqual([[5000, 20000]]);
     });
   });
 });

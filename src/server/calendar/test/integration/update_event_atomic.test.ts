@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { EventEmitter } from 'events';
 import { DateTime } from 'luxon';
+import { v4 as uuidv4 } from 'uuid';
 
 import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
@@ -134,5 +135,83 @@ describe('EventService.updateEvent — atomic without a caller transaction (inte
 
     await waitFor(() => visible.length === 1);
     expect(visible).toEqual(['Success edited']);
+  });
+
+  describe('schedule limits', () => {
+    /** An event with `count` one-off schedules, a day apart and past the generation horizon. */
+    async function seedWithSchedules(name: string, count: number) {
+      const first = DateTime.fromISO('2040-03-05T10:00:00Z', { zone: 'utc' });
+      const seeded = await eventService.createEvent(testAccount, {
+        calendarId: testCalendar.id,
+        content: { en: { name, description: 'original description' } },
+        schedules: [{ start: first.toISO(), timezone: 'UTC', isException: false }],
+      });
+      // Written directly: rows over the limit can only predate it.
+      await EventScheduleEntity.bulkCreate(Array.from({ length: count - 1 }, (_, i) => ({
+        id: uuidv4(),
+        event_id: seeded.id,
+        timezone: 'UTC',
+        start_date: first.plus({ days: i + 1 }).toJSDate(),
+        interval: 0,
+        count: 0,
+        is_exclusion: false,
+      })));
+      return seeded.id;
+    }
+
+    async function readSchedules(authKey: string, eventId: string) {
+      const read = await env.authGet(authKey, `/api/v1/events/${eventId}`);
+      expect(read.status).toBe(200);
+      return read.body.schedules as Record<string, unknown>[];
+    }
+
+    it('PUT refuses the 101st schedule and stores nothing', async () => {
+      const eventId = await seedWithSchedules('Hundred original', 100);
+      const before = await readState(eventId);
+      const authKey = await env.login('atomicupdate@pavillion.dev', 'testpassword');
+
+      const response = await env.authPut(authKey, `/api/v1/events/${eventId}`, {
+        calendarId: testCalendar.id,
+        content: { en: { name: 'Hundred edited', description: 'edited' } },
+        schedules: [
+          ...await readSchedules(authKey, eventId),
+          { start: '2041-03-05T10:00:00Z', timezone: 'UTC' },
+        ],
+      });
+
+      expect(response.status).toBe(400);
+      expect(response.body.errorName).toBe('ValidationError');
+      expect(response.body.error).toContain('at most 100 schedules');
+      expect(await readState(eventId)).toEqual(before);
+    });
+
+    it('PUT saves a new title on an event stored with 150 schedules', async () => {
+      const eventId = await seedWithSchedules('Many original', 150);
+      const before = await readState(eventId);
+      const authKey = await env.login('atomicupdate@pavillion.dev', 'testpassword');
+
+      const response = await env.authPut(authKey, `/api/v1/events/${eventId}`, {
+        calendarId: testCalendar.id,
+        content: { en: { name: 'Many edited', description: 'original description' } },
+        schedules: await readSchedules(authKey, eventId),
+      });
+
+      expect(response.status).toBe(200);
+      const after = await readState(eventId);
+      expect(after.names).toEqual(['Many edited']);
+      expect(after.starts).toHaveLength(150);
+      expect(after.starts.sort()).toEqual(before.starts.sort());
+    });
+
+    it('an import may store an interval over the limit on an existing event', async () => {
+      const eventId = await seedWithSchedules('Imported', 1);
+
+      await eventService.updateEvent(testAccount, eventId, {
+        schedules: [{ start: '2040-03-05T10:00:00Z', timezone: 'UTC', frequency: 'daily', interval: 5000 }],
+      }, { source: 'import' });
+
+      const rows = await EventScheduleEntity.findAll({ where: { event_id: eventId } });
+      expect(rows.map(r => r.interval)).toEqual([5000]);
+    });
   });
 });

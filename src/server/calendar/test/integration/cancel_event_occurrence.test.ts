@@ -477,6 +477,44 @@ describe('Cancel / Restore Event Occurrence API (date-based)', () => {
       expect(hiddenRow.scheduleId).not.toBeNull();
     });
 
+    it('cancels the 1,001st date of an event', async () => {
+      // Past the instance-generation horizon, so no listener writes to settle.
+      const first = DateTime.fromISO('2040-01-01T10:00:00', { zone: 'utc' });
+      const created = await request(env.app)
+        .post('/api/v1/events')
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({
+          calendarId: ownerCalendarId,
+          content: { en: { name: 'Daily Standup', description: 'Many dates cancelled' } },
+          schedules: [{ start: first.toISO(), timezone: 'UTC', frequency: 'daily', interval: 1 }],
+        });
+      expect(created.status).toBe(201);
+      const eventId = created.body.id;
+      await waitFor(async () => (await EventObjectEntity.count({ where: { event_id: eventId } })) > 0);
+      await EventScheduleEntity.bulkCreate(Array.from({ length: 1000 }, (_, i) => ({
+        id: uuidv4(),
+        event_id: eventId,
+        timezone: 'UTC',
+        start_date: first.plus({ days: i }).toJSDate(),
+        is_exclusion: true,
+        hide_from_public: true,
+      })));
+
+      const next = first.plus({ days: 1000 });
+      const response = await request(env.app)
+        .post(`/api/v1/events/${eventId}/occurrences/cancel`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ start: next.toISO(), hideFromPublic: true });
+
+      expect(response.status).toBe(204);
+      const cancelled = await EventScheduleEntity.findAll({
+        where: { event_id: eventId, is_exclusion: true },
+        order: [['start_date', 'ASC']],
+      });
+      expect(cancelled).toHaveLength(1001);
+      expect(cancelled[1000].start_date.toISOString()).toBe(next.toJSDate().toISOString());
+    });
+
     it('returns 422 with errorName-only body when start does not match the rrule', async () => {
       const list = await request(env.app)
         .get(`/api/v1/events/${recurringEventId}/upcoming-occurrences?limit=1`)
