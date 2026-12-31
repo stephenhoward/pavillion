@@ -660,13 +660,20 @@ describe('Unsaved Changes Detection', () => {
         await flushPromises();
       };
 
+      const expectHeadingFocused = () => {
+        const heading = mountedRoot!.find('h1');
+        // A browser needs this to focus a heading; happy-dom focuses any element.
+        expect(heading.attributes('tabindex')).toBe('-1');
+        expect(document.activeElement).toBe(heading.element);
+      };
+
       const waysToStay = [
         { way: 'Stay', dismiss: stay },
         { way: 'Escape', dismiss: pressEscape },
         { way: 'the close button', dismiss: pressClose },
       ];
 
-      it('should open on Stay and describe the dialog by its message', async () => {
+      it('should put the autofocus attribute on Stay and label the dialog with its title and message', async () => {
         await mountFilled({ visited: VISITED });
 
         await clickFocused(cancelButton().element as HTMLElement);
@@ -674,6 +681,8 @@ describe('Unsaved Changes Detection', () => {
         const initialFocus = modal().findAll('[autofocus]');
         expect(initialFocus.map(el => el.element.tagName)).toEqual(['BUTTON']);
         expect(initialFocus[0].text()).toBe(enEventEditor.editor.unsaved_changes_cancel);
+        const title = document.getElementById(modal().attributes('aria-labelledby')!);
+        expect(title?.textContent).toBe(enEventEditor.editor.unsaved_changes_title);
         const message = document.getElementById(modal().attributes('aria-describedby')!);
         expect(message?.textContent).toBe(enEventEditor.editor.unsaved_changes_message);
       });
@@ -725,7 +734,7 @@ describe('Unsaved Changes Detection', () => {
           await dismiss();
 
           expect(modal().exists()).toBe(false);
-          expect(document.activeElement).toBe(mountedRoot!.find('h1').element);
+          expectHeadingFocused();
         });
       });
 
@@ -736,7 +745,7 @@ describe('Unsaved Changes Detection', () => {
 
         await stay();
 
-        expect(document.activeElement).toBe(mountedRoot!.find('h1').element);
+        expectHeadingFocused();
       });
     });
   });
