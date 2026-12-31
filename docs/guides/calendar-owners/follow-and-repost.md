@@ -39,7 +39,7 @@ Click <Btn>Follow</Btn>. Once the source server accepts the request (usually imm
 To disconnect entirely, find the row in the **Following** tab and click <Btn>Unfollow</Btn>. This removes their events from your feed and forgets any auto-repost rules you chose.
 
 ::: tip <Lightbulb /> A note on the optional category-matching step.
-Right after a successful connection, a second step in the dialog offers to match the source calendar's categories to your own — *their* `Live Music` to *your* `Concerts`, for example. Setting these up now means any event you repost from this calendar — by hand or by rule — lands in the right category on yours without re-tagging. Saving matching rules also updates the events you have already reposted from this calendar, so it's okay if the first batch of events repost before you finish this step. You can skip the step and configure it later from the **Match categories** link on the calendar's row in your Following tab; the category-matching guide covers the details.
+Right after a successful connection, a second step in the dialog offers to match the source calendar's categories to your own — *their* `Live Music` to *your* `Concerts`, for example. Setting these up now means any event you repost from this calendar — by hand or by rule — lands in the right category on yours without re-tagging. Saving matching rules also updates the events you have already reposted from this calendar, so it's okay if the first batch of events repost before you finish this step. You can skip the step and configure it later from the **Category mappings** link on the calendar's row in your Following tab; the category-matching guide covers the details.
 :::
 
 ## What lands in your feed
@@ -93,6 +93,20 @@ If you want your events on your town's community calendar, that calendar has to 
 So send the curator your calendar's public address, in the form `calendar-name@domain.example`, and ask them to follow it. See [Find calendars worth connecting to](#find-calendars-worth-connecting-to) for how addresses work.
 
 The <Btn>Inbox</Btn> in the main navigation tells you when a calendar follows yours and when one of your events is reposted. A change you make to an event, including cancelling it, reaches the calendars that follow yours and reposted it. The curator decides what their calendar lists, and if they unpost one of your events, it stays unposted.
+
+### Remove and block a follower
+
+Follows are accepted automatically, so a calendar or a person you don't want can start following yours without asking. To end that, open **Feed > Followers**, find the follower, click <Btn>Remove and block</Btn>, and confirm. The calendar's owner and its editors can all do this.
+
+The follow ends, and the follower is told that it was removed. If it tries to follow your calendar again while the block is in place, it is refused, and told so.
+
+The block covers following only. Your public page stays open to everyone, and a calendar that already reposted one of your events can keep listing it. If that calendar is on another instance, its copy may go out of date, because your later changes may no longer reach it. That includes cancelling or deleting the event, so if a cancellation matters to its visitors, message its owner.
+
+A block names a single follower, and the same person can follow you from another calendar or account. If the trouble comes from a whole instance, ask your own instance's administrator, who can block that instance.
+
+To undo a block, find the follower under **Removed followers** on the same tab and click <Btn>Undo</Btn>. This doesn't bring the old follow back. The follower can follow your calendar again, unless your instance's administrator has blocked it too.
+
+The **Removed followers** list keeps the follower's address until the block is undone. Your instance's records of its exchanges with other servers can still contain the address after that.
 
 ## Aggregation vs. curation: a framing decision
 
