@@ -190,8 +190,74 @@ export function mixedByDayNeverMatches(
   if ((frequency !== EventFrequency.MONTHLY && frequency !== EventFrequency.YEARLY) || !byDay) {
     return false;
   }
+  // Ordinals alone always match themselves, so none left means a plain weekday ruled them out.
+  return byDay.some((entry) => (parseByDayEntry(entry)?.ordinal ?? null) !== null)
+    && matchableOrdinals(byDay).length === 0;
+}
+
+/**
+ * Whether every weekday a MONTHLY or YEARLY list can match is the last one its
+ * period can hold (the fifth of a month, the 53rd of a year), so that some
+ * periods have no date. Where plain weekdays are listed too, only ordinals of
+ * those weekdays can match, as in {@link mixedByDayNeverMatches}.
+ *
+ * @param frequency - The schedule's frequency, or null for a one-off
+ * @param byDay - The stored BYDAY list
+ */
+export function hasOnlyLastPossibleOrdinals(
+  frequency: EventFrequency | null,
+  byDay: readonly string[] | null | undefined,
+): boolean {
+  const limit = frequency === null ? undefined : BY_DAY_ORDINAL_LIMIT[frequency];
+  if (limit === undefined || !byDay) {
+    return false;
+  }
+  const matchable = matchableOrdinals(byDay);
+  return matchable.length > 0 && matchable.every((p) => Math.abs(p.ordinal!) === limit);
+}
+
+/** The ordinal entries that can match: all of them, or those whose weekday is also listed plain. */
+function matchableOrdinals(byDay: readonly string[]): ParsedByDay[] {
   const parsed = byDay.flatMap((entry) => parseByDayEntry(entry) ?? []);
   const plain = new Set(parsed.filter((p) => p.ordinal === null).map((p) => p.dayCode));
-  const ordinal = parsed.filter((p) => p.ordinal !== null);
-  return plain.size > 0 && ordinal.length > 0 && !ordinal.some((p) => plain.has(p.dayCode));
+  return parsed.filter((p) => p.ordinal !== null && (plain.size === 0 || plain.has(p.dayCode)));
+}
+
+/**
+ * Read-path check: is this a MONTHLY rule on a fifth weekday that only ever
+ * lands on Februaries without one? February has a fifth weekday only on the
+ * 29th, so an interval of whole years from a February can skip every leap year
+ * (every 24 months from February 2027), or every one whose 29th is the right
+ * weekday. rrule then iterates to year 9999 looking for a date.
+ *
+ * @param frequency - The schedule's frequency, or null for a one-off
+ * @param interval - The interval the rule expands by
+ * @param byDay - The stored BYDAY list
+ * @param start - The start's year and month (1 to 12), in the zone the rule is
+ *   expanded in
+ */
+export function fifthWeekdayNeverMatches(
+  frequency: EventFrequency | null,
+  interval: number,
+  byDay: readonly string[] | null | undefined,
+  start: { year: number; month: number },
+): boolean {
+  if (frequency !== EventFrequency.MONTHLY || start.month !== 2 || !(interval > 0 && interval % 12 === 0)
+    || !hasOnlyLastPossibleOrdinals(frequency, byDay)) {
+    return false;
+  }
+  const dayCodes = new Set(matchableOrdinals(byDay!).map((p) => p.dayCode));
+  // Leap years and weekdays repeat every 400 years, so 400 steps see every case.
+  for (let step = 0; step < 400; step++) {
+    const year = start.year + step * (interval / 12);
+    if (year > 9999) {
+      break;
+    }
+    const leapDay = new Date(0);
+    leapDay.setUTCFullYear(year, 1, 29);
+    if (leapDay.getUTCMonth() === 1 && dayCodes.has(DAY_CODES[(leapDay.getUTCDay() + 6) % 7])) {
+      return false;
+    }
+  }
+  return true;
 }

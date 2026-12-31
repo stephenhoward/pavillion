@@ -30,6 +30,10 @@ import { buildVTimezone } from '@/server/calendar/service/export/vtimezone';
  * a recurring schedule steps in the zone of the event's base schedule and
  * starts at the first occurrence Pavillion actually lists, so an importer
  * that follows RFC 5545 shows the dates the public calendar shows.
+ *
+ * One exception: Pavillion follows an event's counted series for at most
+ * MAX_COUNTED_STEPS steps together, while the file carries each full COUNT. An
+ * importer then shows dates past the point where Pavillion stops.
  */
 
 /** One event to export, with the modification time the caller derived for it. */

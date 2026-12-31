@@ -2,7 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { RRule, type Weekday } from 'rrule';
 import {
   dailyRuleNeverMatches,
+  fifthWeekdayNeverMatches,
   findInvalidByDayEntry,
+  hasOnlyLastPossibleOrdinals,
   hasUnreachableByDayOrdinal,
   mixedByDayNeverMatches,
   parseByDayEntry,
@@ -151,6 +153,7 @@ describe('dailyRuleNeverMatches', () => {
     ['every 7 days, only unparsable weekdays', DAILY, 7, ['garbage'], false],
     ['every 7 days, an unparsable entry beside another weekday', DAILY, 7, ['garbage', 'MO'], true],
     ['every day, another weekday', DAILY, 1, ['MO'], false],
+    ['every 8 days, another weekday', DAILY, 8, ['MO'], false],
     ['an interval of 0', DAILY, 0, ['MO'], false],
     ['a negative interval', DAILY, -7, ['MO'], false],
     ['a weekly rule', WEEKLY, 7, ['MO'], false],
@@ -216,5 +219,58 @@ describe('mixedByDayNeverMatches', () => {
     expect(mixedByDayNeverMatches(MONTHLY, null)).toBe(false);
     expect(mixedByDayNeverMatches(MONTHLY, undefined)).toBe(false);
     expect(mixedByDayNeverMatches(null, ['MO', '1TU'])).toBe(false);
+  });
+});
+
+describe('hasOnlyLastPossibleOrdinals', () => {
+  const { DAILY, MONTHLY, YEARLY } = EventFrequency;
+
+  it.each([
+    ['monthly, fifth weekdays from either end', MONTHLY, ['5MO', '-5TU'], true],
+    ['monthly, a first weekday beside a fifth', MONTHLY, ['5MO', '1TU'], false],
+    ['monthly, a fifth weekday also listed plain', MONTHLY, ['MO', '5MO', '1TU'], true],
+    ['monthly, plain only', MONTHLY, ['MO'], false],
+    ['yearly, a 53rd weekday', YEARLY, ['53MO'], true],
+    ['yearly, a fifth weekday', YEARLY, ['5MO'], false],
+    ['daily', DAILY, ['5MO'], false],
+    ['a one-off', null, ['5MO'], false],
+    ['absent weekdays', MONTHLY, null, false],
+  ])('%s', (_name, frequency, byDay, expected) => {
+    expect(hasOnlyLastPossibleOrdinals(frequency, byDay)).toBe(expected);
+  });
+});
+
+describe('fifthWeekdayNeverMatches', () => {
+  const { MONTHLY, YEARLY } = EventFrequency;
+  const february = (year: number) => ({ year, month: 2 });
+
+  it.each([
+    ['every 24 months from an odd February', 24, ['5MO'], february(2027), true],
+    ['every 48 months from an odd February, counted from the end', 48, ['-5MO'], february(2027), true],
+    ['every 24 months from an even February', 24, ['5MO'], february(2026), false],
+    ['every 12 months from a February', 12, ['5MO'], february(2027), false],
+    ['every 400 years on another weekday than 29 February 2028 (a Tuesday)', 4800, ['5MO'], february(2028), true],
+    ['every 400 years on the weekday of 29 February 2028', 4800, ['5TU'], february(2028), false],
+    ['a fifth weekday also listed plain', 24, ['MO', '5MO'], february(2027), true],
+    ['a first weekday beside it', 24, ['5MO', '1TU'], february(2027), false],
+    ['every 24 months from a March', 24, ['5MO'], { year: 2027, month: 3 }, false],
+    ['every 23 months', 23, ['5MO'], february(2027), false],
+  ])('%s, as rrule expands it', (_name, interval, byDay, start, expected) => {
+    const dates = new RRule({
+      freq: RRule.MONTHLY,
+      interval,
+      byweekday: byDay.map((entry) => {
+        const { ordinal, dayCode } = parseByDayEntry(entry)!;
+        return ordinal ? RRule[dayCode].nth(ordinal) : RRule[dayCode];
+      }),
+      dtstart: new Date(Date.UTC(start.year, start.month - 1, 1)),
+    }).all((_date, i) => i < 1);
+    expect(dates.length === 0).toBe(expected);
+    expect(fifthWeekdayNeverMatches(MONTHLY, interval, byDay, start)).toBe(expected);
+  });
+
+  it('leaves other frequencies alone', () => {
+    expect(fifthWeekdayNeverMatches(YEARLY, 24, ['5MO'], february(2027))).toBe(false);
+    expect(fifthWeekdayNeverMatches(null, 24, ['5MO'], february(2027))).toBe(false);
   });
 });

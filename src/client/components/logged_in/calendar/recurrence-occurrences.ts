@@ -83,6 +83,11 @@ function ruleInterval(interval: number): number {
   return Number.isInteger(interval) && interval > 0 ? interval : 1;
 }
 
+/** The count a rule ends after, or null unless the stored one is a positive integer. */
+function ruleCount(count: number | null | undefined): number | null {
+  return typeof count === 'number' && Number.isInteger(count) && count > 0 ? count : null;
+}
+
 /** Whether a date is present and readable. */
 function isEntered(date: DateTime | null | undefined): date is DateTime {
   return !!date && date.isValid;
@@ -122,8 +127,9 @@ function toWeekdays(byDay: readonly string[]): Weekday[] {
 
 /**
  * The rule `fields` expand by, stepping wall-clock time in `zone`; null when
- * there is no mapped frequency. A count wins over an until, and an interval
- * that is not a positive integer expands as 1, as on the server.
+ * there is no mapped frequency. A count wins over an until, a count that is not
+ * a positive integer is ignored, and an interval that is not one expands as 1,
+ * as on the server.
  */
 function buildRule(fields: RuleFields, zone: string): RRule | null {
   const freq = ruleFrequency(fields.frequency);
@@ -137,8 +143,9 @@ function buildRule(fields: RuleFields, zone: string): RRule | null {
     interval: ruleInterval(fields.interval),
     dtstart: toFloating(fields.start, zone),
   };
-  if (fields.count) {
-    options.count = fields.count;
+  const count = ruleCount(fields.count);
+  if (count !== null) {
+    options.count = count;
   }
   else if (fields.until) {
     options.until = toFloating(fields.until, zone);
@@ -155,6 +162,10 @@ function buildRule(fields: RuleFields, zone: string): RRule | null {
  * Check it before `buildRule()`: rrule would walk such a rule to year 9999,
  * whatever its end or count, and no occurrence limit stops a walk that yields
  * nothing.
+ *
+ * The server also recognises a fifth weekday that only lands on Februaries
+ * without one (`fifthWeekdayNeverMatches()`). Left out here: the walk finds no
+ * date either, only more slowly.
  */
 function neverMatches(fields: RuleFields, zone: string): boolean {
   const frequency = fields.frequency as EventFrequency | null;
@@ -238,8 +249,8 @@ export function scheduleEnd(schedule: CalendarEventSchedule, zone: string): Sche
   if (ruleFrequency(schedule.frequency) === undefined) {
     return null;
   }
-  const count = Number(schedule.count);
-  if (count > 0) {
+  const count = ruleCount(schedule.count);
+  if (count !== null) {
     return { kind: 'count', count };
   }
   if (!isEntered(schedule.endDate)) {

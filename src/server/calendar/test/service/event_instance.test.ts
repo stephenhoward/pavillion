@@ -3,6 +3,7 @@ import { EventEmitter } from 'events';
 import { DateTime } from 'luxon';
 import { v4 as uuidv4 } from 'uuid';
 import sinon from 'sinon';
+import rrule from 'rrule';
 import { Op, Utils } from 'sequelize';
 import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
@@ -24,6 +25,8 @@ import CalendarInterface from '@/server/calendar/interface';
 import db from '@/server/common/entity/db';
 import { InvalidOccurrenceDateError } from '@/common/exceptions/calendar';
 import { dispatchAndAwait } from '@/server/common/test/helpers/emit-and-settle';
+import { MAX_COUNTED_STEPS, MAX_WALK_DATES, UPCOMING_WINDOW_YEARS } from '@/server/calendar/service/schedule_limits';
+import { spyOnRRuleVisits } from './rrule_visits';
 
 // Private members these tests stub; a rename fails under `tsc` instead of at runtime.
 type EventInstanceInternals = {
@@ -3155,6 +3158,393 @@ describe('scheduleOccursAt', () => {
 
     expect(scheduleOccursAt(new CalendarEventSchedule(uuidv4()), null, start.toJSDate())).toBe(false);
     expect(scheduleOccursAt(unreachable, unreachable, start.toJSDate())).toBe(false);
+  });
+});
+
+/**
+ * What an event's dates cost to work out, measured by the dates rrule's
+ * iterator visits and never by a clock.
+ */
+describe('EventInstanceService expansion cost', () => {
+  const { DAILY, WEEKLY, MONTHLY, YEARLY } = EventFrequency;
+  const NOW = DateTime.fromISO('2026-12-15T00:00', { zone: 'utc' });
+  const CHICAGO = 'America/Chicago';
+  let service: EventInstanceService;
+  let sandbox: sinon.SinonSandbox;
+  let visits: number[];
+
+  beforeEach(() => {
+    sandbox = sinon.createSandbox();
+    service = new EventInstanceService(new EventEmitter());
+    service.setConfigurationInterface(settingsWithInstanceMonths('6'));
+    visits = spyOnRRuleVisits(sandbox);
+  });
+
+  afterEach(() => {
+    sandbox.restore();
+  });
+
+  type ScheduleFields = Partial<Pick<CalendarEventSchedule,
+    'id' | 'frequency' | 'interval' | 'count' | 'byDay' | 'isExclusion' | 'hideFromPublic' | 'endDate'>>;
+
+  function schedule(startIso: string, fields: ScheduleFields = {}, zone = 'utc'): CalendarEventSchedule {
+    const s = new CalendarEventSchedule(uuidv4(), DateTime.fromISO(startIso, { zone }));
+    return Object.assign(s, { interval: fields.frequency ? 1 : 0 }, fields);
+  }
+
+  function eventWith(...schedules: CalendarEventSchedule[]): CalendarEvent {
+    const event = new CalendarEvent(uuidv4(), uuidv4());
+    event.schedules = schedules;
+    return event;
+  }
+
+  function generate(event: CalendarEvent, now = NOW): string[] {
+    return service['generateInstances'](event, now.toJSDate(), 6).map(i => i.start.toUTC().toISO()!);
+  }
+
+  async function upcoming(event: CalendarEvent, limit: number, after = NOW) {
+    const { occurrences, hasMore } = await service.listUpcomingOccurrences(event, after, limit);
+    return { starts: occurrences.map(o => o.start.toISO()), hasMore };
+  }
+
+  const total = () => visits.reduce((sum, n) => sum + n, 0);
+
+  it('is measured by a spy that counts every date visited', () => {
+    new rrule.RRule({ freq: rrule.RRule.DAILY, dtstart: NOW.toJSDate(), count: 365 }).all();
+    expect(visits).toEqual([365]);
+  });
+
+  it('expands a daily event from the year 100 without walking from it', () => {
+    const starts = generate(eventWith(schedule('0100-03-01T10:00', { frequency: DAILY })));
+
+    expect(starts[0]).toBe('2026-12-15T10:00:00.000Z');
+    expect(starts[1]).toBe('2026-12-16T10:00:00.000Z');
+    expect(starts.length).toBeGreaterThan(180);
+    expect(starts.length).toBeLessThan(190);
+    expect(total()).toBeLessThan(200);
+  });
+
+  it('keeps an old series\' wall time across a daylight-saving change', () => {
+    const starts = generate(eventWith(schedule('1950-01-02T19:00', { frequency: WEEKLY }, CHICAGO)),
+      DateTime.fromISO('2027-03-07T00:00', { zone: CHICAGO }));
+
+    // Mondays; US daylight saving starts on 14 March 2027.
+    expect(starts.slice(0, 2)).toEqual(['2027-03-09T01:00:00.000Z', '2027-03-16T00:00:00.000Z']);
+  });
+
+  it('keeps an old monthly or yearly series\' day and wall time in a daylight-saving zone', () => {
+    const newYear = DateTime.fromISO('2027-01-01T00:00', { zone: CHICAGO });
+
+    // 19:00 on 31 January (standard time), then 31 March and 31 May (daylight time).
+    expect(generate(eventWith(schedule('1950-01-31T19:00', { frequency: MONTHLY }, CHICAGO)), newYear))
+      .toEqual(['2027-02-01T01:00:00.000Z', '2027-04-01T00:00:00.000Z', '2027-06-01T00:00:00.000Z']);
+    // 20 March was in standard time in 1950 and is in daylight time in 2027.
+    expect(generate(eventWith(schedule('1950-03-20T19:00', { frequency: YEARLY }, CHICAGO)), newYear))
+      .toEqual(['2027-03-21T00:00:00.000Z']);
+    expect(Math.max(...visits)).toBeLessThan(15);
+  });
+
+  describe('a rule that can never match a date', () => {
+    // 2026-12-10 is a Thursday.
+    const never: [string, string, ScheduleFields][] = [
+      ['every 7 days on another weekday', '2026-12-10T10:00', { frequency: DAILY, interval: 7, byDay: ['MO'] }],
+      ['the same, counted', '2026-12-10T10:00', { frequency: DAILY, interval: 7, byDay: ['MO'], count: 5 }],
+      ['monthly, mixing plain and ordinal weekdays', '2026-12-10T10:00', { frequency: MONTHLY, byDay: ['MO', '1TU'] }],
+      ['yearly, mixing plain and ordinal weekdays', '2026-12-10T10:00', { frequency: YEARLY, byDay: ['MO', '1TU'] }],
+      ['a fifth Monday every second, odd February', '2025-02-10T10:00', { frequency: MONTHLY, interval: 24, byDay: ['5MO'] }],
+    ];
+
+    it.each(never)('contributes nothing without calling rrule: %s', async (_name, start, fields) => {
+      const s = schedule(start, fields);
+      const oneOff = schedule('2026-12-21T10:00');
+      const exclusion = schedule(start, { ...fields, isExclusion: true, hideFromPublic: true });
+
+      expect(generate(eventWith(s))).toEqual([]);
+      expect((await upcoming(eventWith(s), 5)).starts).toEqual([]);
+      expect(expandScheduleOccurrences(s, s, null, 5)).toEqual([]);
+      expect(scheduleOccursAt(s, s, new Date('2026-12-21T10:00:00Z'))).toBe(false);
+      expect(generate(eventWith(oneOff, exclusion))).toEqual(['2026-12-21T10:00:00.000Z']);
+      expect(generate(eventWith(...Array.from({ length: 100 }, () => schedule(start, fields))))).toEqual([]);
+      expect(visits).toEqual([]);
+    });
+
+    it('takes the start\'s weekday in the event\'s zone', () => {
+      // Sunday evening in Chicago, Monday in UTC.
+      const sundays = schedule('2026-12-13T20:00', { frequency: DAILY, interval: 7, byDay: ['SU'] }, CHICAGO);
+      expect(expandScheduleOccurrences(sundays, sundays, null, 1)).toHaveLength(1);
+    });
+  });
+
+  it('visits a bounded number of dates for 100 daily schedules with 1,000 cancellations', () => {
+    const first = DateTime.fromISO('2026-12-15T10:00', { zone: 'utc' });
+    const event = eventWith(
+      ...Array.from({ length: 100 }, () => schedule('1900-01-01T10:00', { frequency: DAILY })),
+      ...Array.from({ length: 1000 }, (_, i) =>
+        schedule(first.plus({ days: i - 900 }).toISO()!, { isExclusion: true, hideFromPublic: true })),
+    );
+
+    // Days -900 to 99 from the 15th are cancelled.
+    expect(generate(event)[0]).toBe(first.plus({ days: 100 }).toISO());
+    expect(total()).toBeLessThan(100 * 200);
+  });
+
+  describe('intervals and counts of a billion', () => {
+    it('expands an interval of a billion to its first date only', () => {
+      const event = eventWith(schedule('2026-12-20T10:00', { frequency: DAILY, interval: 1_000_000_000 }));
+      expect(generate(event)).toEqual(['2026-12-20T10:00:00.000Z']);
+      expect(total()).toBeLessThan(5);
+    });
+
+    it('bounds a count of a billion by the steps an event may take', () => {
+      // 10,000 days from 2000-01-01 end in May 2027, so the walk reaches the window.
+      const starts = generate(eventWith(schedule('2000-01-01T10:00', { frequency: DAILY, count: 1_000_000_000 })));
+      expect(starts.at(-1)).toBe('2027-05-18T10:00:00.000Z');
+      expect(total()).toBeLessThanOrEqual(MAX_COUNTED_STEPS);
+      expect(total()).toBeGreaterThan(0);
+    });
+  });
+
+  describe('the counted steps of one event', () => {
+    const dayOf = (n: number) => DateTime.fromISO('2000-01-01T10:00', { zone: 'utc' }).plus({ days: n - 1 });
+
+    /** Whether the nth date of a daily series from 2000-01-01 10:00 is one of the event's. */
+    function hasNth(event: CalendarEvent, n: number): boolean {
+      try {
+        eventInstanceInternals(service).assertDateMatchesOccurrence.call(service, event, dayOf(n));
+        return true;
+      }
+      catch (err) {
+        if (err instanceof InvalidOccurrenceDateError) return false;
+        throw err;
+      }
+    }
+
+    it('are enough for a series at the limit, and end one past it there', () => {
+      const atLimit = eventWith(schedule('2000-01-01T10:00', { frequency: DAILY, count: MAX_COUNTED_STEPS }));
+      expect(hasNth(atLimit, MAX_COUNTED_STEPS)).toBe(true);
+      expect(hasNth(atLimit, MAX_COUNTED_STEPS + 1)).toBe(false);
+
+      const past = eventWith(schedule('2000-01-01T10:00', { frequency: DAILY, count: MAX_COUNTED_STEPS + 1 }));
+      expect(hasNth(past, MAX_COUNTED_STEPS)).toBe(true);
+      expect(hasNth(past, MAX_COUNTED_STEPS + 1)).toBe(false);
+    });
+
+    it('never carry a series past its own count', () => {
+      // Seven steps a date at worst puts 2,000 Mondays to Fridays over the
+      // limit, though they take only 2,800.
+      const weekdays = schedule('2000-01-03T10:00', {
+        frequency: DAILY, byDay: ['MO', 'TU', 'WE', 'TH', 'FR'], count: 2000,
+      });
+      const last = expandScheduleOccurrences(weekdays, weekdays, null, 2000)[1999];
+      const next = DateTime.fromJSDate(last, { zone: 'utc' }).plus({ days: 3 });
+
+      expect(scheduleOccursAt(weekdays, weekdays, last)).toBe(true);
+      expect(next.weekday).toBe(1);
+      expect(scheduleOccursAt(weekdays, weekdays, next.toJSDate())).toBe(false);
+    });
+
+    it('can end a series before its count does', () => {
+      // Every seventh step is a Monday, so 10,000 steps hold 1,429 of the 5,000.
+      const start = DateTime.fromISO('2000-01-03T10:00', { zone: 'utc' });
+      const mondays = schedule('2000-01-03T10:00', { frequency: DAILY, byDay: ['MO'], count: 5000 });
+      const dates = service['rrules'](eventWith(mondays)).between(start.toJSDate(), new Date('2060-01-01T00:00:00Z'));
+
+      expect(dates).toHaveLength(1429);
+      expect(dates.at(-1)).toEqual(start.plus({ weeks: 1428 }).toJSDate());
+    });
+
+    it('are shared in start order, whatever order the schedules load in', () => {
+      const build = (): CalendarEventSchedule[] => [
+        schedule('2000-01-01T10:00', { id: 'a', frequency: DAILY, count: 6000 }),
+        schedule('2000-01-01T12:00', { id: 'b', frequency: DAILY, count: 6000 }),
+        schedule('2000-01-01T14:00', { id: 'c', frequency: DAILY, count: 6000 }),
+      ];
+      const window = [new Date('2000-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z')] as const;
+      const expand = (order: number[]) => {
+        const all = build();
+        visits.length = 0;
+        return service['rrules'](eventWith(...order.map(i => all[i]))).between(...window);
+      };
+
+      const dates = expand([0, 1, 2]);
+      const atHour = (hour: number) => dates.filter(d => d.getUTCHours() === hour).length;
+      expect([atHour(10), atHour(12), atHour(14)]).toEqual([6000, 4000, 0]);
+      expect(total()).toBeLessThanOrEqual(MAX_COUNTED_STEPS);
+      expect(expand([2, 0, 1])).toEqual(dates);
+      expect(expand([1, 2, 0])).toEqual(dates);
+    });
+
+    it('never cut a counted exclusion short: it hides its dates and may hide more', () => {
+      const event = eventWith(
+        schedule('2000-01-01T10:00', { frequency: DAILY }),
+        // The until is ignored beside a count, so it must not end the hiding.
+        schedule('2000-01-01T10:00', {
+          frequency: DAILY, count: 12000, isExclusion: true, hideFromPublic: true,
+          endDate: DateTime.fromISO('2001-01-01T00:00', { zone: 'utc' }),
+        }),
+      );
+
+      expect(hasNth(event, 1)).toBe(false);
+      expect(hasNth(event, 11999)).toBe(false);
+      // Past its own count too: it has lost its end.
+      expect(hasNth(event, 12005)).toBe(false);
+      expect(Math.max(...visits)).toBeLessThan(MAX_COUNTED_STEPS);
+    });
+
+    it('leave a counted exclusion within them its end', () => {
+      const event = eventWith(
+        schedule('2000-01-01T10:00', { frequency: DAILY }),
+        schedule('2000-01-01T10:00', { frequency: DAILY, count: 10, isExclusion: true, hideFromPublic: true }),
+      );
+
+      expect(hasNth(event, 10)).toBe(false);
+      expect(hasNth(event, 11)).toBe(true);
+    });
+  });
+
+  describe('a stored row whose numbers make no sense', () => {
+    function stored(fields: { interval: unknown; count: unknown; end_date?: Date }): CalendarEvent {
+      const row = EventScheduleEntity.build({
+        id: uuidv4(),
+        timezone: 'UTC',
+        start_date: new Date('2026-12-15T10:00:00Z'),
+        frequency: DAILY,
+        is_exclusion: false,
+        ...fields,
+      } as Parameters<typeof EventScheduleEntity.build>[0]);
+      return eventWith(row.toModel());
+    }
+
+    it.each([0, -1, 1.5, 'often'])('repeats every day for an interval of %s', async (interval) => {
+      const { starts } = await upcoming(stored({ interval, count: 0 }), 2);
+      expect(starts).toEqual(['2026-12-15T10:00:00.000Z', '2026-12-16T10:00:00.000Z']);
+    });
+
+    it.each([-1, 1.5])('keeps an exclusion with a count of %s hiding past its end date', async (count) => {
+      const event = stored({ interval: 1, count, end_date: new Date('2026-12-17T10:00:00Z') });
+      event.schedules[0].isExclusion = true;
+      event.schedules.push(schedule('2026-12-15T10:00', { frequency: DAILY }));
+
+      expect(generate(event)).toEqual([]);
+    });
+
+    it('ends an exclusion with no count on its end date', () => {
+      const event = stored({ interval: 1, count: 0, end_date: new Date('2026-12-17T10:00:00Z') });
+      event.schedules[0].isExclusion = true;
+      event.schedules.push(schedule('2026-12-15T10:00', { frequency: DAILY }));
+
+      expect(generate(event)[0]).toBe('2026-12-18T10:00:00.000Z');
+    });
+
+    it.each([-1, 1.5])('ignores a count of %s and ends on its end date', async (count) => {
+      const event = stored({ interval: 1, count, end_date: new Date('2026-12-17T10:00:00Z') });
+      expect(await upcoming(event, 10)).toEqual({
+        starts: ['2026-12-15T10:00:00.000Z', '2026-12-16T10:00:00.000Z', '2026-12-17T10:00:00.000Z'],
+        hasMore: false,
+      });
+    });
+  });
+
+  describe('the next occurrences', () => {
+    it('are empty for a series wholly hidden by a recurring exclusion', async () => {
+      const event = eventWith(
+        schedule('2020-01-01T10:00', { frequency: DAILY }),
+        // Starts before NOW, so its own start is not listed as a hidden date.
+        schedule('2020-01-01T10:00', { frequency: DAILY, isExclusion: true, hideFromPublic: true }),
+      );
+
+      expect(await upcoming(event, 10)).toEqual({ starts: [], hasMore: false });
+      // Both rules once per window: never once per hidden date.
+      expect(visits).toHaveLength(2 * UPCOMING_WINDOW_YEARS.length);
+      expect(Math.max(...visits)).toBeLessThan(MAX_WALK_DATES);
+    });
+
+    it('stop widening the search once a window has visited MAX_WALK_DATES dates', async () => {
+      const event = eventWith(
+        ...Array.from({ length: 3 }, () => schedule('2020-01-01T10:00', { frequency: DAILY })),
+        schedule('2020-01-01T10:00', { frequency: DAILY, isExclusion: true, hideFromPublic: true }),
+      );
+
+      expect((await upcoming(event, 10)).starts).toEqual([]);
+      // Four rules a window: the 25-year one visits about 36,000 dates.
+      expect(visits).toHaveLength(4 * 3);
+      expect(UPCOMING_WINDOW_YEARS.length).toBeGreaterThan(3);
+    });
+
+    it('say whether there are more at the edge of the limit', async () => {
+      const event = eventWith(schedule('2026-12-15T10:00', { frequency: WEEKLY, count: 5 }));
+      const { starts, hasMore } = await upcoming(event, 5);
+      expect(starts).toHaveLength(5);
+      expect(hasMore).toBe(false);
+      expect((await upcoming(event, 4)).hasMore).toBe(true);
+    });
+
+    it('start strictly after the date asked from', async () => {
+      const event = eventWith(schedule('2026-12-15T10:00', { frequency: DAILY }));
+      const { starts } = await upcoming(event, 1, DateTime.fromISO('2026-12-15T10:00', { zone: 'utc' }));
+      expect(starts).toEqual(['2026-12-16T10:00:00.000Z']);
+    });
+
+    it('are looked for 50 years ahead and no further', async () => {
+      expect((await upcoming(eventWith(schedule('2056-12-15T10:00')), 1)).starts).toEqual(['2056-12-15T10:00:00.000Z']);
+      expect((await upcoming(eventWith(schedule('2056-12-15T10:00', { frequency: DAILY })), 1)).starts)
+        .toEqual(['2056-12-15T10:00:00.000Z']);
+      expect((await upcoming(eventWith(schedule('2086-12-15T10:00')), 1)).starts).toEqual([]);
+      expect((await upcoming(eventWith(schedule('2086-12-15T10:00', { frequency: DAILY })), 1)).starts).toEqual([]);
+    });
+  });
+
+  describe('a daily series from 1900 checked at a date in 9999', () => {
+    const PROBE = DateTime.fromISO('9999-12-29T10:00', { zone: 'utc' });
+    const untilFar = () => schedule('1900-01-01T10:00', {
+      frequency: DAILY, endDate: DateTime.fromISO('9999-12-30T00:00', { zone: 'utc' }),
+    });
+    const counted = () => schedule('1900-01-01T10:00', { frequency: DAILY, count: 1_000_000_000 });
+
+    /** The dated page's lookup; true when it answers with an instance at the probe. */
+    async function datedLookup(s: CalendarEventSchedule): Promise<boolean> {
+      const eventId = uuidv4();
+      const event = EventEntity.build({ id: eventId, calendar_id: uuidv4() });
+      event.setDataValue('schedules', [EventScheduleEntity.build({
+        id: s.id,
+        event_id: eventId,
+        timezone: 'UTC',
+        start_date: s.startDate!.toJSDate(),
+        end_date: s.endDate?.toJSDate() ?? null,
+        frequency: s.frequency,
+        interval: s.interval,
+        count: s.count,
+        is_exclusion: false,
+      } as Parameters<typeof EventScheduleEntity.build>[0])]);
+      const row = EventInstanceEntity.build({
+        id: uuidv4(), event_id: eventId, calendar_id: event.calendar_id, start_time: PROBE.toJSDate(), end_time: null,
+      });
+      row.event = event;
+
+      sandbox.stub(service['categoryService'], 'getEventCategories').resolves([]);
+      sandbox.stub(eventInstanceInternals(service), 'fetchRemoteSourceActorMap').resolves(new Map());
+      sandbox.stub(EventInstanceEntity, 'findOne').onFirstCall().resolves(null).onSecondCall().resolves(row);
+      sandbox.stub(EventEntity, 'findByPk').resolves(event);
+      sandbox.stub(EventInstanceEntity, 'count').resolves(0);
+      sandbox.stub(EventInstanceEntity.prototype, 'save').resolves();
+
+      const instance = await service.findOrMaterializeInstanceWithDetails(eventId, PROBE);
+      return instance?.start.toMillis() === PROBE.toMillis();
+    }
+
+    it('finds the occurrence of one with an until in 9999, visiting a handful of dates', async () => {
+      expect(await datedLookup(untilFar())).toBe(true);
+      expect((await service.findSameDayOccurrence(eventWith(untilFar()), PROBE))?.toMillis()).toBe(PROBE.toMillis());
+      expect(visits).toHaveLength(2);
+      expect(Math.max(...visits)).toBeLessThan(10);
+    });
+
+    it('finds none for one with a count of a billion, visiting no more than the counted steps', async () => {
+      expect(await datedLookup(counted())).toBe(false);
+      expect(await service.findSameDayOccurrence(eventWith(counted()), PROBE)).toBeNull();
+      // The steps run out in 1927, so neither lookup has anything to walk.
+      expect(visits).toEqual([]);
+    });
   });
 });
 

@@ -2,7 +2,7 @@ import { EventEmitter } from "events";
 import config from 'config';
 import { v4 as uuidv4 } from 'uuid';
 import { Account } from "@/common/model/account";
-import { CalendarEvent, CalendarEventSchedule, EventFrequency } from "@/common/model/events";
+import { CalendarEvent, CalendarEventSchedule, EventFrequency, compareSchedulesByStart } from "@/common/model/events";
 import CalendarEventInstance from "@/common/model/event_instance";
 import { EventContentEntity, EventEntity, EventScheduleEntity } from "@/server/calendar/entity/event";
 import { EventCategoryAssignmentEntity } from "@/server/calendar/entity/event_category_assignment";
@@ -34,7 +34,21 @@ import {
   InvalidOccurrenceDateError,
 } from '@/common/exceptions/calendar';
 import { createLogger } from '@/server/common/helper/logger';
-import { parseByDayEntry, hasUnreachableByDayOrdinal } from '@/common/utils/recurrence-by-day';
+import {
+  dailyRuleNeverMatches,
+  fifthWeekdayNeverMatches,
+  hasUnreachableByDayOrdinal,
+  mixedByDayNeverMatches,
+  parseByDayEntry,
+} from '@/common/utils/recurrence-by-day';
+import {
+  MAX_COUNTED_STEPS,
+  MAX_WALK_DATES,
+  UPCOMING_WINDOW_YEARS,
+  countedStepsNeeded,
+  effectiveCount,
+  effectiveInterval,
+} from './schedule_limits';
 
 const logger = createLogger('calendar');
 
@@ -222,6 +236,108 @@ const HAS_ENDED_LOOKBACK_MS = 366 * 24 * 60 * 60 * 1000;
 const END_OF_RRULE_TIME = new Date(Date.UTC(9999, 11, 31));
 
 /**
+ * The first day of the period `steps` intervals after the one a rule starts
+ * in, at the rule's time of day: a day, a week from Monday (rrule's default
+ * week start), a month or a year, by its frequency. Invalid past the range of
+ * a JS Date.
+ */
+function stepStart(rule: InstanceType<typeof RRule>, steps: number): Date {
+  const { dtstart, freq, interval } = rule.options;
+  const date = new Date(dtstart!);
+  const periods = steps * interval;
+  const [year, month, day] = [date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()];
+  if (freq === RRule.YEARLY) {
+    date.setUTCFullYear(year + periods, 0, 1);
+  }
+  else if (freq === RRule.MONTHLY) {
+    date.setUTCFullYear(year, month + periods, 1);
+  }
+  else if (freq === RRule.WEEKLY) {
+    date.setUTCFullYear(year, month, day - (date.getUTCDay() + 6) % 7 + 7 * periods);
+  }
+  else {
+    date.setUTCFullYear(year, month, day + periods);
+  }
+  return date;
+}
+
+/** How many whole intervals after a rule's first period `date` falls, rounded down. */
+function stepsUntil(rule: InstanceType<typeof RRule>, date: Date): number {
+  const { freq, interval } = rule.options;
+  const first = stepStart(rule, 0);
+  const years = date.getUTCFullYear() - first.getUTCFullYear();
+  if (freq === RRule.YEARLY) {
+    return Math.floor(years / interval);
+  }
+  if (freq === RRule.MONTHLY) {
+    return Math.floor((years * 12 + date.getUTCMonth() - first.getUTCMonth()) / interval);
+  }
+  const days = (date.getTime() - first.getTime()) / (24 * 60 * 60 * 1000);
+  return Math.floor(days / (freq === RRule.WEEKLY ? 7 : 1) / interval);
+}
+
+/**
+ * The same rule started a whole number of intervals later, at least one
+ * interval before `lo`, so that walking it to `lo` takes a step or two however
+ * long ago it began. A counted rule has to be counted from its start, so it
+ * comes back as it is, as does one that starts near or after `lo`.
+ *
+ * The moved start is the first day of its period, so the parts rrule would
+ * have read off the original start are set explicitly: otherwise a series on
+ * the 31st or on 29 February would drift.
+ */
+function startNear(rule: InstanceType<typeof RRule>, lo: Date): InstanceType<typeof RRule> {
+  const { count, dtstart, freq } = rule.options;
+  const steps = stepsUntil(rule, lo) - 1;
+  if (count || !(steps > 0)) {
+    return rule;
+  }
+  const options = { ...rule.origOptions, dtstart: stepStart(rule, steps) };
+  if (!options.byweekday) {
+    if (freq === RRule.WEEKLY) {
+      options.byweekday = [(dtstart!.getUTCDay() + 6) % 7];
+    }
+    if (freq === RRule.MONTHLY || freq === RRule.YEARLY) {
+      options.bymonthday = [dtstart!.getUTCDate()];
+    }
+    if (freq === RRule.YEARLY) {
+      options.bymonth = [dtstart!.getUTCMonth() + 1];
+    }
+  }
+  return new RRule(options);
+}
+
+/** Dates a rule yields, and how many rrule visited to find them. */
+interface RuleWalk {
+  dates: Date[];
+  visited: number;
+}
+
+/**
+ * A rule's floating occurrences in [lo, hi], as `rule.between(lo, hi, true)`
+ * gives them, at a cost set by the window rather than by the rule's age.
+ *
+ * At most MAX_WALK_DATES dates are visited, counting those before `lo`. A
+ * result whose `visited` is MAX_WALK_DATES was cut short and holds the dates
+ * found so far.
+ */
+export function ruleOccurrencesBetween(rule: InstanceType<typeof RRule>, lo: Date, hi: Date): RuleWalk {
+  const { dtstart, until } = rule.options;
+  if (dtstart! > hi || (until && until < lo)) {
+    return { dates: [], visited: 0 };
+  }
+  const dates: Date[] = [];
+  let visited = 0;
+  startNear(rule, lo).all(date => {
+    visited++;
+    if (date > hi) return false;
+    if (date >= lo) dates.push(date);
+    return visited < MAX_WALK_DATES;
+  });
+  return { dates, visited };
+}
+
+/**
  * An event's occurrences, taking and returning true instants in instant
  * order. Rules and exrules are expanded by rrule in a
  * {@link WallClockFrame}. Single dates stay outside rrule and keep their
@@ -236,7 +352,9 @@ class ZonedOccurrenceSet {
   private readonly rdateInstants: Date[] = [];
   private readonly exdateMillis = new Set<number>();
 
-  constructor(private readonly frame: WallClockFrame) {}
+  private cutShortLogged = false;
+
+  constructor(private readonly frame: WallClockFrame, private readonly eventId: string) {}
 
   addRule(rule: InstanceType<typeof RRule>, exclude: boolean): void {
     (exclude ? this.exrules : this.rules).push(rule);
@@ -253,44 +371,26 @@ class ZonedOccurrenceSet {
 
   /** Occurrences whose instant lies in [from, to]. */
   between(from: Date, to: Date): Date[] {
-    const lo = new Date(this.floating(from).getTime() - FLOATING_WINDOW_SLACK_MS);
-    const hi = new Date(this.floating(to).getTime() + FLOATING_WINDOW_SLACK_MS);
-    const exruled = new Set(
-      this.exrules.flatMap(r => r.between(lo, hi, true)).map(d => d.getTime()),
-    );
-    const fromRules = this.rules
-      .flatMap(r => r.between(lo, hi, true))
-      .filter(d => !exruled.has(d.getTime()))
-      .map(d => this.frame.fromFloating(d).toJSDate());
-    const fromDates = this.rdateInstants
-      .filter(d => !exruled.has(this.floating(d).getTime()));
-    return this.inInstantOrder([...fromRules, ...fromDates])
-      .filter(d => d >= from && d <= to);
+    return this.expand(from, to).dates;
   }
 
   /**
-   * The first occurrence strictly after `date`. Walks each rule once from
-   * the slack-widened start. Once a rule yields a candidate, its later wall
-   * times past that candidate plus the slack all occur after it, so the walk
-   * stops there.
+   * The first `limit` occurrences strictly after `date`. Looks ahead through
+   * the widening windows of UPCOMING_WINDOW_YEARS, since the first one answers
+   * almost every series, and gives up after the last or once a window has
+   * visited MAX_WALK_DATES dates. A series with every date hidden comes back
+   * empty.
    */
-  after(date: Date): Date | null {
-    const candidates = this.rdateInstants
-      .filter(d => d > date && !this.inExrule(this.floating(d)));
-    const lo = new Date(this.floating(date).getTime() - FLOATING_WINDOW_SLACK_MS);
-    for (const rule of this.rules) {
-      let stopAfter = Infinity;
-      rule.between(lo, END_OF_RRULE_TIME, true, floating => {
-        if (floating.getTime() > stopAfter) return false;
-        const instant = this.frame.fromFloating(floating).toJSDate();
-        if (instant > date && !this.exdateMillis.has(instant.getTime()) && !this.inExrule(floating)) {
-          candidates.push(instant);
-          stopAfter = Math.min(stopAfter, floating.getTime() + FLOATING_WINDOW_SLACK_MS);
-        }
-        return true;
-      });
+  next(date: Date, limit: number): Date[] {
+    const from = new Date(date.getTime() + 1);
+    let found: Date[] = [];
+    for (const years of UPCOMING_WINDOW_YEARS) {
+      const to = DateTime.fromJSDate(date, { zone: 'utc' }).plus({ years }).toJSDate();
+      const { dates, visited } = this.expand(from, to);
+      found = dates;
+      if (found.length >= limit || visited >= MAX_WALK_DATES) break;
     }
-    return this.inInstantOrder(candidates)[0] ?? null;
+    return found.slice(0, limit);
   }
 
   /** One-off dates before `date` that no exdate or exrule covers. */
@@ -299,13 +399,44 @@ class ZonedOccurrenceSet {
       .filter(d => d < date && !this.inExrule(this.floating(d))));
   }
 
+  private expand(from: Date, to: Date): RuleWalk {
+    const lo = new Date(this.floating(from).getTime() - FLOATING_WINDOW_SLACK_MS);
+    const hi = new Date(this.floating(to).getTime() + FLOATING_WINDOW_SLACK_MS);
+    let visited = 0;
+    const walk = (rule: InstanceType<typeof RRule>): Date[] => {
+      const result = this.walk(rule, lo, hi);
+      visited += result.visited;
+      return result.dates;
+    };
+    const exruled = new Set(this.exrules.flatMap(walk).map(d => d.getTime()));
+    const fromRules = this.rules
+      .flatMap(walk)
+      .filter(d => !exruled.has(d.getTime()))
+      .map(d => this.frame.fromFloating(d).toJSDate());
+    const fromDates = this.rdateInstants
+      .filter(d => !exruled.has(this.floating(d).getTime()));
+    const dates = this.inInstantOrder([...fromRules, ...fromDates])
+      .filter(d => d >= from && d <= to);
+    return { dates, visited };
+  }
+
+  /** {@link ruleOccurrencesBetween}, logging once per set when a walk is cut short. */
+  private walk(rule: InstanceType<typeof RRule>, lo: Date, hi: Date): RuleWalk {
+    const result = ruleOccurrencesBetween(rule, lo, hi);
+    if (result.visited >= MAX_WALK_DATES && !this.cutShortLogged) {
+      this.cutShortLogged = true;
+      logger.warn({ eventId: this.eventId, visited: result.visited }, 'recurrence walk cut short');
+    }
+    return result;
+  }
+
   private floating(date: Date): Date {
     return this.frame.toFloating(DateTime.fromJSDate(date));
   }
 
   private inExrule(floating: Date): boolean {
     const ms = floating.getTime();
-    return this.exrules.some(r => r.between(new Date(ms - 1), new Date(ms + 1), true).length > 0);
+    return this.exrules.some(r => this.walk(r, new Date(ms - 1), new Date(ms + 1)).dates.length > 0);
   }
 
   /** Drops exdates and duplicate instants, and sorts by instant. */
@@ -338,6 +469,10 @@ const FREQUENCY_MAP: Record<EventFrequency, number> = {
  * options as an RFC 5545 RRULE and `assertSerializable()` refuses what they
  * cannot express (`src/server/calendar/service/export/ics_serializer.ts`).
  * Change all three together.
+ *
+ * The rule is the schedule's as stored. {@link withinCountedSteps} may end it
+ * sooner here; neither mirror applies that limit, and the export writes the
+ * full COUNT.
  */
 function buildScheduleRule(schedule: CalendarEventSchedule, frame: WallClockFrame): InstanceType<typeof RRule> | null {
   const frequency = schedule.frequency !== null
@@ -352,13 +487,16 @@ function buildScheduleRule(schedule: CalendarEventSchedule, frame: WallClockFram
   let options: Record<string,any> = {
     freq: frequency,
     // RFC 5545 INTERVAL defaults to 1; rrule hangs on an explicit null/undefined.
-    interval: Number.isInteger(schedule.interval) && schedule.interval > 0 ? schedule.interval : 1,
+    interval: effectiveInterval(schedule),
     dtstart: schedule.startDate ? frame.toFloating(schedule.startDate) : undefined,
   };
-  if ( schedule.count ) {
-    options.count = schedule.count;
+  const count = effectiveCount(schedule);
+  if ( count !== null ) {
+    options.count = count;
   }
-  else if ( schedule.endDate ) {
+  // An exclusion with an unusable count hides without end rather than up to an
+  // end date a count would have overridden: that could reveal hidden dates.
+  else if ( schedule.endDate && !(schedule.isExclusion && schedule.count) ) {
     options.until = frame.toFloating(schedule.endDate);
   }
   if ( schedule.byDay?.length ) {
@@ -370,6 +508,63 @@ function buildScheduleRule(schedule: CalendarEventSchedule, frame: WallClockFram
     }
   }
   return new RRule(options);
+}
+
+/**
+ * True when no date can match a schedule's rule, stepping in `frame`. Check it
+ * before walking the rule: rrule tests the window, the until and the count
+ * only at a matching date, so it would walk such a rule to year 9999 (or throw,
+ * on a zero ordinal).
+ */
+function neverMatches(schedule: CalendarEventSchedule, frame: WallClockFrame): boolean {
+  const { frequency, byDay } = schedule;
+  if (hasUnreachableByDayOrdinal(frequency, byDay) || mixedByDayNeverMatches(frequency, byDay)) {
+    return true;
+  }
+  if (frequency === null || !schedule.startDate) {
+    return false;
+  }
+  const start = DateTime.fromJSDate(frame.toFloating(schedule.startDate), { zone: 'utc' });
+  const interval = effectiveInterval(schedule);
+  return dailyRuleNeverMatches(frequency, interval, byDay, start.weekday)
+    || fifthWeekdayNeverMatches(frequency, interval, byDay, start);
+}
+
+/**
+ * Bounds a schedule's rule to the counted steps its event has left, and says
+ * how many it uses. A rule with no count uses none, and one that fits is left
+ * whole.
+ *
+ * One that needs more ends at the last step left, or after as many dates if
+ * that comes first. It keeps a count, never above its own, because some rules
+ * need fewer steps than their worst case and would otherwise run on past their
+ * real end. An exclusion that needs more loses its end instead: it may hide a
+ * date too many, but never publishes one that was taken back.
+ */
+function withinCountedSteps(
+  schedule: CalendarEventSchedule,
+  rule: InstanceType<typeof RRule>,
+  stepsLeft: number,
+): { rule: InstanceType<typeof RRule> | null; steps: number } {
+  const steps = countedStepsNeeded(schedule, DateTime.fromJSDate(rule.options.dtstart!, { zone: 'utc' }));
+  if (steps <= stepsLeft) {
+    return { rule, steps };
+  }
+  if (schedule.isExclusion) {
+    return { rule: new RRule({ ...rule.origOptions, count: null, until: null }), steps: 0 };
+  }
+  if (stepsLeft <= 0) {
+    return { rule: null, steps: 0 };
+  }
+  const until = new Date(stepStart(rule, stepsLeft).getTime() - 1);
+  return {
+    rule: new RRule({
+      ...rule.origOptions,
+      count: Math.min(rule.options.count!, stepsLeft),
+      until: until < END_OF_RRULE_TIME ? until : END_OF_RRULE_TIME,
+    }),
+    steps: stepsLeft,
+  };
 }
 
 /**
@@ -393,7 +588,8 @@ export function expandScheduleOccurrences(
   if (!schedule.startDate || limit <= 0) {
     return [];
   }
-  if (hasUnreachableByDayOrdinal(schedule.frequency, schedule.byDay)) {
+  const frame = WallClockFrame.of(frameSchedule);
+  if (neverMatches(schedule, frame)) {
     return [];
   }
   const untilMs = until?.getTime() ?? Infinity;
@@ -401,7 +597,6 @@ export function expandScheduleOccurrences(
     const start = schedule.startDate.toJSDate();
     return start.getTime() <= untilMs ? [start] : [];
   }
-  const frame = WallClockFrame.of(frameSchedule);
   const rule = buildScheduleRule(schedule, frame)!;
   const hiMs = until
     ? frame.toFloating(DateTime.fromJSDate(until)).getTime() + FLOATING_WINDOW_SLACK_MS
@@ -423,23 +618,30 @@ export function expandScheduleOccurrences(
  * The rule is searched across a slack-widened floating window and each
  * candidate compared as a true instant, because a wall time skipped by a
  * daylight-saving change occurs at an instant whose own wall time differs.
+ *
+ * A counted schedule gets all of MAX_COUNTED_STEPS to itself, where an event's
+ * occurrence set shares them between its schedules. The export, which asks
+ * this, writes each series with its full COUNT, so a date the shared budget
+ * dropped is still one of the exported series' dates.
  */
 export function scheduleOccursAt(
   schedule: CalendarEventSchedule,
   frameSchedule: CalendarEventSchedule | null,
   instant: Date,
 ): boolean {
-  if (!schedule.startDate || hasUnreachableByDayOrdinal(schedule.frequency, schedule.byDay)) {
+  const frame = WallClockFrame.of(frameSchedule);
+  if (!schedule.startDate || neverMatches(schedule, frame)) {
     return false;
   }
-  const frame = WallClockFrame.of(frameSchedule);
-  const rule = buildScheduleRule(schedule, frame);
-  if (!rule) {
+  const uncapped = buildScheduleRule(schedule, frame);
+  if (!uncapped) {
     return schedule.startDate.toMillis() === instant.getTime();
   }
+  const { rule } = withinCountedSteps(schedule, uncapped, MAX_COUNTED_STEPS);
   const floatingMs = frame.toFloating(DateTime.fromJSDate(instant)).getTime();
-  return rule
-    .between(new Date(floatingMs - FLOATING_WINDOW_SLACK_MS), new Date(floatingMs + FLOATING_WINDOW_SLACK_MS), true)
+  const lo = new Date(floatingMs - FLOATING_WINDOW_SLACK_MS);
+  const hi = new Date(floatingMs + FLOATING_WINDOW_SLACK_MS);
+  return ruleOccurrencesBetween(rule!, lo, hi).dates
     .some(floating => frame.fromFloating(floating).toMillis() === instant.getTime());
 }
 
@@ -987,9 +1189,7 @@ export default class EventInstanceService {
    * bounded: occurrences are looked for only in a window from
    * {@link HAS_ENDED_LOOKBACK_MS} (or the occurrence length, if shorter)
    * before `now` to {@link HAS_ENDED_LOOKAHEAD_MS} after it, the same kind of
-   * bounded expansion that materializing instances does. Never the
-   * open-ended `after()`, which a rule cancelled by an identical hidden rule
-   * would walk to year 9999. So an event whose next occurrence is more than
+   * bounded expansion that materializing instances does. So an event whose next occurrence is more than
    * the lookahead away, or whose current one began more than the lookback
    * ago, counts as ended.
    *
@@ -1036,10 +1236,9 @@ export default class EventInstanceService {
 
   /**
    * Additional pre-flight margin: an unbounded recurring schedule (no
-   * UNTIL / COUNT) cannot be probed beyond the generation horizon plus this
-   * many months from "now" without calling into rrule. Bounds the RRuleSet
-   * walk so a far-future timestamp against an unbounded schedule is rejected
-   * before any expensive expansion runs.
+   * UNTIL / COUNT) is not probed beyond the generation horizon plus this
+   * many months from "now", so its distant dates are never materialized. See
+   * {@link exceedsUnboundedHorizon}.
    */
   private static readonly UNBOUNDED_PREFLIGHT_MARGIN_MONTHS = 12;
 
@@ -1212,10 +1411,10 @@ export default class EventInstanceService {
 
   /**
    * Pre-flight check that bounds how far into the future an unbounded
-   * recurring schedule (no UNTIL, no COUNT) can be probed before rrule is
-   * called. For bounded schedules, rrule's own bounds already limit work;
-   * for unbounded schedules, an attacker probing year-distant timestamps
-   * would drive O(occurrences-since-dtstart) work per request.
+   * recurring schedule (no UNTIL, no COUNT) can be probed, so that distant
+   * dates of an endless series are never materialized. It is not what bounds
+   * the cost of a probe: schedules with an UNTIL or a COUNT pass it, and
+   * {@link ruleOccurrencesBetween} and the counted-step budget bound them all.
    */
   private exceedsUnboundedHorizon(event: CalendarEvent, startTime: DateTime, preflightMonths: number): boolean {
     const now = DateTime.utc();
@@ -1646,12 +1845,19 @@ export default class EventInstanceService {
    * time skipped by a change moves forward by the gap; one that occurs
    * twice takes the earlier offset. Single dates (rdates and hidden
    * one-off cancellations) keep their exact instants.
+   *
+   * Counted rules share MAX_COUNTED_STEPS, spent in start order so that the
+   * result does not depend on load order either. A later one can lose some or
+   * all of its dates to that; how many schedules did is logged at debug level,
+   * since this runs on every anonymous request.
    */
   private rrules(event: CalendarEvent): ZonedOccurrenceSet {
     const frame = WallClockFrame.of(event.baseSchedule());
-    const occurrences = new ZonedOccurrenceSet(frame);
+    const occurrences = new ZonedOccurrenceSet(frame, event.id);
+    let stepsLeft = MAX_COUNTED_STEPS;
+    let schedulesCut = 0;
 
-    for (let schedule of event.schedules) {
+    for (const schedule of [...event.schedules].sort(compareSchedulesByStart)) {
       // Only hidden cancellations (is_exclusion=true AND hide_from_public=true)
       // contribute suppression to the rrule set. Shown cancellations are no-ops
       // here — the underlying occurrence is still produced by the parent rule
@@ -1662,19 +1868,27 @@ export default class EventInstanceService {
         continue;
       }
 
-      // A stored ordinal that can never match would walk rrule to year 9999
-      // (or throw on 0), so the rule contributes nothing.
-      if (hasUnreachableByDayOrdinal(schedule.frequency, schedule.byDay)) {
+      if (neverMatches(schedule, frame)) {
         continue;
       }
 
       const rule = buildScheduleRule(schedule, frame);
       if ( rule ) {
-        occurrences.addRule(rule, isHiddenCancellation);
+        const bounded = withinCountedSteps(schedule, rule, stepsLeft);
+        stepsLeft -= bounded.steps;
+        if (!schedule.isExclusion && bounded.rule !== rule) {
+          schedulesCut++;
+        }
+        if (bounded.rule) {
+          occurrences.addRule(bounded.rule, isHiddenCancellation);
+        }
       }
       else if (schedule.startDate) {
         occurrences.addDate(schedule.startDate, isHiddenCancellation);
       }
+    }
+    if (schedulesCut > 0) {
+      logger.debug({ eventId: event.id, schedulesCut }, 'counted schedules cut short');
     }
     return occurrences;
   }
@@ -1758,6 +1972,10 @@ export default class EventInstanceService {
    *   2. Not bound by the generation horizon — the caller supplies the
    *      window via (afterDate, limit).
    *
+   * The search ends 50 years after afterDate, or sooner once one window of it
+   * has visited MAX_WALK_DATES dates (see UPCOMING_WINDOW_YEARS). Occurrences
+   * past that are neither returned nor counted in hasMore.
+   *
    * Each occurrence is tagged with a state:
    *   - 'active': produced by the rrule, no matching exclusion row
    *   - 'cancelled-shown': produced by the rrule, matching exclusion row with
@@ -1783,16 +2001,8 @@ export default class EventInstanceService {
   ): Promise<UpcomingOccurrencesResult> {
     const rruleSet = this.rrules(event);
 
-    // Pull limit + 1 to compute hasMore. `after` takes a JS Date and returns
-    // the next occurrence strictly greater. Walk forward in a bounded loop.
-    const produced: Date[] = [];
-    let cursor = afterDate.toJSDate();
-    for (let i = 0; i <= limit; i++) {
-      const next = rruleSet.after(cursor);
-      if (!next) break;
-      produced.push(next);
-      cursor = next;
-    }
+    // One more than asked for, to compute hasMore.
+    const produced = rruleSet.next(afterDate.toJSDate(), limit + 1);
     const hasMoreFromRrule = produced.length > limit;
     const rruleDates = produced.slice(0, limit);
 

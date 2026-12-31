@@ -333,6 +333,12 @@ describe('scheduleEnd', () => {
     expect(scheduleEnd(schedule({ endDate: invalidDate() }), ZONE)).toBeNull();
   });
 
+  it.each([-1, 1.5])('ignores a count of %s, as the server does, and ends on the date', (count) => {
+    const s = schedule({ count, endDate: start('2026-03-17T00:00') });
+    expect(scheduleEnd(s, ZONE)).toEqual(scheduleEnd(schedule({ count: 0, endDate: start('2026-03-17T00:00') }), ZONE));
+    expect(scheduleEnd(s, ZONE)?.kind).toBe('until');
+  });
+
   it('returns the count when the end date is invalid', () => {
     expect(scheduleEnd(schedule({ count: 5, endDate: invalidDate() }), ZONE)).toEqual({ kind: 'count', count: 5 });
   });
@@ -444,6 +450,10 @@ describe('eventHasNoDates', () => {
       Settings.defaultZone = 'UTC';
       expect(eventHasNoDates([weekly(), firstRow()], PARIS)).toBe(false);
     });
+  });
+
+  it('ignores a count of -1, so an end before the start leaves no dates', () => {
+    expect(eventHasNoDates([positive({ count: -1, endDate: start('2026-03-02T00:00') })], ZONE)).toBe(true);
   });
 
   it('is false for an open-ended weekly rule', () => {

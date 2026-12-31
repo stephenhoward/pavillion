@@ -1,0 +1,301 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EventEmitter } from 'events';
+import { DateTime } from 'luxon';
+import rrule from 'rrule';
+import sinon from 'sinon';
+import { v4 as uuidv4 } from 'uuid';
+
+const { warnMock, debugMock } = vi.hoisted(() => ({ warnMock: vi.fn(), debugMock: vi.fn() }));
+vi.mock('@/server/common/helper/logger', () => ({
+  default: { info: vi.fn(), error: vi.fn(), warn: warnMock, debug: debugMock },
+  createLogger: () => ({ info: vi.fn(), error: vi.fn(), warn: warnMock, debug: debugMock }),
+}));
+
+import { CalendarEvent, CalendarEventSchedule, EventFrequency } from '@/common/model/events';
+import EventInstanceService, { ruleOccurrencesBetween } from '@/server/calendar/service/event_instance';
+import { MAX_COUNTED_STEPS, MAX_WALK_DATES, countedStepsNeeded } from '@/server/calendar/service/schedule_limits';
+import { spyOnRRuleVisits, yieldWithoutEnd } from './rrule_visits';
+
+const { RRule } = rrule;
+type RuleOptions = NonNullable<ConstructorParameters<typeof RRule>[0]>;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const utc = (iso: string) => new Date(`${iso}Z`);
+
+/** Compares with plain rrule; a failure prints the rule and the window. */
+function expectSameAsPlain(options: RuleOptions, lo: Date, hi: Date): number {
+  const plain = new RRule(options).between(lo, hi, true).map(d => d.toISOString());
+  const actual = ruleOccurrencesBetween(new RRule(options), lo, hi).dates.map(d => d.toISOString());
+  expect(actual, JSON.stringify({ options, lo, hi })).toEqual(plain);
+  return plain.length;
+}
+
+/** A small seeded generator, so a failure repeats. */
+function seeded(seed: number): (below: number) => number {
+  let state = seed;
+  return below => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return Math.floor(state / 2 ** 32 * below);
+  };
+}
+
+describe('ruleOccurrencesBetween', () => {
+  const windows: [string, string, string][] = [
+    ['before the start', '2019-01-01T00:00:00', '2019-06-01T00:00:00'],
+    ['across the start', '2019-12-01T00:00:00', '2020-06-01T00:00:00'],
+    ['a year later', '2021-03-10T10:00:00', '2022-03-10T10:00:00'],
+    ['long after the start', '2096-01-01T00:00:00', '2110-01-01T00:00:00'],
+  ];
+  const rules: [string, RuleOptions][] = [
+    ['daily', { freq: RRule.DAILY, dtstart: utc('2020-01-15T10:00:00') }],
+    ['every 3 days on weekdays', { freq: RRule.DAILY, interval: 3, byweekday: [RRule.MO, RRule.FR], dtstart: utc('2020-01-15T10:00:00') }],
+    ['weekly', { freq: RRule.WEEKLY, dtstart: utc('2020-01-15T10:00:00') }],
+    ['every 2 weeks on several weekdays', {
+      freq: RRule.WEEKLY, interval: 2, byweekday: [RRule.MO, RRule.WE, RRule.SU], dtstart: utc('2020-01-15T10:00:00'),
+    }],
+    ['monthly on the 31st', { freq: RRule.MONTHLY, dtstart: utc('2020-01-31T10:00:00') }],
+    ['every 5 months on the 31st', { freq: RRule.MONTHLY, interval: 5, dtstart: utc('2020-01-31T10:00:00') }],
+    ['monthly on the last Friday', { freq: RRule.MONTHLY, byweekday: [RRule.FR.nth(-1)], dtstart: utc('2020-01-15T10:00:00') }],
+    ['monthly on a fifth Monday', { freq: RRule.MONTHLY, byweekday: [RRule.MO.nth(5)], dtstart: utc('2020-01-15T10:00:00') }],
+    ['yearly', { freq: RRule.YEARLY, dtstart: utc('2020-07-04T10:00:00') }],
+    ['yearly on 29 February', { freq: RRule.YEARLY, dtstart: utc('2020-02-29T10:00:00') }],
+    ['yearly on every Monday', { freq: RRule.YEARLY, interval: 2, byweekday: [RRule.MO], dtstart: utc('2020-07-04T10:00:00') }],
+  ];
+
+  describe.each(rules)('%s', (_name, options) => {
+    it.each(windows)('matches plain rrule %s', (_window, lo, hi) => {
+      expectSameAsPlain(options, utc(lo), utc(hi));
+      expectSameAsPlain({ ...options, until: utc('2021-09-20T10:00:00') }, utc(lo), utc(hi));
+      expectSameAsPlain({ ...options, until: utc('2100-03-01T10:00:00') }, utc(lo), utc(hi));
+    });
+  });
+
+  // 200 rules in blocks of 20, each from its own seed.
+  it.each(Array.from({ length: 10 }, (_, block) => 20261230 + block))('matches plain rrule for 20 rules generated from seed %i', (seed) => {
+    const pick = seeded(seed);
+    const weekdays = [RRule.MO, RRule.TU, RRule.WE, RRule.TH, RRule.FR, RRule.SA, RRule.SU];
+    let found = 0;
+    for (let i = 0; i < 20; i++) {
+      const freq = [RRule.DAILY, RRule.WEEKLY, RRule.MONTHLY, RRule.YEARLY][i % 4];
+      const day = pick(2) ? 29 + pick(3) : 1 + pick(28);
+      const dtstart = new Date(Date.UTC(1990 + pick(40), pick(12), day, pick(24), pick(60)));
+      // One interval in seven would never match on another weekday; that case is
+      // recognised before rrule is called, and is tested with the service.
+      const options: RuleOptions = { freq, interval: 1 + pick(5), dtstart };
+      if (pick(2)) {
+        const ordinals = freq === RRule.MONTHLY || freq === RRule.YEARLY ? pick(2) === 1 : false;
+        options.byweekday = Array.from({ length: 1 + pick(3) }, () => {
+          const weekday = weekdays[pick(7)];
+          return ordinals ? weekday.nth((1 + pick(5)) * (pick(2) ? 1 : -1)) : weekday;
+        });
+      }
+      if (pick(3) === 0) {
+        options.until = new Date(dtstart.getTime() + pick(60 * 365) * DAY_MS);
+      }
+      const lo = new Date(dtstart.getTime() + (pick(60 * 365) - 365) * DAY_MS);
+      found += expectSameAsPlain(options, lo, new Date(lo.getTime() + (1 + pick(1500)) * DAY_MS));
+    }
+    expect(found).toBeGreaterThan(100);
+  });
+
+  describe('the dates visited for one day of a series from the year 100', () => {
+    let sandbox: sinon.SinonSandbox;
+
+    beforeEach(() => {
+      sandbox = sinon.createSandbox();
+    });
+
+    afterEach(() => {
+      sandbox.restore();
+    });
+
+    it.each<[string, RuleOptions, string]>([
+      ['monthly', { freq: RRule.MONTHLY, dtstart: utc('0100-01-31T10:00:00') }, '2026-12-31'],
+      ['yearly', { freq: RRule.YEARLY, dtstart: utc('0100-07-04T10:00:00') }, '2026-07-04'],
+    ])('are fewer than 10: %s', (_name, options, day) => {
+      const visits = spyOnRRuleVisits(sandbox);
+      const { dates } = ruleOccurrencesBetween(new RRule(options), utc(`${day}T00:00:00`), utc(`${day}T23:59:59`));
+
+      expect(dates).toEqual([utc(`${day}T10:00:00`)]);
+      expect(visits).toHaveLength(1);
+      expect(visits[0]).toBeLessThan(10);
+    });
+  });
+
+  it.each<[string, RuleOptions]>([
+    ['daily', { freq: RRule.DAILY }],
+    ['daily on weekdays', { freq: RRule.DAILY, byweekday: [RRule.MO, RRule.TH] }],
+    ['weekly on several weekdays', { freq: RRule.WEEKLY, byweekday: [RRule.MO, RRule.WE] }],
+    ['monthly on the 31st', { freq: RRule.MONTHLY }],
+  ])('matches plain rrule for a counted rule: %s', (_name, options) => {
+    const counted = { ...options, count: 40, dtstart: utc('2020-01-31T10:00:00') };
+    const found = expectSameAsPlain(counted, utc('2020-02-20T00:00:00'), utc('2040-01-01T00:00:00'));
+    expect(found).toBeGreaterThan(0);
+    expect(found).toBeLessThan(40);
+  });
+});
+
+describe('the counted-step multipliers', () => {
+  const { DAILY, WEEKLY, MONTHLY, YEARLY } = EventFrequency;
+  let sandbox: sinon.SinonSandbox;
+
+  beforeEach(() => {
+    sandbox = sinon.createSandbox();
+  });
+
+  afterEach(() => {
+    sandbox.restore();
+  });
+
+  function schedule(frequency: EventFrequency, startIso: string, byDay: string[], interval: number, count: number) {
+    const s = new CalendarEventSchedule(uuidv4(), DateTime.fromISO(startIso, { zone: 'utc' }));
+    return Object.assign(s, { frequency, byDay, interval, count });
+  }
+
+  /** The step `date` falls in, 0 being the one the rule starts in. */
+  function stepOf(s: CalendarEventSchedule, date: Date): number {
+    const start = s.startDate!;
+    const at = DateTime.fromJSDate(date, { zone: 'utc' });
+    const periods = {
+      [DAILY]: () => at.startOf('day').diff(start.startOf('day'), 'days').days,
+      [WEEKLY]: () => at.startOf('week').diff(start.startOf('week'), 'weeks').weeks,
+      [MONTHLY]: () => (at.year - start.year) * 12 + at.month - start.month,
+      [YEARLY]: () => at.year - start.year,
+    }[s.frequency!]();
+    return periods / s.interval;
+  }
+
+  const FREQUENCIES = { [DAILY]: RRule.DAILY, [WEEKLY]: RRule.WEEKLY, [MONTHLY]: RRule.MONTHLY, [YEARLY]: RRule.YEARLY };
+  const WEEKDAY = { MO: RRule.MO, FR: RRule.FR };
+
+  /** Every date of the rule, by plain rrule. */
+  function allDates(s: CalendarEventSchedule): Date[] {
+    const byweekday = s.byDay.map(entry => {
+      const weekday = WEEKDAY[entry.slice(-2) as keyof typeof WEEKDAY];
+      return entry.length > 2 ? weekday.nth(parseInt(entry, 10)) : weekday;
+    });
+    return new RRule({
+      freq: FREQUENCIES[s.frequency!],
+      interval: s.interval,
+      count: s.count,
+      dtstart: s.startDate!.toJSDate(),
+      ...(byweekday.length ? { byweekday } : {}),
+    }).all();
+  }
+
+  const shapes: [string, EventFrequency, string, string[]][] = [
+    ['daily', DAILY, '1896-01-31T10:00', []],
+    ['daily on Mondays, from a Monday', DAILY, '1896-02-03T10:00', ['MO']],
+    ['weekly', WEEKLY, '1896-01-31T10:00', []],
+    ['weekly on two weekdays', WEEKLY, '1896-02-03T10:00', ['MO', 'FR']],
+    ['monthly on the 15th', MONTHLY, '1896-01-15T10:00', []],
+    ['monthly on the 31st', MONTHLY, '1896-01-31T10:00', []],
+    ['monthly on the 30th, from August', MONTHLY, '1896-08-30T10:00', []],
+    ['monthly on 29 February', MONTHLY, '1896-02-29T10:00', []],
+    ['monthly on a first Monday', MONTHLY, '1896-02-03T10:00', ['1MO']],
+    ['monthly on a fifth Monday', MONTHLY, '1896-03-30T10:00', ['5MO']],
+    ['monthly on a fifth-last Friday', MONTHLY, '1897-01-01T10:00', ['-5FR']],
+    ['monthly on a fifth Monday that is also listed plain', MONTHLY, '1896-03-30T10:00', ['MO', '5MO', '1FR']],
+    ['yearly', YEARLY, '1896-01-31T10:00', []],
+    ['yearly on 29 February', YEARLY, '1896-02-29T10:00', []],
+    ['yearly on a 53rd Monday', YEARLY, '1900-01-01T10:00', ['53MO']],
+    ['yearly on Mondays', YEARLY, '1900-01-01T10:00', ['MO']],
+  ];
+
+  it.each(shapes)('bound the steps every rule takes: %s', (_name, frequency, start, byDay) => {
+    const intervals = [1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 24, 25, 28, 48, 50, 75, 84, 100, 169, 293, 300, 372, 999, 1000];
+    for (const interval of intervals) {
+      for (const count of [1, 2, 3, 10, 100, 1000]) {
+        const s = schedule(frequency, start, byDay, interval, count);
+        const dates = allDates(s);
+        if (dates.length === 0) continue;
+        const steps = stepOf(s, dates[dates.length - 1]) + 1;
+        expect(steps, JSON.stringify({ interval, count })).toBeLessThanOrEqual(countedStepsNeeded(s, s.startDate!));
+      }
+    }
+  });
+
+  it.each(shapes)('keep every walk of a rule under the bounds: %s', (_name, frequency, start, byDay) => {
+    const service = new EventInstanceService(new EventEmitter());
+    const visits = spyOnRRuleVisits(sandbox);
+    for (const interval of [1, 7, 12, 24, 1000, 1_000_000_000]) {
+      for (const count of [0, 1, 1000, 10000, 1_000_000_000]) {
+        const s = schedule(frequency, start, byDay, interval, count);
+        const event = new CalendarEvent(uuidv4(), uuidv4());
+        event.schedules = [s];
+        visits.length = 0;
+        service.hasEnded(event, DateTime.fromISO('1910-06-01T00:00', { zone: 'utc' }));
+        // A rule cut short before 2120 is not walked at all there.
+        const bound = count > 0 ? Math.min(countedStepsNeeded(s, s.startDate!), MAX_COUNTED_STEPS) : MAX_WALK_DATES - 1;
+        expect(visits.length).toBeGreaterThan(0);
+        service.hasEnded(event, DateTime.fromISO('2120-06-01T00:00', { zone: 'utc' }));
+        expect(Math.max(0, ...visits), JSON.stringify({ interval, count })).toBeLessThanOrEqual(bound);
+      }
+    }
+  });
+});
+
+describe('the walk backstop', () => {
+  let sandbox: sinon.SinonSandbox;
+
+  beforeEach(() => {
+    sandbox = sinon.createSandbox();
+    warnMock.mockReset();
+  });
+
+  afterEach(() => {
+    sandbox.restore();
+  });
+
+  it('stops a rule that yields without end and warns once, with the event id and the count only', () => {
+    const event = new CalendarEvent(uuidv4(), uuidv4());
+    event.schedules = [1, 2].map(() => Object.assign(
+      new CalendarEventSchedule(uuidv4(), DateTime.fromISO('2026-01-05T10:00', { zone: 'utc' })),
+      { frequency: EventFrequency.DAILY, interval: 1 },
+    ));
+    yieldWithoutEnd(sandbox, utc('2026-12-16T10:00:00'));
+
+    const now = DateTime.fromISO('2026-12-15T10:00', { zone: 'utc' });
+    expect(new EventInstanceService(new EventEmitter()).hasEnded(event, now)).toBe(false);
+
+    expect(warnMock.mock.calls).toEqual([
+      [{ eventId: event.id, visited: MAX_WALK_DATES }, 'recurrence walk cut short'],
+    ]);
+  });
+});
+
+describe('the log of counted schedules cut short', () => {
+  const now = DateTime.fromISO('2026-12-15T10:00', { zone: 'utc' });
+
+  beforeEach(() => {
+    debugMock.mockReset();
+    warnMock.mockReset();
+  });
+
+  /** An event of daily schedules on Mondays to Fridays, one for each count. */
+  function eventWithCounts(...counts: number[]): CalendarEvent {
+    const event = new CalendarEvent(uuidv4(), uuidv4());
+    event.schedules = counts.map((count, i) => Object.assign(
+      new CalendarEventSchedule(uuidv4(), DateTime.fromISO(`2026-01-05T${10 + i}:00`, { zone: 'utc' })),
+      { frequency: EventFrequency.DAILY, interval: 1, count, byDay: ['MO', 'TU', 'WE', 'TH', 'FR'] },
+    ));
+    return event;
+  }
+
+  it('is one debug line per event, with its id and how many were cut or dropped', () => {
+    // 3,500 steps each at worst: two fit, the third is cut and the fourth dropped.
+    const event = eventWithCounts(500, 500, 500, 500);
+    new EventInstanceService(new EventEmitter()).hasEnded(event, now);
+
+    expect(debugMock.mock.calls).toEqual([[{ eventId: event.id, schedulesCut: 2 }, 'counted schedules cut short']]);
+    expect(warnMock).not.toHaveBeenCalled();
+  });
+
+  it('is silent when every schedule fits, or only an exclusion does not', () => {
+    const event = eventWithCounts(500, 500, 2000);
+    event.schedules[2].isExclusion = true;
+    new EventInstanceService(new EventEmitter()).hasEnded(event, now);
+
+    expect(debugMock).not.toHaveBeenCalled();
+  });
+});
