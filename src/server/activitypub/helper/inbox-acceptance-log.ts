@@ -59,7 +59,7 @@ function activityObjectId(body: Record<string, any>): string | undefined {
  * @param body - The raw inbound activity
  * @returns True when the activity or its embedded object is a Flag
  */
-function carriesFlag(body: Record<string, any>): boolean {
+export function carriesFlag(body: Record<string, any>): boolean {
   if (body?.type === 'Flag') {
     return true;
   }
