@@ -325,17 +325,6 @@ describe('CalendarSettings — explicit Save', () => {
     wrapper.unmount();
   });
 
-  it('moves focus to the Remove button when an upload replaces the upload control', async () => {
-    stubScreenLoads(createCalendar({ withImage: false }));
-    const wrapper = await mountSettings();
-
-    await completeUpload(wrapper, uploaded('media-2'));
-
-    expect(document.activeElement).toBe(wrapper.find('.remove-image-btn').element);
-
-    wrapper.unmount();
-  });
-
   it('keeps the preview and the unsaved state when a Save with a staged upload fails', async () => {
     const update = stubScreenLoads(createCalendar({ withImage: false }));
     update.rejects(new Error('boom'));

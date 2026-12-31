@@ -224,4 +224,45 @@ describe('CalendarSettings — default image alt text', () => {
 
     wrapper.unmount();
   });
+
+  it('moves focus to Remove Image when an upload lands with focus in the upload control', async () => {
+    stubScreenLoads(createCalendar({ withImage: false }));
+    const wrapper = await mountSettings();
+
+    const uploadControl = wrapper.findComponent(ImageUpload).find('[role="button"]').element as HTMLElement;
+    uploadControl.focus();
+    expect(document.activeElement).toBe(uploadControl);
+    await uploadImage(wrapper);
+
+    expect(document.activeElement).toBe(wrapper.find('.remove-image-btn').element);
+
+    wrapper.unmount();
+  });
+
+  it('moves focus to Remove Image when an upload lands with focus on the page body', async () => {
+    stubScreenLoads(createCalendar({ withImage: false }));
+    const wrapper = await mountSettings();
+
+    expect(document.activeElement).toBe(document.body);
+    await uploadImage(wrapper);
+
+    expect(document.activeElement).toBe(wrapper.find('.remove-image-btn').element);
+
+    wrapper.unmount();
+  });
+
+  it('leaves focus on Save when an upload lands after the user has moved on', async () => {
+    stubScreenLoads(createCalendar({ withImage: false }));
+    const wrapper = await mountSettings();
+
+    const save = wrapper.find('.save-bar button').element as HTMLButtonElement;
+    save.focus();
+    expect(document.activeElement).toBe(save);
+    await uploadImage(wrapper);
+
+    expect(wrapper.find('.remove-image-btn').exists()).toBe(true);
+    expect(document.activeElement).toBe(save);
+
+    wrapper.unmount();
+  });
 });
