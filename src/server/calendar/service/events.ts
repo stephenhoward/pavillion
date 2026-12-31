@@ -1635,8 +1635,9 @@ class EventService {
    * entry that echoes an existing exclusion by id with isException set (any
    * value but undefined, null or false) is skipped and never written; any
    * other entry with the flag set, a positive-flagged entry carrying an
-   * exclusion's id or an id that names none of this event's rows, or a
-   * payload that is not a list of objects, throws a ValidationError. Every entry left on the positive path is written with
+   * exclusion's id, an id that names none of this event's rows or an id an
+   * earlier entry named, or a payload that is not a list of objects, throws a
+   * ValidationError. Every entry left on the positive path is written with
    * the flag false. Exclusion rows therefore change only through the remap,
    * never from payload contents. No payload id is used in a query. Scoping of
    * every query, update and destroy is strictly by event_id to prevent
@@ -1698,8 +1699,11 @@ class EventService {
     // A positive entry with an id must name one of this event's positive
     // rows. Checking that here, not in the write loop, keeps an unknown id
     // from failing after earlier entries were written and before the remap.
+    // It may name each row once: a second entry would build on what the first
+    // one wrote. Import entries carry no id, so this never refuses a feed.
     const exclusionIds = new Set(existingExclusions.map(s => s.id));
     const positiveIds = new Set(existingPositives.map(s => s.id));
+    const namedIds = new Set<string>();
     const incomingPositiveSchedules: any[] = [];
     for (const schedule of incomingSchedules) {
       const flagged = schedule.isException !== undefined
@@ -1711,6 +1715,12 @@ class EventService {
       }
       if (isEcho || flagged || (schedule.id && !positiveIds.has(schedule.id))) {
         throw rejectExclusion();
+      }
+      if (schedule.id) {
+        if (namedIds.has(schedule.id)) {
+          throw new ValidationError('schedules: a schedule can be listed only once');
+        }
+        namedIds.add(schedule.id);
       }
       incomingPositiveSchedules.push({ ...schedule, isException: false });
     }

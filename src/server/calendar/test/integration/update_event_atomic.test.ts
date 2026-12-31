@@ -120,6 +120,21 @@ describe('EventService.updateEvent — atomic without a caller transaction (inte
     expect(await readState(seeded.id)).toEqual(before);
   });
 
+  it('refuses a payload that lists the same stored schedule twice, and changes nothing', async () => {
+    const seeded = await seed('Listed twice');
+    const before = await readState(seeded.id);
+    const id = seeded.schedules[0].id;
+
+    const update = eventService.updateEvent(testAccount, seeded.id, {
+      content: { en: { name: 'Listed twice, edited', description: 'edited' } },
+      schedules: [{ id, start: newStart.toISO() }, { id, frequency: 'daily', interval: 1 }],
+    });
+
+    await expect(update).rejects.toBeInstanceOf(ValidationError);
+    await expect(update).rejects.toThrow('schedules: a schedule can be listed only once');
+    expect(await readState(seeded.id)).toEqual(before);
+  });
+
   it('commits the update and emits eventUpdated after commit', async () => {
     const seeded = await seed('Success original');
 

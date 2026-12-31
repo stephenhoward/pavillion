@@ -57,7 +57,7 @@ describe('validateSchedulesWithinLimits', () => {
       ['a count of 1', [{ ...DAILY, count: 1 }]],
       ['a count of 10,000', [{ ...DAILY, count: 10000 }]],
       ['counts of 10,000 steps together', copies(2, { ...DAILY, count: 5000 })],
-      ['a monthly fifth weekday counted 2,500 times', [{ ...DAILY, frequency: 'monthly', byDay: ['5MO'], count: 2500 }]],
+      ['a monthly fifth weekday counted 2,500 times', [{ ...DAILY, frequency: 'monthly', byDay: ['5FR'], count: 2500 }]],
       ['a count sent as digits', [{ ...DAILY, count: '10000' }]],
       ['an exception flag of false or null', [{ ...ONE_OFF, isException: false }, { ...ONE_OFF, isException: null }]],
       ['no schedules', undefined],
@@ -100,6 +100,7 @@ describe('validateSchedulesWithinLimits', () => {
         ],
         [TOO_MANY_STEPS],
       ],
+      ['a monthly fifth weekday counted 2,501 times', [{ ...DAILY, frequency: 'monthly', byDay: ['5FR'], count: 2501 }], [TOO_MANY_STEPS]],
       ['a count whose dates are sparse', [{ ...DAILY, byDay: ['MO'], count: 1429 }], [TOO_MANY_STEPS]],
     ])('refuses %s', (_name, schedules, errors) => {
       expect(errorsOf(schedules)).toEqual(errors);
