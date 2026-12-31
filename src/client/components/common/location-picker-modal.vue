@@ -395,7 +395,7 @@ defineExpose({ close, sheetRef });
 // picker-add-space-button so they read as visually distinct slots without
 // nesting interactives. align-items: stretch lets the action button match
 // the select-button's hover/selected box height; min-width: 0 on the
-// select button (below) keeps the info column ellipsizable before the
+// select button (below) lets the info column shrink and wrap before the
 // action gets squashed.
 .location-row {
   display: flex;
@@ -417,8 +417,12 @@ defineExpose({ close, sheetRef });
   // entries are full-width rows with leading-aligned content, not the
   // centered inline-flex shape the global rule sets up.
   text-align: start;
+  // The same reset sets nowrap. Place names and addresses wrap inside the
+  // card, breaking within a word too long for a line of its own.
+  white-space: normal;
+  overflow-wrap: anywhere;
   // flex 1 so the select-button consumes the row's free width; min-width 0
-  // lets the inner .location-info ellipsize before the sibling add-space
+  // lets the inner .location-info shrink before the sibling add-space
   // action gets squeezed.
   flex: 1;
   min-width: 0;
