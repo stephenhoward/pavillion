@@ -138,8 +138,11 @@ describe('EventService.updateEvent — atomic without a caller transaction (inte
   });
 
   describe('schedule limits', () => {
-    /** An event with `count` one-off schedules, a day apart and past the generation horizon. */
-    async function seedWithSchedules(name: string, count: number) {
+    /**
+     * An event with `count` schedules, a day apart and past the generation
+     * horizon: one-offs, but for the last when `last` says otherwise.
+     */
+    async function seedWithSchedules(name: string, count: number, last: Record<string, unknown> = {}) {
       const first = DateTime.fromISO('2040-03-05T10:00:00Z', { zone: 'utc' });
       const seeded = await eventService.createEvent(testAccount, {
         calendarId: testCalendar.id,
@@ -155,6 +158,7 @@ describe('EventService.updateEvent — atomic without a caller transaction (inte
         interval: 0,
         count: 0,
         is_exclusion: false,
+        ...(i === count - 2 ? last : {}),
       })));
       return seeded.id;
     }
@@ -186,7 +190,9 @@ describe('EventService.updateEvent — atomic without a caller transaction (inte
     });
 
     it('PUT saves a new title on an event stored with 150 schedules', async () => {
-      const eventId = await seedWithSchedules('Many original', 150);
+      const eventId = await seedWithSchedules('Many original', 150, {
+        frequency: 'daily', interval: 5000, count: 20000,
+      });
       const before = await readState(eventId);
       const authKey = await env.login('atomicupdate@pavillion.dev', 'testpassword');
 
@@ -201,6 +207,8 @@ describe('EventService.updateEvent — atomic without a caller transaction (inte
       expect(after.names).toEqual(['Many edited']);
       expect(after.starts).toHaveLength(150);
       expect(after.starts.sort()).toEqual(before.starts.sort());
+      const recurring = await EventScheduleEntity.findAll({ where: { event_id: eventId, frequency: 'daily' } });
+      expect(recurring.map(s => [s.interval, s.count])).toEqual([[5000, 20000]]);
     });
 
     it('an import may store an interval over the limit on an existing event', async () => {

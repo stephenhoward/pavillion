@@ -467,6 +467,11 @@ describe('Event API', () => {
     const copies = (n: number, schedule: Record<string, unknown>) => Array.from({ length: n }, () => schedule);
 
     it.each([
+      ['entries that are not schedules', [1, 1], ['must be a list of schedules']],
+      ['schedules that are not a list', 'daily', ['must be a list of schedules']],
+      ['an exception flag of 0', [{ ...oneOff, isException: 0 }], ['schedules[0].isException']],
+      ['an exception flag of "false"', [{ ...oneOff, isException: 'false' }], ['schedules[0].isException']],
+      ['an empty exception flag', [{ ...oneOff, isException: '' }], ['schedules[0].isException']],
       ['more than 100 schedules', copies(101, oneOff), ['at most 100 schedules']],
       ['more than 1,000 skipped dates', [oneOff, ...copies(1001, skipped)], ['at most 1000 skipped dates']],
       ['a skipped date that repeats', [oneOff, { ...skipped, frequency: 'weekly' }], ['schedules[1].frequency']],
@@ -474,11 +479,11 @@ describe('Event API', () => {
       ['an interval over 1,000', [{ ...daily, interval: 1001 }], ['schedules[0].interval']],
       ['a negative count', [{ ...daily, count: -1 }], ['schedules[0].count']],
       ['a count over 10,000', [{ ...daily, count: 10001 }], ['schedules[0].count']],
-      ['counts needing over 10,000 steps together', copies(2, { ...daily, count: 5001 }), ['at most 10000 intervals']],
+      ['counts needing over 10,000 steps together', copies(2, { ...daily, count: 5001 }), ['at most 10000 occurrences']],
       [
         'several limits at once',
         [{ ...daily, interval: 1001 }, { ...daily, count: 10001 }, ...copies(99, oneOff)],
-        ['at most 100 schedules', 'schedules[0].interval', 'schedules[1].count', 'at most 10000 intervals'],
+        ['at most 100 schedules', 'schedules[0].interval', 'schedules[1].count', 'at most 10000 occurrences'],
       ],
     ])('createEvent: should refuse %s, naming each limit broken', async (_name, schedules, named) => {
       const authKey = await env.login(userEmail, userPassword);

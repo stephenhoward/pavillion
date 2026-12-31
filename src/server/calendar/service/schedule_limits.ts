@@ -1,7 +1,7 @@
 import { DateTime } from 'luxon';
 import { ValidationError } from '@/common/exceptions/base';
 import { CalendarEvent, CalendarEventSchedule, EventFrequency } from '@/common/model/events';
-import { hasOnlyLastPossibleOrdinals, parseByDayEntry } from '@/common/utils/recurrence-by-day';
+import { findInvalidByDayEntry, hasOnlyLastPossibleOrdinals, parseByDayEntry } from '@/common/utils/recurrence-by-day';
 import { MAX_EXDATES_PER_EVENT } from '@/server/calendar/service/import/mapper';
 import { isExclusionEntry, withStoredStartAndZone } from '@/server/calendar/service/schedule_zones';
 
@@ -125,12 +125,15 @@ export function countedStepsNeeded(schedule: CalendarEventSchedule, start: DateT
   return Math.max(count, Math.min(need, Math.ceil(yearsLeft * stepsPerYear / interval)));
 }
 
-/** An interval or count as a number: 0 when there is none, NaN when it is not a number at all. */
+/** An interval or count as a number: 0 when there is none, NaN for anything but a number or a string of digits. */
 function toNumber(value: unknown): number {
   if (value === undefined || value === null) {
     return 0;
   }
-  return typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN;
+  if (typeof value === 'string') {
+    return /^\d+$/.test(value) ? Number(value) : NaN;
+  }
+  return typeof value === 'number' ? value : NaN;
 }
 
 /** Whether an interval or count is a whole number from 1 to `max`. */
@@ -146,9 +149,14 @@ function parseEntry(entry: Record<string, any>, row: CalendarEventSchedule | und
   }
   schedule.interval = toNumber(row && !('interval' in entry) ? row.interval : entry.interval);
   schedule.count = toNumber(row && !('count' in entry) ? row.count : entry.count);
-  const byDay = Array.isArray(entry.byDay) ? entry.byDay.filter(day => typeof day === 'string') : [];
-  // An update cannot clear the weekdays, so an empty list keeps the stored ones.
-  schedule.byDay = byDay.length === 0 && row ? row.byDay : byDay;
+  if (Array.isArray(entry.byDay) && entry.byDay.length > 0) {
+    // As the column holds it: written joined, read back split.
+    schedule.byDay = entry.byDay.join(',').split(',');
+  }
+  else {
+    // An update cannot clear the weekdays, so an empty list keeps the stored ones.
+    schedule.byDay = row?.byDay ?? [];
+  }
   return schedule;
 }
 
@@ -177,25 +185,37 @@ function totalCountedSteps(schedules: CalendarEventSchedule[]): number {
  * An interval or count of 0 is what an unset one is sent as. It is refused only
  * as the interval of a schedule that repeats.
  *
- * Non-array input and non-object entries are left for reconcileSchedules.
+ * Anything but a list of objects is refused, because each entry of it would be
+ * stored as a schedule. So is, on a new event, an `isException` that is not a
+ * boolean: storage and {@link isExclusionEntry} read other values differently.
+ * An edit skips or refuses those entries itself, in reconcileSchedules. Weekdays
+ * sent without a frequency are checked here against the stored one.
  *
- * @param schedules - The raw `schedules` request value
+ * @param schedules - The raw `schedules` request value; undefined or null for none
  * @param stored - On an edit, the event's stored schedules that add dates
  * @throws {ValidationError} Listing every limit broken
  */
 export function validateSchedulesWithinLimits(schedules: unknown, stored?: CalendarEventSchedule[]): void {
-  if (!Array.isArray(schedules)) {
+  if (schedules === undefined || schedules === null) {
     return;
+  }
+  if (!Array.isArray(schedules)
+    || schedules.some(entry => typeof entry !== 'object' || entry === null || Array.isArray(entry))) {
+    const reason = 'schedules: must be a list of schedules';
+    throw new ValidationError(reason, { schedules: [reason] });
   }
   const storedById = new Map((stored ?? []).map(row => [row.id, row]));
   const positives: CalendarEventSchedule[] = [];
   let exclusionCount = 0;
   let recurringExclusion: string | null = null;
+  let badFlag: string | null = null;
+  let badByDay: string | null = null;
   let badInterval: string | null = null;
   let badCount: string | null = null;
 
   schedules.forEach((entry, i) => {
-    if (!entry || typeof entry !== 'object') {
+    if (!stored && typeof (entry.isException ?? false) !== 'boolean') {
+      badFlag ??= `schedules[${i}].isException: must be true or false`;
       return;
     }
     if (isExclusionEntry(entry)) {
@@ -210,6 +230,10 @@ export function validateSchedulesWithinLimits(schedules: unknown, stored?: Calen
     const schedule = parseEntry(entry, row);
     positives.push(schedule);
 
+    const byDayReason = findInvalidByDayEntry(schedule.frequency, entry.byDay);
+    if (byDayReason) {
+      badByDay ??= `schedules[${i}].byDay: ${byDayReason}`;
+    }
     const { interval, count } = schedule;
     const noInterval = interval === 0 && (schedule.frequency === null || (entry.interval ?? null) === null);
     if (!noInterval && !isWithin(interval, MAX_INTERVAL) && !(row && interval === toNumber(row.interval))) {
@@ -221,6 +245,9 @@ export function validateSchedulesWithinLimits(schedules: unknown, stored?: Calen
   });
 
   const errors: string[] = [];
+  if (badFlag) {
+    errors.push(badFlag);
+  }
   if (positives.length > Math.max(MAX_SCHEDULES_PER_EVENT, stored?.length ?? 0)) {
     errors.push(`schedules: an event can have at most ${MAX_SCHEDULES_PER_EVENT} schedules`);
   }
@@ -230,6 +257,9 @@ export function validateSchedulesWithinLimits(schedules: unknown, stored?: Calen
   if (!stored && recurringExclusion) {
     errors.push(recurringExclusion);
   }
+  if (badByDay) {
+    errors.push(badByDay);
+  }
   if (badInterval) {
     errors.push(badInterval);
   }
@@ -237,7 +267,7 @@ export function validateSchedulesWithinLimits(schedules: unknown, stored?: Calen
     errors.push(badCount);
   }
   if (totalCountedSteps(positives) > Math.max(MAX_COUNTED_STEPS, totalCountedSteps(stored ?? []))) {
-    errors.push(`schedules: taken together, repeats that end after a number of occurrences can cover at most ${MAX_COUNTED_STEPS} intervals`);
+    errors.push(`schedules: repeats that end after a number of occurrences can add up to at most ${MAX_COUNTED_STEPS} occurrences per event, and a pattern that often skips a turn counts for more`);
   }
 
   if (errors.length > 0) {

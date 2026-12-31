@@ -82,10 +82,14 @@ Most events never come near these limits:
 
 - An event can have up to 100 schedules, counting each one-off date as a schedule.
 - A schedule can repeat every 1 to 1,000 days, weeks, months, or years.
-- A schedule can end after up to 10,000 occurrences. If several schedules on one event end after a number of occurrences, they share that total, and a schedule that often skips a turn, like a monthly event on the 5th Friday, uses it up faster. A schedule that ends on a date, or never ends, doesn't count toward it.
+- A schedule can end after up to 10,000 occurrences. A schedule that often skips a turn has a lower maximum: a monthly event on the 5th Friday can end after up to 2,500. If several schedules on one event end after a number of occurrences, they share one total of 10,000, and the ones that often skip a turn use it up faster. A schedule that ends on a date, or never ends, doesn't count toward it.
 - An event imported from an ICS file or feed keeps up to 1,000 of its skipped dates. Any skipped dates past that number show on your calendar as taking place.
 
-Pavillion won't save a new event that goes past one of the first three limits. If an older event is already past one, you can still edit it, as long as the edit doesn't take it further over. You can cancel as many single dates as you need to.
+Pavillion won't save a new event that goes past one of the first three limits, or an edit that takes an event past one.
+
+If an older event is already past a limit, you can still edit the rest of it. You can remove schedules a few at a time, or bring down the shared total of occurrences in steps. If you change how often a schedule repeats, or the number of occurrences it ends after, the new number has to be within the limit.
+
+You can cancel as many single dates as you need to.
 
 If you're running out of schedules because you're adding every date by hand, look for a repeating pattern that covers most of them, or split the event into a series.
 
