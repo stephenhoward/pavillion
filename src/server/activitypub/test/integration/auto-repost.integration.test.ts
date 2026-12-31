@@ -22,6 +22,7 @@ import { v4 as uuidv4 } from 'uuid';
 
 import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
+import { CalendarEvent } from '@/common/model/events';
 import CalendarInterface from '@/server/calendar/interface';
 import AccountsInterface from '@/server/accounts/interface';
 import ConfigurationInterface from '@/server/configuration/interface';
@@ -104,10 +105,9 @@ describe('Auto-Repost Integration Tests', () => {
       // Stub actorOwnsObject to avoid remote fetch
       sandbox.stub(inboxService, 'actorOwnsObject').resolves(true);
 
-      // Stub getEventById to avoid real DB lookup: addRemoteEvent is stubbed so no
-      // real EventEntity is created, but checkAndPerformAutoRepost now calls
-      // getEventById to emit activitypub:event:reposted. Return null to skip the emission.
-      sandbox.stub(calendarInterface, 'getEventById').resolves(null as any);
+      // addRemoteEvent is stubbed, so no real EventEntity exists, and
+      // checkAndPerformAutoRepost skips an event it cannot read.
+      sandbox.stub(calendarInterface, 'getEventById').callsFake(async id => new CalendarEvent(id, null));
 
       // Build CreateActivity from Calendar B - use proper ActivityPub Event object structure
       const eventObject = {
@@ -186,10 +186,9 @@ describe('Auto-Repost Integration Tests', () => {
         calendarId: null,
       } as any);
 
-      // Stub getEventById to avoid EventNotFoundError (addRemoteEvent is stubbed
-      // so no real EventEntity exists, but processShareEvent calls getEventById
-      // to emit repost notifications)
-      sandbox.stub(calendarInterface, 'getEventById').resolves(null as any);
+      // addRemoteEvent is stubbed, so no real EventEntity exists, and
+      // checkAndPerformAutoRepost skips an event it cannot read.
+      sandbox.stub(calendarInterface, 'getEventById').callsFake(async id => new CalendarEvent(id, null));
 
       // Build AnnounceActivity from Calendar B sharing Calendar C's event
       const announceActivity = new AnnounceActivity(
@@ -546,10 +545,9 @@ describe('Auto-Repost Integration Tests', () => {
         calendarId: null,
       } as any);
 
-      // Stub getEventById to avoid real DB lookup: addRemoteEvent is stubbed so no
-      // real EventEntity is created, but checkAndPerformAutoRepost now calls
-      // getEventById to emit activitypub:event:reposted. Return null to skip the emission.
-      sandbox.stub(calendarInterface, 'getEventById').resolves(null as any);
+      // addRemoteEvent is stubbed, so no real EventEntity exists, and
+      // checkAndPerformAutoRepost skips an event it cannot read.
+      sandbox.stub(calendarInterface, 'getEventById').callsFake(async id => new CalendarEvent(id, null));
 
       // Build AnnounceActivity from Calendar B sharing an event from Calendar C
       const announceActivity = new AnnounceActivity(

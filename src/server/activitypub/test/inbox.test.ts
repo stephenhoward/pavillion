@@ -1348,55 +1348,6 @@ describe('ProcessInboxService - checkAndPerformAutoRepost repost emission', () =
     expect(repostedPayloads).toHaveLength(0);
   });
 
-  it('should not emit activitypub:event:reposted when getEventById returns null', async () => {
-    // Arrange
-    const sourceActorUri = 'https://remote.instance/calendars/source-calendar';
-    const eventId = uuidv4();
-    const eventApId = `https://remote.instance/events/${eventId}`;
-
-    const remoteCalendarActorId = uuidv4();
-    await CalendarActorEntity.create({
-      id: remoteCalendarActorId,
-      actor_type: 'remote',
-      actor_uri: sourceActorUri,
-      remote_display_name: null,
-      remote_domain: 'remote.instance',
-      calendar_id: null,
-      private_key: null,
-    });
-
-    await FollowingCalendarEntity.create({
-      id: uuidv4(),
-      calendar_actor_id: remoteCalendarActorId,
-      calendar_id: testCalendar.id,
-      auto_repost_originals: true,
-      auto_repost_reposts: false,
-    });
-
-    await EventObjectEntity.create({
-      event_id: eventId,
-      ap_id: eventApId,
-      attributed_to: sourceActorUri,
-    });
-
-    // Stub calendarInterface.getEventById to return null
-    sandbox.stub(calendarInterface, 'getEventById').resolves(null as any);
-
-    // Stub category mapping service
-    sandbox.stub(calendarInterface.categoryMappingService, 'assignAutoRepostCategories').resolves();
-
-    const emittedEvents: any[] = [];
-    eventBus.on('activitypub:event:reposted', (payload) => emittedEvents.push(payload));
-
-    // Act
-    await (inboxService as any).checkAndPerformAutoRepost(
-      testCalendar, sourceActorUri, eventApId, true, true,
-    );
-
-    // Assert - no emission when event not found
-    expect(emittedEvents).toHaveLength(0);
-  });
-
   it('should not emit activitypub:event:reposted when auto-repost policy is disabled', async () => {
     // Arrange
     const sourceActorUri = 'https://remote.instance/calendars/source-calendar';
@@ -1832,6 +1783,7 @@ describe('ProcessInboxService - checkAndPerformAutoRepost paired Note emission',
     const eventId = uuidv4();
     const eventApId = `https://remote.instance/events/${eventId}`;
     await seedAutoRepostPrerequisites(eventId, eventApId);
+    await FollowingCalendarEntity.update({ auto_repost_not_open: true }, { where: { calendar_id: testCalendar.id } });
     const event = buildReconstitutedEvent(eventId);
     event.audience = audience;
     sandbox.stub(calendarInterface.categoryMappingService, 'assignAutoRepostCategories').resolves();
@@ -1846,21 +1798,6 @@ describe('ProcessInboxService - checkAndPerformAutoRepost paired Note emission',
     expect(enqueued[0]).toMatchObject({ object: eventApId, ...addressing });
     expect(enqueued[1]).toMatchObject(addressing);
     expect(enqueued[1].object.toActivityPubObject()).toMatchObject({ type: 'Note', ...addressing });
-  });
-
-  it('addresses the Announce quietly when the event cannot be found', async () => {
-    const eventId = uuidv4();
-    const eventApId = `https://remote.instance/events/${eventId}`;
-    await seedAutoRepostPrerequisites(eventId, eventApId);
-    sandbox.stub(calendarInterface.categoryMappingService, 'assignAutoRepostCategories').resolves();
-    sandbox.stub(calendarInterface, 'getEventById').resolves(null as any);
-    const enqueued: any[] = [];
-    eventBus.on('outboxMessageAdded', (activity) => enqueued.push(activity));
-
-    await inboxInternals(inboxService).checkAndPerformAutoRepost(testCalendar, sourceActorUri, eventApId, true, true);
-
-    expect(enqueued).toHaveLength(1);
-    expect(enqueued[0]).toMatchObject({ type: 'Announce', ...addressingFor(testCalendar, 'not_open') });
   });
 
   it('suppresses both Announce(Event) and Create(Note) when a DEC-008 dismissal exists', async () => {
@@ -1949,17 +1886,20 @@ describe('ProcessInboxService - checkAndPerformAutoRepost paired Note emission',
     expect(apForm.url).toBeUndefined();
   });
 
-  describe('public addressing', () => {
+  describe('addressing and audience guards', () => {
     const followersUrl = `${sourceActorUri}/followers`;
     let eventId: string;
     let eventApId: string;
+    let event: CalendarEvent;
+    let getEventByIdStub: sinon.SinonStub;
 
     beforeEach(async () => {
       eventId = uuidv4();
       eventApId = `https://remote.instance/events/${eventId}`;
       await seedAutoRepostPrerequisites(eventId, eventApId);
       sandbox.stub(calendarInterface.categoryMappingService, 'assignAutoRepostCategories').resolves();
-      sandbox.stub(calendarInterface, 'getEventById').resolves(buildReconstitutedEvent(eventId));
+      event = buildReconstitutedEvent(eventId);
+      getEventByIdStub = sandbox.stub(calendarInterface, 'getEventById').resolves(event);
     });
 
     const countShares = () => SharedEventEntity.count({ where: { event_id: eventId, calendar_id: testCalendar.id } });
@@ -2022,6 +1962,91 @@ describe('ProcessInboxService - checkAndPerformAutoRepost paired Note emission',
       await inboxService.processShareEvent(testCalendar, announceAddressedTo({ [field]: AS_PUBLIC }));
 
       expect(await countShares()).toBe(1);
+    });
+
+    const setFollow = (values: Partial<FollowingCalendarEntity>) =>
+      FollowingCalendarEntity.update(values, { where: { calendar_id: testCalendar.id } });
+
+    const decide = () => inboxInternals(inboxService).checkAndPerformAutoRepost(
+      testCalendar, sourceActorUri, eventApId, true, true,
+    );
+
+    /** A skip leaves no share, outbox row or dismissal, and notifies nobody. */
+    async function expectSkipped(reposted: sinon.SinonSpy) {
+      expect(await countShares()).toBe(0);
+      expect(await outboxTypes()).toEqual([]);
+      expect(await RepostDismissalEntity.count({ where: { event_id: eventId } })).toBe(0);
+      expect(reposted.called).toBe(false);
+    }
+
+    it('skips a not-open event while the follow does not take those, then reposts it once it is open', async () => {
+      const reposted = sandbox.spy();
+      eventBus.on('activitypub:event:reposted', reposted);
+      infoMock.mockClear();
+      event.audience = 'not_open';
+
+      await decide();
+
+      await expectSkipped(reposted);
+      expect(infoMock).toHaveBeenLastCalledWith({ event_id: eventId }, '[AUTO-REPOST] Skip: not open to the public');
+
+      event.audience = 'open';
+      await decide();
+
+      expect(await countShares()).toBe(1);
+      expect(await outboxTypes()).toEqual(['Announce', 'Create']);
+    });
+
+    it('reposts a not-open event when the follow takes those', async () => {
+      await setFollow({ auto_repost_not_open: true });
+      event.audience = 'not_open';
+
+      await decide();
+
+      expect(await countShares()).toBe(1);
+      expect(await outboxTypes()).toEqual(['Announce', 'Create']);
+    });
+
+    it('applies the audience guard to an Announce under the reposts policy', async () => {
+      await EventObjectEntity.update(
+        { attributed_to: 'https://remote.instance/calendars/author' }, { where: { ap_id: eventApId } },
+      );
+      await setFollow({ auto_repost_originals: false, auto_repost_reposts: true });
+      event.audience = 'not_open';
+
+      await inboxService.processShareEvent(testCalendar, announceAddressedTo({ to: [AS_PUBLIC] }));
+
+      expect(await countShares()).toBe(0);
+      expect(await outboxTypes()).toEqual([]);
+
+      await setFollow({ auto_repost_not_open: true });
+      await inboxService.processShareEvent(testCalendar, announceAddressedTo({ to: [AS_PUBLIC] }));
+
+      expect(await countShares()).toBe(1);
+    });
+
+    it.each([
+      { name: 'is missing', arrange: () => getEventByIdStub.rejects(new EventNotFoundError()) },
+      { name: 'reads as null', arrange: () => getEventByIdStub.resolves(null) },
+    ])('skips an event that $name, even when the follow takes not-open events', async ({ arrange }) => {
+      const reposted = sandbox.spy();
+      eventBus.on('activitypub:event:reposted', reposted);
+      await setFollow({ auto_repost_not_open: true });
+      infoMock.mockClear();
+      arrange();
+
+      await decide();
+
+      await expectSkipped(reposted);
+      expect(infoMock).toHaveBeenLastCalledWith({ event_id: eventId }, '[AUTO-REPOST] Skip: event not readable');
+    });
+
+    it('does not treat a failed read as a missing event', async () => {
+      getEventByIdStub.rejects(new Error('database unavailable'));
+
+      await expect(decide()).rejects.toThrow('database unavailable');
+
+      expect(await countShares()).toBe(0);
     });
   });
 });

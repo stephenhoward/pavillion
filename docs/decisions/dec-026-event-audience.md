@@ -7,8 +7,6 @@
 
 ## Decision
 
-> **Status on main:** rules 1 to 7 and the *Create* case of rule 8 are in force. The *Update* case of rule 8, and rule 9's guard and the label shown before a manual repost, are decided and not yet built. The follow's switch is already stored and settable.
-
 Every event has an **audience**, `open` or `not_open` (`EventAudience`, `src/common/model/events.ts`). The owning calendar sets it. It federates as a label and as quiet addressing, and a calendar that follows another does not auto-repost a not-open event unless that follow says to.
 
 **1. The audience is the owner's preference, never access control.** `not_open` means "not open to the public": the event is for a narrower group than anyone who sees it. The event stays as publicly visible as any other, on the calendar's page, in the public API and in the public outbox ([DEC-004](dec-004-privacy-first-public-access.md)). To another server it is a request, not a guarantee. No code may use it to decide who can read an event.

@@ -76,7 +76,9 @@ interface AddressingCase {
 
 /**
  * Auto-repost, and so the follower calendar's listing, requires as:Public in
- * `to` or `cc`. Every case is stored and reaches the follower's feed.
+ * `to` or `cc`. With as:Public only in `cc` the event is stored as not open,
+ * which these follows do not auto-repost. Every case is stored and reaches the
+ * follower's feed.
  */
 const CASES: AddressingCase[] = [
   {
@@ -99,9 +101,8 @@ const CASES: AddressingCase[] = [
     expected: {
       stored: true,
       inFeed: true,
-      listedOnFollower: true,
-      autoReposted: true,
-      announceAddressesPublic: true,
+      listedOnFollower: false,
+      autoReposted: false,
     },
   },
   {

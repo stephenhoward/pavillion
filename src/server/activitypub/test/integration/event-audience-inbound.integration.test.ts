@@ -36,6 +36,7 @@ import SetupInterface from '@/server/setup/interface';
 import ProcessInboxService from '@/server/activitypub/service/inbox';
 import CreateActivity from '@/server/activitypub/model/action/create';
 import UpdateActivity from '@/server/activitypub/model/action/update';
+import { ActivityPubActor } from '@/server/activitypub/model/base';
 
 // Private members these tests stub; a rename fails under `tsc` instead of at runtime.
 type InboxInternals = {
@@ -48,6 +49,7 @@ const AS_PUBLIC = 'https://www.w3.org/ns/activitystreams#Public';
 const REMOTE_DOMAIN = 'peer.example';
 
 type Addressing = { to?: unknown; cc?: unknown };
+type FollowPolicy = { originals?: boolean; notOpen?: boolean };
 
 const publicTo = (followers: string): Addressing => ({ to: [AS_PUBLIC], cc: [followers] });
 const quiet = (followers: string): Addressing => ({ to: [followers], cc: [AS_PUBLIC] });
@@ -135,14 +137,24 @@ describe('ActivityPub inbox: stored audience of a remote event', () => {
     expect(response.status, 'inbox accepted the delivery').toBe(200);
 
     const inboxRow = await waitFor(async () => {
-      const row = await ActivityPubInboxMessageEntity.findByPk(activity.id);
+      const row = await ActivityPubInboxMessageEntity.findOne({
+        where: { id: activity.id, calendar_id: follower.id },
+      });
       return row?.processed_status ? row : null;
     });
     expect(inboxRow.processed_status, 'inbox message processed').toBe('ok');
   }
 
+  /** Follows the actor; `policy` turns on auto-repost of originals and of not-open events. */
+  async function follow(follower: Calendar, actorUri: string, policy: FollowPolicy): Promise<void> {
+    const { following } = await createFollowingRelationship(follower.id, actorUri, policy.originals ?? false, false);
+    await following.update({ auto_repost_not_open: policy.notOpen ?? false });
+  }
+
   /** Delivers one signed activity about a new event and returns the stored row. */
-  async function deliver(type: 'Create' | 'Announce', testCase: AudienceCase): Promise<EventEntity> {
+  async function deliver(
+    type: 'Create' | 'Announce', testCase: AudienceCase, policy: FollowPolicy = {},
+  ): Promise<EventEntity> {
     const { key, envelope, object, extra } = testCase;
     const remoteCalendar = `source${key}`;
     const actorUri = `https://${REMOTE_DOMAIN}/calendars/${remoteCalendar}`;
@@ -151,7 +163,7 @@ describe('ActivityPub inbox: stored audience of a remote event', () => {
     const activityId = `${eventUrl}/${type.toLowerCase()}`;
 
     const follower = await calendarInterface.createCalendar(account, `follower${key}`);
-    await createFollowingRelationship(follower.id, actorUri, false, false);
+    await follow(follower, actorUri, policy);
 
     const event = {
       '@context': 'https://www.w3.org/ns/activitystreams',
@@ -231,6 +243,28 @@ describe('ActivityPub inbox: stored audience of a remote event', () => {
     expect(stored!.audience).toBe(expected);
   });
 
+  describe('auto-repost', () => {
+    it.each([
+      { name: 'skips a not-open event', key: 'rquietoff', addressing: quiet, notOpen: false, expected: null },
+      { name: 'reposts a not-open event quietly when the follow takes those', key: 'rquieton', addressing: quiet, notOpen: true, expected: quiet },
+      { name: 'reposts an open event publicly', key: 'ropen', addressing: publicTo, notOpen: false, expected: publicTo },
+    ])('$name', async ({ key, addressing, notOpen, expected }) => {
+      const stored = await deliver('Create', {
+        name: key, key, envelope: addressing, object: addressing, expected: addressing === quiet ? 'not_open' : 'open',
+      }, { originals: true, notOpen });
+      const follower = (await calendarInterface.getCalendarByName(`follower${key}`))!;
+
+      const shares = await SharedEventEntity.count({ where: { event_id: stored.id, calendar_id: follower.id } });
+      const outbox = await ActivityPubOutboxMessageEntity.findAll({ where: { calendar_id: follower.id } });
+
+      expect(shares).toBe(expected ? 1 : 0);
+      expect(outbox.map(row => row.type).sort()).toEqual(expected ? ['Announce', 'Create'] : []);
+      for (const row of outbox) {
+        expect(row.message, row.type).toMatchObject(expected!(ActivityPubActor.followersUrl(follower)));
+      }
+    });
+  });
+
   describe('Update', () => {
     const OTHER_ORIGIN = 'https://other.example';
     const ORIGIN = `https://${REMOTE_DOMAIN}`;
@@ -244,12 +278,14 @@ describe('ActivityPub inbox: stored audience of a remote event', () => {
     }
 
     /** Stores the owner's event by a signed Create. */
-    async function knownEvent(key: string, audience: 'open' | 'not_open'): Promise<KnownEvent> {
+    async function knownEvent(
+      key: string, audience: 'open' | 'not_open', policy: FollowPolicy = {},
+    ): Promise<KnownEvent> {
       const addressing = audience === 'open' ? publicTo : quiet;
       const stored = await deliver('Create', {
         name: key, key, envelope: addressing, object: addressing, expected: audience,
         extra: audience === 'open' ? {} : label('not_open'),
-      });
+      }, policy);
       expect(stored.audience, 'audience before the Update').toBe(audience);
       const remoteCalendar = `source${key}`;
       return {
@@ -311,6 +347,35 @@ describe('ActivityPub inbox: stored audience of a remote event', () => {
       expect(note.object.type).toBe('Note');
       expect(note.to).not.toContain(AS_PUBLIC);
       expect(note.cc).toContain(AS_PUBLIC);
+    });
+
+    it('keeps an earlier auto-repost after the owner\'s change to not open, and a later follower does not repost', async () => {
+      const known = await knownEvent('ulate', 'open', { originals: true });
+      const sharesOf = (calendar: Calendar) => SharedEventEntity.count({
+        where: { event_id: known.eventId, calendar_id: calendar.id },
+      });
+      const outboxTypesOf = async (calendar: Calendar) => (await ActivityPubOutboxMessageEntity.findAll({
+        where: { calendar_id: calendar.id },
+      })).map(row => row.type).sort();
+      expect(await sharesOf(known.follower), 'reposted while open').toBe(1);
+
+      await postToInbox(known.follower, known.remoteCalendar, updateOf(known, quiet, label('not_open')));
+
+      // The late delivery is addressed publicly: the stored event decides, not the activity.
+      const late = await calendarInterface.createCalendar(account, 'lateulate');
+      await follow(late, known.ownerUri, { originals: true });
+      await postToInbox(late, known.remoteCalendar, {
+        ...updateOf(known, publicTo),
+        id: `${known.eventUrl}/create`,
+        type: 'Create',
+      });
+
+      expect(await storedAudience(known)).toBe('not_open');
+      expect(await sharesOf(late)).toBe(0);
+      expect(await outboxTypesOf(late)).toEqual([]);
+      expect(await sharesOf(known.follower)).toBe(1);
+      // The Update is the repost's Note; there is no Undo.
+      expect(await outboxTypesOf(known.follower)).toEqual(['Announce', 'Create', 'Update']);
     });
 
     it('stores the event as open when the owner drops the label and addresses it publicly', async () => {
