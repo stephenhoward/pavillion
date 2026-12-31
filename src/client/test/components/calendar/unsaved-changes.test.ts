@@ -94,7 +94,7 @@ interface MountOptions {
   webHistory?: boolean;
   /** In-app pages visited before the editor. */
   visited?: string[];
-  /** Render the leave dialog, so its buttons can be clicked. */
+  /** Render the leave dialog, in the document so that it can move focus. */
   realDialog?: boolean;
 }
 
@@ -140,6 +140,7 @@ const mountEditorOnRoute = async (
       CategorySelector: true,
       ModalLayout: !realDialog,
     },
+    ...(realDialog ? { attachTo: document.body } : {}),
   });
 
   // Wait for async initialization
@@ -632,6 +633,111 @@ describe('Unsaved Changes Detection', () => {
       await stay();
       expect(currentUrl()).toBe('/event');
       expectFieldsKept(wrapper);
+    });
+
+    describe('focus', () => {
+      const VISITED = ['/calendar/testName'];
+      const cancelButton = () => mountedRoot!.findAll('.header-actions button')
+        .find(b => b.text() === enEventEditor.editor.cancel_button)!;
+      const modal = () => mountedRoot!.find('dialog[open]');
+
+      const pressEscape = async () => {
+        await modal().trigger('keydown', { key: 'Escape' });
+        await flushPromises();
+      };
+      const pressClose = async () => {
+        await modal().find('header button').trigger('click');
+        await flushPromises();
+      };
+      const goBack = async () => {
+        mountedRouter!.back();
+        await flushPromises();
+      };
+      /** A real click focuses the button; happy-dom's does not. */
+      const clickFocused = async (element: HTMLElement) => {
+        element.focus();
+        element.click();
+        await flushPromises();
+      };
+
+      const waysToStay = [
+        { way: 'Stay', dismiss: stay },
+        { way: 'Escape', dismiss: pressEscape },
+        { way: 'the close button', dismiss: pressClose },
+      ];
+
+      it('should open on Stay and describe the dialog by its message', async () => {
+        await mountFilled({ visited: VISITED });
+
+        await clickFocused(cancelButton().element as HTMLElement);
+
+        const initialFocus = modal().findAll('[autofocus]');
+        expect(initialFocus.map(el => el.element.tagName)).toEqual(['BUTTON']);
+        expect(initialFocus[0].text()).toBe(enEventEditor.editor.unsaved_changes_cancel);
+        const message = document.getElementById(modal().attributes('aria-describedby')!);
+        expect(message?.textContent).toBe(enEventEditor.editor.unsaved_changes_message);
+      });
+
+      describe.each(waysToStay)('after $way', ({ dismiss }) => {
+        it.each([
+          {
+            trigger: 'Cancel',
+            element: () => cancelButton().element as HTMLElement,
+            leave: clickFocused,
+          },
+          {
+            trigger: 'the back arrow',
+            element: () => mountedRoot!.find('.back-button').element as HTMLElement,
+            leave: clickFocused,
+          },
+          {
+            trigger: 'the field focused before browser Back',
+            element: () => mountedRoot!.find('#event-name-en').element as HTMLElement,
+            leave: async (element: HTMLElement) => {
+              element.focus();
+              await goBack();
+            },
+          },
+        ])('should return focus to $trigger', async ({ element, leave }) => {
+          const { wrapper } = await mountFilled({ visited: VISITED });
+          const trigger = element();
+          await leave(trigger);
+          expect(modal().exists()).toBe(true);
+          // Where the browser puts focus on open; happy-dom ignores autofocus.
+          modal().find<HTMLElement>('[autofocus]').element.focus();
+
+          await dismiss();
+
+          expect(modal().exists()).toBe(false);
+          expect(currentUrl()).toBe('/event');
+          expectFieldsKept(wrapper);
+          expect(document.activeElement).toBe(trigger);
+        });
+
+        it('should focus the page heading when the trigger has left the page', async () => {
+          await mountFilled({ visited: VISITED });
+          const trigger = document.body.appendChild(document.createElement('button'));
+          trigger.focus();
+          await goBack();
+          expect(modal().exists()).toBe(true);
+          trigger.remove();
+
+          await dismiss();
+
+          expect(modal().exists()).toBe(false);
+          expect(document.activeElement).toBe(mountedRoot!.find('h1').element);
+        });
+      });
+
+      it('should focus the page heading after Stay when nothing held focus', async () => {
+        await mountFilled({ visited: VISITED });
+        (document.activeElement as HTMLElement | null)?.blur();
+        await goBack();
+
+        await stay();
+
+        expect(document.activeElement).toBe(mountedRoot!.find('h1').element);
+      });
     });
   });
 });

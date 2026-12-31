@@ -674,7 +674,7 @@ form {
               :aria-label="t('back_button', 'Go back')">
         <ArrowLeft :size="20" aria-hidden="true" />
       </button>
-      <h1>{{ translatedPageTitle }}</h1>
+      <h1 ref="pageHeading" tabindex="-1">{{ translatedPageTitle }}</h1>
       <div class="header-actions">
         <HelpButton />
         <button
@@ -1163,18 +1163,20 @@ form {
   <!-- Unsaved Changes Confirmation Dialog -->
   <ModalLayout
     v-if="showUnsavedChangesDialog"
-    :title="t('unsaved_changes_title', 'Unsaved Changes')"
-    @close="cancelLeave"
+    :title="t('unsaved_changes_title')"
+    :aria-describedby="leaveMessageId"
+    @close="stayOnPage"
   >
     <div class="unsaved-changes-confirmation">
-      <p>{{ t('unsaved_changes_message', 'You have unsaved changes. Are you sure you want to leave?') }}</p>
+      <p :id="leaveMessageId">{{ t('unsaved_changes_message') }}</p>
       <div class="dialog-actions">
         <PillButton
           type="button"
           variant="ghost"
-          @click="cancelLeave"
+          autofocus
+          @click="stayOnPage"
         >
-          {{ t('unsaved_changes_cancel', 'Stay') }}
+          {{ t('unsaved_changes_cancel') }}
         </PillButton>
         <PillButton
           type="button"
@@ -1182,7 +1184,7 @@ form {
           class="danger"
           @click="confirmLeave"
         >
-          {{ t('unsaved_changes_confirm', 'Leave') }}
+          {{ t('unsaved_changes_confirm') }}
         </PillButton>
       </div>
     </div>
@@ -1190,7 +1192,7 @@ form {
 </template>
 
 <script setup>
-import { ref, onBeforeMount, onMounted, computed, watch, nextTick } from 'vue';
+import { ref, onBeforeMount, onMounted, computed, watch, nextTick, useId } from 'vue';
 import { useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import { useTranslation } from 'i18next-vue';
 import i18next from 'i18next';
@@ -1349,6 +1351,12 @@ const focusCurrentLanguageTab = async () => {
 const errorContainer = ref(null);
 const pageHeader = ref(null);
 
+// Takes focus after Stay when the dialog has nothing to return it to
+const pageHeading = ref(null);
+
+// Links the leave dialog to its message
+const leaveMessageId = useId();
+
 // Modal refs
 const locationPickerRef = ref(null);
 
@@ -1500,6 +1508,20 @@ const eventImage = computed(() => {
  */
 const handleBackClick = () => {
   handleBack(router);
+};
+
+/**
+ * Closes the leave dialog and keeps the changes.
+ *
+ * The dialog returns focus to the element that had it when the guard fired.
+ * The heading takes it only when there was no such element or it has left the page.
+ */
+const stayOnPage = async () => {
+  cancelLeave();
+  await nextTick();
+  if (!document.activeElement || document.activeElement === document.body) {
+    pageHeading.value?.focus();
+  }
 };
 
 /**
