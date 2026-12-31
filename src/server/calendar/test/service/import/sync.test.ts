@@ -9,7 +9,7 @@ vi.mock('@/server/common/helper/logger', () => ({
 import sinon from 'sinon';
 import { DateTime } from 'luxon';
 import config from 'config';
-import { Op, type Transaction } from 'sequelize';
+import type { Transaction } from 'sequelize';
 import type { VEvent, DateWithTimeZone } from 'node-ical';
 
 import { Account } from '@/common/model/account';
@@ -32,7 +32,6 @@ import { Fetcher, type FetchPolicy } from '@/server/calendar/service/import/fetc
 import type MediaInterface from '@/server/media/interface';
 import { MediaFileTooLargeError, MediaInvalidTypeError, MediaStorageError } from '@/common/exceptions/media';
 import SyncService, {
-  IMPORT_RUN_RETENTION,
   MAX_IMAGES_PER_RUN,
   MAX_IMAGE_BYTES_PER_RUN,
   SYNC_PER_SOURCE_HOURLY_LIMIT,
@@ -759,7 +758,12 @@ describe('SyncService', () => {
     };
 
     it.each([
-      { run: 'a successful run', outcome: 'success', arrange: () => { fetcher.fetch.resolves(fetched); } },
+      {
+        run: 'a successful run',
+        outcome: 'success',
+        reachesWrite: true,
+        arrange: () => { fetcher.fetch.resolves(fetched); },
+      },
       {
         run: 'a 304 response',
         outcome: 'no_changes',
@@ -789,18 +793,19 @@ describe('SyncService', () => {
       {
         run: 'a rolled-back write',
         outcome: 'parse_error',
+        reachesWrite: true,
         arrange: () => {
           fetcher.fetch.resolves(fetched);
           eventService.createEvent.rejects(new Error('write failure'));
         },
       },
-    ])('trims after $run ($outcome)', async ({ outcome, arrange, parseICS }) => {
+    ])('trims after $run ($outcome)', async ({ outcome, arrange, parseICS, reachesWrite = false }) => {
       const src = makeSourceEntity({ content_hash: 'HASH-STORED' });
       sandbox.stub(ImportSourceEntity, 'findByPk').resolves(src);
       sandbox.stub(EventImportOriginEntity, 'findAll').resolves([]);
       eventService.createEvent.resolves({ id: 'evt-1' } as never);
       const findRuns = ImportRunEntity.findAll as sinon.SinonStub;
-      findRuns.resolves([{ id: 'run-kept' }]);
+      findRuns.resolves([{ id: 'run-beyond-cap' }]);
       arrange();
       service = new SyncService({
         eventService: eventService as unknown as EventService,
@@ -813,15 +818,10 @@ describe('SyncService', () => {
       const result = await service.syncSource({ account, importSourceId: src.id });
 
       expect(result.outcome).toBe(outcome);
-      expect(findRuns.calledOnce).toBe(true);
+      expect(eventService.createEvent.called).toBe(reachesWrite);
       expect(findRuns.calledAfter(ImportRunEntity.create as sinon.SinonStub)).toBe(true);
-      expect(findRuns.firstCall.args[0]).toMatchObject({
-        where: { import_source_id: src.id },
-        order: [['started_at', 'DESC']],
-        limit: IMPORT_RUN_RETENTION,
-      });
       sinon.assert.calledOnceWithExactly(ImportRunEntity.destroy as sinon.SinonStub, {
-        where: { import_source_id: src.id, id: { [Op.notIn]: ['run-kept'] } },
+        where: { import_source_id: src.id, id: ['run-beyond-cap'] },
       });
     });
   });

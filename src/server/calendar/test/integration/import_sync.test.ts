@@ -656,23 +656,32 @@ describe('SyncService integration', () => {
   // --------------------------------------------------------------------------
 
   describe('ImportRun retention', () => {
+    async function recordRunAt(sourceId: string, startedAt: Date): Promise<ImportRunEntity> {
+      return ImportRunEntity.create({
+        import_source_id: sourceId,
+        started_at: startedAt,
+        finished_at: startedAt,
+        outcome: 'success',
+        events_created: 0,
+        events_updated: 0,
+        events_skipped_locally_edited: 0,
+        events_disappeared: 0,
+        error_message: null,
+      });
+    }
+
+    /** Records 55 runs, a second apart, all in the past. */
+    async function seedRuns(sourceId: string): Promise<void> {
+      for (let i = 0; i < 55; i++) {
+        await recordRunAt(sourceId, new Date(Date.now() - (60 - i) * 1000));
+      }
+    }
+
     it('keeps the 50 newest rows per source after a run that changed nothing', async () => {
       const source = await createVerifiedSource();
-
-      // The sync below adds a 56th run.
-      for (let i = 0; i < 55; i++) {
-        await ImportRunEntity.create({
-          import_source_id: source.id,
-          started_at: new Date(Date.now() - (60 - i) * 1000),
-          finished_at: new Date(Date.now() - (60 - i) * 1000),
-          outcome: 'success',
-          events_created: 0,
-          events_updated: 0,
-          events_skipped_locally_edited: 0,
-          events_disappeared: 0,
-          error_message: null,
-        });
-      }
+      const otherSource = await createVerifiedSource({ url: 'https://other-runs.example.test/feed.ics' });
+      await seedRuns(source.id);
+      await seedRuns(otherSource.id);
 
       fetcherStub.fetch.resolves({ outcome: 'not_modified', httpStatus: 304 });
 
@@ -684,6 +693,30 @@ describe('SyncService integration', () => {
       });
       expect(rows).toHaveLength(IMPORT_RUN_RETENTION);
       expect(rows[0].id).toBe(run.runId);
+      expect(await ImportRunEntity.count({ where: { import_source_id: otherSource.id } })).toBe(55);
+    });
+
+    it('keeps a run that an overlapping sync records while the history is being trimmed', async () => {
+      const source = await createVerifiedSource();
+      await seedRuns(source.id);
+      fetcherStub.fetch.resolves({ outcome: 'not_modified', httpStatus: 304 });
+
+      const findAll = ImportRunEntity.findAll.bind(ImportRunEntity);
+      let overlapping: ImportRunEntity | undefined;
+      const findAllStub = sinon.stub(ImportRunEntity, 'findAll').callsFake(async (options) => {
+        const rows = await findAll(options);
+        overlapping = await recordRunAt(source.id, new Date(Date.now() + 1000));
+        return rows;
+      });
+      try {
+        await syncService.syncSource({ account: testAccount, importSourceId: source.id });
+      }
+      finally {
+        findAllStub.restore();
+      }
+
+      expect(overlapping).toBeDefined();
+      expect(await ImportRunEntity.findByPk(overlapping!.id)).not.toBeNull();
     });
   });
 
