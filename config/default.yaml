@@ -9,8 +9,7 @@ database:
   # On PostgreSQL, MAX_CONCURRENT_EVENT_HANDLERS (src/server/activitypub/events/index.ts)
   # caps event-lifecycle handlers and MAX_CONCURRENT_REBUILDS
   # (src/server/calendar/events/index.ts) caps instance rebuilds. One event
-  # triggers both, so the two add up: their sum must stay well
-  # below max.
+  # triggers both, so the two add up: their sum must stay below max.
   pool:
     max: 10          # Maximum connections in the pool
     min: 0           # No warm connections held open when idle
