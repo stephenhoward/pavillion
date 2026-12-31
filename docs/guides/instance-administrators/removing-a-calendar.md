@@ -1,12 +1,12 @@
 ---
-description: Remove a calendar from your Pavillion instance — the procedure, what happens to federated copies, and how to communicate the decision.
+description: Removing a calendar from a Pavillion instance isn't possible yet. This page outlines what the guide will cover once it is.
 ---
 
 # Removing a calendar
 
 > Status: placeholder. This guide will be written before launch.
 
-Removing a calendar is the heaviest admin action available. It ends a relationship between the instance and the owner, and it has consequences for everyone who was following that calendar from elsewhere. This guide is about doing it deliberately when it has to happen.
+Pavillion can't remove a calendar yet. Neither an instance administrator nor the calendar's owner can delete one. This guide will be written when that changes. Until then, [Changing your mind later](/guides/calendar-owners/when-to-create-a-calendar#changing-your-mind-later) covers what an owner can do with a calendar they no longer need.
 
 ## Planned scope
 

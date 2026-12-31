@@ -119,7 +119,7 @@ The one-event smoke test confirms the app is wired end-to-end — database write
 
 After you sign in, Pavillion opens on **Calendar**. With no calendar on the account yet, that page is a single prompt — *Create your first calendar* — with a <Btn>Create Your Calendar</Btn> button. From there:
 
-1. Create a calendar. The **Calendar Name** field is its handle, so pick something short and durable — see [Customize your calendar's identity](/guides/calendar-owners/identity) for the longer version of why. A throwaway calendar named `test` is fine for the smoke test; you can delete it later.
+1. Create a calendar. The **Calendar Name** field is its handle, so pick something short and durable — see [Customize your calendar's identity](/guides/calendar-owners/identity) for the longer version of why. Make this a calendar you mean to keep: a calendar can't be deleted and its handle can't be changed, so a throwaway named `test` would hold that address for good. The event is the throwaway part. Delete it from the events list once the page checks out.
 2. Publish one event. Any title, dated within the next seven days, because the public page opens on the coming two weeks. Click <Btn>Save Changes</Btn>.
 3. Open the calendar's public URL: `https://your-domain/<handle>`. Confirm the event renders, the page loads cleanly, and the link in the address bar is the `https://` version with a valid certificate.
 

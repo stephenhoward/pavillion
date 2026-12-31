@@ -30,7 +30,7 @@ The form asks for two things:
 - **URL handle** — the short, URL-safe name that becomes part of your calendar's web address. Pavillion auto-fills this based on the title, and you can edit it before submitting. The full handle for your calendar takes the form `your-calendar-handle@your-instance.example` — the `@` shape matters because that's how other Pavillion calendars (on this instance or any other) will find and follow your calendar.
 
 ::: tip <Lightbulb /> A note on choosing a handle.
-The handle is hard to change after the fact — once people have linked to it, bookmarked it, or pasted it into an email, changes break those links. Pick something short, durable, and tied to the community rather than to a moment in time. `riverbend-folk` ages better than `riverbend-2026-season`.
+The handle can't be changed once the calendar is created, and it's part of every link, bookmark, and email that points at your calendar. Pick something short, durable, and tied to the community rather than to a moment in time. `riverbend-folk` ages better than `riverbend-2026-season`.
 :::
 
 Submit the form. You'll land on your new calendar's page. It's empty. We'll fix that.
