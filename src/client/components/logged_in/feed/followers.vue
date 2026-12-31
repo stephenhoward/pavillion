@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { TranslationComponent, useTranslation } from 'i18next-vue';
+import { FollowRelationshipNotFoundError } from '@/common/exceptions/activitypub';
 import { RateLimitError } from '@/common/exceptions/report';
 import type { BlockedActor } from '@/common/model/follow';
 import type { FollowerRelationship } from '@/client/service/feed';
@@ -98,6 +99,15 @@ const closeConfirmation = () => {
   followerToRemove.value = null;
 };
 
+/** Reload the followers, reporting a failure unless the calendar was switched. */
+const reloadFollowers = async (calendarId: string | null) => {
+  await loadFollowers().catch(() => {
+    if (feedStore.selectedCalendarId === calendarId) {
+      toast.error(tFeed('load_error'));
+    }
+  });
+};
+
 const confirmRemove = async () => {
   const follower = followerToRemove.value;
   if (!follower || isSaving.value) {
@@ -116,17 +126,24 @@ const confirmRemove = async () => {
     done = true;
     if (feedStore.selectedCalendarId === calendarId) {
       // The server ends every follow this actor holds, not only this row's.
-      await loadFollowers().catch(() => {
-        if (feedStore.selectedCalendarId === calendarId) {
-          toast.error(tFeed('load_error'));
-        }
-      });
+      await reloadFollowers(calendarId);
       focusId = rowAfter(follower.id, idsBefore, followers.value.map(({ id }) => id));
     }
   }
   catch (error) {
     if (feedStore.selectedCalendarId === calendarId) {
-      showActionError(error, 'error_block');
+      // The follower is already gone, so this row is out of date.
+      if (error instanceof FollowRelationshipNotFoundError) {
+        await reloadFollowers(calendarId);
+        const idsAfter = followers.value.map(({ id }) => id);
+        if (!idsAfter.includes(follower.id)) {
+          focusId = rowAfter(follower.id, idsBefore, idsAfter);
+        }
+      }
+      // Checked again: the calendar may have been switched during the reload.
+      if (feedStore.selectedCalendarId === calendarId) {
+        showActionError(error, 'error_block');
+      }
     }
   }
   finally {

@@ -232,6 +232,7 @@ export default class FeedService {
 
   /**
    * Lift a block. The follower is not restored; it has to follow again.
+   * A block that is already gone counts as lifted.
    * Updates the store, unless another calendar was selected while the request
    * was in flight.
    * @param calendarId The calendar ID that holds the block
@@ -244,7 +245,14 @@ export default class FeedService {
     }
     catch (error: unknown) {
       console.error('Error unblocking follower:', error);
-      handleApiError(error, errorMap);
+      try {
+        handleApiError(error, errorMap);
+      }
+      catch (apiError: unknown) {
+        if (!(apiError instanceof BlockedActorNotFoundError)) {
+          throw apiError;
+        }
+      }
     }
 
     if (this.isSelectedCalendar(calendarId)) {

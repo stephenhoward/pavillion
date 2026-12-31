@@ -4,7 +4,7 @@ import sinon from 'sinon';
 import i18next from 'i18next';
 import { createPinia, setActivePinia } from 'pinia';
 import FeedService, { FeedEvent, FollowRelationship } from '@/client/service/feed';
-import { BlockedActorNotFoundError, FollowRelationshipNotFoundError, RemoteCalendarNotFoundError } from '@/common/exceptions/activitypub';
+import { FollowRelationshipNotFoundError, RemoteCalendarNotFoundError } from '@/common/exceptions/activitypub';
 import { InsufficientCalendarPermissionsError } from '@/common/exceptions/calendar';
 import { RateLimitError } from '@/common/exceptions/report';
 import { BlockedActor, FollowerCalendar } from '@/common/model/follow';
@@ -294,11 +294,19 @@ describe('FeedService', () => {
         expect(followerIds()).toEqual(['follower-1', 'follower-2']);
       });
 
-      it('should reject and leave the store unchanged when the call fails', async () => {
+      it('should remove a block that is already gone, as for a successful undo', async () => {
         axiosDeleteStub.rejects(apiError('BlockedActorNotFoundError'));
 
+        await service.unblockFollower(testCalendarId, 'block-1');
+
+        expect(blockIds()).toEqual([]);
+      });
+
+      it('should reject and leave the store unchanged when the call fails', async () => {
+        axiosDeleteStub.rejects(apiError('InsufficientCalendarPermissionsError'));
+
         await expect(service.unblockFollower(testCalendarId, 'block-1'))
-          .rejects.toBeInstanceOf(BlockedActorNotFoundError);
+          .rejects.toBeInstanceOf(InsufficientCalendarPermissionsError);
 
         expect(blockIds()).toEqual(['block-1']);
       });

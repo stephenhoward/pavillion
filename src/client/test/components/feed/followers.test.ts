@@ -8,6 +8,7 @@ import I18NextVue from 'i18next-vue';
 import Followers from '@/client/components/logged_in/feed/followers.vue';
 import enFeed from '@/client/locales/en/feed.json';
 import frFeed from '@/client/locales/fr/feed.json';
+import { FollowRelationshipNotFoundError } from '@/common/exceptions/activitypub';
 import { RateLimitError } from '@/common/exceptions/report';
 import { BlockedActor } from '@/common/model/follow';
 import { useCalendarStore } from '@/client/stores/calendarStore';
@@ -325,6 +326,48 @@ describe('Followers Tab', () => {
       expect(mockLoadFollowers).not.toHaveBeenCalled();
       expect(wrapper.find('dialog').exists()).toBe(false);
       expect(document.activeElement).toBe(removeButton('one').element);
+    });
+
+    describe('blocking a follower that is already gone', () => {
+      beforeEach(() => {
+        mockBlockFollower.mockRejectedValue(new FollowRelationshipNotFoundError());
+      });
+
+      it('reloads the followers, drops the row and moves focus on', async () => {
+        await mountLists(['one', 'two'], []);
+        mockLoadFollowers.mockImplementation(async () => useFeedStore().setFollowers([follower('two')]));
+
+        await confirm('one');
+
+        expect(mockLoadFollowers).toHaveBeenCalledOnce();
+        expect(removeButton('one').exists()).toBe(false);
+        expect(wrapper.find('dialog').exists()).toBe(false);
+        expect(document.activeElement).toBe(removeButton('two').element);
+        expect(mockToastError).toHaveBeenCalledExactlyOnceWith('Could not remove and block this follower');
+        expect(status().text()).toBe('');
+      });
+
+      it('focuses the removed list heading when no follower is left', async () => {
+        await mountLists(['one'], []);
+        mockLoadFollowers.mockImplementation(async () => useFeedStore().setFollowers([]));
+
+        await confirm('one');
+
+        expect(document.activeElement).toBe(heading().element);
+      });
+
+      it('keeps the row and its focus when the reload fails', async () => {
+        await mountLists(['one', 'two'], []);
+        mockLoadFollowers.mockRejectedValue(new Error('nope'));
+
+        await confirm('one');
+
+        expect(mockToastError.mock.calls).toEqual([
+          ['Failed to load feed data'],
+          ['Could not remove and block this follower'],
+        ]);
+        expect(document.activeElement).toBe(removeButton('one').element);
+      });
     });
 
     it.each([
