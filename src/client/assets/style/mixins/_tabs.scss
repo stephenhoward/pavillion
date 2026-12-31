@@ -87,6 +87,10 @@
   transition: color 0.2s ease;
   white-space: nowrap;
 
+  @media (prefers-color-scheme: dark) {
+    color: var(--pav-color-stone-400);
+  }
+
   // Hover state (not active)
   &:hover:not([aria-selected="true"]) {
     color: var(--pav-color-stone-900);

@@ -43,13 +43,12 @@ const POLL = { timeout: 20000 };
 
 /**
  * The feed page's tab bar, drawn by the shared tab-button mixin, misses 4.5:1
- * for the selected tab in light mode (3.41:1, pv-jqa4) and for the others in
- * dark mode (3.16:1, pv-w6w23). Drop each entry when its bead lands.
+ * for the selected tab in light mode (3.41:1, pv-jqa4). Drop the entry when
+ * that bead lands.
  */
-const KNOWN_TAB_CONTRAST = {
+const KNOWN_TAB_CONTRAST: Partial<Record<'light' | 'dark', string>> = {
   light: '[role="tab"][aria-selected="true"]',
-  dark: '[role="tab"][aria-selected="false"]',
-} as const;
+};
 
 let env: TestEnvironment;
 let adminToken: string;
@@ -114,10 +113,14 @@ async function openFollowers(page: Page): Promise<ReturnType<typeof followersPag
 }
 
 /** Each violation as "rule: targets", so a failure names the selector. */
-async function axeViolations(page: Page, exclude: string): Promise<string[]> {
+async function axeViolations(page: Page, exclude?: string): Promise<string[]> {
   // A colour still in transition measures as neither of its two values.
   await page.evaluate(() => Promise.allSettled(document.getAnimations().map(({ finished }) => finished)));
-  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).exclude(exclude).analyze();
+  const builder = new AxeBuilder({ page }).withTags(WCAG_TAGS);
+  if (exclude) {
+    builder.exclude(exclude);
+  }
+  const results = await builder.analyze();
   return results.violations.map(
     ({ id, nodes }) => `${id}: ${nodes.map(({ target }) => target.join(' ')).join(', ')}`,
   );
