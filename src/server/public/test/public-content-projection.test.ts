@@ -1,11 +1,12 @@
 import { describe, it, expect } from 'vitest';
+import { DateTime } from 'luxon';
 
 import { Calendar, CalendarContent } from '@/common/model/calendar';
 import { EventSeries } from '@/common/model/event_series';
 import { EventSeriesContent } from '@/common/model/event_series_content';
 import { EventCategory } from '@/common/model/event_category';
 import { EventCategoryContent } from '@/common/model/event_category_content';
-import { CalendarEvent, CalendarEventContent, EVENT_AUDIENCE_VALUES, EVENT_STATUS_VALUES } from '@/common/model/events';
+import { CalendarEvent, CalendarEventContent, CalendarEventSchedule, EVENT_AUDIENCE_VALUES, EVENT_STATUS_VALUES, EventFrequency } from '@/common/model/events';
 import { EventLocation, EventLocationContent, EventLocationSpace, EventLocationSpaceContent } from '@/common/model/location';
 import {
   PUBLIC_CONTENT_FIELDS,
@@ -21,7 +22,7 @@ import {
  * allow-list and the model cannot drift apart silently), and that a key the
  * allow-list does not name never reaches the output. The event's status and
  * audience are pinned here too, as is the absence of the calendar's default
- * audience.
+ * audience, and when a one-off event's single date is withheld.
  */
 describe('public content projection', () => {
   const full = {
@@ -98,6 +99,37 @@ describe('public content projection', () => {
 
     expect(calendar.toObject()).toHaveProperty('defaultEventAudience', 'not_open');
     expect(toPublicCalendarObject(calendar)).not.toHaveProperty('defaultEventAudience');
+  });
+
+  describe('the single date of a one-off event', () => {
+    function oneOff(): CalendarEvent {
+      const event = new CalendarEvent('e1', 'c1');
+      event.schedules = [
+        new CalendarEventSchedule('s1', DateTime.fromISO('2026-11-14T18:00:00', { zone: 'America/Chicago' })),
+      ];
+      return event;
+    }
+
+    it('is served when no cancellation is stored', () => {
+      expect(toPublicEventObject(oneOff().toObject()).singleOccurrenceStart).toBe('2026-11-15T00:00:00.000Z');
+    });
+
+    it.each([
+      ['hidden', true],
+      ['shown', false],
+    ])('is null when a repeating %s cancellation is stored', (_label, hideFromPublic) => {
+      const event = oneOff();
+      const exclusion = new CalendarEventSchedule(
+        'x1',
+        DateTime.fromISO('2026-11-07T18:00:00', { zone: 'America/Chicago' }),
+      );
+      exclusion.frequency = EventFrequency.WEEKLY;
+      exclusion.isExclusion = true;
+      exclusion.hideFromPublic = hideFromPublic;
+      event.schedules.push(exclusion);
+
+      expect(toPublicEventObject(event.toObject()).singleOccurrenceStart).toBeNull();
+    });
   });
 
   it('drops a content key the allow-list does not name, at every level', () => {

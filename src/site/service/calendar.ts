@@ -195,9 +195,10 @@ export default class CalendarService {
    * Calls the same endpoint as {@link loadEvent}, so `?calendar=` keeps
    * the event bound to a calendar that shows it (DEC-020), and adds
    * `?sameDayAs=<slug>`. The occurrence is the event's only date when it has
-   * a single date that does not recur (`singleOccurrenceStart`), else its
-   * only occurrence on the linked start's day in the event's zone
-   * (`sameDayOccurrenceStart`), else null.
+   * a single date that does not recur and no stored cancellation that
+   * repeats (`singleOccurrenceStart`), else its only occurrence on the
+   * linked start's day in the event's zone (`sameDayOccurrenceStart`), else
+   * null.
    *
    * @param eventId - The event id from the link
    * @param linkedStart - The start the link named

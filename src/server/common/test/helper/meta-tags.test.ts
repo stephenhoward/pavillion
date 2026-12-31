@@ -744,6 +744,33 @@ describe('MetaTags Helper', () => {
         expect(result!.description).toBe('A great event');
       });
 
+      it.each([
+        ['hidden', true],
+        ['shown', false],
+      ])('gives no prefix to a one-off with a repeating %s cancellation', async (_label, hideFromPublic) => {
+        const event = createMockEvent();
+        addSchedule(event, '2025-11-26T23:00:00Z', NEW_YORK);
+        addSchedule(event, '2025-11-19T23:00:00Z', NEW_YORK, {
+          frequency: EventFrequency.WEEKLY,
+          isExclusion: true,
+          hideFromPublic,
+        });
+
+        const result = await buildUndated(event);
+
+        expect(result!.description).toBe('A great event');
+      });
+
+      it('keeps the prefix of a one-off whose single-date cancellation is on another day', async () => {
+        const event = createMockEvent();
+        addSchedule(event, '2025-11-26T23:00:00Z', NEW_YORK);
+        addSchedule(event, '2025-11-19T23:00:00Z', NEW_YORK, { isExclusion: true });
+
+        const result = await buildUndated(event);
+
+        expect(result!.description).toMatch(new RegExp(`^${datePattern('Wednesday, November 26', '6:00 PM', 'EST')} · A great event$`));
+      });
+
       it('gives a date-only description when the text is empty after sanitizing', async () => {
         const event = createMockEvent({ description: '<p> </p>' });
         addSchedule(event, '2025-11-26T23:00:00Z', NEW_YORK);

@@ -199,8 +199,8 @@ export function toPublicCategoryObject(category: EventCategory | Record<string, 
  * `singleOccurrenceStart` is computed here too: the UTC ISO start of an event
  * with exactly one non-exclusion schedule that does not recur, else null. It
  * lets the site send a dated link outdated by a time change to the event's
- * current date. That start is already public through the calendar listing,
- * and exclusion rows never contribute to it, so it reveals no cancellation.
+ * current date. It is also null when a stored cancellation repeats, because
+ * that cancellation could hide the start (DEC-023).
  */
 export function toPublicEventObject(eventObj: Record<string, any>): Record<string, any> {
   const rawSchedules = Array.isArray(eventObj.schedules) ? eventObj.schedules : [];
@@ -283,10 +283,15 @@ export function toPublicEventObject(eventObj: Record<string, any>): Record<strin
 /**
  * The UTC ISO start of an event whose only non-exclusion schedule does not
  * recur, else null. The schedule is chosen by `CalendarEvent.baseScheduleOf`,
- * the one rule for an event's base schedule (DEC-023).
+ * the one rule for an event's base schedule (DEC-023). Null too when any
+ * exclusion recurs: it could cover the start, and its rule is not expanded
+ * here to find out.
  */
 function singleOccurrenceStartOf(schedules: CalendarEventSchedule[]): string | null {
   if (schedules.filter(s => !s.isExclusion).length !== 1) {
+    return null;
+  }
+  if (schedules.some(s => s.isExclusion && s.frequency)) {
     return null;
   }
   const base = CalendarEvent.baseScheduleOf(schedules);
