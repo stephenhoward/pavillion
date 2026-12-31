@@ -191,6 +191,20 @@ describe('EventService.updateRemoteEvent — an owned event past the schedule li
     ]]);
   });
 
+  it('refuses, before writing, an entry whose row was deleted before the event could be locked', async () => {
+    const [entry] = storeRows(1, false);
+    const findAll = EventScheduleEntity.findAll as unknown as sinon.SinonStub;
+    findAll.onSecondCall().resolves([]);
+    const added = { start: '2089-01-01T10:00:00Z', timezone: 'UTC', isException: false };
+
+    await expect(service.updateRemoteEvent(owner, { id: EVENT_ID, schedules: [added, entry] }))
+      .rejects.toThrow('Schedule not found for event');
+
+    expect(findAll.callCount).toBe(2);
+    expect(bulkCreate.called).toBe(false);
+    expect(update.called).toBe(false);
+  });
+
   it('writes the new schedules in one call and returns every one in the order sent', async () => {
     const [first, second] = storeRows(2, false);
     const added = [3, 4].map(day => ({ start: `2089-01-0${day}T10:00:00.000Z`, timezone: 'UTC', isException: false }));

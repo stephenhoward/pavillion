@@ -235,9 +235,9 @@ function schedulesWithinLimits<T>(eventId: string, schedules: T, keepIds?: Reado
 }
 
 /** Refuses an update whose entries name a schedule the event does not have. */
-function assertSchedulesStored(schedules: unknown, storedIds: Iterable<string>): void {
+function assertSchedulesStored(schedules: any[], storedIds: Iterable<string>): void {
   const known = new Set(storedIds);
-  if (Array.isArray(schedules) && schedules.some(entry => entry?.id && !known.has(entry.id))) {
+  if (schedules.some(entry => entry?.id && !known.has(entry.id))) {
     throw new Error('Schedule not found for event');
   }
 }
@@ -278,13 +278,11 @@ interface NormalizedUpdateEntry {
  * @returns each entry as it will be written, with its pre-normalization zone
  */
 function normalizeUpdateSchedules(
-  incoming: Iterable<any>,
+  incoming: any[],
   stored: EventScheduleEntity[],
 ): NormalizedUpdateEntry[] {
   const storedById = new Map(stored.map(s => [s.id, s]));
-  // Spread, not Array.from: an unvalidated peer value that is not iterable
-  // still fails here exactly as the caller's loop over it did.
-  const merged = [...incoming].map((schedule) => {
+  const merged = incoming.map((schedule) => {
     const row = schedule?.id ? storedById.get(schedule.id) : undefined;
     return row ? withStoredStartAndZone(schedule, row.toModel()) : schedule;
   });
@@ -1092,8 +1090,8 @@ class EventService {
    * @param tx - Enclosing transaction, if any
    * @returns The schedules written, in the order given
    */
-  async createEventSchedules(eventId: string, scheduleParams: Iterable<Record<string,any>>, tx?: Transaction): Promise<CalendarEventSchedule[]> {
-    const built = [...scheduleParams].map(params => buildNewSchedule(eventId, params));
+  async createEventSchedules(eventId: string, scheduleParams: Record<string,any>[], tx?: Transaction): Promise<CalendarEventSchedule[]> {
+    const built = scheduleParams.map(params => buildNewSchedule(eventId, params));
     if (built.length > 0) {
       // bulkCreate skips the model's own checks, which a single save runs, unless asked.
       await EventScheduleEntity.bulkCreate(
@@ -1937,6 +1935,11 @@ class EventService {
       eventParams.content = foldContentLanguages(eventParams.content);
     }
 
+    // A value that is not a list is read as none sent.
+    if (!Array.isArray(eventParams.schedules)) {
+      eventParams.schedules = undefined;
+    }
+
     // Filtered first, so a schedule that is not stored is never the base
     // schedule. One zone per event (DEC-023 rule 6): a peer may send several.
     // Every entry becomes a new row, so the ids it came with mean nothing here.
@@ -2040,7 +2043,9 @@ class EventService {
     //
     // Nothing on this instance may reference a remote copy's schedule rows by
     // id: every Update that carries schedules deletes them and writes new ones.
-    let incomingSchedules = eventParams.schedules;
+    //
+    // A value that is not a list is read as none sent, which leaves the rows alone.
+    let incomingSchedules: any[] | null = Array.isArray(eventParams.schedules) ? eventParams.schedules : null;
     if (incomingSchedules) {
       incomingSchedules = withBooleanExclusionFlags(incomingSchedules);
       const storedKinds = new Map<string, boolean>();

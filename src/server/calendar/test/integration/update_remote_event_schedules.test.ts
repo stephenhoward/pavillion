@@ -416,6 +416,37 @@ describe('EventService.updateRemoteEvent — schedules (integration)', () => {
     });
   });
 
+  describe.each<[string, unknown]>([
+    ['a string', 'daily'],
+    ['an object with a length', { length: 2, 0: {}, 1: {} }],
+    ['a number', 7],
+  ])('when the schedules value is %s', (_label, value) => {
+    const notAList = value as Record<string, any>[];
+
+    it.each([
+      ['a remote copy', () => seedRemoteCopy([daily(at(9), 3), cancellation(at(9, 0, 1), true)])],
+      ['an event this instance owns', () => seedOwned()],
+    ])('an Update leaves the stored rows of %s as they are', async (_kind, seed) => {
+      const id = await seed();
+      const before = await rowsOf(id);
+
+      const event = await calendarInterface.updateRemoteEvent(calendar, {
+        id, content: { en: { name: 'Harvest Supper', description: '' } }, schedules: notAList,
+      });
+
+      expect(event.schedules).toEqual([]);
+      expect(event.content('en').name).toBe('Harvest Supper');
+      expect(await rowsOf(id)).toEqual(before);
+    });
+
+    it('a Create stores the event without schedules', async () => {
+      const id = await seedRemoteCopy(notAList);
+
+      expect(await rowsOf(id)).toEqual([]);
+      expect((await calendarInterface.getEventById(id)).content('en').name).toBe('Garden Party');
+    });
+  });
+
   it('stores a copy whose schedules share a start and carry ids that are not strings', async () => {
     const odd = Array.from({ length: 101 }, () => ({ ...oneOff(at(9), at(11)), id: { toString: 1 } }));
     const id = await seedRemoteCopy(odd);

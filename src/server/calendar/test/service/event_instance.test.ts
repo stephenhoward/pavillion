@@ -3569,6 +3569,15 @@ describe('EventInstanceService expansion cost', () => {
       expect(own).not.toContainEqual(new Date('2090-01-01T10:00:00Z'));
     });
 
+    it('keeps wall time in the zone of the earliest schedule left after filtering', () => {
+      const weekly = schedule('2090-01-02T10:00', { frequency: WEEKLY }, CHICAGO);
+      const ancient = schedule('1899-01-01T10:00', { frequency: YEARLY }, 'Asia/Tokyo');
+      const july = [new Date('2090-07-03T00:00:00Z'), new Date('2090-07-04T00:00:00Z')] as const;
+
+      // 10:00 in Chicago in daylight time; stepping in Tokyo's zone would give 16:00Z.
+      expect(service['rrules'](remoteWith(ancient, weekly)).between(...july)).toEqual([new Date('2090-07-03T15:00:00Z')]);
+    });
+
     describe('with 1,001 cancellations, on the date of the one trimmed from the expansion', () => {
       const last = DateTime.fromISO('2090-01-01T10:00', { zone: 'utc' }).plus({ days: 1000 });
 
