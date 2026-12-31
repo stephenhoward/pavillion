@@ -858,19 +858,28 @@ const handleAddLanguage = (language: string) => {
  * Stage an uploaded default image for the next Save.
  *
  * A failed upload stages nothing; ImageUpload reports it in its own alert.
- * Focus moves to the Remove button, the first control of the preview that
- * replaces the upload control, so it does not fall to the page body.
+ * If focus is still in the upload control, or already on the page body, it
+ * moves to the Remove button, the first control of the preview that replaces
+ * the upload control. A user who has moved to another control keeps focus.
  */
 const handleDefaultImageUpload = async (results: UploadResult[]) => {
   const uploaded = results.find((r) => r.success && r.media);
   if (!uploaded?.media) return;
+
+  // Read before staging: the preview replaces the upload control.
+  const active = document.activeElement;
+  const takeFocus = !active
+    || active === document.body
+    || imageUploadArea.value?.contains(active);
 
   state.defaultEventImage = uploaded.media;
   state.defaultEventImageId = uploaded.media.id;
   state.uploadPreviewUrl = uploaded.previewUrl ?? null;
 
   await nextTick();
-  removeImageButton.value?.focus();
+  if (takeFocus) {
+    removeImageButton.value?.focus();
+  }
 };
 
 /**
