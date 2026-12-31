@@ -47,3 +47,15 @@ jobs:
           DB_USER: pavillion
           DB_PASSWORD: testpassword
         run: npx tsx scripts/test-migrations-pg.ts
+
+      # Runs here because it needs the same PostgreSQL service. It rebuilds the
+      # schema itself, so it does not depend on what the step above leaves.
+      - name: Run the ICS import suite against PostgreSQL
+        env:
+          DB_DIALECT: postgres
+          DB_HOST: localhost
+          DB_PORT: 5432
+          DB_NAME: pavillion_migrate_test
+          DB_USER: pavillion
+          DB_PASSWORD: testpassword
+        run: npx vitest run src/server/calendar/test/integration/import_postgres_judge.test.ts --config vitest.integration.config.ts
