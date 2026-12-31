@@ -6,6 +6,7 @@ import CalendarInterface from '../../interface';
 import { CalendarEvent, CalendarEventSchedule } from '@/common/model/events';
 import { Calendar } from '@/common/model/calendar';
 import { DateTime } from 'luxon';
+import { invokeListeners } from '@/server/common/helper/emit-after-tx';
 import { dispatchAndAwait, waitFor } from '@/server/common/test/helpers/emit-and-settle';
 
 const { mockLogError } = vi.hoisted(() => ({ mockLogError: vi.fn() }));
@@ -67,6 +68,7 @@ describe('CalendarEventHandlers (single-producer model)', () => {
     eventBus = new EventEmitter();
 
     mockService = sandbox.createStubInstance(CalendarInterface);
+    mockService.getStoredEventState.resolves({ status: 'scheduled', audience: 'open' });
     mockService.buildEventInstances.resolves();
     mockService.removeEventInstances.resolves();
 
@@ -324,6 +326,116 @@ describe('CalendarEventHandlers (single-producer model)', () => {
 
       expect(mockLogError).toHaveBeenCalledTimes(1);
       expect(mockLogError).toHaveBeenCalledWith(failure, expect.stringContaining('event-42'));
+    });
+  });
+
+  describe('rebuild concurrency limit', () => {
+    const MAX_IN_FLIGHT = 4;
+    const calendar = new Calendar('calendar-1', 'test-calendar');
+
+    interface HeldRebuild {
+      eventId: string;
+      resolve: () => void;
+      reject: (error: Error) => void;
+    }
+
+    /** Rebuilds that have started and not yet been settled by the test. */
+    let held: HeldRebuild[];
+    let started: string[];
+
+    beforeEach(() => {
+      held = [];
+      started = [];
+      mockService.buildEventInstances.callsFake((event) => new Promise<void>((resolve, reject) => {
+        started.push(event.id);
+        held.push({ eventId: event.id, resolve, reject });
+      }));
+    });
+
+    /** Lets every rebuild that is able to start do so. */
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+
+    function emitCreated(count: number): Promise<boolean>[] {
+      return Array.from({ length: count }, (_, i) =>
+        invokeListeners(eventBus, 'eventCreated', { event: createTestEvent(`event-${i}`, 'calendar-1'), calendar }));
+    }
+
+    it('never has more than four rebuilds in flight, and runs them all', async () => {
+      const emissions = emitCreated(20);
+      await flush();
+
+      let peak = held.length;
+      while (held.length > 0) {
+        held.shift()!.resolve();
+        await flush();
+        peak = Math.max(peak, held.length);
+      }
+
+      expect(await Promise.all(emissions)).toEqual(Array(20).fill(true));
+      expect(peak).toBe(MAX_IN_FLIGHT);
+      expect(started).toEqual(Array.from({ length: 20 }, (_, i) => `event-${i}`));
+    });
+
+    it('shares one limit between created and updated events', async () => {
+      const emissions = emitCreated(MAX_IN_FLIGHT);
+      emissions.push(invokeListeners(eventBus, 'eventUpdated', {
+        event: createTestEvent('event-updated', 'calendar-1'), calendar,
+      }));
+      await flush();
+      expect(started).not.toContain('event-updated');
+
+      held.shift()!.resolve();
+      await flush();
+      expect(started).toContain('event-updated');
+
+      held.forEach(rebuild => rebuild.resolve());
+      await Promise.all(emissions);
+    });
+
+    it('reports a failed rebuild to a waiting caller and frees its slot', async () => {
+      const failure = new Error('buildEventInstances failed');
+      const emissions = emitCreated(MAX_IN_FLIGHT + 1);
+      await flush();
+
+      held.shift()!.reject(failure);
+      await flush();
+      expect(started).toContain(`event-${MAX_IN_FLIGHT}`);
+      held.forEach(rebuild => rebuild.resolve());
+
+      expect(await Promise.all(emissions)).toEqual([false, true, true, true, true]);
+      expect(mockLogError).toHaveBeenCalledTimes(1);
+      expect(mockLogError).toHaveBeenCalledWith(failure, expect.stringContaining('event-0'));
+    });
+
+    it('reports a failed existence check like a failed rebuild and frees its slot', async () => {
+      const failure = new Error('getStoredEventState failed');
+      mockService.getStoredEventState.withArgs('event-0').rejects(failure);
+      const [first, ...rest] = emitCreated(MAX_IN_FLIGHT + 1);
+      await flush();
+
+      expect(await first).toBe(false);
+      // All four others are running, so the failed check gave its slot back.
+      expect(started).toEqual(['event-1', 'event-2', 'event-3', 'event-4']);
+      expect(mockLogError).toHaveBeenCalledTimes(1);
+      expect(mockLogError).toHaveBeenCalledWith(failure, expect.stringContaining('event-0'));
+
+      held.forEach(rebuild => rebuild.resolve());
+      expect(await Promise.all(rest)).toEqual(Array(MAX_IN_FLIGHT).fill(true));
+    });
+
+    it('writes nothing and logs no error for an event deleted while its rebuild was queued', async () => {
+      const emissions = emitCreated(MAX_IN_FLIGHT + 1);
+      await flush();
+
+      // Deleted only now, after the emission: a check made before queueing
+      // would have found the event.
+      const deletedId = `event-${MAX_IN_FLIGHT}`;
+      mockService.getStoredEventState.withArgs(deletedId).resolves(null);
+      held.forEach(rebuild => rebuild.resolve());
+
+      expect(await Promise.all(emissions)).toEqual(Array(MAX_IN_FLIGHT + 1).fill(true));
+      expect(started).not.toContain(deletedId);
+      expect(mockLogError).not.toHaveBeenCalled();
     });
   });
 });

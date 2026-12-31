@@ -13,6 +13,7 @@ import AccountService from '@/server/accounts/service/account';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
 import EmailInterface from '@/server/email/interface';
+import { ActivityPubOutboxMessageEntity } from '@/server/activitypub/entity/activitypub';
 import CalendarInterface from '@/server/calendar/interface';
 import { EventScheduleEntity } from '@/server/calendar/entity/event';
 import { EventInstanceEntity } from '@/server/calendar/entity/event_instance';
@@ -111,10 +112,12 @@ describe('Calendar export routes', () => {
   }
 
   /**
-   * Wait until the event's instance rows are written through its last
-   * occurrence, so the listener chain does not collide with the next write
-   * on the single SQLite connection. Every fixture's last occurrence is in
-   * the near future, inside the materialization horizon.
+   * Wait until both listeners of a newly created event are done, so neither
+   * collides with the next write on the single SQLite connection: its instance
+   * rows are written through its last occurrence, and the ActivityPub handler,
+   * which opens a transaction, has had its last writes (the outbox rows for the
+   * Event and its Note) delivered. Every fixture's last occurrence is in the
+   * near future, inside the materialization horizon.
    */
   async function settle(eventId: string, lastOccurrence: DateTime): Promise<void> {
     await waitFor(
@@ -126,6 +129,9 @@ describe('Calendar export routes', () => {
       }),
       { timeoutMs: 8000 },
     );
+    await waitFor(async () => await ActivityPubOutboxMessageEntity.count({
+      where: { id: { [Op.like]: `%${eventId}%` }, processed_time: { [Op.ne]: null } },
+    }) === 2, { timeoutMs: 8000 });
   }
 
   async function cancelDate(eventId: string, start: DateTime, hideFromPublic: boolean): Promise<void> {

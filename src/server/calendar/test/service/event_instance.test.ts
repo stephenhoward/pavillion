@@ -2420,9 +2420,10 @@ describe('EventInstanceService.buildEventInstances', () => {
     await service.buildEventInstances(weeklyEvent(eventId, SERIES_START), FIRST_BUILD_AT);
     const before = await rowsFor(eventId);
 
-    sinon.stub(EventInstanceEntity, 'bulkCreate').rejects(new Error('insert failed'));
+    const insert = sinon.stub(EventInstanceEntity, 'bulkCreate').rejects(new Error('insert failed'));
     const eventBus = new EventEmitter();
     const calendarInterface = {
+      getStoredEventState: async () => ({ status: 'scheduled', audience: 'open' }),
       buildEventInstances: (event: CalendarEvent) => service.buildEventInstances(event),
     } as unknown as CalendarInterface;
     new CalendarEventHandlers(calendarInterface).install(eventBus);
@@ -2431,6 +2432,7 @@ describe('EventInstanceService.buildEventInstances', () => {
     // Settles once the handler has run; a failure is logged, not rethrown.
     await dispatchAndAwait(eventBus, 'eventUpdated', { calendar: null, event: edited });
 
+    expect(insert.calledOnce).toBe(true);
     const after = await rowsFor(eventId);
     expect(after.map(r => r.id)).toEqual(before.map(r => r.id));
   });
