@@ -2364,6 +2364,74 @@ describe('EventInstanceService.buildEventInstances', () => {
     expect((await rowsFor(eventId)).map(r => r.id)).toEqual(before.map(r => r.id));
   });
 
+  /** Adds a cancellation of the date at `start`, kept off public pages. */
+  function hideDate(event: CalendarEvent, start: DateTime): void {
+    const cancellation = new CalendarEventSchedule(uuidv4(), start);
+    cancellation.isExclusion = true;
+    cancellation.hideFromPublic = true;
+    event.schedules.push(cancellation);
+  }
+
+  it('leaves no row for a one-off event that moved to a hidden date', async () => {
+    const eventId = await createEventRow();
+    await service.buildEventInstances(oneOffEvent(eventId, SERIES_START), FIRST_BUILD_AT);
+    expect(await rowsFor(eventId)).toHaveLength(1);
+
+    const movedStart = SERIES_START.plus({ days: 3 });
+    const moved = oneOffEvent(eventId, movedStart);
+    hideDate(moved, movedStart);
+    await service.buildEventInstances(moved, FIRST_BUILD_AT);
+
+    expect(await rowsFor(eventId)).toEqual([]);
+  });
+
+  it('removes only the moved date\'s old row when every one-off date is hidden', async () => {
+    const eventId = await createEventRow();
+    const secondStart = SERIES_START.plus({ days: 1 });
+    const event = oneOffEvent(eventId, SERIES_START);
+    event.schedules.push(...oneOffEvent(eventId, secondStart).schedules);
+    await service.buildEventInstances(event, FIRST_BUILD_AT);
+    const before = await rowsFor(eventId);
+    expect(before).toHaveLength(2);
+
+    const movedStart = SERIES_START.plus({ days: 3 });
+    const moved = oneOffEvent(eventId, SERIES_START);
+    moved.schedules.push(...oneOffEvent(eventId, movedStart).schedules);
+    hideDate(moved, SERIES_START);
+    hideDate(moved, movedStart);
+    await service.buildEventInstances(moved, FIRST_BUILD_AT);
+
+    expect((await rowsFor(eventId)).map(r => r.id)).toEqual([before[0].id]);
+  });
+
+  it('keeps the row of a hidden one-off date whose start carries seconds', async () => {
+    const eventId = await createEventRow();
+    const start = SERIES_START.set({ second: 30 });
+    await service.buildEventInstances(oneOffEvent(eventId, start), FIRST_BUILD_AT);
+    const before = await rowsFor(eventId);
+    expect(before.map(r => r.start_time)).toEqual([SERIES_START.toJSDate()]);
+
+    const hidden = oneOffEvent(eventId, start);
+    hideDate(hidden, start);
+    const bulkCreate = sinon.spy(EventInstanceEntity, 'bulkCreate');
+    await service.buildEventInstances(hidden, FIRST_BUILD_AT);
+
+    expect(bulkCreate.called).toBe(false);
+    expect((await rowsFor(eventId)).map(r => r.id)).toEqual(before.map(r => r.id));
+  });
+
+  it('removes the row of a one-off event whose schedule has no start', async () => {
+    const eventId = await createEventRow();
+    const event = oneOffEvent(eventId, SERIES_START);
+    await service.buildEventInstances(event, FIRST_BUILD_AT);
+    expect(await rowsFor(eventId)).toHaveLength(1);
+
+    event.schedules[0].startDate = null;
+    await service.buildEventInstances(event, FIRST_BUILD_AT);
+
+    expect(await rowsFor(eventId)).toEqual([]);
+  });
+
   it('keeps the past rows of a series that has ended and generates nothing', async () => {
     const eventId = await createEventRow();
     const event = weeklyEvent(eventId, SERIES_START);

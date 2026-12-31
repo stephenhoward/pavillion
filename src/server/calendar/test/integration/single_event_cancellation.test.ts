@@ -5,6 +5,7 @@ import { DateTime } from 'luxon';
 import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
 import { CalendarEvent } from '@/common/model/events';
+import CalendarEventInstance from '@/common/model/event_instance';
 import CalendarInterface from '@/server/calendar/interface';
 import AccountService from '@/server/accounts/service/account';
 import ConfigurationInterface from '@/server/configuration/interface';
@@ -194,5 +195,74 @@ describe('Single-event cancellation (service integration, real DB)', () => {
       i => i.start.toUTC().toMillis() === oldStart.toMillis(),
     );
     expect(lingeringOld).toBeUndefined();
+  });
+
+  /** The event's occurrences in the calendar's public listing. */
+  async function listedInstances(eventId: string): Promise<CalendarEventInstance[]> {
+    const instances = await calendarInterface.listEventInstancesWithFilters(calendar);
+    return instances.filter(instance => instance.event.id === eventId);
+  }
+
+  it('is not public at its old or new time when a hidden date is moved', async () => {
+    const oldStart = upcomingStart(5);
+    const newStart = upcomingStart(8);
+    const event = await createSingleEvent(oldStart, 'Moved Hidden Single');
+    await calendarInterface.buildEventInstances(event);
+    const listed = await listedInstances(event.id);
+    expect(listed).toHaveLength(1);
+    const oldRowId = listed[0].id;
+
+    await calendarInterface.cancelOccurrenceByDate(account, event.id, event.schedules[0].startDate!, true);
+    const updated = await calendarInterface.updateEvent(account, event.id, {
+      schedules: [{ id: event.schedules[0].id, start: newStart.toISO() }],
+    });
+    await calendarInterface.buildEventInstances(updated);
+
+    expect(await listedInstances(event.id)).toEqual([]);
+    expect(await calendarInterface.getEventInstanceWithDetails(oldRowId)).toBeNull();
+    expect(await calendarInterface.findOrMaterializeInstanceWithDetails(event.id, oldStart)).toBeNull();
+    expect(await calendarInterface.findOrMaterializeInstanceWithDetails(event.id, newStart)).toBeNull();
+  });
+
+  it('keeps a hidden date whose start carries seconds off every public read', async () => {
+    const storedStart = upcomingStart(6);
+    const start = storedStart.set({ second: 30 });
+    const event = await createSingleEvent(start, 'Hidden Single With Seconds');
+    await calendarInterface.buildEventInstances(event);
+    const listed = await listedInstances(event.id);
+    expect(listed.map(i => i.start.toMillis())).toEqual([storedStart.toMillis()]);
+    const rowId = listed[0].id;
+
+    async function expectNotPublic(starts: DateTime[]): Promise<void> {
+      expect(await listedInstances(event.id)).toEqual([]);
+      expect(await calendarInterface.getEventInstanceWithDetails(rowId)).toBeNull();
+      for (const probe of starts) {
+        expect(await calendarInterface.findOrMaterializeInstanceWithDetails(event.id, probe)).toBeNull();
+      }
+    }
+
+    await calendarInterface.cancelOccurrenceByDate(account, event.id, start, true);
+    await expectNotPublic([storedStart, start]);
+
+    await calendarInterface.buildEventInstances(await calendarInterface.getEventById(event.id));
+    await expectNotPublic([storedStart, start]);
+
+    const movedStart = start.plus({ days: 3 });
+    const updated = await calendarInterface.updateEvent(account, event.id, {
+      schedules: [{ id: event.schedules[0].id, start: movedStart.toISO() }],
+    });
+    await calendarInterface.buildEventInstances(updated);
+    await expectNotPublic([storedStart, start, movedStart.startOf('minute'), movedStart]);
+  });
+
+  it('lists a date whose start carries seconds as cancelled in shown mode', async () => {
+    const start = upcomingStart(6).set({ second: 30 });
+    const event = await createSingleEvent(start, 'Shown Single With Seconds');
+    await calendarInterface.buildEventInstances(event);
+    expect((await listedInstances(event.id)).map(i => i.isCancelled)).toEqual([false]);
+
+    await calendarInterface.cancelOccurrenceByDate(account, event.id, start, false);
+
+    expect((await listedInstances(event.id)).map(i => i.isCancelled)).toEqual([true]);
   });
 });

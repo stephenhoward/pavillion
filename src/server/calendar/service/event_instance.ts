@@ -1501,9 +1501,12 @@ export default class EventInstanceService {
    * - No positive (non-exclusion) schedule left: every row is deleted, past
    *   ones included. A series that loses its last positive schedule loses its
    *   past rows for good, because a rebuild only expands from `now`.
-   * - A one-off event whose only date carries a hidden cancellation: its row
-   *   is kept. Read paths filter it out, and restoring the date does not
-   *   rebuild, so a deleted row would leave the restored event unlisted.
+   * - A one-off event that generates nothing, for example because its only
+   *   date carries a hidden cancellation: the rows at its current dates are
+   *   kept. Read paths filter a hidden date out, and restoring it does not
+   *   rebuild, so a deleted row would leave the restored event unlisted. Any
+   *   other row is removed, because nothing marks a row at a former date as
+   *   hidden.
    */
   async buildEventInstances(event: CalendarEvent, now: Date = new Date()): Promise<void> {
 
@@ -1542,17 +1545,26 @@ export default class EventInstanceService {
       && FREQUENCY_MAP[schedule.frequency] !== undefined,
     );
 
-    // The one-off's date is hidden, not gone: keep its row for a restore.
-    if ( ! isRecurring && ! rows.length ) {
-      return;
-    }
+    // A one-off event that generated nothing keeps the rows at its current
+    // dates, so a hidden date can be restored. Any other row is removed:
+    // nothing marks a row at a former date as hidden. Rows are stored at
+    // minute precision; a schedule's start may carry seconds.
+    const keptStarts = ! isRecurring && ! rows.length
+      ? positiveSchedules.flatMap(({ startDate }) =>
+        startDate ? [startDate.startOf('minute').toJSDate()] : [],
+      )
+      : rows.map(row => row.start_time);
 
-    const startTimeFilter: Record<symbol, unknown> = isRecurring ? { [Op.gte]: now } : {};
-    if ( rows.length ) {
-      startTimeFilter[Op.notIn] = rows.map(row => row.start_time);
-    }
+    const startTimeFilter = {
+      ...(isRecurring ? { [Op.gte]: now } : {}),
+      ...(keptStarts.length ? { [Op.notIn]: keptStarts } : {}),
+    };
+    const hasStartTimeFilter = isRecurring || keptStarts.length > 0;
     await EventInstanceEntity.destroy({
-      where: { event_id: event.id, start_time: startTimeFilter },
+      where: {
+        event_id: event.id,
+        ...(hasStartTimeFilter ? { start_time: startTimeFilter } : {}),
+      },
     });
   }
   async removeEventInstances(event: CalendarEvent): Promise<void> {
@@ -1906,8 +1918,7 @@ export default class EventInstanceService {
    * is still dropped by {@link isHiddenCancellation}.
    *
    * Reads only from the event's already-loaded schedules — no additional DB
-   * query. Matching is by UTC millisecond timestamp so timezone/zone handling
-   * on either side does not cause a false negative.
+   * query. Starts are matched by {@link isSameStoredStart}.
    */
   private markShownCancellations(instances: CalendarEventInstance[]): void {
     for (const instance of instances) {
@@ -1918,13 +1929,12 @@ export default class EventInstanceService {
       if (!schedules || schedules.length === 0) {
         continue;
       }
-      const instanceStartMs = instance.start.toUTC().toMillis();
       for (const schedule of schedules) {
         if (
           schedule.isExclusion
           && !schedule.hideFromPublic
           && schedule.startDate
-          && schedule.startDate.toUTC().toMillis() === instanceStartMs
+          && this.isSameStoredStart(schedule.startDate, instance.start)
         ) {
           instance.isCancelled = true;
           break;
@@ -1939,21 +1949,31 @@ export default class EventInstanceService {
    *
    * The materialized row survives a hidden cancellation because the cancel
    * handler skips the instance rebuild, so public read paths must filter it
-   * in memory. Reads only the already-loaded schedules and matches by UTC
-   * millisecond, like {@link markShownCancellations}.
+   * in memory. Reads only the already-loaded schedules and matches starts by
+   * {@link isSameStoredStart}, like {@link markShownCancellations}.
    */
   private isHiddenCancellation(instance: CalendarEventInstance): boolean {
     const schedules = instance.event?.schedules;
     if (!schedules || schedules.length === 0) {
       return false;
     }
-    const instanceStartMs = instance.start.toUTC().toMillis();
     return schedules.some(schedule =>
       schedule.isExclusion
       && schedule.hideFromPublic
       && schedule.startDate
-      && schedule.startDate.toUTC().toMillis() === instanceStartMs,
+      && this.isSameStoredStart(schedule.startDate, instance.start),
     );
+  }
+
+  /**
+   * True when a cancellation's start and an instance's start fall in the same
+   * UTC minute, the precision rows are stored at; a schedule's start may carry
+   * seconds. An event's rows are unique on their start, so no two of its
+   * occurrences share a minute.
+   */
+  private isSameStoredStart(cancelledStart: DateTime, instanceStart: DateTime): boolean {
+    return cancelledStart.toUTC().startOf('minute').toMillis()
+      === instanceStart.toUTC().startOf('minute').toMillis();
   }
 
   /**
