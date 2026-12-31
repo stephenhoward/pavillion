@@ -1196,10 +1196,8 @@ class ProcessInboxService {
       //   - A peer delivers one Create to each local follower's inbox, each
       //     with its own ap_inbox row (DEC-013); the first ingests the event
       //     and every later follower arrives here.
-      // checkAndPerformAutoRepost holds every guard — follow and policy,
-      // an inbound event addressed to as:Public in neither to nor cc,
-      // attribution to this actor, dismissal, an existing share, an ended
-      // event — so a genuine re-delivery to the same calendar is a no-op.
+      // checkAndPerformAutoRepost holds every guard (listed in DEC-014 rule 2),
+      // so a genuine re-delivery to the same calendar is a no-op.
       // isOriginal is true because a Create is always authored by its actor
       // (matches the trailing call below).
       // The embedded Event's and the Create envelope's own addressing decide.

@@ -231,6 +231,23 @@ describe('Same-instance follow brings in existing events', () => {
     expect(await sharesOf(curator)).toEqual([]);
   });
 
+  it('does not repost an existing not-open event when the follow does not take those', async () => {
+    const notOpenEvent = await calendarInterface.createEvent(organizerAccount, {
+      ...eventParams(DateTime.now().startOf('minute').plus({ months: 1 })),
+      audience: 'not_open',
+    });
+    await settle();
+
+    await follow(true);
+
+    // The catch-up delivered it, so the missing share is the audience's doing.
+    const delivered = await ActivityPubInboxMessageEntity.findOne({
+      where: { calendar_id: curator.id, id: `${EventObject.eventUrl(organizer, notOpenEvent)}/create` },
+    });
+    expect(delivered?.processed_status).toBe('ok');
+    expect(await sharesOf(curator)).toEqual([upcomingEvent.id, weeklyEvent.id].sort());
+  });
+
   it('makes no duplicate reposts when the follow is undone and made again', async () => {
     await follow(true);
     await unfollow();
