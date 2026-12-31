@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createMemoryHistory, createRouter, Router } from 'vue-router';
 import { RouteRecordRaw } from 'vue-router';
 import { nextTick } from 'vue';
+import axios from 'axios';
+import { flushPromises } from '@vue/test-utils';
 import { mountComponent } from '@/client/test/lib/vue';
 import SeriesTab from '@/client/components/logged_in/calendar-content/series.vue';
 import SeriesService from '@/client/service/series';
@@ -23,7 +25,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/calendar/:calendar/series', component: {}, name: 'series' },
 ];
 
-const createWrapper = (props = {}) => {
+const createWrapper = (props = {}, stubs = {}) => {
   const router: Router = createRouter({
     history: createMemoryHistory(),
     routes: routes,
@@ -40,6 +42,7 @@ const createWrapper = (props = {}) => {
       calendarUrlName: 'my-calendar',
       ...props,
     },
+    stubs,
   });
 };
 
@@ -438,6 +441,64 @@ describe('Series Tab Component', () => {
       await wrapper.vm.onSeriesSaved();
 
       expect(mockToast.success).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe('Editing a series with a described image', () => {
+    function createDescribedSeries() {
+      const series = createTestSeries('series-1', 'Summer Festival', 'summer-festival', 5);
+      series.content('en').imageAlt = 'A crowd in front of a stage';
+      series.addContent(EventSeriesContent.fromObject({
+        language: 'fr',
+        name: 'Festival d\'ete',
+        imageAlt: 'Une foule devant une scene',
+      }));
+      series.mediaId = 'media-1';
+      series.mediaFocalPointX = 0.2;
+      series.mediaFocalPointY = 0.8;
+      series.mediaZoom = 1.75;
+      return series;
+    }
+
+    async function openEditor(series: ReturnType<typeof createDescribedSeries>) {
+      vi.spyOn(SeriesService.prototype, 'loadSeries').mockResolvedValue([series]);
+      wrapper = createWrapper({}, {
+        EventImage: true,
+        ImageUpload: true,
+      });
+      await flushPromises();
+      await wrapper.find('button[aria-label="Edit"]').trigger('click');
+      await flushPromises();
+    }
+
+    it('saves a name change without altering the image descriptions or framing', async () => {
+      const series = createDescribedSeries();
+      const put = vi.spyOn(axios, 'put').mockResolvedValue({ data: series.toObject() });
+      await openEditor(series);
+
+      await wrapper.find('input#name-en').setValue('Autumn Festival');
+      await wrapper.find('.btn-save').trigger('click');
+      await flushPromises();
+
+      expect(put).toHaveBeenCalledOnce();
+      const body = put.mock.calls[0][1] as Record<string, any>;
+      expect(body.content.en.name).toBe('Autumn Festival');
+      expect(body.content.en.imageAlt).toBe('A crowd in front of a stage');
+      expect(body.content.fr.imageAlt).toBe('Une foule devant une scene');
+      expect(body.mediaFocalPointX).toBe(0.2);
+      expect(body.mediaFocalPointY).toBe(0.8);
+      expect(body.mediaZoom).toBe(1.75);
+    });
+
+    it('leaves the listed series unchanged when the edit is cancelled', async () => {
+      const series = createDescribedSeries();
+      await openEditor(series);
+
+      await wrapper.find('input#name-en').setValue('Autumn Festival');
+      await wrapper.find('.back-button').trigger('click');
+
+      expect(series.content('en').name).toBe('Summer Festival');
+      expect(wrapper.find('.series-info__name').text()).toBe('Summer Festival');
     });
   });
 });
