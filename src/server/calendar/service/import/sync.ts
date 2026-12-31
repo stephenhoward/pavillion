@@ -32,9 +32,12 @@
  *   8. Disappeared events are left untouched (keep-on-disappearance policy).
  *   9. Update source bookkeeping (etag, content_hash, last_fetched_at, last_status).
  *   10. Commit transaction.
- *   11. Purge ImportRun rows beyond the 50-newest retention cap.
+ *   11. Record an ImportRun row.
  *   12. On fetch/parse errors: rollback event writes, then record a
  *       separate-transaction ImportRun row so the run history survives.
+ *
+ * Recording any run, whatever its outcome, trims the source's history to the
+ * {@link IMPORT_RUN_RETENTION} newest.
  *
  * @see bead pv-1qcp.2.4
  * @see epic pv-1qcp DESIGN
@@ -46,7 +49,7 @@ import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { DateTime } from 'luxon';
 import config from 'config';
-import { Op, type Transaction } from 'sequelize';
+import type { Transaction } from 'sequelize';
 
 const nodeRequire = createRequire(import.meta.url);
 
@@ -292,7 +295,7 @@ export interface SyncInput {
  * Input to {@link SyncService.processIcsBuffer}.
  *
  * Covers pipeline steps 5–12 (parse → map → dedup → create/update dispatch →
- * source bookkeeping → record ImportRun → purge). The fetch phase (steps 1–4)
+ * source bookkeeping → record ImportRun). The fetch phase (steps 1–4)
  * and its fetch-outcome bookkeeping stay in {@link SyncService.syncSource}; any
  * fetch-derived source updates are handed down via {@link fetchBookkeeping} and
  * applied only inside the successful transaction (step 9) so a parse failure
@@ -972,10 +975,9 @@ class SyncService {
 
   /**
    * Write phase: execute the prepared run inside a transaction — the dispatch
-   * decisions, origin stamps, source bookkeeping — then record the ImportRun
-   * and purge beyond the retention cap. A {@link PreparedIcs} that failed
-   * during prepare is recorded here exactly as a failure of the transactional
-   * body is.
+   * decisions, origin stamps, source bookkeeping — then record the ImportRun.
+   * A {@link PreparedIcs} that failed during prepare is recorded here exactly
+   * as a failure of the transactional body is.
    *
    * @param prepared Result of {@link prepareIcs}.
    * @param source The import source these events belong to.
@@ -1166,8 +1168,6 @@ class SyncService {
         { importSourceId, calendarId: source.calendar_id },
       );
     }
-
-    await this.purgeOldRuns(importSourceId);
 
     return result;
   }
@@ -1411,7 +1411,8 @@ class SyncService {
 
   /**
    * Write an ImportRun row (own transaction — outside the sync transaction
-   * so it survives rollback of event writes).
+   * so it survives rollback of event writes), then trim the source's history.
+   * The run is logged first, so a failed trim cannot hide it.
    */
   private async recordRun(input: {
     sourceId: string;
@@ -1460,6 +1461,8 @@ class SyncService {
       'ics.sync.run',
     );
 
+    await this.purgeOldRuns(input.sourceId);
+
     return {
       runId: row.id,
       startedAt: input.startedAt,
@@ -1480,22 +1483,22 @@ class SyncService {
   }
 
   /**
-   * Drop ImportRun rows older than the {@link IMPORT_RUN_RETENTION} newest
-   * for a given source. Runs independently of the main transaction.
+   * Drop a source's ImportRun rows beyond the {@link IMPORT_RUN_RETENTION}
+   * newest. Names the rows to delete, not the rows to keep, so a run that an
+   * overlapping sync records in between is not deleted.
    */
   private async purgeOldRuns(sourceId: string): Promise<void> {
-    const toKeep = await ImportRunEntity.findAll({
+    const beyondCap = await ImportRunEntity.findAll({
       where: { import_source_id: sourceId },
-      order: [['started_at', 'DESC']],
-      limit: IMPORT_RUN_RETENTION,
+      order: [['started_at', 'DESC'], ['id', 'DESC']],
+      offset: IMPORT_RUN_RETENTION,
       attributes: ['id'],
     });
-    const keepIds = toKeep.map(r => r.id);
-    if (keepIds.length === 0) return;
+    if (beyondCap.length === 0) return;
     await ImportRunEntity.destroy({
       where: {
         import_source_id: sourceId,
-        id: { [Op.notIn]: keepIds },
+        id: beyondCap.map(run => run.id),
       },
     });
   }

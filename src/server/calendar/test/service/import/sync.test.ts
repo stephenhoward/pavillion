@@ -744,6 +744,89 @@ describe('SyncService', () => {
   });
 
   // --------------------------------------------------------------------------
+  // Run history trimming
+  // --------------------------------------------------------------------------
+
+  describe('run history trimming', () => {
+    const fetched = {
+      outcome: 'ok' as const,
+      httpStatus: 200,
+      body: Buffer.from('BEGIN:VCALENDAR'),
+      contentHash: 'HASH-FETCHED',
+      etag: undefined,
+      bytesReceived: 15,
+    };
+
+    it.each([
+      {
+        run: 'a successful run',
+        outcome: 'success',
+        reachesWrite: true,
+        arrange: () => { fetcher.fetch.resolves(fetched); },
+      },
+      {
+        run: 'a 304 response',
+        outcome: 'no_changes',
+        arrange: () => { fetcher.fetch.resolves({ outcome: 'not_modified', httpStatus: 304 }); },
+      },
+      {
+        run: 'unchanged content',
+        outcome: 'no_changes',
+        arrange: () => { fetcher.fetch.resolves({ ...fetched, contentHash: 'HASH-STORED' }); },
+      },
+      {
+        run: 'a failed fetch',
+        outcome: 'fetch_error',
+        arrange: () => { fetcher.fetch.rejects(new ImportSourceFetchError({ reason: 'network_error' })); },
+      },
+      {
+        run: 'a blocked address',
+        outcome: 'ssrf_blocked',
+        arrange: () => { fetcher.fetch.rejects(new ImportSourceSsrfBlockedError({ reason: 'private_ip_resolved' })); },
+      },
+      {
+        run: 'a feed that does not parse',
+        outcome: 'parse_error',
+        arrange: () => { fetcher.fetch.resolves(fetched); },
+        parseICS: () => { throw new Error('malformed calendar'); },
+      },
+      {
+        run: 'a rolled-back write',
+        outcome: 'parse_error',
+        reachesWrite: true,
+        arrange: () => {
+          fetcher.fetch.resolves(fetched);
+          eventService.createEvent.rejects(new Error('write failure'));
+        },
+      },
+    ])('trims after $run ($outcome)', async ({ outcome, arrange, parseICS, reachesWrite = false }) => {
+      const src = makeSourceEntity({ content_hash: 'HASH-STORED' });
+      sandbox.stub(ImportSourceEntity, 'findByPk').resolves(src);
+      sandbox.stub(EventImportOriginEntity, 'findAll').resolves([]);
+      eventService.createEvent.resolves({ id: 'evt-1' } as never);
+      const findRuns = ImportRunEntity.findAll as sinon.SinonStub;
+      findRuns.resolves([{ id: 'run-beyond-cap' }]);
+      arrange();
+      service = new SyncService({
+        eventService: eventService as unknown as EventService,
+        calendarService: calendarService as unknown as CalendarService,
+        fetcher: fetcher as unknown as Fetcher,
+        rateLimiter,
+        parseICS: parseICS ?? (() => ({ a: makeVEvent() }) as never),
+      });
+
+      const result = await service.syncSource({ account, importSourceId: src.id });
+
+      expect(result.outcome).toBe(outcome);
+      expect(eventService.createEvent.called).toBe(reachesWrite);
+      expect(findRuns.calledAfter(ImportRunEntity.create as sinon.SinonStub)).toBe(true);
+      sinon.assert.calledOnceWithExactly(ImportRunEntity.destroy as sinon.SinonStub, {
+        where: { import_source_id: src.id, id: ['run-beyond-cap'] },
+      });
+    });
+  });
+
+  // --------------------------------------------------------------------------
   // Four-case dispatch (NEW, locally_edited, newer, unchanged)
   // --------------------------------------------------------------------------
 
