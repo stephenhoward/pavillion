@@ -1,7 +1,7 @@
 import { EventEmitter } from 'events';
+import pLimit from 'p-limit';
 import { DomainEventHandlers } from '@/server/common/types/domain';
-import { guardEventHandler } from '@/server/common/helper/guard-event-handler';
-import { logError } from '@/server/common/helper/error-logger';
+import { guardEventHandler, type HandlerOutcome } from '@/server/common/helper/guard-event-handler';
 import { CalendarEvent } from '@/common/model/events';
 import { Calendar } from '@/common/model/calendar';
 import CalendarInterface from '../interface';
@@ -119,27 +119,55 @@ export interface CalendarUnfollowedPayload {
   sourceActorUri: string;
 }
 
+/**
+ * Instance rebuilds allowed in flight at once. One import can emit thousands
+ * of events, and each rebuild runs several queries; unbounded, they would
+ * drain the connection pool that requests share.
+ */
+const MAX_CONCURRENT_REBUILDS = 4;
+
 export default class CalendarEventHandlers implements DomainEventHandlers {
   private service: CalendarInterface;
+
+  /** Shared by every listener that rebuilds, so the bound covers them together. */
+  private readonly rebuildLimit = pLimit(MAX_CONCURRENT_REBUILDS);
 
   constructor(service: CalendarInterface) {
     this.service = service;
   }
 
   /**
-   * Rebuilds an event's instance rows, logging a failure with the event id.
-   * A failed rebuild never leaves the event without its future rows (see
-   * EventInstanceService.buildEventInstances) and must never escape the
-   * handler; the wrapper's generic log line alone would not say which
-   * event's instances went stale.
+   * Queues a rebuild of an event's instance rows behind
+   * {@link MAX_CONCURRENT_REBUILDS}.
+   *
+   * The returned promise never rejects: a failure is logged with the event id
+   * and resolves `'failed'`, which frees the slot and lets a caller waiting on
+   * its listeners (`invokeListeners`) count it. Listeners must return this
+   * promise directly, because wrapping it in another guard would report
+   * `'completed'`. A failed rebuild never leaves the event without its future
+   * rows (see EventInstanceService.buildEventInstances).
+   *
+   * Nothing run inside the limiter may await another listener's promise: that
+   * listener may be queued behind the slot doing the waiting.
    */
-  private async rebuildInstances(event: CalendarEvent): Promise<void> {
-    try {
-      await this.service.buildEventInstances(event);
+  private rebuildInstances(event: CalendarEvent): Promise<HandlerOutcome> {
+    const rebuild = guardEventHandler(
+      this.rebuildUnlessDeleted.bind(this),
+      `[Calendar] Instance rebuild failed for event ${event?.id}`,
+    );
+    return this.rebuildLimit(() => rebuild(event));
+  }
+
+  /**
+   * Rebuilds the event's rows, or does nothing if it was deleted while queued.
+   * The check and the rebuild are not atomic, so a delete that arrives while
+   * the rebuild is running is not covered.
+   */
+  private async rebuildUnlessDeleted(event: CalendarEvent): Promise<void> {
+    if (await this.service.getStoredEventState(event.id) === null) {
+      return;
     }
-    catch (error) {
-      logError(error, `[Calendar] Instance rebuild failed for event ${event?.id}`);
-    }
+    await this.service.buildEventInstances(event);
   }
 
   install(eventBus: EventEmitter): void {
@@ -147,6 +175,7 @@ export default class CalendarEventHandlers implements DomainEventHandlers {
     // never awaits a listener, so a bare rejection would be an unhandled
     // rejection that terminates the process. The early-return payload guards
     // inside the handlers are validation, not error handling, and stay.
+    // The two rebuilding listeners are guarded inside rebuildInstances.
     const guard = <T>(handler: (payload: T) => Promise<void> | void) =>
       guardEventHandler(handler, '[Calendar] Domain-event handler failed');
 
@@ -158,16 +187,16 @@ export default class CalendarEventHandlers implements DomainEventHandlers {
     // buildEventInstances so the canonical row(s) for the remote event are
     // materialized at receive time. Without this, list views on follower
     // calendars would miss freshly-federated remote events (pv-13xg).
-    eventBus.on('eventCreated', guard(async (e: EventCreatedPayload) => this.rebuildInstances(e.event)));
+    eventBus.on('eventCreated', (e: EventCreatedPayload) => this.rebuildInstances(e?.event));
 
-    eventBus.on('eventUpdated', guard(async (e: EventUpdatedPayload) => {
+    eventBus.on('eventUpdated', async (e: EventUpdatedPayload): Promise<HandlerOutcome> => {
       // Cancel / restore handlers re-emit eventUpdated with skipRebuild:true
       // purely to drive AP outbound propagation. Rebuilding here would
       // race with concurrent cancel↔restore writes against the unique
       // (event_id, start_time) index — and is unnecessary work besides,
       // since cancellation state lives in exclusion rows, not event_instance.
       if (e?.skipRebuild) {
-        return;
+        return 'completed';
       }
       // Single-producer model (pv-hr72): only the originating calendar
       // materializes instance rows. When `calendar` is present, the update
@@ -178,8 +207,8 @@ export default class CalendarEventHandlers implements DomainEventHandlers {
       // the new schedule. Repost-display calendars derive visibility through
       // the listing-time union (EventService.listEventIdsForCalendar) and
       // need no per-calendar fan-out.
-      await this.rebuildInstances(e.event);
-    }));
+      return this.rebuildInstances(e?.event);
+    });
 
     eventBus.on('eventDeleted', guard(async (e: EventDeletedPayload) => this.service.removeEventInstances(e.event)));
 
