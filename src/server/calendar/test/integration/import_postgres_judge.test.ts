@@ -15,14 +15,27 @@ import db from '@/server/common/entity/db';
 // Importing the runner also turns on Sequelize CLS, as it does in production.
 import { runMigrations } from '@/server/common/migrations/runner';
 
+const onPostgres = process.env.DB_DIALECT === 'postgres';
+
+// CI sets this so that losing the DB_* variables fails the step instead of
+// skipping every test and passing.
+if (process.env.REQUIRE_POSTGRES && !onPostgres) {
+  throw new Error('REQUIRE_POSTGRES is set but DB_DIALECT is not "postgres"');
+}
+
 /**
  * Empties the database and builds production's schema with the migrations.
- * Refuses a database whose name does not end in `_test`.
+ * Refuses a database that is not on this machine or not named `*_test`.
  */
 async function rebuildSchema(): Promise<void> {
   const name = db.getDatabaseName();
-  if (!name.endsWith('_test')) {
-    throw new Error(`This suite erases its database, and "${name}" is not named *_test`);
+  const host = db.config.host ?? '';
+  if (!name.endsWith('_test') || !['localhost', '127.0.0.1', '::1'].includes(host)) {
+    throw new Error(`This suite erases its database, and "${name}" on "${host}" is not a local *_test database`);
+  }
+  const [connected] = await db.query('SELECT current_database() AS name');
+  if ((connected[0] as { name: string }).name !== name) {
+    throw new Error(`This suite erases its database, and it is not connected to "${name}"`);
   }
   await db.query('DROP SCHEMA public CASCADE');
   await db.query('CREATE SCHEMA public');
@@ -39,13 +52,21 @@ async function rebuildSchema(): Promise<void> {
  *
  * Runs only when DB_DIALECT is `postgres` (a step of the migration smoke test
  * job): SQLite ignores column lengths and has a weaker deduplication index. To
- * run it locally, point the DB_* variables at a PostgreSQL database that may
- * be erased and whose name ends in `_test`.
+ * run it locally, against a PostgreSQL database that may be erased:
+ *
+ *   DB_DIALECT=postgres DB_HOST=localhost DB_PORT=5432 \
+ *   DB_NAME=pavillion_migrate_test DB_USER=pavillion DB_PASSWORD=testpassword \
+ *   npx vitest run src/server/calendar/test/integration/import_postgres_judge.test.ts \
+ *     --config vitest.integration.config.ts
+ *
+ * Set the variables on the command as shown and never export them: the other
+ * integration suites rebuild whatever database they name, without the checks
+ * this one makes first.
  *
  * A skipped case fails today. The comment above it names the work that makes
  * it pass and removes the skip.
  */
-describe.skipIf(process.env.DB_DIALECT !== 'postgres')('ICS import on PostgreSQL', () => {
+describe.skipIf(!onPostgres)('ICS import on PostgreSQL', () => {
   const sandbox = sinon.createSandbox();
   let harness: IcsImportHarness;
 
@@ -201,13 +222,16 @@ describe.skipIf(process.env.DB_DIALECT !== 'postgres')('ICS import on PostgreSQL
       await harness.syncFeed(feed, body, new Date(start));
 
       const outcomes = new Set<string>();
+      let newestRunId = '';
       for (let hour = 1; hour <= 60; hour++) {
         const run = await harness.syncFeed(feed, body, new Date(start + hour * 60 * 60 * 1000));
         outcomes.add(run.outcome);
+        newestRunId = run.runId;
       }
 
       expect([...outcomes]).toStrictEqual(['no_changes']);
       expect(await ImportRunEntity.count({ where: { import_source_id: feed.id } })).toBe(50);
+      expect(await ImportRunEntity.findByPk(newestRunId)).not.toBeNull();
     });
   });
 
@@ -282,7 +306,10 @@ describe.skipIf(process.env.DB_DIALECT !== 'postgres')('ICS import on PostgreSQL
       const listed = event ? await listedDates(event, 12) : [];
       const describedIn2026 = ['2026-02-13', '2026-03-13', '2026-11-13'];
       expect(listed.filter(date => date < '2027' && !describedIn2026.includes(date))).toStrictEqual([]);
+      expect(await importedEvent(sourceId, 'plain')).not.toBeNull();
       expect(await latestRun(sourceId)).toMatchObject({
+        outcome: 'partial',
+        events_created: 1,
         rejected_events: [{ uid: 'friday-the-13th', reason: 'unsupported_repeat', state: 'left_out' }],
       });
     });
@@ -309,6 +336,7 @@ describe.skipIf(process.env.DB_DIALECT !== 'postgres')('ICS import on PostgreSQL
           { uid: '', title: 'Nameless two', reason: 'no_uid', state: 'left_out' },
         ],
       });
+      expect(await EventEntity.count({ where: { calendar_id: calendar.id } })).toBe(1);
     });
   });
 });

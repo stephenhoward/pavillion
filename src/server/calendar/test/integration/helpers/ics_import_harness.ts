@@ -21,7 +21,7 @@ function fold(line: string): string {
   return line.match(/.{1,74}/g)!.join('\r\n ');
 }
 
-export interface VeventOptions {
+interface VeventOptions {
   /** Defaults to the UID. */
   summary?: string;
   url?: string;
