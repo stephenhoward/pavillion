@@ -14,6 +14,8 @@ import { createPinnedHttpsAgent } from '@/server/common/helper/pinned-agent';
 import { federationRequestBounds } from '@/server/common/helper/request-bounds';
 import { logError } from '@/server/common/helper/error-logger';
 import { createLogger } from '@/server/common/helper/logger';
+import { flagActorLogUri } from '@/server/activitypub/helper/flag-actor-host';
+import { carriesFlag } from '@/server/activitypub/helper/inbox-acceptance-log';
 
 const logger = createLogger('activitypub');
 
@@ -276,7 +278,11 @@ export async function verifyHttpSignature(req: Request, res: Response, next: Nex
     }
 
     // Check if the actor has permission for this operation
-    const actorPermission = await verifyActorPermission(req.body.actor, parsedSignature.params.keyId);
+    const actorPermission = await verifyActorPermission(
+      req.body.actor,
+      parsedSignature.params.keyId,
+      carriesFlag(req.body),
+    );
     if (!actorPermission) {
       return res.status(403).json({ error: 'Actor does not have permission for this operation' });
     }
@@ -502,9 +508,10 @@ async function fetchPublicKey(keyId: string): Promise<string | null> {
  *
  * @param {string|null} requestActor - The actor identifier from the request
  * @param {string} keyId - The key identifier URL
+ * @param {boolean} isFlag - Log a mismatch by server only; does not affect the result
  * @returns {Promise<boolean>} True if the actor has permission, false otherwise
  */
-async function verifyActorPermission(requestActor: string|null, keyId: string): Promise<boolean> {
+async function verifyActorPermission(requestActor: string|null, keyId: string, isFlag: boolean): Promise<boolean> {
   if(!requestActor || !keyId) {
     return false;
   }
@@ -516,7 +523,10 @@ async function verifyActorPermission(requestActor: string|null, keyId: string): 
   // where an attacker could use an actor URL like "https://example.com/users/alice-fake"
   // to match "https://example.com/users/alice"
   if (requestActor !== actorUrl) {
-    logger.warn({ requestActor, actorUrl }, 'Actor mismatch: request actor does not match key actor');
+    const logged = isFlag
+      ? { requestActor: flagActorLogUri(requestActor), actorUrl: flagActorLogUri(actorUrl) }
+      : { requestActor, actorUrl };
+    logger.warn(logged, 'Actor mismatch: request actor does not match key actor');
     return false;
   }
 

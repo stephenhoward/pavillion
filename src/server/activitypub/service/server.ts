@@ -15,6 +15,8 @@ import AccountsInterface from "@/server/accounts/interface";
 import CalendarActorService from "@/server/activitypub/service/calendar_actor";
 import { ActivityIdOriginMismatchError, isActivityIdOnOrigin } from "@/server/activitypub/helper/activity-id-origin";
 import { logActivityRejection } from "@/server/activitypub/helper/rejection-logger";
+import { flagActorLogUri } from "@/server/activitypub/helper/flag-actor-host";
+import { carriesFlag } from "@/server/activitypub/helper/inbox-acceptance-log";
 import { OUTBOX_PAGE_SIZE, servedOutboxWhere } from "@/server/activitypub/helper/outbox";
 
 
@@ -328,7 +330,7 @@ export default class ActivityPubService {
       logActivityRejection({
         rejection_type: 'activity_id_origin_mismatch',
         activity_type: input.type,
-        actor_uri: actorUri,
+        actor_uri: carriesFlag(input.message) ? flagActorLogUri(actorUri) : actorUri,
         actor_domain: hostOf(actorUri),
         calendar_id: input.calendarId,
         reason: 'activity id is not on the origin that authenticated it',

@@ -25,3 +25,20 @@
 export function flagActorHostUri(domain: string): string {
   return `https://${domain}`;
 }
+
+/**
+ * The same reduction for a log line that holds the reporter's actor value as
+ * received, which may not be a URL.
+ *
+ * @param actor - The unvalidated actor value
+ * @returns The host-only URI, or 'unknown' when no host can be read from it
+ */
+export function flagActorLogUri(actor: unknown): string {
+  try {
+    const { hostname } = new URL(String(actor));
+    return hostname ? flagActorHostUri(hostname) : 'unknown';
+  }
+  catch {
+    return 'unknown';
+  }
+}
