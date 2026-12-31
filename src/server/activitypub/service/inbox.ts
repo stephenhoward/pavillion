@@ -5,6 +5,7 @@ import { logError } from '@/server/common/helper/error-logger';
 import { logActivityRejection } from '../helper/rejection-logger';
 import { flagActorHostUri } from '../helper/flag-actor-host';
 import { ActivityIdOriginMismatchError, isActivityIdOnOrigin } from '../helper/activity-id-origin';
+import { SenderInstanceBlockedError } from '../helper/sender-instance-blocked';
 import { validateActorUriProtocol } from '@/server/common/helper/uri-validation';
 import { looksLikeUuid } from '@/server/common/helper/uuid';
 import { instanceHostFromOrigin, normalizeInstanceHost } from '@/server/common/helper/instance-host';
@@ -25,6 +26,7 @@ import { ActivityPubInboxMessageEntity, ActivityPubOutboxMessageEntity, EventAct
 import { EventObjectEntity } from "@/server/activitypub/entity/event_object";
 import db from "@/server/common/entity/db";
 import RemoteCalendarService from "@/server/activitypub/service/remote_calendar";
+import type { InboxAuthContext } from "@/server/activitypub/service/server";
 import { ActivityPubEventRepostedPayload, ActivityPubFollowAcceptedPayload } from "@/server/activitypub/events/types";
 import { EventObject } from "@/server/activitypub/model/object/event";
 import { NoteObject } from "@/server/activitypub/model/object/note";
@@ -220,11 +222,12 @@ class ProcessInboxService {
   }
 
   /**
-   * Returns the first sending host of an inbox row that the block list
+   * Returns the first sending host of an inbound activity that the block list
    * covers, or null when none is.
    *
-   * Two hosts are checked: the verified peer origin (`auth_origin`, the
-   * DEC-013 policy key) and the payload's actor host. The actor host is a
+   * Two hosts are checked: the verified peer origin (the DEC-013 policy key:
+   * `auth_origin` on a stored row, `InboxAuthContext.origin` before one
+   * exists) and the payload's actor host. The actor host is a
    * claim, but a deny-list can only over-block, so a claim may add a
    * rejection of the claimant's own activity, never remove one. Neither
    * check branches on `auth_source`.
@@ -232,17 +235,20 @@ class ProcessInboxService {
    * `isHostBlocked` holds the rules for this instance's own host and for a
    * host with an empty label.
    *
-   * @param message - The inbox row
+   * @param authOrigin - The verified sender origin, if known
    * @param actorUri - The payload's actor, if any
    * @returns The matched host, or null
    */
-  private async findBlockedSenderHost(message: ActivityPubInboxMessageEntity, actorUri: unknown): Promise<string | null> {
+  private async findBlockedSenderHost(
+    authOrigin: InboxAuthContext['origin'] | undefined,
+    actorUri: unknown,
+  ): Promise<string | null> {
     if (!this.moderationInterface) {
       return null;
     }
 
     const hosts = new Set([
-      instanceHostFromOrigin(message.auth_origin),
+      instanceHostFromOrigin(authOrigin ?? null),
       actorUri ? this.extractDomainFromActorUri(String(actorUri)) : '',
     ]);
 
@@ -252,6 +258,45 @@ class ProcessInboxService {
       }
     }
     return null;
+  }
+
+  /**
+   * Logs the refusal of an activity from a blocked instance. The caller
+   * decides how much of the actor may be recorded.
+   *
+   * @param rejection.blockedHost - The host that matched the block list
+   * @param rejection.activityType - The activity's type
+   * @param rejection.loggableActorUri - The actor as it may appear in a log
+   * @param rejection.calendar - The receiving calendar
+   * @param rejection.activityId - The activity's id
+   */
+  private logBlockedSenderRejection(rejection: {
+    blockedHost: string;
+    activityType: string;
+    loggableActorUri: string;
+    calendar: Calendar;
+    activityId: string;
+  }): void {
+    const { blockedHost, activityType, loggableActorUri, calendar, activityId } = rejection;
+
+    logger.info({
+      domain: blockedHost,
+      activityType,
+      calendarId: calendar.id,
+      activityId,
+      actorUri: loggableActorUri,
+    }, '[INBOX] Rejected activity from blocked instance');
+
+    logActivityRejection({
+      rejection_type: 'blocked_instance',
+      activity_type: activityType,
+      actor_uri: loggableActorUri,
+      actor_domain: blockedHost,
+      calendar_id: calendar.id,
+      calendar_url_name: calendar.urlName,
+      reason: `Activity rejected from blocked instance: ${blockedHost}`,
+      message_id: activityId,
+    });
   }
 
   /**
@@ -353,7 +398,7 @@ class ProcessInboxService {
       // Reject the row if its verified origin or its actor is on a blocked
       // instance (see findBlockedSenderHost).
       const actorUri = (message.message as any)?.actor;
-      const blockedHost = await this.findBlockedSenderHost(message, actorUri);
+      const blockedHost = await this.findBlockedSenderHost(message.auth_origin, actorUri);
       if (blockedHost) {
         // A Flag's actor is a remote moderation reporter. Everywhere else
         // that identity is reduced to a bare instance host before anything
@@ -363,23 +408,12 @@ class ProcessInboxService {
           ? flagActorHostUri(blockedHost)
           : String(actorUri);
 
-        logger.info({
-          domain: blockedHost,
+        this.logBlockedSenderRejection({
+          blockedHost,
           activityType: message.type || 'unknown',
-          calendarId: calendar.id,
+          loggableActorUri,
+          calendar,
           activityId: message.id,
-          actorUri: loggableActorUri,
-        }, '[INBOX] Rejected activity from blocked instance');
-
-        logActivityRejection({
-          rejection_type: 'blocked_instance',
-          activity_type: message.type || 'unknown',
-          actor_uri: loggableActorUri,
-          actor_domain: blockedHost,
-          calendar_id: calendar.id,
-          calendar_url_name: calendar.urlName,
-          reason: `Activity rejected from blocked instance: ${blockedHost}`,
-          message_id: message.id,
         });
 
         await message.update({
@@ -1589,13 +1623,19 @@ class ProcessInboxService {
    * Processes a Person actor activity synchronously and returns the result.
    * Used by the API layer for cross-instance editor operations.
    *
+   * This path writes no inbox row and never reaches processInboxMessage, so
+   * it runs the instance block itself, and refuses when it cannot.
+   *
    * @param calendar - The calendar receiving the activity
    * @param activity - The activity to process (Create, Update, Delete)
+   * @param auth - How the request was authenticated; the block keys on its origin
    * @returns The created/updated event or null
+   * @throws SenderInstanceBlockedError when the sender is on a blocked instance
    */
   async processPersonActorActivity(
     calendar: Calendar,
     activity: CreateActivity | UpdateActivity | DeleteActivity,
+    auth: InboxAuthContext,
   ): Promise<CalendarEvent | null> {
     const actorUri = activity.actor;
 
@@ -1603,6 +1643,25 @@ class ProcessInboxService {
     const isPersonActor = await this.isPersonActorUri(actorUri);
     if (!isPersonActor) {
       throw new Error('Activity is not from a Person actor');
+    }
+
+    // findBlockedSenderHost returns null when no moderation interface is
+    // wired. This path requires the check, so it refuses instead.
+    if (!this.moderationInterface) {
+      throw new Error('Instance block check unavailable');
+    }
+
+    const blockedHost = await this.findBlockedSenderHost(auth.origin, actorUri);
+    if (blockedHost) {
+      this.logBlockedSenderRejection({
+        blockedHost,
+        activityType: activity.type,
+        // The actor is a person, and the block is per host: log the host only.
+        loggableActorUri: flagActorHostUri(blockedHost),
+        calendar,
+        activityId: activity.id,
+      });
+      throw new SenderInstanceBlockedError();
     }
 
     // Verify the Person is an authorized editor

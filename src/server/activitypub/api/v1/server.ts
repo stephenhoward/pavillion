@@ -27,6 +27,7 @@ import { verifyHttpSignature, extractKeyIdOrigin } from '@/server/activitypub/he
 import { activityJsonBodyParser } from '@/server/activitypub/helper/inbox-body-parser';
 import { logInboxActivityAccepted, logInboxActivityArrival } from '@/server/activitypub/helper/inbox-acceptance-log';
 import { ActivityIdOriginMismatchError } from '@/server/activitypub/helper/activity-id-origin';
+import { SenderInstanceBlockedError } from '@/server/activitypub/helper/sender-instance-blocked';
 import type { InboxAuthContext } from '@/server/activitypub/interface';
 import {
   createActorRateLimiter,
@@ -495,6 +496,11 @@ export default class ActivityPubServerRoutes {
       return;
     }
 
+    const auth: InboxAuthContext = {
+      source: 'http_signature',
+      origin: extractKeyIdOrigin(req),
+    };
+
     // Check if this is from a Person actor (for synchronous processing)
     const isPersonActor = actorUri && this.service.isPersonActorUri(actorUri);
 
@@ -515,7 +521,7 @@ export default class ActivityPubServerRoutes {
         }
 
         if (activity) {
-          const result = await this.service.processPersonActorActivity(calendar, activity);
+          const result = await this.service.processPersonActorActivity(calendar, activity, auth);
           logInboxActivityAccepted('calendar', calendarName, req.body);
           if (result) {
             res.status(200).json(result.toObject());
@@ -527,6 +533,14 @@ export default class ActivityPubServerRoutes {
         }
       }
       catch (error: any) {
+        // Already logged by the service. The body is deliberately the one a
+        // revoked editor grant gets, so the response does not disclose the
+        // block; and it is a 403 rather than the async path's 200 because the
+        // sending instance reads a 200 here as "the edit landed".
+        if (error instanceof SenderInstanceBlockedError) {
+          res.status(403).send('Forbidden: Not an authorized editor');
+          return;
+        }
         logError(error, 'Error processing Person actor activity');
         if (error.message === 'Actor is not an authorized editor of this calendar') {
           res.status(403).send('Forbidden: Not an authorized editor');
@@ -578,10 +592,6 @@ export default class ActivityPubServerRoutes {
     }
 
     if ( message ) {
-      const auth: InboxAuthContext = {
-        source: 'http_signature',
-        origin: extractKeyIdOrigin(req),
-      };
       try {
         await this.service.addToInbox(calendar, message, auth);
       }
