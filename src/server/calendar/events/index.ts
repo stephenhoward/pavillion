@@ -158,7 +158,11 @@ export default class CalendarEventHandlers implements DomainEventHandlers {
     return this.rebuildLimit(() => rebuild(event));
   }
 
-  /** Rebuilds the event's rows, or does nothing if it was deleted while queued. */
+  /**
+   * Rebuilds the event's rows, or does nothing if it was deleted while queued.
+   * The check and the rebuild are not atomic, so a delete that arrives while
+   * the rebuild is running is not covered.
+   */
   private async rebuildUnlessDeleted(event: CalendarEvent): Promise<void> {
     if (await this.service.getStoredEventState(event.id) === null) {
       return;

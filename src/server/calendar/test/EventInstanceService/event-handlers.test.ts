@@ -317,12 +317,12 @@ describe('CalendarEventHandlers (single-producer model)', () => {
       expect(mockLogError).toHaveBeenCalledWith(failure, expect.stringContaining('[Calendar]'));
     });
 
-    it.each(['eventCreated', 'eventUpdated'])('logs a failed %s rebuild with the event id', async (busEvent) => {
+    it.each(['eventCreated', 'eventUpdated'])('logs a failed %s rebuild with the event id and reports it to a waiting caller', async (busEvent) => {
       const failure = new Error('buildEventInstances failed');
       mockService.buildEventInstances.rejects(failure);
       const event = createTestEvent('event-42', 'calendar-1');
 
-      await dispatchAndAwait(eventBus, busEvent, { event, calendar: null });
+      expect(await invokeListeners(eventBus, busEvent, { event, calendar: null })).toBe(false);
 
       expect(mockLogError).toHaveBeenCalledTimes(1);
       expect(mockLogError).toHaveBeenCalledWith(failure, expect.stringContaining('event-42'));
@@ -334,7 +334,6 @@ describe('CalendarEventHandlers (single-producer model)', () => {
     const calendar = new Calendar('calendar-1', 'test-calendar');
 
     interface HeldRebuild {
-      eventId: string;
       resolve: () => void;
       reject: (error: Error) => void;
     }
@@ -348,7 +347,7 @@ describe('CalendarEventHandlers (single-producer model)', () => {
       started = [];
       mockService.buildEventInstances.callsFake((event) => new Promise<void>((resolve, reject) => {
         started.push(event.id);
-        held.push({ eventId: event.id, resolve, reject });
+        held.push({ resolve, reject });
       }));
     });
 
@@ -432,9 +431,12 @@ describe('CalendarEventHandlers (single-producer model)', () => {
       const deletedId = `event-${MAX_IN_FLIGHT}`;
       mockService.getStoredEventState.withArgs(deletedId).resolves(null);
       held.forEach(rebuild => rebuild.resolve());
+      await flush();
 
-      expect(await Promise.all(emissions)).toEqual(Array(MAX_IN_FLIGHT + 1).fill(true));
+      // Before awaiting the emissions: a rebuild that wrongly started is held
+      // by the test, so awaiting it would time out instead of failing here.
       expect(started).not.toContain(deletedId);
+      expect(await Promise.all(emissions)).toEqual(Array(MAX_IN_FLIGHT + 1).fill(true));
       expect(mockLogError).not.toHaveBeenCalled();
     });
   });
