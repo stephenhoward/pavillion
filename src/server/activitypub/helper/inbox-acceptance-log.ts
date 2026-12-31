@@ -75,6 +75,9 @@ function carriesFlag(body: Record<string, any>): boolean {
  * a handler that refuses the activity still produces these lines. Acceptance is
  * recorded separately by `logInboxActivityAccepted`.
  *
+ * The body is logged at debug only, because it can name a person (a Follow or
+ * Undo carries the follower's actor URI). A Flag's body is not logged at all.
+ *
  * Call as soon as the inbox owner resolves, on every inbox route — the `Flag`
  * redaction below is the whole reason this lives in one place.
  *
@@ -100,7 +103,7 @@ export function logInboxActivityArrival(
     return;
   }
 
-  logger.info({ inbox, recipient, activityBody: body }, 'Inbox activity body');
+  logger.debug({ inbox, recipient, activityBody: body }, 'Inbox activity body');
 }
 
 /**
