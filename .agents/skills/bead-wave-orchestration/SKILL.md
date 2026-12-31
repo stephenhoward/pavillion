@@ -301,18 +301,36 @@ read from what was submitted, never from what the local checkout holds:
   `gh stack checkout <pr-number>`, run in the checkout that will carry
   the chain on (`git-workflow/stacking.md` "Worktree mode"). If a lower
   level merged in the meantime, catch the local stack up first per
-  `git-workflow/stacking.md` "Merge ritual" (`stack.ts sync`).
+  `git-workflow/stacking.md` "Merge ritual" (`stack.ts sync`). This applies
+  while the chain has an open level.
+- **A chain whose every submitted level has merged** has nothing to
+  restore. Run neither `gh stack checkout`, which fails, nor `stack.ts
+  sync`. If the chain is finished, there is nothing to do. If it has work
+  left, its next level is the head of a new stack:
+  1. Run `git fetch origin main` and give the chain a new worktree on
+     detached `origin/main`. A checkout that still tracks the merged stack
+     refuses the next level's branch name if an earlier run had already
+     added that level to it.
+  2. Delete a leftover local branch of the next level, first detaching any
+     checkout that holds it.
+  3. `stack.ts create <next> main` with `--chained`, or `--single` when no
+     leaf follows it in the chain, and later submit it with the same flag.
+     Levels after it go on top as usual.
+
+  Never `gh stack add` the level instead: on a merged stack it creates no
+  branch and still reports success.
 - **A stacked pair is one checkout.** `gh stack checkout` of the stacked
-  chain's PR restores both levels; do not check out the blocker's PR
-  separately. If the blocker's PR exists and the stacked chain's does not,
-  the stacked chain is a join stop: reopen its head and discard its branch
-  as "Chains stacked on a blocker" says, and build it from `main` only
-  after the blocker's PR merges.
+  chain's PR restores both levels, also when only the blocker's has merged;
+  do not check out the blocker's PR separately. With both chains merged,
+  neither is checked out. If the blocker's PR exists and the stacked
+  chain's does not, the stacked chain is a join stop: reopen its head and
+  discard its branch as "Chains stacked on a blocker" says, and build it
+  from `main` only after the blocker's PR merges.
 - **Any other level with no submitted PR is redone** from its bead — whatever
   its local branch holds is never trusted as gated. The bead is
   dispatched again (reopened if it had closed) on a level created from
-  its parent, then goes through its per-bead auditors and build gate as
-  usual.
+  its parent, or from `origin/main` when every level below it has merged,
+  then goes through its per-bead auditors and build gate as usual.
 
 The chain continues from its lowest unsubmitted level; chains that had
 not started are scheduled as in step 1.

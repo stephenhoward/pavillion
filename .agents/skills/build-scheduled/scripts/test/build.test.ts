@@ -57,6 +57,7 @@ import {
   STALL_REPORT_MAX,
   recordedPrExpectations,
   validateRecordedPr,
+  nextLevelStart,
   releaseLock,
   runStillOurs,
   runWrite,
@@ -2253,7 +2254,7 @@ describe('writeGuard', () => {
 // =============================================================================
 
 describe('recordedPrExpectations', () => {
-  it('expects each level on the trunk or its predecessor, merged allowed in a done chain and below an unfinished chain\'s top', () => {
+  it('expects each level on the trunk or its predecessor', () => {
     const parsed = parseBuildState(stateBlock([
       'firings: 1',
       'restart: none',
@@ -2263,10 +2264,10 @@ describe('recordedPrExpectations', () => {
     ]));
     if (!parsed.ok || !parsed.state) throw new Error('fixture');
     expect(recordedPrExpectations(parsed.state)).toEqual([
-      { pr: 101, branch: 'feat.alpha-one', predecessor: null, mergeAllowed: true },
-      { pr: 102, branch: 'feat.alpha-two', predecessor: 'feat.alpha-one', mergeAllowed: true },
-      { pr: 103, branch: 'fix.beta-one', predecessor: null, mergeAllowed: true },
-      { pr: 104, branch: 'fix.beta-two', predecessor: 'fix.beta-one', mergeAllowed: false },
+      { pr: 101, branch: 'feat.alpha-one', predecessor: null },
+      { pr: 102, branch: 'feat.alpha-two', predecessor: 'feat.alpha-one' },
+      { pr: 103, branch: 'fix.beta-one', predecessor: null },
+      { pr: 104, branch: 'fix.beta-two', predecessor: 'fix.beta-one' },
     ]);
   });
 
@@ -2281,10 +2282,10 @@ describe('recordedPrExpectations', () => {
     ]));
     if (!parsed.ok || !parsed.state) throw new Error('fixture');
     expect(recordedPrExpectations(parsed.state, new Map([[2, 'feat.alpha-one'], [3, 'fix.beta-one']]))).toEqual([
-      { pr: 101, branch: 'feat.alpha-one', predecessor: null, mergeAllowed: true },
-      { pr: 103, branch: 'fix.beta-one', predecessor: 'feat.alpha-one', mergeAllowed: true },
-      { pr: 104, branch: 'fix.beta-two', predecessor: 'fix.beta-one', mergeAllowed: true },
-      { pr: 105, branch: 'docs.gamma-one', predecessor: 'fix.beta-one', mergeAllowed: false },
+      { pr: 101, branch: 'feat.alpha-one', predecessor: null },
+      { pr: 103, branch: 'fix.beta-one', predecessor: 'feat.alpha-one' },
+      { pr: 104, branch: 'fix.beta-two', predecessor: 'fix.beta-one' },
+      { pr: 105, branch: 'docs.gamma-one', predecessor: 'fix.beta-one' },
     ]);
   });
 });
@@ -2300,9 +2301,8 @@ describe('validateRecordedPr', () => {
     autoMergeRequest: null,
     ...overrides,
   });
-  const top = { pr: 102, branch: 'feat.alpha-two', predecessor: 'feat.alpha-one', mergeAllowed: false };
-  const doneTop = { ...top, mergeAllowed: true };
-  const lower = { pr: 101, branch: 'feat.alpha-one', predecessor: null, mergeAllowed: true };
+  const top = { pr: 102, branch: 'feat.alpha-two', predecessor: 'feat.alpha-one' };
+  const lower = { pr: 101, branch: 'feat.alpha-one', predecessor: null };
 
   it('accepts an open PR on its predecessor or, once that merged, on the trunk', () => {
     expect(validateRecordedPr(view(), top, 'maint')).toEqual({ ok: true, merged: false });
@@ -2314,28 +2314,18 @@ describe('validateRecordedPr', () => {
     expect(validateRecordedPr(pr, lower, 'maint')).toEqual({ ok: true, merged: true });
   });
 
-  it('accepts a merged top level of a chain recorded next: done', () => {
-    expect(validateRecordedPr(view({ state: 'MERGED', baseRefName: 'main' }), doneTop, 'maint')).toEqual({ ok: true, merged: true });
+  it('accepts a merged top level on its predecessor or on the trunk', () => {
+    expect(validateRecordedPr(view({ state: 'MERGED' }), top, 'maint')).toEqual({ ok: true, merged: true });
+    expect(validateRecordedPr(view({ state: 'MERGED', baseRefName: 'main' }), top, 'maint')).toEqual({ ok: true, merged: true });
   });
 
   it('accepts a merged PR whose reading still carries the auto-merge request that merged it', () => {
     const pr = view({ state: 'MERGED', baseRefName: 'main', autoMergeRequest: { enabledAt: '2026-11-12T00:00:00Z' } });
-    expect(validateRecordedPr(pr, doneTop, 'maint')).toEqual({ ok: true, merged: true });
-  });
-
-  it('rejects a merged top level of an unfinished chain, naming the top level', () => {
-    const r = validateRecordedPr(view({ state: 'MERGED' }), top, 'maint');
-    expect(r).toEqual({ ok: false, reason: '#102: state MERGED on the chain\'s top submitted level' });
-  });
-
-  it('rejects a merged top level of an unfinished chain on its state, whatever its auto-merge reading', () => {
-    const r = validateRecordedPr(view({ state: 'MERGED', autoMergeRequest: { enabledAt: '2026-11-12T00:00:00Z' } }), top, 'maint');
-    expect(r).toEqual({ ok: false, reason: '#102: state MERGED on the chain\'s top submitted level' });
+    expect(validateRecordedPr(pr, top, 'maint')).toEqual({ ok: true, merged: true });
   });
 
   it.each([
-    ['an unfinished chain\'s top', view({ state: 'CLOSED' }), top],
-    ['a done chain\'s top', view({ state: 'CLOSED' }), doneTop],
+    ['the top level', view({ state: 'CLOSED' }), top],
     ['a lower level', view({ number: 101, state: 'CLOSED', headRefName: 'feat.alpha-one', baseRefName: 'main' }), lower],
   ])('rejects a closed unmerged PR at %s', (_name, pr, expected) => {
     expect(validateRecordedPr(pr, expected, 'maint')).toEqual({ ok: false, reason: `#${expected.pr}: state CLOSED` });
@@ -2350,7 +2340,11 @@ describe('validateRecordedPr', () => {
     ['another number', view({ number: 7 }), top, /#7/],
     ['auto-merge set', view({ autoMergeRequest: { enabledAt: '2026-11-12T00:00:00Z' } }), top, /auto-merge/],
     ['no auto-merge reading', (({ autoMergeRequest: _a, ...rest }) => rest)(view()), top, /autoMergeRequest/],
-    ['a merged PR with no auto-merge reading', (({ autoMergeRequest: _a, ...rest }) => rest)(view({ state: 'MERGED', baseRefName: 'main' })), doneTop, /autoMergeRequest/],
+    ['a merged PR with no auto-merge reading', (({ autoMergeRequest: _a, ...rest }) => rest)(view({ state: 'MERGED', baseRefName: 'main' })), top, /autoMergeRequest/],
+    ['a merged PR by another author', view({ state: 'MERGED', baseRefName: 'main', author: { login: 'mallory' } }), top, /author/],
+    ['a merged PR from a fork', view({ state: 'MERGED', baseRefName: 'main', isCrossRepository: true }), top, /fork/],
+    ['a merged PR with a mismatched head', view({ state: 'MERGED', baseRefName: 'main', headRefName: 'feat.other' }), top, /head/],
+    ['a merged PR with a mismatched base', view({ state: 'MERGED', baseRefName: 'feat.other' }), top, /base/],
     ['a missing field', { number: 102, state: 'OPEN' }, top, /author/],
     ['no reading at all', null, top, /not an object/],
   ])('rejects %s', (_name, pr, expected, reason) => {
@@ -2361,6 +2355,29 @@ describe('validateRecordedPr', () => {
 
   it('rejects everything when the gh login is unknown', () => {
     expect(validateRecordedPr(view(), top, '').ok).toBe(false);
+  });
+});
+
+describe('nextLevelStart', () => {
+  const ONE = { branch: 'feat.alpha-one', pr: 101 };
+  const TWO = { branch: 'feat.alpha-two', pr: 102 };
+  const read = (pr: number, merged: boolean) => ({ pr, ok: true as const, merged });
+  const bad = (pr: number) => ({ pr, ok: false as const, reason: `#${pr}: state CLOSED` });
+
+  it.each([
+    ['nowhere for a chain with no recorded level', [], [read(101, true)], null],
+    ['on the top\'s branch while every level is open', [ONE, TWO], [read(101, false), read(102, false)], 'feat.alpha-two'],
+    ['on the top\'s branch while only the top is open', [ONE, TWO], [read(101, true), read(102, false)], 'feat.alpha-two'],
+    ['on origin/main once every level merged', [ONE, TWO], [read(101, true), read(102, true)], 'origin/main'],
+    ['nowhere when a level failed its check', [ONE, TWO], [bad(101), read(102, true)], null],
+    ['nowhere when a level has no reading', [ONE, TWO], [read(102, true)], null],
+  ])('starts %s', (_name, levels, prs, start) => {
+    expect(nextLevelStart(levels, prs)).toEqual({ ok: true, start });
+  });
+
+  it('refuses a merged top above an open level, naming both PRs', () => {
+    expect(nextLevelStart([ONE, TWO], [read(101, false), read(102, true)]))
+      .toEqual({ ok: false, reason: '#102 merged above #101, which is still open' });
   });
 });
 
@@ -2823,7 +2840,7 @@ describe('runValidatePrs', () => {
   it('validates every recorded PR read-only and says to sync after a merged lower level', () => {
     const runner = fakeRunner(routes(view(102)));
     const r = runValidatePrs(runner, 'pv-r');
-    expect(r).toMatchObject({ ok: true, sync_first: true, next: [{ branch: 'fix.beta-one', ok: true }] });
+    expect(r).toMatchObject({ ok: true, sync_first: true, next: [{ branch: 'fix.beta-one', ok: true, start: null }] });
     expect(r.prs.map(p => p.pr)).toEqual([101, 102]);
     expect(runner.calls).toContainEqual(['gh', 'pr', 'view', '102', '--json', 'number,state,author,isCrossRepository,headRefName,baseRefName,autoMergeRequest']);
     expect(runner.calls).toContainEqual(['git', 'ls-remote', '--exit-code', '--heads', 'origin', 'refs/heads/fix.beta-one']);
@@ -2871,6 +2888,48 @@ describe('runValidatePrs', () => {
     expect(r.prs).toEqual([101, 102, 103].map(pr => ({ pr, ok: true, merged: true })));
     expect(runner.calls).toContainEqual(['git', 'ls-remote', '--exit-code', '--heads', 'origin', 'refs/heads/docs.gamma-one']);
     expect(runner.calls).toContainEqual(['git', 'ls-remote', '--exit-code', '--heads', 'origin', 'refs/heads/refactor.delta-one']);
+  });
+
+  describe('with every PR of an unfinished chain submitted so far merged', () => {
+    const PR_101 = { state: 'MERGED', headRefName: 'feat.alpha-one', baseRefName: 'main' };
+    // GitHub leaves a merged stacked PR on its predecessor's branch.
+    const PR_102 = { state: 'MERGED', headRefName: 'feat.alpha-two', baseRefName: 'feat.alpha-one' };
+    const PR_103 = { headRefName: 'feat.alpha-three', baseRefName: 'main' };
+    const validate = (chain: string, views: Record<number, Record<string, unknown>>) => runValidatePrs(fakeRunner([
+      ['bd show pv-r', ok(JSON.stringify([building([chain])]))],
+      ['gh api user', ok('maint')],
+      ...planRoutes([['pv-r.1', 'pv-r.2', 'pv-r.3', 'pv-r.4']]),
+      ...Object.entries(views).map(([n, v]): [string, RunResult] => [`gh pr view ${n}`, view(Number(n), v)]),
+      ['git ls-remote', failed('', 2)],
+    ]), 'pv-r');
+    const TWO_LEVELS = 'feat.alpha-one → #101, feat.alpha-two → #102; next: feat.alpha-three';
+
+    it('passes, says to sync and starts the next level from origin/main', () => {
+      const r = validate(TWO_LEVELS, { 101: PR_101, 102: PR_102 });
+      expect(r).toMatchObject({ ok: true, sync_first: true });
+      expect(r.next).toEqual([{ branch: 'feat.alpha-three', ok: true, reading: 'not on origin', start: 'origin/main' }]);
+    });
+
+    it('fails when the top was closed unmerged instead', () => {
+      const r = validate(TWO_LEVELS, { 101: PR_101, 102: { ...PR_102, state: 'CLOSED' } });
+      expect(r.ok).toBe(false);
+      expect(r.prs[1]).toEqual({ pr: 102, ok: false, reason: '#102: state CLOSED' });
+      expect(r.next[0].start).toBeNull();
+    });
+
+    it('fails when the top merged above an open level, naming both PRs', () => {
+      const r = validate(TWO_LEVELS, { 101: { ...PR_101, state: 'OPEN' }, 102: PR_102 });
+      expect(r.ok).toBe(false);
+      expect(r.next).toEqual([{ branch: 'feat.alpha-three', ok: false, reading: '#102 merged above #101, which is still open', start: null }]);
+    });
+
+    it('accepts the level then submitted on main above the merged ones', () => {
+      const r = validate(
+        'feat.alpha-one → #101, feat.alpha-two → #102, feat.alpha-three → #103; next: feat.alpha-four',
+        { 101: PR_101, 102: PR_102, 103: PR_103 },
+      );
+      expect(r).toMatchObject({ ok: true, sync_first: true, next: [{ branch: 'feat.alpha-four', ok: true, start: 'feat.alpha-three' }] });
+    });
   });
 
   it('says no sync is needed when every recorded PR is open', () => {
@@ -2991,14 +3050,16 @@ describe('runValidatePrs', () => {
       ]);
     });
 
-    it('still stalls on a merged top of an unfinished chain', () => {
+    it.each([
+      ['its own branch while its level is open', { ...PR_103, baseRefName: 'main' }, 'fix.beta-one'],
+      ['origin/main once its level merged too', { ...PR_103, baseRefName: 'main', state: 'MERGED' }, 'origin/main'],
+    ])('with the blocker merged, starts its next level from %s', (_name, pr103, start) => {
       const { result } = validate(
         [ALPHA, 'fix.beta-one → #103; next: fix.beta-two'],
         planRoutes([['pv-r.1'], ['pv-r.2', 'pv-r.3']], [null, 'pv-r.1']),
-        { 101: { ...PR_101, state: 'MERGED' }, 103: { ...PR_103, state: 'MERGED' } },
+        { 101: { ...PR_101, state: 'MERGED' }, 103: pr103 },
       );
-      expect(result.ok).toBe(false);
-      expect(result.prs[1]).toEqual({ pr: 103, ok: false, reason: '#103: state MERGED on the chain\'s top submitted level' });
+      expect(result).toMatchObject({ ok: true, sync_first: true, next: [{ branch: 'fix.beta-two', ok: true, start }] });
     });
 
     // Every PR here is on main, so a failed read taken as "nothing is stacked" would pass.
