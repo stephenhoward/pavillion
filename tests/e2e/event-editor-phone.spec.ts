@@ -14,6 +14,9 @@ import { startTestServer, TestEnvironment } from './helpers/test-server';
  * The save confirmation toast used to sit at the top and cover the calendar
  * page's title; below md it now stacks above the bottom navigation.
  *
+ * Long place names, addresses and space names in the place picker wrap inside
+ * their cards, clear of the selected tick and the "Add space" button.
+ *
  * Runs in the Chromium project and, through its testMatch entry, the WebKit
  * (iPhone 13) project.
  */
@@ -23,6 +26,71 @@ const VIEWPORT = { width: 390, height: 844 };
 let env: TestEnvironment;
 
 test.use({ viewport: VIEWPORT });
+
+/** A place with a long name, address and space name, one word unbreakable. */
+const LONG_PLACE = {
+  id: '6f1d9a52-3c1e-4f0b-9a57-2b8f4c6d1e90',
+  name: 'Riverside Branch Library and Llanfairpwllgwyngyllgogerychwyrndrobwll Annex',
+  address: '200 River Road, Building C, Second Entrance Behind the Parking Structure',
+  city: 'Riverside',
+  state: 'OR',
+  postalCode: '97301',
+  spaces: [{
+    id: '0b7e2c14-8d3a-4e65-b1f9-7a40c5d2e3f8',
+    placeId: '6f1d9a52-3c1e-4f0b-9a57-2b8f4c6d1e90',
+    content: {
+      en: { language: 'en', name: 'Margaret Featherstonehaugh Memorial Community Meeting and Reading Room' },
+    },
+  }],
+};
+
+/**
+ * Every way the picker's cards fail to hold their text, as readable strings.
+ * Text is measured line box by line box, since overflowing text does not
+ * widen the element that holds it.
+ */
+async function pickerLayoutFaults(page: Page): Promise<string[]> {
+  return page.locator('.location-list').evaluate(async (list) => {
+    // The sheet slides in, which would move the boxes between measurements.
+    await Promise.allSettled(document.getAnimations().map(animation => animation.finished));
+
+    const faults: string[] = [];
+    const intersects = (a: DOMRect, b: DOMRect) =>
+      a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+
+    list.querySelectorAll('.location-row').forEach((row, index) => {
+      const card = row.querySelector('.location-item')!;
+      const cardBox = card.getBoundingClientRect();
+      const controls = [...row.querySelectorAll('.checkmark, .picker-add-space-button')];
+      for (const control of controls) {
+        const box = control.getBoundingClientRect();
+        if (box.left < 0 || box.right > window.innerWidth) {
+          faults.push(`row ${index}: ${control.getAttribute('class')} leaves the screen`);
+        }
+      }
+
+      const walker = document.createTreeWalker(card.querySelector('.location-info')!, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const text = node.textContent!.trim();
+        if (!text) {
+          continue;
+        }
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const lines = [...range.getClientRects()].filter(line => line.width > 0);
+        if (lines.some(line => line.left < cardBox.left - 0.5 || line.right > cardBox.right + 0.5)) {
+          faults.push(`row ${index}: "${text}" runs out of its card`);
+        }
+        for (const control of controls) {
+          if (lines.some(line => intersects(line, control.getBoundingClientRect()))) {
+            faults.push(`row ${index}: "${text}" overlaps ${control.getAttribute('class')}`);
+          }
+        }
+      }
+    });
+    return faults;
+  });
+}
 
 /**
  * Log in, open the new-event editor and fill a valid schedule. The title is
@@ -155,4 +223,38 @@ test.describe('Event editor at phone width', () => {
 
     expect(overlaps).toEqual({ title: false, bottomNav: false });
   });
+
+  for (const width of [320, 390]) {
+    test(`wraps long place and space names inside their picker cards at ${width}px`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width, height: VIEWPORT.height });
+      await page.route('**/api/v1/calendars/*/locations', route => route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([LONG_PLACE]),
+      }));
+
+      await openFilledEditor(page, env.baseURL);
+      await page.getByRole('button', { name: 'Add Location' }).click();
+      // Select the whole venue, then reopen so a card carries the tick.
+      await page.locator('.location-item').first().click();
+      await page.getByRole('button', { name: 'Change', exact: true }).click();
+
+      await expect(page.locator('.location-item')).toHaveCount(2);
+      await expect(page.locator('.location-item .checkmark')).toBeVisible();
+
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme });
+        await testInfo.attach(`picker-${width}-${colorScheme}`, {
+          body: await page.screenshot({
+            path: testInfo.outputPath(`picker-${width}-${colorScheme}.png`),
+            // The cards transition between themes; capture the end state.
+            animations: 'disabled',
+          }),
+          contentType: 'image/png',
+        });
+      }
+
+      expect(await pickerLayoutFaults(page)).toEqual([]);
+    });
+  }
 });
