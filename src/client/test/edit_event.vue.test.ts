@@ -1251,6 +1251,34 @@ describe('Language Management Wiring', () => {
 
     expect(dropContentSpy.calledWith('fr')).toBe(true);
   });
+
+  it('ties the selected language tab to the content panel, also after switching language', async () => {
+    const calendar = new Calendar('testId', 'testName');
+    calendar.addContent({ language: 'en', name: 'Test Calendar', description: '' });
+
+    const { wrapper } = await mountedEditorOnRoute('/event', [calendar]);
+    currentWrapper = wrapper;
+
+    const expectTabTiedToPanel = (language: string) => {
+      const tab = wrapper.find('.language-tab[aria-selected="true"]');
+      const panel = wrapper.find('.event-fields');
+      expect(panel.find(`#event-name-${language}`).exists()).toBe(true);
+      expect(tab.attributes('id')).toBeTruthy();
+      expect(tab.attributes('aria-controls')).toBeTruthy();
+      expect(panel.attributes('id')).toBe(tab.attributes('aria-controls'));
+      expect(panel.attributes('role')).toBe('tabpanel');
+      expect(panel.attributes('aria-labelledby')).toBe(tab.attributes('id'));
+    };
+
+    expectTabTiedToPanel('en');
+
+    wrapper.findComponent({ name: 'LanguageTabSelector' }).vm.$emit('add-language');
+    await flushPromises();
+    wrapper.findComponent({ name: 'languagePicker' }).vm.$emit('select', 'fr');
+    await flushPromises();
+
+    expectTabTiedToPanel('fr');
+  });
 });
 
 describe('External Link Section', () => {
