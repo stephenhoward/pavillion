@@ -28,6 +28,7 @@ import ModerationInterface from '@/server/moderation/interface';
 import { CalendarActorEntity } from '@/server/activitypub/entity/calendar_actor';
 import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
 import { ActivityPubActor, AS_PUBLIC } from '@/server/activitypub/model/base';
+import db from '@/server/common/entity/db';
 
 // Import activity builders for creating well-formed ActivityPub activities
 import {
@@ -78,6 +79,7 @@ type InboxInternals = {
   checkAndPerformAutoRepost: ProcessInboxService['checkAndPerformAutoRepost'];
   isAuthorizedRemoteEditor: ProcessInboxService['isAuthorizedRemoteEditor'];
   isPersonActorUri: ProcessInboxService['isPersonActorUri'];
+  queueAccept: ProcessInboxService['queueAccept'];
 };
 const inboxInternals = (s: ProcessInboxService) => s as unknown as InboxInternals;
 
@@ -2567,5 +2569,61 @@ describe('AP Object ID URI Scheme Validation', () => {
 
     expect(result).toBeNull();
     expect(mockLogActivityRejection).toHaveBeenCalledOnce();
+  });
+});
+
+describe('follower actor URIs in the inbox log', () => {
+  const FOLLOWER_URI = 'https://remote.federation.test/calendars/follower';
+  const calendar = Calendar.fromObject({ id: 'testid', urlName: 'testcalendar' });
+
+  let service: ProcessInboxService;
+  let sandbox: sinon.SinonSandbox;
+
+  /** The arguments of every record written at info or above. */
+  const loggedAboveDebug = () => JSON.stringify(
+    [apLogger.info, apLogger.warn, apLogger.error].flatMap((level) => level.mock.calls),
+  );
+
+  beforeEach(() => {
+    sandbox = sinon.createSandbox();
+    const eventBus = new EventEmitter();
+    service = new ProcessInboxService(eventBus, new CalendarInterface(eventBus));
+    sandbox.stub(BlockedActorEntity, 'count').resolves(0);
+    sandbox.stub(db, 'transaction').callsFake(async (work: any) => work({}));
+    sandbox.stub(service.remoteCalendarService, 'findOrCreateByActorUri')
+      .resolves({ id: 'follower-actor-id' } as any);
+    sandbox.stub(service.remoteCalendarService, 'getAnyTypeByActorUri').resolves(null);
+    sandbox.stub(inboxInternals(service), 'queueAccept').resolves();
+    sandbox.stub(FollowerCalendarEntity, 'create').resolves();
+    apLogger.info.mockClear();
+    apLogger.warn.mockClear();
+    apLogger.error.mockClear();
+  });
+
+  afterEach(() => {
+    sandbox.restore();
+  });
+
+  it.each([
+    ['a new follow', null, 'Follower relationship created'],
+    ['a repeat follow', { id: 'follower-row' }, 'Re-accepted Follow from an existing follower'],
+  ])('keeps the actor URI out of info and above for %s', async (_case, existing, outcome) => {
+    sandbox.stub(FollowerCalendarEntity, 'findOne').resolves(existing as any);
+    const follow = createMockFollowActivity(FOLLOWER_URI, 'https://local.federation.test/calendars/testcalendar');
+    follow.id = 'https://remote.federation.test/activities/follow-1';
+
+    await service.processFollowAccount(calendar, follow as any);
+
+    expect(loggedAboveDebug()).toContain(outcome);
+    expect(loggedAboveDebug()).not.toContain(FOLLOWER_URI);
+  });
+
+  it('keeps the actor URI out of info and above for an unfollow from an unknown actor', async () => {
+    const storedFollow = { message: { type: 'Follow', actor: FOLLOWER_URI } };
+
+    await service.processUnfollowAccount(calendar, storedFollow as any, undefined, { trustLocalOrigin: true });
+
+    expect(loggedAboveDebug()).toContain('No actor record for unfollow');
+    expect(loggedAboveDebug()).not.toContain(FOLLOWER_URI);
   });
 });

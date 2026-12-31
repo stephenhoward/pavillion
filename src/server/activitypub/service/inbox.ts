@@ -2537,7 +2537,7 @@ class ProcessInboxService {
       return;
     }
 
-    logger.info(`Processing Follow activity from ${message.actor} for calendar ${calendar.urlName}`);
+    logger.debug({ calendarId: calendar.id, actorUri: message.actor }, 'Processing Follow');
 
     // Get or create CalendarActorEntity for the follower
     const remoteCalendar = await this.remoteCalendarService.findOrCreateByActorUri(message.actor);
@@ -2580,11 +2580,11 @@ class ProcessInboxService {
       await this.refuseBlockedFollow(calendar, message);
     }
     else if (outcome === 'created') {
-      logger.info(`Follower relationship created for ${message.actor}`);
+      logger.info({ calendarId: calendar.id }, 'Follower relationship created');
 
       await this.queueAccept(calendar, message);
 
-      logger.info(`Accept activity queued for delivery to ${message.actor}`);
+      logger.info({ calendarId: calendar.id }, 'Accept queued for new follower');
 
       // Emit domain event for notification system (fire-and-forget)
       this.eventBus.emit('activitypub:calendar:followed', {
@@ -2988,7 +2988,8 @@ class ProcessInboxService {
     // verified origin, so a remote sender cannot name a local actor.
     const followerActor = await this.remoteCalendarService.getAnyTypeByActorUri(actor);
     if (!followerActor) {
-      logger.warn(`No CalendarActorEntity found for ${actor}, cannot unfollow`);
+      logger.warn({ calendarId: calendar.id }, 'No actor record for unfollow; nothing removed');
+      logger.debug({ calendarId: calendar.id, actorUri: actor }, 'Unfollow from unknown actor');
       return;
     }
 

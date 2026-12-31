@@ -51,6 +51,18 @@ import CalendarInterface from '@/server/calendar/interface';
 
 const REPORTER_ACTOR_URI = 'https://remote.example.com/calendars/reporter';
 const REPORT_TEXT = 'Reporter narrative that must never reach the logs';
+const FOLLOWER_ACTOR_URI = 'https://remote.example.com/calendars/follower';
+
+/** The body is logged once, at debug, and nothing at info or above names the sender. */
+const expectBodyAtDebugOnly = (actorUri: string) => {
+  const bodyRecords = logCalls.filter(([, fields]) =>
+    !!fields && typeof fields === 'object' && 'activityBody' in fields);
+  expect(bodyRecords.map(([level]) => level)).toEqual(['debug']);
+
+  const infoAndAbove = logCalls.filter(([level]) => level !== 'trace' && level !== 'debug');
+  expect(infoAndAbove.length).toBeGreaterThan(0);
+  expect(JSON.stringify(infoAndAbove)).not.toContain(actorUri);
+};
 
 describe('addToInbox logging hygiene for Flag activities', () => {
   let routes: ActivityPubServerRoutes;
@@ -125,20 +137,30 @@ describe('addToInbox logging hygiene for Flag activities', () => {
     expect(logged, 'reporter actor URI must not be logged').not.toContain(REPORTER_ACTOR_URI);
   });
 
-  it('still logs the full body for a non-Flag activity', async () => {
-    // Guards against the redaction being applied indiscriminately: the body
-    // log is a federation debugging aid for every other activity type.
+  it('logs the body of a Follow at debug only', async () => {
+    // The body names the follower, so it stays a debugging aid: nothing at
+    // info or above may carry it.
     await post({
       '@context': 'https://www.w3.org/ns/activitystreams',
       type: 'Follow',
       id: 'https://remote.example.com/activities/follow-1',
-      actor: REPORTER_ACTOR_URI,
+      actor: FOLLOWER_ACTOR_URI,
       object: 'https://local.example.com/calendars/testuser',
     });
 
-    const logged = JSON.stringify(logCalls);
-    expect(logged).toContain('activityBody');
-    expect(logged).toContain(REPORTER_ACTOR_URI);
+    expectBodyAtDebugOnly(FOLLOWER_ACTOR_URI);
+  });
+
+  it('logs the body of an Undo that names its Follow by IRI at debug only', async () => {
+    await post({
+      '@context': 'https://www.w3.org/ns/activitystreams',
+      type: 'Undo',
+      id: 'https://remote.example.com/activities/undo-1',
+      actor: FOLLOWER_ACTOR_URI,
+      object: 'https://remote.example.com/activities/follow-1',
+    });
+
+    expectBodyAtDebugOnly(FOLLOWER_ACTOR_URI);
   });
 
   it('does not log the report text when a Flag is rejected as invalid', async () => {
@@ -217,19 +239,17 @@ describe('postToInbox logging hygiene for Flag activities', () => {
     expect(logged, 'reporter actor URI must not be logged').not.toContain(REPORTER_ACTOR_URI);
   });
 
-  it('still logs the full body for a non-Flag activity', async () => {
+  it('logs the body of a non-Flag activity at debug only', async () => {
     // Positive control: without this the Flag assertions above would pass even
     // if the user inbox stopped logging bodies altogether.
     await post({
       '@context': 'https://www.w3.org/ns/activitystreams',
       type: 'Follow',
       id: 'https://remote.example.com/activities/user-follow-1',
-      actor: REPORTER_ACTOR_URI,
+      actor: FOLLOWER_ACTOR_URI,
       object: 'https://local.example.com/users/alice',
     });
 
-    const logged = JSON.stringify(logCalls);
-    expect(logged).toContain('activityBody');
-    expect(logged).toContain(REPORTER_ACTOR_URI);
+    expectBodyAtDebugOnly(FOLLOWER_ACTOR_URI);
   });
 });
