@@ -16,8 +16,8 @@
  *     nextFiringCount, rootStillOurs, startDecision, resumePoint,
  *     formatBuildState, formatStallBlock, writeGuard, firingContext,
  *     applyFiring, parseLock, lockHeldBy,
- *     recordedPrExpectations, validateRecordedPr, prTextCheck, securityHold,
- *     validatePublishTarget
+ *     recordedPrExpectations, validateRecordedPr, nextLevelStart, prTextCheck,
+ *     securityHold, validatePublishTarget
  *   CLI helpers (injectable Runner): execRunner, readBeads, readOpenPrs,
  *     readBead, readChildren, readSelectionInputs, runPreflight,
  *     releaseLock, runGates, runSelect, runQueueGate, runDryRun,
@@ -1365,12 +1365,6 @@ export interface PrExpectation {
    * of the blocker the chain is stacked on, or null when it is stacked on none.
    */
   predecessor: string | null;
-  /**
-   * The maintainer may have merged it: a merged PR passes when nothing will
-   * stack on it unrestacked. True below the chain's top submitted level, or
-   * at every level of a chain recorded `next: done`.
-   */
-  mergeAllowed: boolean;
 }
 
 /**
@@ -1383,7 +1377,6 @@ export function recordedPrExpectations(state: BuildState, stackBases: Map<number
     pr: level.pr,
     branch: level.branch,
     predecessor: i === 0 ? stackBases.get(c.index) ?? null : c.levels[i - 1].branch,
-    mergeAllowed: c.next === 'done' || i < c.levels.length - 1,
   })));
 }
 
@@ -1436,9 +1429,9 @@ function prIdentity(view: unknown, pr: number, ghLogin: string): { ok: true; p: 
 
 /**
  * A recorded PR before any checkout, push or edit of it, over `gh pr view
- * --json` PR_VIEW_FIELDS: every field present, prIdentity, then open, or
- * merged where mergeAllowed (then `stack.ts sync` runs first); head on the
- * recorded branch; base on the trunk or the expected predecessor.
+ * --json` PR_VIEW_FIELDS: every field present, prIdentity, then open or, at
+ * any level, merged by the maintainer; head on the recorded branch; base on
+ * the trunk or the expected predecessor.
  */
 export function validateRecordedPr(
   pr: unknown,
@@ -1462,13 +1455,34 @@ export function validateRecordedPr(
   const identity = prIdentity(p, expected.pr, ghLogin);
   if (!identity.ok) return identity;
   const merged = p.state === 'MERGED';
-  if (!(p.state === 'OPEN' || (merged && expected.mergeAllowed))) {
-    return no(`state ${p.state}${merged ? ' on the chain\'s top submitted level' : ''}`);
-  }
+  if (p.state !== 'OPEN' && !merged) return no(`state ${p.state}`);
   if (p.headRefName !== expected.branch) return no(`head ${p.headRefName} is not ${expected.branch}`);
   const bases = expected.predecessor ? [TRUNK, expected.predecessor] : [TRUNK];
   if (!bases.includes(p.baseRefName as string)) return no(`base ${p.baseRefName} is not ${bases.join(' or ')}`);
   return { ok: true, merged };
+}
+
+/** A recorded PR's check: the result of validateRecordedPr, with its number. */
+export type PrReading = { pr: number; ok: true; merged: boolean } | { pr: number; ok: false; reason: string };
+
+/**
+ * Where a chain's next level starts, from its recorded levels and their
+ * checks: the top's branch while the top is open, or the fetched trunk once
+ * every level merged, because a merged branch is never built on. Null when no
+ * level is recorded (the chain is scheduled as usual) or one failed its check.
+ *
+ * A merged top above an open level has no right start point. GitHub merges a
+ * stacked PR together with every PR below it, so this is not expected.
+ */
+export function nextLevelStart(levels: BuildLevel[], prs: PrReading[]): { ok: true; start: string | null } | { ok: false; reason: string } {
+  const readings = levels.map(level => prs.find(p => p.pr === level.pr));
+  const merged = readings.map(r => (r?.ok ? r.merged : null));
+  if (levels.length === 0 || merged.includes(null)) return { ok: true, start: null };
+  const top = levels[levels.length - 1];
+  if (!merged[levels.length - 1]) return { ok: true, start: top.branch };
+  const open = levels.find((_, i) => !merged[i]);
+  if (open) return { ok: false, reason: `#${top.pr} merged above #${open.pr}, which is still open` };
+  return { ok: true, start: `origin/${TRUNK}` };
 }
 
 // =============================================================================
@@ -1995,11 +2009,17 @@ export function runWrite(runner: Runner, input: WriteInput, lock: Pick<LockStore
 export interface PrsValidation {
   ok: boolean;
   reading: string;
-  /** A recorded PR merged: run `stack.ts sync` before any checkout. */
+  /**
+   * A recorded PR merged: run `stack.ts sync` before any checkout, except for
+   * a chain whose recorded PRs all merged, which gets neither.
+   */
   sync_first: boolean;
-  prs: ({ pr: number; ok: true; merged: boolean } | { pr: number; ok: false; reason: string })[];
-  /** Each unfinished chain's `next` branch: on origin already means a cut between submit and the block write. */
-  next: { branch: string; ok: boolean; reading: string }[];
+  prs: PrReading[];
+  /**
+   * Each unfinished chain's `next` branch: on origin already means a cut
+   * between submit and the block write. `start` is its nextLevelStart.
+   */
+  next: { branch: string; ok: boolean; reading: string; start: string | null }[];
 }
 
 /**
@@ -2051,14 +2071,19 @@ export function runValidatePrs(runner: Runner, root: string, opts: { text?: bool
   const stackBases = recordedStackBases(parsed.state, plan);
 
   const fields = opts.text ? `${PR_VIEW_FIELDS},title,body` : PR_VIEW_FIELDS;
-  const prs = recordedPrExpectations(parsed.state, stackBases).map(expected => {
+  const prs = recordedPrExpectations(parsed.state, stackBases).map((expected): PrReading => {
     const view = attempt(() => readJson(runner, 'gh', ['pr', 'view', String(expected.pr), '--json', fields]));
     if (isFailure(view)) return { pr: expected.pr, ok: false as const, reason: `#${expected.pr}: ${view.error}` };
     const result = validateRecordedPr(view, expected, login.stdout);
     const text = result.ok && opts.text ? publishedTextCheck(view, expected.pr) : null;
     return { pr: expected.pr, ...(text && !text.ok ? text : result) };
   });
-  const next = parsed.state.chains.filter(c => c.next !== 'done').map(c => nextBranchAbsent(runner, c.next));
+  const next = parsed.state.chains.filter(c => c.next !== 'done').map(c => {
+    const absent = nextBranchAbsent(runner, c.next);
+    const from = nextLevelStart(c.levels, prs);
+    if (from.ok) return { ...absent, start: from.start };
+    return { ...absent, ok: false, reading: absent.ok ? from.reason : `${absent.reading}; ${from.reason}`, start: null };
+  });
   const bad = prs.filter(p => !p.ok).length + next.filter(n => !n.ok).length;
   return {
     ok: bad === 0,

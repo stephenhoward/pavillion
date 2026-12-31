@@ -172,7 +172,7 @@ Report the chain plan from `stack.ts plan`, enrichment status of each targeted b
 If a prior run was interrupted:
 1. Check which beads are already closed.
 2. Identify any in-progress beads (may need cleanup).
-3. Recover each chain's levels per [`bead-wave-orchestration`](../skills/bead-wave-orchestration/SKILL.md) "Resuming an interrupted run": a submitted level comes back with `gh stack checkout <pr-number>` (catching up with `stack.ts sync` first if a lower level merged); a level with no submitted PR is redone from its bead, except a stacked chain whose blocker is already submitted, which waits for that PR to merge.
+3. Recover each chain's levels per [`bead-wave-orchestration`](../skills/bead-wave-orchestration/SKILL.md) "Resuming an interrupted run": a submitted level comes back with `gh stack checkout <pr-number>` (catching up with `stack.ts sync` first if a lower level merged), except in a chain whose every submitted level has merged, which gets neither and goes on from `origin/main`; a level with no submitted PR is redone from its bead, except a stacked chain whose blocker is already submitted, which waits for that PR to merge.
 4. Re-run the Phase 2 enrichment gate on the remaining ready beads.
 5. Resume from the current wave state, reusing the standard Phase 3-6 flow.
 

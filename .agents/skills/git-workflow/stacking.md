@@ -181,7 +181,17 @@ branches are reconciled regardless.
 After merging, `gh stack sync --prune` remains the local catch-up step —
 fetches, reconciles the stack against trunk, and prunes local branches for
 merged PRs. Run it when resuming local work on a stack after one or more
-PRs merged. The `/restack` command wraps this.
+PRs merged, but not when every PR in the stack has merged. The `/restack`
+command wraps this.
+
+**A fully merged stack cannot be resumed; more work starts a new one** (read
+in the gh-stack 0.0.8 source, `checkout` and `add` also run). `gh stack
+checkout <pr>` checks nothing out and exits 1, `gh stack sync --prune` has
+nothing to catch up and exits 2 where the stack is not tracked locally, and
+`gh stack add <name>` prints a warning, creates **no branch** and exits 0.
+Start the next level with `gh stack init`, in a checkout that does not track
+the old stack: `init` refuses a branch name that a tracked stack still lists,
+even after the branch itself is deleted.
 
 ## Worktree mode: native gh-stack-in-worktrees (permanent decision)
 

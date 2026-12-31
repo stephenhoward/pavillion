@@ -165,14 +165,20 @@ last block, never the local checkout. On top of it:
 1. `validate-prs <root>` before any checkout, push or edit of a recorded
    PR. Exit 1 stalls the root (step `validate-prs`) and touches no PR. This
    includes a `next` branch already on origin: a cut between submit and the
-   block write. A recorded PR may be merged when nothing will stack on it
-   unrestacked: any level of a chain at `next: done` (a join stop waits
-   for exactly those merges), or a level below an unfinished chain's top.
-   A merged top of an unfinished chain stalls. `sync_first` means a
-   recorded PR merged: run `stack.ts sync` first.
+   block write. A recorded PR may be merged at any level; a closed one
+   stalls, and so does a merged top above an open level. `start` in each
+   `next` entry is where that chain's next level begins: the top's branch
+   while the top is open, `origin/main` once every recorded PR merged, or
+   null for a chain with no recorded level. `sync_first` means a recorded
+   PR merged: run `stack.ts sync` first, except for the chains item 2
+   leaves out.
 2. `gh stack checkout <pr>` on each chain's `top` PR, each chain in its own
-   checkout (`git-workflow/stacking.md` "Worktree mode"). A stacked
-   pair is the exception: it is one checkout, restored from the stacked
+   checkout (`git-workflow/stacking.md` "Worktree mode"). A chain whose
+   recorded PRs all merged gets neither checkout nor sync: `start` is
+   `origin/main` or, at `next: done`, each of its PRs is `merged` in
+   `prs`. Follow the wave skill's "A chain whose every submitted level has
+   merged"; its new head's `submit-check` takes `--base main`. A stacked
+   pair is one checkout for two chains, restored from the stacked
    chain's PR alone (the wave skill's "Resuming an interrupted run"). To
    find one, look for a `top` PR whose base is another chain's recorded
    branch (`gh pr view <pr> --json baseRefName`).
