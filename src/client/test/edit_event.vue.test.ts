@@ -1252,6 +1252,29 @@ describe('Language Management Wiring', () => {
     expect(dropContentSpy.calledWith('fr')).toBe(true);
   });
 
+  it('focuses the selected language tab after a language is removed', async () => {
+    const calendar = new Calendar('testId', 'testName');
+    calendar.addContent({ language: 'en', name: 'Test Calendar', description: '' });
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const { wrapper } = await mountedEditorOnRoute('/event', [calendar], {}, { attachTo: host });
+    currentWrapper = wrapper;
+
+    wrapper.findComponent({ name: 'LanguageTabSelector' }).vm.$emit('add-language');
+    await flushPromises();
+    wrapper.findComponent({ name: 'languagePicker' }).vm.$emit('select', 'fr');
+    await flushPromises();
+
+    const removeButton = wrapper.find('.event-fields .remove-translation-link');
+    (removeButton.element as HTMLElement).focus();
+    await removeButton.trigger('click');
+    await flushPromises();
+
+    expect(document.activeElement).toBe(wrapper.find('.language-tab[aria-selected="true"]').element);
+    host.remove();
+  });
+
   it('ties the selected language tab to the content panel, also after switching language', async () => {
     const calendar = new Calendar('testId', 'testName');
     calendar.addContent({ language: 'en', name: 'Test Calendar', description: '' });

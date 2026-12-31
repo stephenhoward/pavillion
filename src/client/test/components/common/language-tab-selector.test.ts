@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { mount, VueWrapper } from '@vue/test-utils';
+import { flushPromises, mount, VueWrapper } from '@vue/test-utils';
 import { ref } from 'vue';
 import LanguageTabSelector from '@/client/components/common/language-tab-selector.vue';
 
@@ -10,7 +10,7 @@ import LanguageTabSelector from '@/client/components/common/language-tab-selecto
  * - aria-controls on active tab points to a valid panel ID
  * - panelId/tabId helpers are exposed via defineExpose
  * - Roving tabindex: active tab has tabindex=0, others have tabindex=-1
- * - Arrow key navigation moves focus between tabs
+ * - Arrow key navigation moves selection and focus between tabs
  * - Home/End keys jump to first/last tab
  * - erroredTabs prop marks tabs with error styling and accessible labels
  */
@@ -67,18 +67,16 @@ function createWrapper(props: Record<string, unknown> = {}) {
 
 describe('LanguageTabSelector', () => {
   describe('ARIA contract', () => {
-    it('should set aria-controls on each tab button with uid-prefixed panel ID', () => {
+    it('should set aria-controls on the selected tab only', async () => {
       const wrapper = createWrapper();
-      const tabs = wrapper.findAll('[role="tab"]');
+      const controls = () => wrapper.findAll('[role="tab"]').map(t => t.attributes('aria-controls'));
+      const vm = wrapper.vm as unknown as { panelId: (lang: string) => string };
 
-      expect(tabs).toHaveLength(3);
+      expect(controls()).toEqual([vm.panelId('en'), undefined, undefined]);
 
-      // Each tab's aria-controls should match the pattern uid-lang-panel
-      for (const tab of tabs) {
-        const controls = tab.attributes('aria-controls');
-        expect(controls).toBeDefined();
-        expect(controls).toMatch(/-panel$/);
-      }
+      await wrapper.setProps({ modelValue: 'fr' });
+
+      expect(controls()).toEqual([undefined, undefined, vm.panelId('fr')]);
     });
 
     it('should set unique IDs on tab buttons matching uid-lang-tab pattern', () => {
@@ -178,6 +176,58 @@ describe('LanguageTabSelector', () => {
       const emitted = wrapper.emitted('update:modelValue');
       expect(emitted).toBeTruthy();
       expect(emitted![emitted!.length - 1]).toEqual(['fr']);
+    });
+  });
+
+  describe('focus after a key press', () => {
+    // The parent owns modelValue; this one accepts every update.
+    const createControlled = (modelValue: string) => {
+      const wrapper: VueWrapper = createWrapper({
+        modelValue,
+        'onUpdate:modelValue': (lang: string) => wrapper.setProps({ modelValue: lang }),
+      });
+      return wrapper;
+    };
+
+    const tabFor = (wrapper: VueWrapper, lang: string) =>
+      wrapper.findAll('[role="tab"]')[LANGUAGES.indexOf(lang)].element as HTMLElement;
+
+    const press = async (wrapper: VueWrapper, from: string, key: string) => {
+      tabFor(wrapper, from).focus();
+      await wrapper.findAll('[role="tab"]')[LANGUAGES.indexOf(from)].trigger('keydown', { key });
+      await flushPromises();
+    };
+
+    it.each([
+      ['ArrowRight', 'en', 'es'],
+      ['ArrowLeft', 'en', 'fr'],
+      ['Home', 'fr', 'en'],
+      ['End', 'en', 'fr'],
+    ])('should move focus to the newly selected tab on %s', async (key, from, to) => {
+      const wrapper = createControlled(from);
+
+      await press(wrapper, from, key);
+
+      expect(document.activeElement).toBe(tabFor(wrapper, to));
+    });
+
+    it('should keep focus on the selected tab when the parent refuses the change', async () => {
+      const wrapper = createWrapper({ modelValue: 'en' });
+
+      await press(wrapper, 'en', 'ArrowRight');
+
+      expect(wrapper.emitted('update:modelValue')).toEqual([['es']]);
+      expect(document.activeElement).toBe(tabFor(wrapper, 'en'));
+    });
+
+    it('should not move focus on pointer selection', async () => {
+      const wrapper = createControlled('en');
+      tabFor(wrapper, 'en').focus();
+
+      await wrapper.findAll('[role="tab"]')[1].trigger('click');
+      await flushPromises();
+
+      expect(document.activeElement).toBe(tabFor(wrapper, 'en'));
     });
   });
 

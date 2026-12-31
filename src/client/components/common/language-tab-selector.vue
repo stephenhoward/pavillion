@@ -6,7 +6,7 @@
  * Replaces the dropdown language selector with horizontal tab chips.
  */
 
-import { useId } from 'vue';
+import { nextTick, useId } from 'vue';
 import { Plus } from 'lucide-vue-next';
 import { languageDisplayName } from '@/common/i18n/language-names';
 import { useTranslation } from 'i18next-vue';
@@ -47,7 +47,7 @@ const addLanguage = () => {
   emit('add-language');
 };
 
-const onTabKeydown = (event: KeyboardEvent) => {
+const onTabKeydown = async (event: KeyboardEvent) => {
   const langs = props.languages;
   if (langs.length === 0) return;
   const currentIdx = langs.indexOf(props.modelValue);
@@ -71,6 +71,9 @@ const onTabKeydown = (event: KeyboardEvent) => {
   event.preventDefault();
   if (langs[nextIdx] !== props.modelValue) {
     emit('update:modelValue', langs[nextIdx]);
+    // Follow whichever tab the parent leaves selected; it may refuse the change.
+    await nextTick();
+    document.getElementById(tabId(props.modelValue))?.focus();
   }
 };
 
@@ -93,7 +96,7 @@ defineExpose({ panelId, tabId });
         role="tab"
         :id="tabId(lang)"
         :aria-selected="lang === modelValue ? 'true' : 'false'"
-        :aria-controls="panelId(lang)"
+        :aria-controls="lang === modelValue ? panelId(lang) : undefined"
         :tabindex="lang === modelValue ? 0 : -1"
         class="language-tab"
         :class="{ 'has-error': erroredTabs.includes(lang) }"

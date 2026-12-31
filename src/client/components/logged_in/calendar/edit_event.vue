@@ -1328,11 +1328,22 @@ const {
 } = useLanguageManagement({
   onLanguageRemoved: (language) => {
     editorState.event?.dropContent(language);
+    focusCurrentLanguageTab();
   },
 });
 
 // Names the content panel after its language tab
 const contentLangTabs = ref(null);
+
+/**
+ * Moves focus to the selected language tab. Removing a language takes its tab,
+ * and possibly the Remove link, off the page; without this focus falls to body.
+ */
+const focusCurrentLanguageTab = async () => {
+  await nextTick();
+  const tabId = contentLangTabs.value?.tabId(currentLanguage.value);
+  if (tabId) document.getElementById(tabId)?.focus();
+};
 
 // Error container and sticky header refs for revealing errors
 const errorContainer = ref(null);
