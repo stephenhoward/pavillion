@@ -23,8 +23,7 @@ An editor can do almost everything an owner can do *to the calendar's content*. 
 
 What an editor *cannot* do — these stay with the owner:
 
-- Change the calendar's settings: default date range, default event image, identity fields
-- Change the calendar's URL handle or display name
+- Change the calendar's settings: name, description, default date range, default event image
 - Invite or remove other editors
 - Cancel or resend pending invitations
 - Start or change a funding plan, including which calendars it covers
