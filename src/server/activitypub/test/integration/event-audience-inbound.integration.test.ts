@@ -19,17 +19,23 @@ import dns from 'dns';
 import { mockDnsLookup, PUBLIC_IP } from '@/server/activitypub/test/helper/pinned-dns';
 
 import { Account } from '@/common/model/account';
+import { Calendar } from '@/common/model/calendar';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 import { waitFor } from '@/server/common/test/helpers/emit-and-settle';
 import { createFollowingRelationship } from '@/server/common/test/helpers/database';
 import AccountService from '@/server/accounts/service/account';
 import { EventEntity } from '@/server/calendar/entity/event';
-import { ActivityPubInboxMessageEntity } from '@/server/activitypub/entity/activitypub';
+import {
+  ActivityPubInboxMessageEntity,
+  ActivityPubOutboxMessageEntity,
+  SharedEventEntity,
+} from '@/server/activitypub/entity/activitypub';
 import CalendarInterface from '@/server/calendar/interface';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
 import ProcessInboxService from '@/server/activitypub/service/inbox';
 import CreateActivity from '@/server/activitypub/model/action/create';
+import UpdateActivity from '@/server/activitypub/model/action/update';
 
 // Private members these tests stub; a rename fails under `tsc` instead of at runtime.
 type InboxInternals = {
@@ -89,7 +95,7 @@ beforeEach(() => {
   mockDnsLookup(vi.mocked(dns.lookup), [PUBLIC_IP]);
 });
 
-describe('ActivityPub inbox: stored audience of a new remote event', () => {
+describe('ActivityPub inbox: stored audience of a remote event', () => {
   let env: TestEnvironment;
   let account: Account;
   let calendarInterface: CalendarInterface;
@@ -116,6 +122,24 @@ describe('ActivityPub inbox: stored audience of a new remote event', () => {
       await env.cleanup();
     }
   });
+
+  /** Posts a signed activity to the calendar's inbox and waits until it is processed. */
+  async function postToInbox(
+    follower: Calendar, remoteCalendar: string, activity: Record<string, unknown> & { id: string },
+  ): Promise<void> {
+    const response = await env.signedPost(
+      `/calendars/${follower.urlName}/inbox`,
+      env.fakeRemoteAuth(REMOTE_DOMAIN, remoteCalendar),
+      { '@context': 'https://www.w3.org/ns/activitystreams', ...activity },
+    );
+    expect(response.status, 'inbox accepted the delivery').toBe(200);
+
+    const inboxRow = await waitFor(async () => {
+      const row = await ActivityPubInboxMessageEntity.findByPk(activity.id);
+      return row?.processed_status ? row : null;
+    });
+    expect(inboxRow.processed_status, 'inbox message processed').toBe('ok');
+  }
 
   /** Delivers one signed activity about a new event and returns the stored row. */
   async function deliver(type: 'Create' | 'Announce', testCase: AudienceCase): Promise<EventEntity> {
@@ -150,24 +174,13 @@ describe('ActivityPub inbox: stored audience of a new remote event', () => {
     // store it.
     getStub.withArgs(eventUrl).resolves({ status: 200, data: event });
 
-    const response = await env.signedPost(
-      `/calendars/${follower.urlName}/inbox`,
-      env.fakeRemoteAuth(REMOTE_DOMAIN, remoteCalendar),
-      {
-        '@context': 'https://www.w3.org/ns/activitystreams',
-        id: activityId,
-        type,
-        actor: actorUri,
-        ...envelope(followersUrl),
-        object: type === 'Create' ? event : eventUrl,
-      });
-    expect(response.status, 'inbox accepted the delivery').toBe(200);
-
-    const inboxRow = await waitFor(async () => {
-      const row = await ActivityPubInboxMessageEntity.findByPk(activityId);
-      return row?.processed_status ? row : null;
+    await postToInbox(follower, remoteCalendar, {
+      id: activityId,
+      type,
+      actor: actorUri,
+      ...envelope(followersUrl),
+      object: type === 'Create' ? event : eventUrl,
     });
-    expect(inboxRow.processed_status, 'inbox message processed').toBe('ok');
 
     const stored = await EventEntity.findOne({ where: { event_source_url: eventUrl } });
     expect(stored, 'event stored').not.toBeNull();
@@ -216,5 +229,162 @@ describe('ActivityPub inbox: stored audience of a new remote event', () => {
     // Only a Person actor's event belongs to the receiving calendar.
     expect(stored!.calendar_id, 'stored as a remote editor\'s event').toBe(calendar.id);
     expect(stored!.audience).toBe(expected);
+  });
+
+  describe('Update', () => {
+    const OTHER_ORIGIN = 'https://other.example';
+    const ORIGIN = `https://${REMOTE_DOMAIN}`;
+
+    interface KnownEvent {
+      follower: Calendar;
+      remoteCalendar: string;
+      eventUrl: string;
+      ownerUri: string;
+      eventId: string;
+    }
+
+    /** Stores the owner's event by a signed Create. */
+    async function knownEvent(key: string, audience: 'open' | 'not_open'): Promise<KnownEvent> {
+      const addressing = audience === 'open' ? publicTo : quiet;
+      const stored = await deliver('Create', {
+        name: key, key, envelope: addressing, object: addressing, expected: audience,
+        extra: audience === 'open' ? {} : label('not_open'),
+      });
+      expect(stored.audience, 'audience before the Update').toBe(audience);
+      const remoteCalendar = `source${key}`;
+      return {
+        follower: (await calendarInterface.getCalendarByName(`follower${key}`))!,
+        remoteCalendar,
+        eventUrl: stored.event_source_url,
+        ownerUri: `${ORIGIN}/calendars/${remoteCalendar}`,
+        eventId: stored.id,
+      };
+    }
+
+    function updateOf(
+      known: KnownEvent,
+      addressing: (followersUrl: string) => Addressing,
+      extra: Record<string, unknown> = {},
+      actor = known.ownerUri,
+    ) {
+      const addressed = addressing(`${actor}/followers`);
+      return {
+        id: `${known.eventUrl}/updates/1`,
+        type: 'Update',
+        actor,
+        ...addressed,
+        object: {
+          id: known.eventUrl,
+          type: 'Event',
+          attributedTo: known.ownerUri,
+          ...addressed,
+          content: { en: { name: 'Renamed', description: 'x' } },
+          ...extra,
+        },
+      };
+    }
+
+    async function storedAudience(known: KnownEvent): Promise<string> {
+      return (await EventEntity.findByPk(known.eventId))!.audience;
+    }
+
+    async function storedName(known: KnownEvent): Promise<string> {
+      return (await calendarInterface.getEventById(known.eventId)).content('en').name;
+    }
+
+    it('stores the owner\'s change to not open, keeping the share and writing no Undo', async () => {
+      const known = await knownEvent('uclose', 'open');
+      await SharedEventEntity.create({
+        id: `${known.eventUrl}/share`, event_id: known.eventId, calendar_id: known.follower.id,
+      });
+
+      await postToInbox(known.follower, known.remoteCalendar, updateOf(known, quiet, label('not_open')));
+
+      expect(await storedAudience(known)).toBe('not_open');
+      expect(await SharedEventEntity.count({
+        where: { event_id: known.eventId, calendar_id: known.follower.id },
+      })).toBe(1);
+      // The repost's Update(Note) is the only activity, addressed by the new value.
+      const outbox = await ActivityPubOutboxMessageEntity.findAll({ where: { calendar_id: known.follower.id } });
+      expect(outbox.map(row => row.type)).toEqual(['Update']);
+      const note = outbox[0].message as Record<string, any>;
+      expect(note.object.type).toBe('Note');
+      expect(note.to).not.toContain(AS_PUBLIC);
+      expect(note.cc).toContain(AS_PUBLIC);
+    });
+
+    it('stores the event as open when the owner drops the label and addresses it publicly', async () => {
+      const known = await knownEvent('ureopen', 'not_open');
+
+      await postToInbox(known.follower, known.remoteCalendar, updateOf(known, publicTo));
+
+      expect(await storedAudience(known)).toBe('open');
+    });
+
+    it('stores the owner\'s change to not open when only the addressing says so', async () => {
+      const known = await knownEvent('uquiet', 'open');
+
+      await postToInbox(known.follower, known.remoteCalendar, updateOf(known, quiet));
+
+      expect(await storedAudience(known)).toBe('not_open');
+    });
+
+    it.each([
+      { name: 'another verified origin', key: 'uother', authOrigin: OTHER_ORIGIN, before: 'open' },
+      { name: 'no verified origin', key: 'unull', authOrigin: null, before: 'open' },
+      { name: 'another verified origin', key: 'uotherno', authOrigin: OTHER_ORIGIN, before: 'not_open' },
+      { name: 'no verified origin', key: 'unullno', authOrigin: null, before: 'not_open' },
+    ] as const)('applies the content but leaves $before stored given $name', async ({ key, authOrigin, before }) => {
+      const known = await knownEvent(key, before);
+      const update = before === 'open' ? updateOf(known, quiet, label('not_open')) : updateOf(known, publicTo);
+
+      await inboxService.processUpdateEvent(known.follower, UpdateActivity.fromObject(update)!, { authOrigin });
+
+      expect(await storedName(known)).toBe('Renamed');
+      expect(await storedAudience(known)).toBe(before);
+    });
+
+    it('leaves the audience alone given another calendar on the owner\'s instance', async () => {
+      const known = await knownEvent('usibling', 'open');
+      const update = updateOf(known, quiet, label('not_open'), `${ORIGIN}/calendars/sibling`);
+
+      const result = await inboxService.processUpdateEvent(
+        known.follower, UpdateActivity.fromObject(update)!, { authOrigin: ORIGIN },
+      );
+
+      expect(result).toBeNull();
+      expect(await storedAudience(known)).toBe('open');
+    });
+
+    // The editor's own instance is the verified origin and is named by both id
+    // and attributedTo, so the origin check alone would let the value through.
+    it.each([
+      { key: 'ueditor', before: 'open', addressing: quiet, extra: label('not_open'), audience: 'not_open' },
+      { key: 'ueditorno', before: 'not_open', addressing: publicTo, extra: {}, audience: 'open' },
+    ] as const)('applies a remote editor\'s content but leaves $before stored', async ({ key, before, addressing, extra, audience }) => {
+      const editorOrigin = 'https://editor.example';
+      const editorUri = `${editorOrigin}/users/alice`;
+      const calendar = await calendarInterface.createCalendar(account, `edited${key}`);
+      sandbox.stub(inboxInternals(inboxService), 'isAuthorizedRemoteEditor').resolves(true);
+      const send = (addressed: Addressing) => ({
+        actor: editorUri,
+        ...addressed,
+        object: { type: 'Event', id: `${editorOrigin}/events/${key}`, attributedTo: editorUri, name: 'Edited', ...addressed },
+      });
+      const followersUrl = `${editorUri}/followers`;
+      const created = await inboxService.processCreateEvent(
+        calendar, CreateActivity.fromObject(send((before === 'open' ? publicTo : quiet)(followersUrl)))!, { authOrigin: editorOrigin },
+      );
+      expect((await EventEntity.findByPk(created!.id))!.audience, 'audience before the Update').toBe(before);
+
+      const update = send(addressing(followersUrl));
+      await inboxService.processUpdateEvent(calendar, UpdateActivity.fromObject({
+        ...update,
+        object: { ...update.object, ...extra, eventParams: { audience, content: { en: { name: 'Renamed' } } } },
+      })!, { authOrigin: editorOrigin });
+
+      expect((await calendarInterface.getEventById(created!.id)).content('en').name).toBe('Renamed');
+      expect((await EventEntity.findByPk(created!.id))!.audience).toBe(before);
+    });
   });
 });

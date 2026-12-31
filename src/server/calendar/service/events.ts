@@ -1969,6 +1969,12 @@ class EventService {
         lockedEntity.status = eventParams.status;
       }
 
+      // Likewise present only when the event's own calendar sent it. The
+      // returned event's audience picks how a repost's Update is addressed.
+      if (isEventAudience(eventParams.audience)) {
+        lockedEntity.audience = eventParams.audience;
+      }
+
       const event = lockedEntity.toModel();
 
       // Update content translations. Peer language keys are folded to bare
