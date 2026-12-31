@@ -27,6 +27,7 @@ import { FollowingCalendarEntity, SharedEventEntity, RepostDismissalEntity } fro
 import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
 import { EventCategoryAssignmentEntity } from '@/server/calendar/entity/event_category_assignment';
 import { Calendar, CalendarContent } from '@/common/model/calendar';
+import { CalendarEvent } from '@/common/model/events';
 import { EventEmitter } from 'events';
 import CalendarInterface from '@/server/calendar/interface';
 import CreateActivity from '@/server/activitypub/model/action/create';
@@ -141,10 +142,9 @@ describe('ProcessInboxService - auto-repost category assignment', () => {
       auto_posted: true,
     } as any);
 
-    // Stub calendarInterface.getEventById to avoid real DB lookup after auto-repost.
-    // checkAndPerformAutoRepost fetches the event to emit the repost event, but
-    // these unit tests do not create real EventEntity records.
-    sandbox.stub(calendarInterface, 'getEventById').resolves(null as any);
+    // checkAndPerformAutoRepost skips an event it cannot read, and these unit
+    // tests do not create real EventEntity records.
+    sandbox.stub(calendarInterface, 'getEventById').resolves(new CalendarEvent(localEventId, null));
   }
 
   describe('category assignment when mappings exist', () => {
@@ -369,10 +369,9 @@ describe('ProcessInboxService - auto-repost category assignment', () => {
       // Category mapping throws
       sandbox.stub(CategoryMappingService.prototype, 'applyMappings').rejects(new Error('mapping failure'));
 
-      // Stub getEventById to avoid real DB lookup: no real EventEntity is created
-      // in this unit test, but checkAndPerformAutoRepost calls getEventById to
-      // emit activitypub:event:reposted after the auto-repost.
-      sandbox.stub(calendarInterface, 'getEventById').resolves(null as any);
+      // checkAndPerformAutoRepost skips an event it cannot read, and this unit
+      // test does not create a real EventEntity record.
+      sandbox.stub(calendarInterface, 'getEventById').resolves(new CalendarEvent(localEventId, null));
 
       const eventObject = {
         id: eventApId,

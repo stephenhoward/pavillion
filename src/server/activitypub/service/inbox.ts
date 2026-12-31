@@ -1196,10 +1196,8 @@ class ProcessInboxService {
       //   - A peer delivers one Create to each local follower's inbox, each
       //     with its own ap_inbox row (DEC-013); the first ingests the event
       //     and every later follower arrives here.
-      // checkAndPerformAutoRepost holds every guard — follow and policy,
-      // an inbound event addressed to as:Public in neither to nor cc,
-      // attribution to this actor, dismissal, an existing share, an ended
-      // event — so a genuine re-delivery to the same calendar is a no-op.
+      // checkAndPerformAutoRepost holds every guard (listed in DEC-014 rule 2),
+      // so a genuine re-delivery to the same calendar is a no-op.
       // isOriginal is true because a Create is always authored by its actor
       // (matches the trailing call below).
       // The embedded Event's and the Create envelope's own addressing decide.
@@ -1484,20 +1482,39 @@ class ProcessInboxService {
     // auto-reposted. A follow's backfill or same-instance catch-up delivers
     // the source's history, and reposting it would re-federate past events to
     // this calendar's followers. Keyed on the event's own end time, never on
-    // how the activity arrived (DEC-013).
-    const event = await this.calendarInterface.getEventById(eventObject.event_id);
-    if (event && this.calendarInterface.hasEventEnded(event)) {
+    // how the activity arrived (DEC-013). An event that cannot be read is
+    // skipped, since neither this guard nor the next can be decided for it.
+    let event: CalendarEvent | null = null;
+    try {
+      event = await this.calendarInterface.getEventById(eventObject.event_id);
+    }
+    catch (error) {
+      if (!(error instanceof EventNotFoundError)) {
+        throw error;
+      }
+    }
+    if (!event) {
+      logger.info({ event_id: eventObject.event_id }, '[AUTO-REPOST] Skip: event not readable');
+      return;
+    }
+    if (this.calendarInterface.hasEventEnded(event)) {
       logger.info({ event_id: eventObject.event_id }, '[AUTO-REPOST] Skip: event has ended');
+      return;
+    }
+
+    // AUDIENCE GUARD: a not-open event is reposted only when this follow takes
+    // those (DEC-026). Reads the stored event, never the activity, and records
+    // nothing, so a later delivery is decided afresh.
+    if (event.audience === 'not_open' && !follow.auto_repost_not_open) {
+      logger.info({ event_id: eventObject.event_id }, '[AUTO-REPOST] Skip: not open to the public');
       return;
     }
     logger.info('Creating SharedEventEntity and adding to outbox...');
 
-    // Create SharedEventEntity with auto_posted: true. With no event to read
-    // the audience from, the Announce is addressed quietly: if the event is not
-    // open, public addressing would reach further than its owner chose.
+    // Create SharedEventEntity with auto_posted: true
     const followersUrl = ActivityPubActor.followersUrl(calendar);
     const announceActivity = new AnnounceActivity(localActorUrl, eventApId)
-      .addressForAudience(followersUrl, event?.audience ?? 'not_open');
+      .addressForAudience(followersUrl, event.audience);
     await SharedEventEntity.create({
       id: announceActivity.id,
       event_id: eventObject.event_id,  // Use local event UUID, not AP URL
@@ -1517,13 +1534,11 @@ class ProcessInboxService {
     // Both emissions live below the DEC-008 dismissal gate above, so a
     // dismissed event suppresses both Announce(Event) and Create(Note)
     // together.
-    if (event) {
-      const noteActivity = new CreateActivity(
-        localActorUrl,
-        new NoteObject(calendar, event, { urlOverride: eventApId }),
-      ).addressForAudience(followersUrl, event.audience);
-      await addToOutbox(this.eventBus, calendar, noteActivity);
-    }
+    const noteActivity = new CreateActivity(
+      localActorUrl,
+      new NoteObject(calendar, event, { urlOverride: eventApId }),
+    ).addressForAudience(followersUrl, event.audience);
+    await addToOutbox(this.eventBus, calendar, noteActivity);
 
     // Apply category mappings from stored AP payload (failure-safe)
     // remoteCalendar.id is the CalendarActorEntity UUID used as the source actor key
@@ -1552,7 +1567,7 @@ class ProcessInboxService {
     // The paired Note Update/Delete propagation for locally-owned events lives
     // in the outbox event handlers (handleEventUpdated/handleEventDeleted) and
     // is covered by sibling pv-l35p.2.
-    if (event && event.calendarId !== null) {
+    if (event.calendarId !== null) {
       const repostedPayload: ActivityPubEventRepostedPayload = {
         eventId: event.id,
         calendarId: event.calendarId,

@@ -22,6 +22,7 @@ import { v4 as uuidv4 } from 'uuid';
 
 import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
+import { CalendarEvent } from '@/common/model/events';
 import CalendarInterface from '@/server/calendar/interface';
 import AccountsInterface from '@/server/accounts/interface';
 import ConfigurationInterface from '@/server/configuration/interface';
@@ -79,6 +80,10 @@ describe('Auto-Repost Integration Tests', () => {
 
   beforeEach(() => {
     sandbox = sinon.createSandbox();
+    // These tests store no real EventEntity, and checkAndPerformAutoRepost skips
+    // an event it cannot read. Every test needs a readable one, or a negative
+    // test would pass on that skip instead of the guard it names.
+    sandbox.stub(calendarInterface, 'getEventById').callsFake(async id => new CalendarEvent(id, null));
   });
 
   afterEach(() => {
@@ -103,11 +108,6 @@ describe('Auto-Repost Integration Tests', () => {
 
       // Stub actorOwnsObject to avoid remote fetch
       sandbox.stub(inboxService, 'actorOwnsObject').resolves(true);
-
-      // Stub getEventById to avoid real DB lookup: addRemoteEvent is stubbed so no
-      // real EventEntity is created, but checkAndPerformAutoRepost now calls
-      // getEventById to emit activitypub:event:reposted. Return null to skip the emission.
-      sandbox.stub(calendarInterface, 'getEventById').resolves(null as any);
 
       // Build CreateActivity from Calendar B - use proper ActivityPub Event object structure
       const eventObject = {
@@ -186,11 +186,6 @@ describe('Auto-Repost Integration Tests', () => {
         calendarId: null,
       } as any);
 
-      // Stub getEventById to avoid EventNotFoundError (addRemoteEvent is stubbed
-      // so no real EventEntity exists, but processShareEvent calls getEventById
-      // to emit repost notifications)
-      sandbox.stub(calendarInterface, 'getEventById').resolves(null as any);
-
       // Build AnnounceActivity from Calendar B sharing Calendar C's event
       const announceActivity = new AnnounceActivity(
         calendarBActorUri,
@@ -263,9 +258,12 @@ describe('Auto-Repost Integration Tests', () => {
       await inboxService['processCreateEvent'](calendarA, createActivity);
 
       // Assert: No SharedEventEntity created
+      // processCreateEvent mints the event id, so read it from the stored row.
+      const storedObject = await EventObjectEntity.findOne({ where: { ap_id: eventApId } });
+      expect(storedObject).not.toBeNull();
       const sharedEvent = await SharedEventEntity.findOne({
         where: {
-          event_id: eventId,  // Query by local UUID, not AP URL
+          event_id: storedObject!.event_id,
           calendar_id: calendarA.id,
         },
       });
@@ -290,12 +288,11 @@ describe('Auto-Repost Integration Tests', () => {
 
   describe('Test 4: No auto-repost for person actor Creates', () => {
     it('should not trigger auto-repost when Create is from a Person actor', async () => {
-      // Setup: Follow Calendar B with auto_repost_originals=true
-      const calendarBActorUri = 'https://remote.example.com/calendars/calendarb4';
-      await createFollowingRelationship(calendarA.id, calendarBActorUri, true, false);
-
-      // Create a Person actor (remote editor)
+      // A Person actor (remote editor) that is also followed with
+      // auto_repost_originals=true and authors the event, so that no later
+      // guard (follow, policy, attribution) can stop the repost instead.
       const personActorUri = 'https://remote.example.com/users/editor1';
+      await createFollowingRelationship(calendarA.id, personActorUri, true, false);
       await UserActorEntity.create({
         id: uuidv4(),
         actor_type: 'remote',
@@ -324,7 +321,7 @@ describe('Auto-Repost Integration Tests', () => {
       const eventObject = {
         id: eventApId,
         type: 'Event',
-        attributedTo: calendarBActorUri,
+        attributedTo: personActorUri,
         to: [AS_PUBLIC],
         name: 'Test Event',
       };
@@ -332,14 +329,15 @@ describe('Auto-Repost Integration Tests', () => {
       const createActivity = new CreateActivity(personActorUri, eventObject);
 
       // Process the Create activity
-      // Note: This goes through processCreateEvent which calls checkAndPerformAutoRepost
-      // The sourceActorUri passed to checkAndPerformAutoRepost is the person actor URI
       await inboxService['processCreateEvent'](calendarA, createActivity);
 
-      // Assert: No auto-repost because sourceActorUri (person) != attributed_to (calendar)
+      // Assert: processCreateEvent never runs auto-repost for a Person actor
+      // processCreateEvent mints the event id, so read it from the stored row.
+      const storedObject = await EventObjectEntity.findOne({ where: { ap_id: eventApId } });
+      expect(storedObject).not.toBeNull();
       const sharedEvent = await SharedEventEntity.findOne({
         where: {
-          event_id: eventId,  // Query by local UUID, not AP URL
+          event_id: storedObject!.event_id,
           calendar_id: calendarA.id,
         },
       });
@@ -427,7 +425,7 @@ describe('Auto-Repost Integration Tests', () => {
     it('should not create duplicate SharedEventEntity if one already exists', async () => {
       // Setup: Follow Calendar B WITHOUT auto-repost (to prevent auto-repost during initial setup)
       const calendarBActorUri = 'https://remote.example.com/calendars/calendarb6';
-      await createFollowingRelationship(calendarA.id, calendarBActorUri, false, false);
+      const { following } = await createFollowingRelationship(calendarA.id, calendarBActorUri, false, false);
 
       // Prepare event data
       const eventApId = 'https://remote.example.com/events/event6';
@@ -460,6 +458,9 @@ describe('Auto-Repost Integration Tests', () => {
 
       // Create existing SharedEventEntity BEFORE second processing attempt
       await createSharedEvent(eventObjectTest6!.event_id, calendarA.id, true);
+
+      // Turn auto-repost on, so that only the duplicate check can stop the second attempt
+      await following.update({ auto_repost_originals: true });
 
       // Now stub for the duplicate attempt
       initialStub.onSecondCall().resolves({
@@ -545,11 +546,6 @@ describe('Auto-Repost Integration Tests', () => {
         id: eventId,
         calendarId: null,
       } as any);
-
-      // Stub getEventById to avoid real DB lookup: addRemoteEvent is stubbed so no
-      // real EventEntity is created, but checkAndPerformAutoRepost now calls
-      // getEventById to emit activitypub:event:reposted. Return null to skip the emission.
-      sandbox.stub(calendarInterface, 'getEventById').resolves(null as any);
 
       // Build AnnounceActivity from Calendar B sharing an event from Calendar C
       const announceActivity = new AnnounceActivity(
