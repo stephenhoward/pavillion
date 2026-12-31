@@ -289,7 +289,10 @@ a lead, not a verdict:
 
 - the hit covers the candidate's change: list the candidate under **"spec in
   flight"**, naming the hit and its label (a fix-tier bead goes under **"needs
-  your decision"** instead);
+  your decision"** instead). In a run that dispatches (never `--triage-only`),
+  also append `Planned work overlap: covered by <hit>` to the candidate's
+  notes with `bd update <id> --append-notes`, unless its notes already name
+  that hit. Do not tag it `needs-human`: the spec pipeline owns the work;
 - the hit covers part of it, or changes the same code another way: **"needs
   your decision"**, naming the hit;
 - the hit only works nearby: keep the candidate.
@@ -331,6 +334,19 @@ on Sonnet (Agent tool `model: "sonnet"`; see "Model rule" below).
 
 Render the lightweight-implementer prompt below for each bead, substituting the
 bead id and a one-paragraph scope summary drawn from the bead.
+
+**Conflict found after shipping (every tier).** An implementer or reviewer may
+find, after the pull request is open, that it overlaps planned work. The pull
+request stays ready. Write a **needs-decision** line naming the PR and the
+matching bead, and append the same to the shipped bead's notes. Write it as
+`PR #<n>`, never `PR: <url>`: Phase 0b settles the last `PR:` URL in the notes.
+The bead stays `in_progress`, so Phase 0b still settles it. The sweep never
+runs `gh pr ready --undo` and never opens a draft (see "No draft PRs" in
+[`pull-requests.md`](../skills/git-workflow/pull-requests.md), and
+`stackSubmit` in `.agents/skills/bead-branch-and-pr/scripts/lib/stack.ts`). In
+the case behind this rule (PR #1577, 2026-12-19) the sweep converted the PR to
+draft, and the maintainer marked it ready and adopted it as the first step of
+the planned work.
 
 After all Tier A beads resolve, if `--include-b` (or `--scheduled`) was
 passed, repeat Phase 2 + Phase 3 for the Tier B set, with three additions:
@@ -404,7 +420,8 @@ those two:
   `needs-human`-class blockers, tag the bead so a future run skips it:
   `bd update <id> --labels needs-human` (and a `--notes` explaining why). Never
   tag a `route:fix` bead here; only Phase 0b does. Fix-route roots in progress
-  outside the sweep are listed here too.
+  outside the sweep are listed here too, as is every conflict found after
+  shipping (PR number and matching bead).
 - **Spec in flight** list: every bead Phase 2 dropped for a `spec:*` label on
   itself or its parent, with the matching label. Also every
   candidate dropped as a duplicate of a spec-tree bead, with that bead. No
@@ -518,6 +535,8 @@ incrementally so a run cut off mid-sweep still leaves a record of what it did:
    - a **needs-decision** line (with the reason) as Phase 1 or Phase 2 drops
      the bead, and a **spec in flight** line (with the matching label or bead)
      as Phase 2 does;
+   - a **needs-decision** line naming the PR and the matching bead when a
+     conflict is found after shipping;
    - a **deferred (fix-route cap)**, **deferred (Tier-A cap)**, **deferred
      (Tier-B cap)** or **deferred (medium cap)** line, with reasons, when the cap
      leaves the bead undispatched, and a **waiting** line for a blocked fix root;
@@ -601,7 +620,9 @@ Dispatch a **general-purpose** subagent per bead on Sonnet
   confirmation the bead is `in_progress` with the PR noted (not closed); for
   stylesheet/token beads, flag any intentional hue/contrast shift and any
   `@media`-only vs `[data-theme]` token-pattern drift, and recommend a visual QA
-  pass in both themes before merge.
+  pass in both themes before merge. If you find, after the PR is open, that it
+  overlaps planned work, leave the PR ready (never `gh pr ready --undo`, never
+  a draft) and report the matching bead.
 
 ## Operational gotchas (verified)
 
