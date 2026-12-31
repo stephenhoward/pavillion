@@ -142,6 +142,7 @@ describe('FeedService', () => {
               },
             },
             repostStatus: 'manual',
+            audience: 'not_open',
           },
         ],
         hasMore: true,
@@ -158,6 +159,7 @@ describe('FeedService', () => {
       expect(result.events[0].repostStatus).toBe('none');
       expect(result.events[1].id).toBe('event-2');
       expect(result.events[1].repostStatus).toBe('manual');
+      expect(result.events[1].audience).toBe('not_open');
       expect(result.hasMore).toBe(true);
     });
   });

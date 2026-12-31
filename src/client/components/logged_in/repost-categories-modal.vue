@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, useId } from 'vue';
 import { useTranslation } from 'i18next-vue';
 import { DateTime } from 'luxon';
 import Modal from '@/client/components/common/modal.vue';
+import EventAudienceBadge from '@/common/ui/components/EventAudienceBadge.vue';
 import type { CalendarEvent } from '@/common/model/events';
 import type { CategoryEntry } from '@/client/service/feed';
 
@@ -26,6 +27,8 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useTranslation('feed');
+
+const audienceBadgeId = useId();
 
 // Has-categories mode: track which local categories are selected
 const selectedIds = ref<string[]>(
@@ -149,6 +152,11 @@ function getEventSource(url: string): string | null {
             <dd>{{ getEventSource(event.eventSourceUrl) }}</dd>
           </div>
         </dl>
+        <EventAudienceBadge
+          :id="audienceBadgeId"
+          class="audience-badge"
+          :audience="event.audience"
+        />
       </div>
 
       <!-- Has local categories: show local category checkboxes (existing behavior) -->
@@ -217,6 +225,7 @@ function getEventSource(url: string): string | null {
         <button
           type="button"
           class="btn btn--primary"
+          :aria-describedby="event?.audience === 'not_open' ? audienceBadgeId : undefined"
           @click="handleConfirm"
         >
           {{ confirmLabel ?? t('categoryMapping.repostConfirm') }}
@@ -275,6 +284,10 @@ div.repost-categories-modal {
         }
       }
     }
+  }
+
+  .audience-badge {
+    margin-block-start: var(--pav-space-3);
   }
 
   fieldset.category-fieldset {
