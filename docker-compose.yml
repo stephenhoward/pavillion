@@ -190,9 +190,10 @@ services:
   # container create/start/exec and every other API section. Runs as root
   # because reading the root-owned socket requires it; the security boundary is
   # the HAProxy ruleset, not the proxy's uid. Pinned by digest so a tag re-push
-  # cannot silently change the binary.
+  # cannot silently change the binary. Stays on HAProxy's long-term branches
+  # (even minor versions); .github/renovate-config.json holds it there.
   socket-proxy:
-    image: haproxy:3.5-alpine@sha256:18fa3042158162bc4864a6bd2a2f21e39eb3f3bf612ecc0733c9727c05aff3ca
+    image: haproxy:3.2-alpine@sha256:8599e41b8a250dbec0e12c70f3a824cd3e447354aacc0083c27cfbec8cd0bcf5
     container_name: pavillion-socket-proxy
     user: "0:0"
     volumes:
@@ -208,8 +209,12 @@ services:
     restart: unless-stopped
     # autoheal's entrypoint checks `[ -e "$DOCKER_SOCK" ]` at startup, so it must
     # not start until HAProxy has created the proxied socket. Gate it on this.
+    # The check pings Docker through the proxy rather than testing for the
+    # socket file, which exists even when HAProxy cannot reach Docker. shut-none
+    # keeps the connection open for the answer: from 3.4 on, HAProxy answers 400
+    # to a client that closes its side early.
     healthcheck:
-      test: ["CMD-SHELL", "test -S /run/proxy/docker.sock"]
+      test: ["CMD-SHELL", "printf 'GET /_ping HTTP/1.0\\r\\n\\r\\n' | socat -t 2 - UNIX-CONNECT:/run/proxy/docker.sock,shut-none | grep -q '^HTTP/1[.][01] 200 '"]
       interval: 10s
       timeout: 3s
       retries: 5

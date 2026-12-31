@@ -107,6 +107,21 @@
       ],
       "matchPackageNames": ["js-yaml"],
       "allowedVersions": "<5"
+    },
+    {
+      "description": [
+        "haproxy stays on long-term branches, the even minor versions (3.2, 3.4): it is the Docker socket proxy in docker-compose.yml, and operators run that file from main.",
+        "Odd minor versions are short-lived and change defaults: 3.5 confined HAProxy to an empty directory, so autoheal could not reach Docker and hung containers stayed down.",
+        "Digest updates inside a branch are still automerged; the next rule holds a move to another branch for review."
+      ],
+      "matchPackageNames": ["haproxy"],
+      "allowedVersions": "/^\\d+\\.\\d*[02468](?:[.-]|$)/"
+    },
+    {
+      "description": "A move to another haproxy branch waits for a person",
+      "matchPackageNames": ["haproxy"],
+      "matchUpdateTypes": ["major", "minor"],
+      "automerge": false
     }
   ]
 }
