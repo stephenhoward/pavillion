@@ -34,6 +34,7 @@ import { normalizeExternalUrl } from '@/server/calendar/service/external_url';
 import { validateContentLanguages, foldContentLanguages } from '@/server/calendar/service/language_code';
 import { validateMediaTransform } from '@/server/calendar/service/media_transform';
 import { validateSchedulesByDay, validateSchedulesEndTime } from '@/server/calendar/service/schedule_by_day';
+import { validateSchedulesWithinLimits } from '@/server/calendar/service/schedule_limits';
 import { remapCancellations } from '@/server/calendar/service/cancellation_remap';
 import { normalizeScheduleZones, withStoredStartAndZone } from '@/server/calendar/service/schedule_zones';
 import { filterInboundSchedules, withoutScheduleIds } from '@/server/calendar/service/inbound_schedules';
@@ -859,6 +860,7 @@ class EventService {
       validateContentLanguages(eventParams.content);
       validateContentImageAlts(eventParams.content);
       validateSchedulesByDay(eventParams.schedules);
+      validateSchedulesWithinLimits(eventParams.schedules);
       validateSchedulesEndTime(eventParams.schedules);
     }
 
@@ -1429,7 +1431,7 @@ class EventService {
       }
 
       if ( eventParams.schedules ) {
-        await this.reconcileSchedules(eventId, eventParams.schedules, event, t);
+        await this.reconcileSchedules(eventId, eventParams.schedules, event, t, { untrusted });
       }
 
       // Originator-aware locally_edited flip: a user-driven update to an
@@ -1633,8 +1635,9 @@ class EventService {
    * entry that echoes an existing exclusion by id with isException set (any
    * value but undefined, null or false) is skipped and never written; any
    * other entry with the flag set, a positive-flagged entry carrying an
-   * exclusion's id or an id that names none of this event's rows, or a
-   * payload that is not a list of objects, throws a ValidationError. Every entry left on the positive path is written with
+   * exclusion's id, an id that names none of this event's rows or an id an
+   * earlier entry named, or a payload that is not a list of objects, throws a
+   * ValidationError. Every entry left on the positive path is written with
    * the flag false. Exclusion rows therefore change only through the remap,
    * never from payload contents. No payload id is used in a query. Scoping of
    * every query, update and destroy is strictly by event_id to prevent
@@ -1647,12 +1650,16 @@ class EventService {
    * @param event - the CalendarEvent domain model being mutated; the written
    *        positives are added back to it, with the exclusions as they stand
    *        after the remap (moved rows at their new start, removed rows absent)
+   * @param tx - the transaction every read and write runs in
+   * @param options.untrusted - true for an import, whose schedules are stored
+   *        as the feed gave them instead of being refused past a limit
    */
   async reconcileSchedules(
     eventId: string,
     incomingSchedules: any[],
     event: CalendarEvent,
     tx?: Transaction,
+    options: { untrusted?: boolean } = {},
   ): Promise<void> {
     const rejectExclusion = () => new ValidationError(
       'Exclusion schedules cannot be created or modified through updateEvent',
@@ -1692,8 +1699,11 @@ class EventService {
     // A positive entry with an id must name one of this event's positive
     // rows. Checking that here, not in the write loop, keeps an unknown id
     // from failing after earlier entries were written and before the remap.
+    // It may name each row once: a second entry would build on what the first
+    // one wrote. Import entries carry no id, so this never refuses a feed.
     const exclusionIds = new Set(existingExclusions.map(s => s.id));
     const positiveIds = new Set(existingPositives.map(s => s.id));
+    const namedIds = new Set<string>();
     const incomingPositiveSchedules: any[] = [];
     for (const schedule of incomingSchedules) {
       const flagged = schedule.isException !== undefined
@@ -1706,11 +1716,20 @@ class EventService {
       if (isEcho || flagged || (schedule.id && !positiveIds.has(schedule.id))) {
         throw rejectExclusion();
       }
+      if (schedule.id) {
+        if (namedIds.has(schedule.id)) {
+          throw new ValidationError('schedules: a schedule can be listed only once');
+        }
+        namedIds.add(schedule.id);
+      }
       incomingPositiveSchedules.push({ ...schedule, isException: false });
     }
     let unseenPositiveIds = existingPositives.map(s => s.id);
     // Snapshot before the loop: updating a row mutates its entity.
     const oldPositives = existingPositives.map(s => s.toModel());
+    if (!options.untrusted) {
+      validateSchedulesWithinLimits(incomingSchedules, oldPositives);
+    }
     const newPositives: CalendarEventSchedule[] = [];
 
     // One zone per event (DEC-023 rule 6), chosen after the merge with the stored
