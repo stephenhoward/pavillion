@@ -4,6 +4,7 @@ import type { VEvent, DateWithTimeZone } from 'node-ical';
 
 import {
   mapVEvent,
+  MAX_EXDATES_PER_EVENT,
   MAX_EXTERNAL_UID_LENGTH,
   MAX_LOCATION_LENGTH,
 } from '@/server/calendar/service/import/mapper';
@@ -610,6 +611,85 @@ describe('ICS mapper: mapVEvent', () => {
       const vevent = makeVEvent({});
       const out = mapVEvent({ vevent, calendarPrimaryLanguage: 'en' });
       expect(out.exclusions).toEqual([]);
+    });
+
+    /** Builds an exdate map of `count` distinct daily instants, in date order. */
+    function makeDailyExdates(count: number): Record<string, DateWithTimeZone> {
+      const exdate: Record<string, DateWithTimeZone> = {};
+      for (let day = 0; day < count; day++) {
+        const iso = new Date(Date.UTC(2026, 0, 1 + day, 10)).toISOString();
+        exdate[iso] = makeDtz(iso);
+      }
+      return exdate;
+    }
+
+    it('keeps the first 1,000 distinct EXDATEs in feed order and logs one warn with only the UID length and dropped count', async () => {
+      const { default: logger } = await import('@/server/common/helper/logger');
+      const warnSpy = sandbox.spy(logger, 'warn');
+      const uid = 'private-uid@example.com';
+      // Latest date first, so feed order and date order differ.
+      const feed = Object.entries(makeDailyExdates(1003)).reverse();
+      const exdate: Record<string, DateWithTimeZone> = {};
+      for (const [iso, date] of feed) {
+        // Both of node-ical's keys, so the dropped dates are repeated too.
+        exdate[iso.slice(0, 10)] = date;
+        exdate[iso] = date;
+      }
+
+      const out = mapVEvent({
+        vevent: makeVEvent({ uid, exdate: exdate as unknown as VEvent['exdate'] }),
+        calendarPrimaryLanguage: 'en',
+      });
+
+      expect(MAX_EXDATES_PER_EVENT).toBe(1000);
+      expect(out.exclusions.map((e) => e.startDate!.toUTC().toISO()))
+        .toEqual(feed.slice(0, 1000).map(([iso]) => iso));
+      expect(warnSpy.callCount).toBe(1);
+      expect(warnSpy.firstCall.args).toEqual([
+        { externalUidLength: uid.length, dropped: 3 },
+        'ICS event has too many EXDATEs; dropping the rest',
+      ]);
+    });
+
+    it('keeps all of exactly 1,000 distinct EXDATEs without a warn when duplicates and unreadable entries are added', async () => {
+      const { default: logger } = await import('@/server/common/helper/logger');
+      const warnSpy = sandbox.spy(logger, 'warn');
+      const exdate: Record<string, DateWithTimeZone> = { unreadable: makeDtz('not a date') };
+      for (const [iso, date] of Object.entries(makeDailyExdates(1000))) {
+        exdate[iso.slice(0, 10)] = date;
+        exdate[iso] = date;
+      }
+
+      const out = mapVEvent({
+        vevent: makeVEvent({ exdate: exdate as unknown as VEvent['exdate'] }),
+        calendarPrimaryLanguage: 'en',
+      });
+
+      expect(out.exclusions.length).toBe(1000);
+      expect(warnSpy.called).toBe(false);
+    });
+
+    it.each([
+      ['an invalid Date', new Date(NaN)],
+      ['a non-Date value', '2026-01-04T10:00:00Z'],
+      // The last instant a JS Date can hold; it has no local time east of UTC.
+      ['a Date outside the range of the event zone', new Date(8.64e15)],
+    ])('leaves out %s and maps the EXDATEs beside it', (_label, unreadable) => {
+      const vevent = makeVEvent({
+        start: makeDtz('2026-01-01T10:00:00Z', 'Asia/Tokyo'),
+        exdate: {
+          '2026-01-03': makeDtz('2026-01-03T10:00:00Z'),
+          unreadable,
+          '2026-01-05': makeDtz('2026-01-05T10:00:00Z'),
+        } as unknown as VEvent['exdate'],
+      });
+
+      const out = mapVEvent({ vevent, calendarPrimaryLanguage: 'en' });
+
+      expect(out.exclusions.map((e) => e.startDate!.toUTC().toISO())).toEqual([
+        '2026-01-03T10:00:00.000Z',
+        '2026-01-05T10:00:00.000Z',
+      ]);
     });
   });
 

@@ -7,8 +7,9 @@
  * This module is strictly pure:
  * - NO database I/O
  * - NO network I/O
- * - NO logging above warn level (a single structured warn is emitted
- *   when timezone fallback degrades all the way to UTC)
+ * - NO logging above warn level (one structured warn is emitted when
+ *   timezone fallback degrades all the way to UTC, and one when an event
+ *   has more EXDATEs than are kept)
  *
  * The sync orchestrator (pv-1qcp.2.4) wraps this function with entity
  * persistence, import-run bookkeeping, and source-level rate limiting.
@@ -46,6 +47,12 @@ export const MAX_TITLE_LENGTH = 255;
 export const MAX_EXTERNAL_UID_LENGTH = 512;
 /** Max length of a LOCATION value *before* it is appended to description. */
 export const MAX_LOCATION_LENGTH = 1024;
+/**
+ * Max skipped dates (EXDATEs, stored as exclusion schedules) kept per event.
+ * This is the shared limit for the author, peer and import paths: a path that
+ * applies it imports it from here rather than declaring another.
+ */
+export const MAX_EXDATES_PER_EVENT = 1000;
 
 // ---------------------------------------------------------------------------
 // Output types
@@ -483,17 +490,33 @@ export function mapVEvent(input: MapperInput): MapperOutput {
     // node-ical uses a dual-key layout (date-only + ISO). Deduplicate by the
     // underlying Date value, which is identical across both keys.
     const seen = new Set<number>();
-    for (const key of Object.keys(exdateMap)) {
-      const d = (exdateMap as Record<string, DateWithTimeZone | undefined>)[key];
-      if (!d) continue;
+    let dropped = 0;
+    for (const d of Object.values(exdateMap as Record<string, unknown>)) {
+      // An unreadable entry is left out on its own; the others still map.
+      if (!(d instanceof Date)) continue;
+      const startDate = toDateTime(d, zone);
+      if (!startDate.isValid) continue;
+
       const ts = d.getTime();
       if (seen.has(ts)) continue;
       seen.add(ts);
 
-      const exclusion = new CalendarEventSchedule(undefined, toDateTime(d, zone));
+      if (exclusions.length >= MAX_EXDATES_PER_EVENT) {
+        dropped++;
+        continue;
+      }
+
+      const exclusion = new CalendarEventSchedule(undefined, startDate);
       exclusion.isExclusion = true;
       exclusion.hideFromPublic = true; // EXDATE semantics: silent skip
       exclusions.push(exclusion);
+    }
+    if (dropped > 0) {
+      // The UID is feed text, so only its length is logged.
+      logger.warn(
+        { externalUidLength: externalUid.length, dropped },
+        'ICS event has too many EXDATEs; dropping the rest',
+      );
     }
   }
 
