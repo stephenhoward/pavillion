@@ -523,8 +523,12 @@ function neverMatches(schedule: CalendarEventSchedule, frame: WallClockFrame): b
   if (hasUnreachableByDayOrdinal(frequency, byDay) || mixedByDayNeverMatches(frequency, byDay)) {
     return true;
   }
-  if (frequency === null || !schedule.startDate) {
+  if (frequency === null) {
     return false;
+  }
+  // A schedule that repeats needs a start date: without one it has no dates.
+  if (!schedule.startDate?.isValid) {
+    return true;
   }
   const start = DateTime.fromJSDate(frame.toFloating(schedule.startDate), { zone: 'utc' });
   const interval = effectiveInterval(schedule);
@@ -577,9 +581,8 @@ function withinCountedSteps(
  * A one-off schedule yields its start. At most `limit` occurrences are
  * returned, so a result of length `limit` may have been cut short.
  *
- * Returns [] for a schedule with no start (rrule would default dtstart to
- * now). A recurring schedule whose interval is not a positive integer
- * expands as interval 1.
+ * Returns [] for a schedule with no start. A recurring schedule whose interval
+ * is not a positive integer expands as interval 1.
  */
 export function expandScheduleOccurrences(
   schedule: CalendarEventSchedule,

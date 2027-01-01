@@ -183,6 +183,10 @@ function totalCountedSteps(schedules: CalendarEventSchedule[]): number {
  * already over a limit can still have its title corrected. Skipped dates are
  * not checked on an edit, which cannot write them.
  *
+ * A schedule that repeats needs a start that can be read. An edit may leave out
+ * the start of a stored schedule, which keeps its own, and may send back one
+ * that is stored without.
+ *
  * An interval or count of 0 is what an unset one is sent as. It is refused only
  * as the interval of a schedule that repeats.
  *
@@ -213,6 +217,7 @@ export function validateSchedulesWithinLimits(schedules: unknown, stored?: Calen
   let badByDay: string | null = null;
   let badInterval: string | null = null;
   let badCount: string | null = null;
+  let missingStart: string | null = null;
 
   schedules.forEach((entry, i) => {
     if (!stored && typeof (entry.isException ?? false) !== 'boolean') {
@@ -234,6 +239,9 @@ export function validateSchedulesWithinLimits(schedules: unknown, stored?: Calen
     const byDayReason = findInvalidByDayEntry(schedule.frequency, entry.byDay);
     if (byDayReason) {
       badByDay ??= `schedules[${i}].byDay: ${byDayReason}`;
+    }
+    if (schedule.frequency !== null && !schedule.startDate?.isValid && !(row && !row.startDate?.isValid)) {
+      missingStart ??= `schedules[${i}].start: a schedule that repeats needs a start date`;
     }
     const { interval, count } = schedule;
     const noInterval = interval === 0 && (schedule.frequency === null || (entry.interval ?? null) === null);
@@ -260,6 +268,9 @@ export function validateSchedulesWithinLimits(schedules: unknown, stored?: Calen
   }
   if (badByDay) {
     errors.push(badByDay);
+  }
+  if (missingStart) {
+    errors.push(missingStart);
   }
   if (badInterval) {
     errors.push(badInterval);

@@ -36,7 +36,27 @@ export function isExclusionEntry(entry: WireSchedule): boolean {
   return entry.isException !== undefined && entry.isException !== null && entry.isException !== false;
 }
 
-/** The positive schedule a wire record describes, or null if it has no readable start. */
+/**
+ * A wire start as a date, or null when it has none that can be read.
+ *
+ * Not limited to strings: Luxon also reads a number or a one-element array
+ * through its string form, and the schedule model parses the raw value.
+ */
+export function readWireStart(start: any): DateTime | null {
+  if (!start) {
+    return null;
+  }
+  try {
+    const parsed = DateTime.fromISO(start, { setZone: true });
+    return parsed.isValid ? parsed : null;
+  }
+  catch {
+    // A JSON object can carry its own toString key and have no string form.
+    return null;
+  }
+}
+
+/** The positive schedule a wire record describes, or null if it has no start given as text that can be read. */
 function parsePositive(entry: unknown): CalendarEventSchedule | null {
   if (!isRecord(entry) || isExclusionEntry(entry) || typeof entry.start !== 'string') {
     return null;
@@ -102,11 +122,12 @@ export function normalizeScheduleZones<T>(schedules: T): T {
  * from the stored row it names, so the base schedule is chosen from the
  * schedules as they will be stored rather than from a partial payload.
  *
- * Each value filled is the one the write would keep anyway: a falsy start
- * keeps the stored start, a missing or invalid zone keeps the stored zone
- * (the update path's applyScheduleZone), and a null or undefined flag keeps
- * the stored flag. Every other key, and its presence or absence, is left as
- * given. Returns a copy; the entry is not mutated.
+ * Each value filled is the one the write would keep anyway: a start that is
+ * missing or cannot be read keeps the stored start, if there is one, a missing
+ * or invalid zone keeps the stored zone (the update path's applyScheduleZone),
+ * and a null or undefined flag keeps the stored flag. Every other key, and its
+ * presence or absence, is left as given. Returns a copy; the entry is not
+ * mutated.
  *
  * @param entry - a wire schedule carrying the id of `stored`
  * @param stored - the stored row it updates, as a model
@@ -117,8 +138,8 @@ export function withStoredStartAndZone(entry: WireSchedule, stored: CalendarEven
   if (!CalendarEventSchedule.parseZone(entry.timezone) && stored.startDate) {
     merged.timezone = stored.startDate.zoneName;
   }
-  if (!entry.start && stored.startDate) {
-    merged.start = stored.startDate.toISO();
+  if (!readWireStart(entry.start)) {
+    merged.start = stored.startDate?.toISO() ?? null;
   }
   if (entry.isException === undefined || entry.isException === null) {
     merged.isException = stored.isExclusion;

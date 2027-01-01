@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
+import { CalendarEventSchedule } from '@/common/model/events';
 import {
   EARLIEST_SCHEDULE_YEAR,
   filterInboundSchedules,
@@ -8,7 +9,7 @@ import {
 } from '@/server/calendar/service/inbound_schedules';
 import { isExclusionEntry } from '@/server/calendar/service/schedule_zones';
 
-const NONE_DROPPED = { recurringExclusions: 0, ancientStarts: 0 };
+const NONE_DROPPED = { recurringExclusions: 0, ancientStarts: 0, missingStarts: 0 };
 
 const weekly = { start: '2030-04-01T09:00:00-04:00', timezone: 'America/New_York', frequency: 'weekly', interval: 1 };
 const cancellation = { start: '2030-04-08T13:00:00Z', timezone: 'UTC', isException: true };
@@ -27,7 +28,7 @@ describe('filterInboundSchedules', () => {
   ])('drops a recurring exclusion with %s, counted once', (_label, entry) => {
     expect(filterInboundSchedules([entry])).toEqual({
       schedules: [],
-      dropped: { recurringExclusions: 1, ancientStarts: 0 },
+      dropped: { ...NONE_DROPPED, recurringExclusions: 1 },
     });
   });
 
@@ -39,8 +40,46 @@ describe('filterInboundSchedules', () => {
   ])('drops a recurring schedule whose start is %s', (_label, start) => {
     expect(filterInboundSchedules([{ ...weekly, start }])).toEqual({
       schedules: [],
-      dropped: { recurringExclusions: 0, ancientStarts: 1 },
+      dropped: { ...NONE_DROPPED, ancientStarts: 1 },
     });
+  });
+
+  const unreadableStarts: [string, Record<string, unknown>][] = [
+    ['no start', { frequency: 'weekly' }],
+    ['a null start', { frequency: 'weekly', start: null }],
+    ['an object start', { frequency: 'weekly', start: {} }],
+    ['a start that has no string form', { frequency: 'weekly', start: { toString: 1, valueOf: 1 } }],
+    ['a boolean start', { frequency: 'weekly', start: true }],
+    ['an unparseable start', { frequency: 'weekly', start: 'someday' }],
+  ];
+
+  it.each(unreadableStarts)('drops a recurring schedule with %s', (_label, entry) => {
+    expect(filterInboundSchedules([entry, weekly])).toEqual({
+      schedules: [weekly],
+      dropped: { ...NONE_DROPPED, missingStarts: 1 },
+    });
+  });
+
+  it.each(unreadableStarts)('keeps a recurring schedule with %s that names a stored row', (_label, fields) => {
+    const entry = { ...fields, id: 'stored' };
+    const other = { ...fields, id: 'other' };
+
+    const { schedules, dropped } = filterInboundSchedules([entry, other], new Set(['stored']));
+
+    expect(schedules).toHaveLength(1);
+    expect(schedules[0]).toBe(entry);
+    expect(dropped).toEqual({ ...NONE_DROPPED, missingStarts: 1 });
+  });
+
+  it('drops a stored recurring schedule with no start', () => {
+    const stored = CalendarEventSchedule.fromObject({ id: 'a', frequency: 'weekly' });
+    const unreadable = CalendarEventSchedule.fromObject({ id: 'b', frequency: 'weekly', start: 'someday' });
+    const started = CalendarEventSchedule.fromObject({ ...weekly, id: 'c' });
+
+    const { schedules, dropped } = filterInboundSchedules([stored, unreadable, started]);
+
+    expect(schedules.map(s => s.id)).toEqual(['c']);
+    expect(dropped).toEqual({ ...NONE_DROPPED, missingStarts: 2 });
   });
 
   it.each([
@@ -51,12 +90,8 @@ describe('filterInboundSchedules', () => {
     ['a single-date exclusion', cancellation],
     ['a single-date exclusion with a null frequency', { ...cancellation, frequency: null }],
     ['a one-off in year 1000', { start: '1000-01-01T00:00:00Z', timezone: 'UTC' }],
-    ['a recurring entry with no start', { frequency: 'weekly' }],
-    ['a recurring entry with a null start', { frequency: 'weekly', start: null }],
-    ['a recurring entry with an object start', { frequency: 'weekly', start: {} }],
-    ['a recurring entry with a start that has no string form', { frequency: 'weekly', start: { toString: 1, valueOf: 1 } }],
-    ['a recurring entry with a boolean start', { frequency: 'weekly', start: true }],
-    ['a recurring entry with an unparseable start', { frequency: 'weekly', start: 'someday' }],
+    ['a one-off with no start', { timezone: 'UTC' }],
+    ['a one-off with an unparseable start', { start: 'someday' }],
     ['a null entry', null],
     ['a string entry', 'weekly'],
     ['an array entry', [weekly]],
@@ -88,6 +123,7 @@ describe('filterInboundSchedules', () => {
       { ...weekly, start: '1000-01-01T00:00:00Z' },
       weekly,
       { ...weekly, frequency: 'monthly', isException: true },
+      { ...weekly, start: undefined },
       oneOff,
     ];
 
@@ -97,8 +133,8 @@ describe('filterInboundSchedules', () => {
     expect(schedules[0]).toBe(cancellation);
     expect(schedules[1]).toBe(weekly);
     expect(schedules[2]).toBe(oneOff);
-    expect(dropped).toEqual({ recurringExclusions: 2, ancientStarts: 1 });
-    expect(input).toHaveLength(6);
+    expect(dropped).toEqual({ recurringExclusions: 2, ancientStarts: 1, missingStarts: 1 });
+    expect(input).toHaveLength(7);
   });
 });
 

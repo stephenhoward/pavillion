@@ -40,6 +40,7 @@ const RECURRING_EXCLUSION = 'schedules[0].frequency: a skipped date cannot repea
 const BAD_INTERVAL = 'schedules[0].interval: must be a whole number from 1 to 1000';
 const BAD_COUNT = 'schedules[0].count: must be a whole number from 1 to 10000';
 const TOO_MANY_STEPS = 'schedules: repeats that end after a number of occurrences can add up to at most 10000 occurrences per event, and a pattern that often skips a turn counts for more';
+const NO_START = 'schedules[0].start: a schedule that repeats needs a start date';
 const NOT_A_LIST = 'schedules: must be a list of schedules';
 const BAD_FLAG = 'schedules[0].isException: must be true or false';
 
@@ -64,6 +65,7 @@ describe('validateSchedulesWithinLimits', () => {
       ['a monthly fifth weekday counted 2,500 times', [{ ...DAILY, frequency: 'monthly', byDay: ['5FR'], count: 2500 }]],
       ['a count sent as digits', [{ ...DAILY, count: '10000' }]],
       ['an exception flag of false or null', [{ ...ONE_OFF, isException: false }, { ...ONE_OFF, isException: null }]],
+      ['a one-off with no start', [{ timezone: 'UTC' }]],
       ['no schedules', undefined],
       ['null for no schedules', null],
     ])('accepts %s', (_name, schedules) => {
@@ -93,6 +95,9 @@ describe('validateSchedulesWithinLimits', () => {
       ['a count in hexadecimal', [{ ...DAILY, count: '0x10' }], [BAD_COUNT]],
       ['a negative count', [{ ...DAILY, count: -1 }], [BAD_COUNT]],
       ['a fractional count', [{ ...DAILY, count: 1.5 }], [BAD_COUNT]],
+      ['a repeat with no start', [{ frequency: 'daily', interval: 1 }], [NO_START]],
+      ['a repeat with a start that cannot be read', [{ ...DAILY, start: 'someday' }], [NO_START]],
+      ['two repeats with no start, naming the first', [ONE_OFF, { ...DAILY, start: null }, { ...DAILY, start: null }], [NO_START.replace('[0]', '[1]')]],
       ['a count of 10,001', [{ ...DAILY, count: 10001 }], [BAD_COUNT, TOO_MANY_STEPS]],
       ['counts of 10,001 steps together', [{ ...DAILY, count: 5000 }, { ...DAILY, count: 5001 }], [TOO_MANY_STEPS]],
       [
@@ -137,6 +142,9 @@ describe('validateSchedulesWithinLimits', () => {
       ['fewer schedules than are stored, still over the limit', stored(120, ONE_OFF), stored(150, ONE_OFF)],
       ['a stored interval and count out of range, sent back', stored(1, { ...DAILY, interval: 5000, count: 20000 }), stored(1, { ...DAILY, interval: 5000, count: 20000 })],
       ['a stored interval and count out of range, left out', [{ id: 'row-0', start: '2040-03-06T10:00:00Z' }], stored(1, { ...DAILY, interval: 5000, count: 20000 })],
+      ['a repeat with no start, stored without one', stored(1, { ...DAILY, start: null }), stored(1, { ...DAILY, start: null })],
+      ['a repeat stored with a start that cannot be read', stored(1, { ...DAILY, start: 'someday' }), stored(1, { ...DAILY, start: 'someday' })],
+      ['a repeat sent without its stored start', stored(1, { ...DAILY, start: undefined }), stored(1, DAILY)],
       ['a stored step total over the limit, lowered', stored(2, { ...DAILY, count: 5500 }), stored(2, { ...DAILY, count: 6000 })],
       ['echoed skipped dates, however many', [...stored(1, DAILY), ...copies(1001, EXCLUSION)], stored(1, DAILY)],
     ])('accepts %s', (_name, incoming, rows) => {
@@ -147,6 +155,8 @@ describe('validateSchedulesWithinLimits', () => {
       ['the 101st schedule', [...stored(100, ONE_OFF), ONE_OFF], stored(100, ONE_OFF), [TOO_MANY_SCHEDULES]],
       ['one more schedule than is stored, over the limit', [...stored(150, ONE_OFF), ONE_OFF], stored(150, ONE_OFF), [TOO_MANY_SCHEDULES]],
       ['an out-of-range interval that differs from the stored one', stored(1, { ...DAILY, interval: 4000 }), stored(1, { ...DAILY, interval: 5000 }), [BAD_INTERVAL]],
+      ['a new repeat with no start', [...stored(1, DAILY), { ...DAILY, start: null }], stored(1, DAILY), [NO_START.replace('[0]', '[1]')]],
+      ['a new repeat with no start beside one stored without', [{ ...DAILY, start: null }], stored(1, { ...DAILY, start: null }), [NO_START]],
       ['an out-of-range interval on a new schedule', [{ ...DAILY, interval: 5000 }], stored(1, { ...DAILY, interval: 5000 }), [BAD_INTERVAL]],
       ['a higher step total, over the limit', stored(2, { ...DAILY, count: 6001 }), stored(2, { ...DAILY, count: 6000 }), [TOO_MANY_STEPS]],
       ['a higher count on the stored weekdays', [{ id: 'row-0', count: 5000 }], stored(1, { ...DAILY, byDay: ['MO'], count: 1000 }), [TOO_MANY_STEPS]],

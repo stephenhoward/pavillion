@@ -377,6 +377,45 @@ describe('EventService.updateRemoteEvent — schedules (integration)', () => {
       expect(await kindsOf(id)).toEqual({ schedules: 1, cancellations: 0 });
     });
 
+    describe.each([
+      ['no start', {}],
+      ['a start that cannot be read', { start: 'someday', timezone: 'Asia/Tokyo' }],
+    ])('sent a repeating schedule with %s', (_label, fields) => {
+      it('keeps the stored row it names, and that row\'s start', async () => {
+        const id = await seedOwned();
+        const [held] = await rowsOf(id);
+
+        await update(id, { schedules: [{ id: held.id, frequency: 'weekly', interval: 2, ...fields }] });
+
+        const stored = (await calendarInterface.getEventById(id)).schedules;
+        expect(stored.map(s => [s.id, s.startDate?.toMillis(), s.frequency, s.interval]))
+          .toEqual([[held.id, at(9).toMillis(), 'weekly', 2]]);
+      });
+
+      it('keeps a stored row that has no start either, with no dates', async () => {
+        const id = await seedOwned();
+        const [held] = await rowsOf(id);
+        const row = uuidv4();
+        await EventScheduleEntity.create({ id: row, event_id: id, timezone: 'UTC', frequency: 'weekly', interval: 1, is_exclusion: false });
+
+        await update(id, { schedules: [{ id: held.id }, { id: row, frequency: 'weekly', interval: 1, ...fields }] });
+
+        const stored = await rowsOf(id);
+        expect(stored.map(r => r.id).sort()).toEqual([held.id, row].sort());
+        expect(stored.find(r => r.id === row)?.start_date).toBeNull();
+        expect(await rebuiltInstanceStarts(id)).toEqual([at(9).toISO()]);
+      });
+
+      it('does not store it as a new one', async () => {
+        const id = await seedOwned();
+        const [held] = await rowsOf(id);
+
+        await update(id, { schedules: [{ id: held.id }, { frequency: 'weekly', interval: 1, ...fields }] });
+
+        expect((await rowsOf(id)).map(row => [row.id, row.start_date])).toEqual([[held.id, held.start_date]]);
+      });
+    });
+
     it('writes a row once, from the last entry that names it', async () => {
       const id = await seedOwned();
       const [held] = await rowsOf(id);

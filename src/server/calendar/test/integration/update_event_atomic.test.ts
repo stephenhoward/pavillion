@@ -226,6 +226,57 @@ describe('EventService.updateEvent — atomic without a caller transaction (inte
       expect(recurring.map(s => [s.interval, s.count])).toEqual([[5000, 20000]]);
     });
 
+    it('POST refuses a repeating schedule with no start', async () => {
+      const authKey = await env.login('atomicupdate@pavillion.dev', 'testpassword');
+
+      const response = await env.authPost(authKey, '/api/v1/events', {
+        calendarId: testCalendar.id,
+        content: { en: { name: 'Startless', description: '' } },
+        schedules: [{ timezone: 'UTC', frequency: 'weekly', interval: 1 }],
+      });
+
+      expect(response.status).toBe(400);
+      expect(response.body.errorName).toBe('ValidationError');
+      expect(response.body.error).toContain('schedules[0].start');
+      expect(await EventContentEntity.count({ where: { name: 'Startless' } })).toBe(0);
+    });
+
+    it('PUT saves a new title on an event stored with a repeating schedule that has no start', async () => {
+      const eventId = await seedWithSchedules('Startless original', 2, { frequency: 'weekly', interval: 1, start_date: null });
+      const before = await readState(eventId);
+      expect(before.starts).toContain(null);
+      const authKey = await env.login('atomicupdate@pavillion.dev', 'testpassword');
+
+      const response = await env.authPut(authKey, `/api/v1/events/${eventId}`, {
+        calendarId: testCalendar.id,
+        content: { en: { name: 'Startless edited', description: 'original description' } },
+        schedules: await readSchedules(authKey, eventId),
+      });
+
+      expect(response.status).toBe(200);
+      const after = await readState(eventId);
+      expect(after.names).toEqual(['Startless edited']);
+      expect(after.starts.sort()).toEqual(before.starts.sort());
+    });
+
+    it.each([['left out', {}], ['not readable', { start: 'someday' }]])(
+      'PUT makes a stored schedule repeat and keeps its start when the one sent is %s', async (_label, fields) => {
+        const eventId = await seedWithSchedules('Kept start', 1);
+        const before = await readState(eventId);
+        const authKey = await env.login('atomicupdate@pavillion.dev', 'testpassword');
+        const [{ id }] = await readSchedules(authKey, eventId);
+
+        const response = await env.authPut(authKey, `/api/v1/events/${eventId}`, {
+          calendarId: testCalendar.id,
+          schedules: [{ id, frequency: 'weekly', interval: 1, ...fields }],
+        });
+
+        expect(response.status).toBe(200);
+        expect((await readState(eventId)).starts).toEqual(before.starts);
+        const [row] = await EventScheduleEntity.findAll({ where: { event_id: eventId } });
+        expect([row.id, row.frequency]).toEqual([id, 'weekly']);
+      });
+
     it('an import may store an interval over the limit on an existing event', async () => {
       const eventId = await seedWithSchedules('Imported', 1);
 

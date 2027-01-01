@@ -3291,6 +3291,99 @@ describe('scheduleOccursAt', () => {
  * What an event's dates cost to work out, measured by the dates rrule's
  * iterator visits and never by a clock.
  */
+describe('a repeating schedule with no start', () => {
+  const NOW = DateTime.fromISO('2026-12-15T00:00', { zone: 'utc' });
+  const OTHER_WEEKDAY = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][DateTime.utc().plus({ days: 3 }).weekday % 7];
+  let service: EventInstanceService;
+  let sandbox: sinon.SinonSandbox;
+  /** One entry for each call that reaches rrule. */
+  let calls: number[];
+
+  beforeEach(() => {
+    sandbox = sinon.createSandbox();
+    service = new EventInstanceService(new EventEmitter());
+    calls = spyOnRRuleVisits(sandbox);
+  });
+
+  afterEach(() => {
+    sandbox.restore();
+  });
+
+  function schedule(startIso: string, fields: Partial<CalendarEventSchedule> = {}): CalendarEventSchedule {
+    return Object.assign(new CalendarEventSchedule(uuidv4(), DateTime.fromISO(startIso, { zone: 'utc' })), { interval: 1 }, fields);
+  }
+
+  /** A schedule as its stored row gives it, with no start date. */
+  function startless(fields: { frequency: EventFrequency; interval?: number; by_day?: string; is_exclusion?: boolean }): CalendarEventSchedule {
+    return EventScheduleEntity.build({
+      id: uuidv4(), timezone: 'UTC', interval: 1, count: 0, is_exclusion: false, ...fields,
+    } as Parameters<typeof EventScheduleEntity.build>[0]).toModel();
+  }
+
+  /** The same schedule holding a start that could not be read, as one just parsed can. */
+  function unreadable(s: CalendarEventSchedule): CalendarEventSchedule {
+    s.startDate = DateTime.fromISO('someday');
+    return s;
+  }
+
+  function eventWith(...schedules: CalendarEventSchedule[]): CalendarEvent {
+    const event = new CalendarEvent(uuidv4(), uuidv4());
+    event.schedules = schedules;
+    return event;
+  }
+
+  function generate(event: CalendarEvent): string[] {
+    return service['generateInstances'](event, NOW.toJSDate(), 6).map(i => i.start.toUTC().toISO()!);
+  }
+
+  const rows: [string, () => CalendarEventSchedule][] = [
+    ['weekly', () => startless({ frequency: EventFrequency.WEEKLY, by_day: 'MO' })],
+    ['daily', () => startless({ frequency: EventFrequency.DAILY, interval: 7, by_day: OTHER_WEEKDAY })],
+    ['yearly', () => startless({ frequency: EventFrequency.YEARLY })],
+    ['a start that cannot be read', () => unreadable(startless({ frequency: EventFrequency.DAILY }))],
+  ];
+
+  it.each(rows)('gives its event no dates: %s', async (_name, build) => {
+    const s = build();
+
+    expect(generate(eventWith(s))).toEqual([]);
+    expect(await service.listUpcomingOccurrences(eventWith(s), NOW, 5)).toEqual({ occurrences: [], hasMore: false });
+    expect(calls).toEqual([]);
+  });
+
+  it.each(rows)('has no dates of its own: %s', (_name, build) => {
+    const s = build();
+    const base = schedule('2026-12-14T10:00');
+
+    expect(expandScheduleOccurrences(s, base, null, 5)).toEqual([]);
+    expect(scheduleOccursAt(s, base, new Date('2026-12-21T10:00:00Z'))).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  it('leaves the dates of the event\'s other schedules as they are', () => {
+    const starts = generate(eventWith(
+      startless({ frequency: EventFrequency.DAILY }),
+      schedule('2026-12-16T10:00', { frequency: EventFrequency.WEEKLY, count: 2 }),
+      schedule('2026-12-21T10:00'),
+    ));
+
+    expect(starts).toEqual(['2026-12-16T10:00:00.000Z', '2026-12-21T10:00:00.000Z', '2026-12-23T10:00:00.000Z']);
+    // The weekly rule alone.
+    expect(calls).toHaveLength(1);
+  });
+
+  it('hides none of the event\'s dates when it is a cancellation', () => {
+    const series = schedule('2026-12-16T10:00', { frequency: EventFrequency.DAILY, count: 3 });
+    const cancellation = startless({ frequency: EventFrequency.DAILY, is_exclusion: true });
+    expect(cancellation.hideFromPublic).toBe(true);
+
+    expect(generate(eventWith(series, schedule('2026-12-21T10:00'), cancellation))).toEqual([
+      '2026-12-16T10:00:00.000Z', '2026-12-17T10:00:00.000Z', '2026-12-18T10:00:00.000Z', '2026-12-21T10:00:00.000Z',
+    ]);
+    expect(calls).toHaveLength(1);
+  });
+});
+
 describe('EventInstanceService expansion cost', () => {
   const { DAILY, WEEKLY, MONTHLY, YEARLY } = EventFrequency;
   const NOW = DateTime.fromISO('2026-12-15T00:00', { zone: 'utc' });
