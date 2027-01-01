@@ -16,6 +16,8 @@ import {
   lastBlock,
   stateWriteArgs,
   stateWriteNotes,
+  rankOf,
+  compareRank,
   selectDrafting,
   selectApproved,
   selectRevise,
@@ -187,6 +189,40 @@ describe('stateWriteNotes', () => {
 // Selections
 // =============================================================================
 
+describe('rankOf', () => {
+  it.each([1, 2, 3, 4, 5])('reads rank:%i', n => {
+    expect(rankOf(['spec:approved', `rank:${n}`])).toBe(n);
+  });
+
+  it('takes the lowest of several', () => {
+    expect(rankOf(['rank:4', 'rank:2', 'rank:3'])).toBe(2);
+  });
+
+  it.each(['rank:0', 'rank:6', 'rank:9', 'rank:12', 'rank:x', 'rank:', 'rank:1 ', 'Rank:1', 'xrank:1'])(
+    'ignores the malformed label "%s"', label => {
+      expect(rankOf([label])).toBeNull();
+      expect(rankOf([label, 'rank:3'])).toBe(3);
+    },
+  );
+
+  it('is null without a rank label', () => {
+    expect(rankOf(['spec:approved'])).toBeNull();
+    expect(rankOf([])).toBeNull();
+    expect(rankOf(undefined)).toBeNull();
+  });
+});
+
+describe('compareRank', () => {
+  it('sorts lower numbers first and null last', () => {
+    expect([null, 3, 1, null, 2].sort(compareRank)).toEqual([1, 2, 3, null, null]);
+  });
+
+  it('is 0 for equal ranks and for two nulls', () => {
+    expect(compareRank(2, 2)).toBe(0);
+    expect(compareRank(null, null)).toBe(0);
+  });
+});
+
 describe('selectDrafting', () => {
   const rows: Bead[] = [
     bead({ id: 'root-a', labels: ['office:engineering'], priority: 2, created_at: '2026-10-02T00:00:00Z' }),
@@ -235,6 +271,31 @@ describe('selectApproved', () => {
     expect(out[1].also_revise).toBe(false);
     expect(out[0].also_revise).toBe(true);
   });
+
+  it('takes a newer ranked root before an older unranked one of the same priority', () => {
+    const out = selectApproved([
+      bead({ id: 'old', labels: ['spec:approved'], created_at: '2026-09-01T00:00:00Z' }),
+      bead({ id: 'ranked', labels: ['spec:approved', 'rank:1'], created_at: '2026-10-01T00:00:00Z' }),
+    ]);
+    expect(out.map(r => r.id)).toEqual(['ranked', 'old']);
+  });
+
+  it('puts priority before rank', () => {
+    const out = selectApproved([
+      bead({ id: 'p2-ranked', labels: ['spec:approved', 'rank:1'], priority: 2 }),
+      bead({ id: 'p1', labels: ['spec:approved'], priority: 1 }),
+    ]);
+    expect(out.map(r => r.id)).toEqual(['p1', 'p2-ranked']);
+  });
+
+  it('takes the lower rank first, and the older root when ranks are equal', () => {
+    const out = selectApproved([
+      bead({ id: 'third', labels: ['spec:approved', 'rank:3'], created_at: '2026-09-01T00:00:00Z' }),
+      bead({ id: 'first-newer', labels: ['spec:approved', 'rank:1'], created_at: '2026-10-02T00:00:00Z' }),
+      bead({ id: 'first-older', labels: ['spec:approved', 'rank:1'], created_at: '2026-10-01T00:00:00Z' }),
+    ]);
+    expect(out.map(r => r.id)).toEqual(['first-older', 'first-newer', 'third']);
+  });
 });
 
 describe('selectRevise', () => {
@@ -248,6 +309,14 @@ describe('selectRevise', () => {
     const out = selectRevise(rows);
     expect(out.map(r => r.id)).toEqual(['d', 'a']);
     expect(out[0].needs_human).toBe(true);
+  });
+
+  it('takes a newer ranked root before an older unranked one of the same priority', () => {
+    const out = selectRevise([
+      bead({ id: 'old', labels: ['spec:revise'], created_at: '2026-09-01T00:00:00Z' }),
+      bead({ id: 'ranked', labels: ['spec:revise', 'rank:1'], created_at: '2026-10-01T00:00:00Z' }),
+    ]);
+    expect(out.map(r => r.id)).toEqual(['ranked', 'old']);
   });
 });
 

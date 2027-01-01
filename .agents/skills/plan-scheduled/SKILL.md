@@ -58,7 +58,7 @@ out in every call (the Bash tool's zsh does not word-split a `$S` variable,
 and shell functions do not survive between calls):
 
 ```
-select <drafting|approved|revise>   JSON rows: pass candidates, by priority then oldest
+select <drafting|approved|revise>   JSON rows: pass candidates; approved and revise by priority, then rank, then oldest; drafting by priority, then oldest
 inspect <root>                      JSON: status, labels, field presence, last_heading, routing headings
 leaves <root>                       JSON rows: leaves still to analyse
 last-block <root> "<heading>"       text: body of the last block with that heading; exit 1 if none

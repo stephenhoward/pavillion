@@ -37,7 +37,9 @@ import {
 const USAGE = `usage: spec.ts <command> [args]
 
 commands:
-  select <drafting|approved|revise>   pass candidates, by priority then oldest (JSON rows)
+  select <drafting|approved|revise>   pass candidates (JSON rows): approved and revise by
+                                      priority, then rank, then oldest; drafting by
+                                      priority, then oldest
   inspect <root-id>                   status, labels, field presence, routing headings (JSON)
   leaves <root-id>                    leaves under the root still to analyse (JSON rows)
   last-block <root-id> <heading>      body of the last block with that heading (text)
