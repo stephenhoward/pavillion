@@ -1845,14 +1845,15 @@ class EventService {
 
     // Destroy only positive rows that were absent from the payload. The
     // destroy clause is double-scoped (id list AND event_id AND
-    // is_exclusion=false) as defense-in-depth so a bug elsewhere can never
-    // turn this into a cross-event or cross-class delete.
+    // is_exclusion not true, which takes a row stored with no flag) as
+    // defense-in-depth so a bug elsewhere can never turn this into a
+    // cross-event or cross-class delete.
     if (unseenPositiveIds.length > 0) {
       await EventScheduleEntity.destroy({
         where: {
           id: unseenPositiveIds,
           event_id: eventId,
-          is_exclusion: false,
+          is_exclusion: { [Op.not]: true },
         },
         transaction: tx,
       });

@@ -5,6 +5,7 @@ import axios from 'axios';
 import { v4 as uuidv4 } from 'uuid';
 import { EventEmitter } from 'events';
 import { DateTime, Settings } from 'luxon';
+import { Op } from 'sequelize';
 
 import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
@@ -14,6 +15,7 @@ import { waitFor } from '@/server/common/test/helpers/emit-and-settle';
 import AccountService from '@/server/accounts/service/account';
 import CalendarInterface from '@/server/calendar/interface';
 import { EventEntity, EventScheduleEntity } from '@/server/calendar/entity/event';
+import { EventInstanceEntity } from '@/server/calendar/entity/event_instance';
 import { ActivityPubOutboxMessageEntity } from '@/server/activitypub/entity/activitypub';
 import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
 import ProcessInboxService from '@/server/activitypub/service/inbox';
@@ -501,6 +503,84 @@ describe('Event API', () => {
         expect(response.body.error).toContain(text);
       }
       expect(await EventEntity.count(), 'nothing stored').toBe(eventsBefore);
+    });
+  });
+
+  describe('replacing a schedule', () => {
+    const first = DateTime.utc().plus({ days: 30 }).set({ hour: 14, minute: 0, second: 0, millisecond: 0 });
+    const replacement = first.plus({ days: 7 });
+
+    /**
+     * Waits for the listeners of a create or an update, which write after the
+     * request returns on the one connection in-memory SQLite has: the event's
+     * date is rebuilt, and every outbox row so far is delivered (two per write,
+     * for the Event and its Note).
+     */
+    async function settle(eventId: string, start: DateTime, outboxRows: number) {
+      await waitFor(() => EventInstanceEntity.findOne({
+        where: { event_id: eventId, start_time: start.toJSDate() },
+      }), { timeoutMs: 8000 });
+      await waitFor(async () => await ActivityPubOutboxMessageEntity.count({
+        where: { id: { [Op.like]: `%${eventId}%` }, processed_time: { [Op.ne]: null } },
+      }) === outboxRows, { timeoutMs: 8000 });
+    }
+
+    /** Creates an event through the API, its schedule sent without isException. */
+    async function createWithoutFlag(authKey: string): Promise<string> {
+      const response = await env.authPost(authKey, '/api/v1/events', {
+        calendarId: calendar.id,
+        content: { en: { name: 'Moved event', description: 'Its date changes' } },
+        schedules: [{ start: first.toISO(), timezone: 'UTC' }],
+      });
+      expect(response.status).toBe(201);
+      await settle(response.body.id, first, 2);
+      return response.body.id;
+    }
+
+    async function replaceSchedule(authKey: string, eventId: string) {
+      const response = await env.authPut(authKey, `/api/v1/events/${eventId}`, {
+        calendarId: calendar.id,
+        schedules: [{ start: replacement.toISO(), timezone: 'UTC' }],
+      });
+      expect(response.status).toBe(200);
+      await settle(eventId, replacement, 4);
+    }
+
+    const rowsOf = (eventId: string) => EventScheduleEntity.findAll({ where: { event_id: eventId } });
+
+    it('leaves one positive row after an update of an event created without isException', async () => {
+      const authKey = await env.login(userEmail, userPassword);
+      const eventId = await createWithoutFlag(authKey);
+
+      await replaceSchedule(authKey, eventId);
+
+      const rows = await rowsOf(eventId);
+      expect(rows.map(row => [row.start_date.toISOString(), !!row.is_exclusion]))
+        .toEqual([[replacement.toJSDate().toISOString(), false]]);
+    });
+
+    it('removes a replaced row stored with no flag, by a destroy that spares exclusion rows', async () => {
+      const authKey = await env.login(userEmail, userPassword);
+      const eventId = await createWithoutFlag(authKey);
+      await EventScheduleEntity.update({ is_exclusion: null as unknown as boolean }, { where: { event_id: eventId } });
+      // On no occurrence of either schedule, so the cancellation remap leaves it alone.
+      const exclusionId = uuidv4();
+      await EventScheduleEntity.create({
+        id: exclusionId, event_id: eventId, timezone: 'UTC', start_date: first.plus({ days: 1 }).toJSDate(), is_exclusion: true,
+      });
+      const destroy = sinon.spy(EventScheduleEntity, 'destroy');
+
+      await replaceSchedule(authKey, eventId);
+
+      const rows = await rowsOf(eventId);
+      expect(rows.filter(row => !row.is_exclusion).map(row => row.start_date.toISOString()))
+        .toEqual([replacement.toJSDate().toISOString()]);
+      expect(rows.filter(row => row.is_exclusion).map(row => row.id)).toEqual([exclusionId]);
+
+      // Its own clause, handed the exclusion row's id, still does not match it.
+      const where = destroy.firstCall.args[0]!.where as Record<string, unknown>;
+      destroy.restore();
+      expect(await EventScheduleEntity.destroy({ where: { ...where, id: [exclusionId] } })).toBe(0);
     });
   });
 });

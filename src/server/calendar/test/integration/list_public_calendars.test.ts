@@ -319,6 +319,22 @@ describe('CalendarService.listPublicCalendars (pv-u4ew.2)', () => {
       expect(row!.lastEventActivity).toBeNull();
     });
 
+    it('counts an event whose schedule was stored with no exclusion flag', async () => {
+      await resetDiscoveryFixtures();
+      const cal = await makeCalendar('unflagged', true);
+      const eventId = await createEventOnCalendar(cal.id, new Date('2026-04-01T12:00:00Z'));
+      // hide_from_public is true on any row that was not given one.
+      await EventScheduleEntity.update(
+        { is_exclusion: null as unknown as boolean, hide_from_public: true },
+        { where: { event_id: eventId } },
+      );
+
+      const result = await calendarInterface.listPublicCalendars();
+      const row = result.find(r => r.calendar.urlName === 'unflagged');
+
+      expect(row!.lastEventActivity).toEqual(new Date('2026-04-01T12:00:00Z'));
+    });
+
     it('does not let a hidden-only event inflate lastEventActivity past a visible event', async () => {
       await resetDiscoveryFixtures();
       const cal = await makeCalendar('mixed-visibility', true);
