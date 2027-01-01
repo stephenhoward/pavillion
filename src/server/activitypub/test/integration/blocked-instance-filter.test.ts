@@ -9,7 +9,13 @@ vi.mock('@/server/activitypub/helper/rejection-logger', () => ({
   logActivityRejection: vi.fn(),
 }));
 
+vi.mock('@/server/activitypub/helper/remote-fetch', () => ({
+  fetchRemoteObject: vi.fn(),
+}));
+
 import { logActivityRejection } from '@/server/activitypub/helper/rejection-logger';
+import { fetchRemoteObject } from '@/server/activitypub/helper/remote-fetch';
+import { EventObjectEntity } from '@/server/activitypub/entity/event_object';
 import ProcessInboxService from '@/server/activitypub/service/inbox';
 import ModerationInterface from '@/server/moderation/interface';
 import ActivityPubInterface from '@/server/activitypub/interface';
@@ -517,5 +523,47 @@ describe('ProcessInboxService - Blocked Instance Filtering against the real bloc
 
     const settled = await ActivityPubInboxMessageEntity.findOne({ where: { id: activityId, calendar_id: calendarId } });
     expect(settled!.processed_status).toBe('blocked');
+  });
+
+  it('rejects an Announce from a followed actor whose object is under a blocked domain', async () => {
+    await BlockedInstanceEntity.create({
+      id: uuidv4(),
+      domain: 'blocked.example',
+      reason: 'Blocked event host',
+      blocked_at: new Date(),
+      blocked_by: (await AccountEntity.findOne())!.id,
+    });
+    const actorUri = 'https://peer.example/calendars/sender';
+    const remoteCalendarService = (inboxService as any).remoteCalendarService as RemoteCalendarService;
+    sandbox.stub(remoteCalendarService, 'getByActorUri').resolves({ id: uuidv4(), actor_uri: actorUri } as any);
+    sandbox.stub(FollowingCalendarEntity, 'findOne').resolves({ id: 'follow-record' } as any);
+    sandbox.stub(FollowerCalendarEntity, 'findOne').resolves(null);
+    const fetchSpy = vi.mocked(fetchRemoteObject);
+    fetchSpy.mockClear();
+
+    const activityId = `https://peer.example/activities/${uuidv4()}`;
+    const objectIri = `https://sub.blocked.example/events/${uuidv4()}`;
+    const row = await ActivityPubInboxMessageEntity.create({
+      id: activityId,
+      calendar_id: calendarId,
+      type: 'Announce',
+      message_time: new Date(),
+      auth_source: 'http_signature',
+      auth_origin: 'https://peer.example',
+      message: {
+        '@context': 'https://www.w3.org/ns/activitystreams',
+        id: activityId,
+        type: 'Announce',
+        actor: actorUri,
+        object: objectIri,
+      },
+    });
+
+    await inboxService.processInboxMessage(row);
+
+    const settled = await ActivityPubInboxMessageEntity.findOne({ where: { id: activityId, calendar_id: calendarId } });
+    expect(settled!.processed_status).toBe('blocked');
+    expect(await EventObjectEntity.findOne({ where: { ap_id: objectIri } })).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
