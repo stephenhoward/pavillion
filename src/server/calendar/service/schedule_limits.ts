@@ -2,6 +2,7 @@ import { DateTime } from 'luxon';
 import { ValidationError } from '@/common/exceptions/base';
 import { CalendarEvent, CalendarEventSchedule, EventFrequency } from '@/common/model/events';
 import { findInvalidByDayEntry, hasOnlyLastPossibleOrdinals, parseByDayEntry } from '@/common/utils/recurrence-by-day';
+// Neither of these two modules may import this one back.
 import { MAX_EXDATES_PER_EVENT } from '@/server/calendar/service/import/mapper';
 import { isExclusionEntry, withStoredStartAndZone } from '@/server/calendar/service/schedule_zones';
 
@@ -273,4 +274,172 @@ export function validateSchedulesWithinLimits(schedules: unknown, stored?: Calen
   if (errors.length > 0) {
     throw new ValidationError(errors, { schedules: errors });
   }
+}
+
+/** How many entries {@link capInboundSchedules} left out. */
+export interface DroppedPastLimit {
+  droppedSchedules: number;
+  droppedExclusions: number;
+}
+
+/** Where an entry comes in the order entries are kept: by group, then by key, lowest first. */
+interface Rank {
+  index: number;
+  id: string;
+  group: number;
+  key: number;
+}
+
+/** The groups entries are kept in, first to last. */
+const RANK_GROUP = { base: 0, running: 1, upcoming: 2, past: 3, unreadable: 4 } as const;
+
+/** The most days one interval of each frequency spans. */
+const MAX_DAYS_PER_INTERVAL: Record<EventFrequency, number> = {
+  [EventFrequency.DAILY]: 1,
+  [EventFrequency.WEEKLY]: 7,
+  [EventFrequency.MONTHLY]: 31,
+  [EventFrequency.YEARLY]: 366,
+};
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** An entry as a schedule with a valid start, or null when it has none that can be read. Never throws. */
+function readEntry(entry: any): CalendarEventSchedule | null {
+  try {
+    const stored = entry instanceof CalendarEventSchedule;
+    const schedule = stored ? entry : parseEntry(entry, undefined);
+    if (!stored && typeof schedule.id !== 'string') {
+      // Ids break ties, and an object a peer sent may not compare.
+      schedule.id = '';
+    }
+    return schedule.startDate?.isValid ? schedule : null;
+  }
+  catch {
+    // A peer's value of the wrong type; the write path's own checks see it.
+    return null;
+  }
+}
+
+/**
+ * When a schedule's last date is over, in epoch milliseconds: Infinity for a
+ * rule without an end, never too early for a counted one. Worked out by
+ * arithmetic, without following the rule.
+ *
+ * @param start - Its start, in the zone the event's rules expand in
+ */
+function lastEnd(schedule: CalendarEventSchedule, start: DateTime): number {
+  const { frequency, endDate, eventEndTime } = schedule;
+  if (frequency === null) {
+    const end = [eventEndTime, endDate].find(date => date?.isValid) ?? start;
+    return end.toMillis();
+  }
+  // A count is followed rather than an end date, as when the rule is expanded.
+  if (effectiveCount(schedule) !== null) {
+    const days = countedStepsNeeded(schedule, start) * effectiveInterval(schedule) * MAX_DAYS_PER_INTERVAL[frequency];
+    return start.toMillis() + days * DAY_MS;
+  }
+  return endDate?.isValid ? endDate.toMillis() : Infinity;
+}
+
+/**
+ * Ranks the schedules that add dates: the base schedule, then those already
+ * running, the latest started first, then those still to start, the soonest
+ * first, then those that are over, the most recent first.
+ */
+function rankPositives(schedules: Array<CalendarEventSchedule | null>, nowMs: number): Array<Omit<Rank, 'index'>> {
+  const base = CalendarEvent.baseScheduleOf(schedules.filter(schedule => schedule !== null));
+  const zone = base?.startDate?.zone ?? 'utc';
+  return schedules.map((schedule) => {
+    if (!schedule?.startDate) {
+      return { id: '', group: RANK_GROUP.unreadable, key: 0 };
+    }
+    const { id } = schedule;
+    const startMs = schedule.startDate.toMillis();
+    if (schedule === base) {
+      return { id, group: RANK_GROUP.base, key: 0 };
+    }
+    if (startMs > nowMs) {
+      return { id, group: RANK_GROUP.upcoming, key: startMs };
+    }
+    const endMs = lastEnd(schedule, schedule.startDate.setZone(zone));
+    return endMs > nowMs
+      ? { id, group: RANK_GROUP.running, key: -startMs }
+      : { id, group: RANK_GROUP.past, key: -endMs };
+  });
+}
+
+/** Ranks cancelled dates: those to come, the soonest first, then past ones, the most recent first. */
+function rankExclusions(schedules: Array<CalendarEventSchedule | null>, nowMs: number): Array<Omit<Rank, 'index'>> {
+  return schedules.map((schedule) => {
+    if (!schedule?.startDate) {
+      return { id: '', group: RANK_GROUP.unreadable, key: 0 };
+    }
+    const { id } = schedule;
+    const startMs = schedule.startDate.toMillis();
+    return startMs > nowMs
+      ? { id, group: RANK_GROUP.upcoming, key: startMs }
+      : { id, group: RANK_GROUP.past, key: -startMs };
+  });
+}
+
+/**
+ * Trims the schedules of a copy of another server's event to
+ * {@link MAX_SCHEDULES_PER_EVENT} that add dates and
+ * {@link MAX_EXDATES_PER_EVENT} cancelled dates. Trimmed rather than refused,
+ * because nobody can be shown an error.
+ *
+ * Kept first are the entries `keepIds` names, then the base schedule (DEC-023
+ * rule 2), then the dates nearest to `now`: {@link rankPositives} and
+ * {@link rankExclusions}. The order comes from the entries' own fields and
+ * arithmetic, never from expanding a rule. An entry with no readable start
+ * counts toward its limit and is the first to go.
+ *
+ * Takes wire entries or stored schedules and never throws. Kept entries are the
+ * same objects in the same order, and a list within both limits comes back as
+ * the same array after one counting pass, as does anything but an array.
+ *
+ * @param schedules - The wire `schedules` value from a payload, or an event's stored schedules
+ * @param now - The instant distances are measured from
+ * @param keepIds - Ids of entries to keep whatever the limits; they count toward them
+ * @returns The entries to use, and how many were left out
+ */
+export function capInboundSchedules<T>(
+  schedules: T,
+  now: DateTime,
+  keepIds: ReadonlySet<string> = new Set(),
+): { schedules: T; dropped: DroppedPastLimit } {
+  const dropped: DroppedPastLimit = { droppedSchedules: 0, droppedExclusions: 0 };
+  if (!Array.isArray(schedules)) {
+    return { schedules, dropped };
+  }
+  const isExclusion = (entry: any): boolean => Boolean(entry) && isExclusionEntry(entry);
+  const exclusionCount = schedules.reduce((count, entry) => count + (isExclusion(entry) ? 1 : 0), 0);
+  const positiveCount = schedules.length - exclusionCount;
+  if (positiveCount <= MAX_SCHEDULES_PER_EVENT && exclusionCount <= MAX_EXDATES_PER_EVENT) {
+    return { schedules, dropped };
+  }
+
+  const leftOut = new Set<number>();
+  const trim = (exclusions: boolean, limit: number, rank: typeof rankPositives): number => {
+    const indexes = [...schedules.keys()].filter(i => isExclusion(schedules[i]) === exclusions);
+    if (indexes.length <= limit) {
+      return 0;
+    }
+    const isNamed = (i: number): boolean => keepIds.has(schedules[i]?.id);
+    const room = Math.max(0, limit - indexes.filter(isNamed).length);
+    const excess = rank(indexes.map(i => readEntry(schedules[i])), now.toMillis())
+      .map((ranked, i): Rank => ({ ...ranked, index: indexes[i] }))
+      .filter(({ index }) => !isNamed(index))
+      .sort((a, b) => a.group - b.group || a.key - b.key || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      .slice(room);
+    excess.forEach(({ index }) => leftOut.add(index));
+    return excess.length;
+  };
+  dropped.droppedSchedules = trim(false, MAX_SCHEDULES_PER_EVENT, rankPositives);
+  dropped.droppedExclusions = trim(true, MAX_EXDATES_PER_EVENT, rankExclusions);
+  // Entries a caller asked to keep can fill a limit on their own.
+  if (leftOut.size === 0) {
+    return { schedules, dropped };
+  }
+  return { schedules: schedules.filter((_, i) => !leftOut.has(i)) as T, dropped };
 }

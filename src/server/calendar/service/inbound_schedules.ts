@@ -1,4 +1,5 @@
 import { DateTime } from 'luxon';
+import { CalendarEventSchedule } from '@/common/model/events';
 import { isExclusionEntry } from '@/server/calendar/service/schedule_zones';
 
 /**
@@ -6,7 +7,8 @@ import { isExclusionEntry } from '@/server/calendar/service/schedule_zones';
  *
  * Works on wire records, as schedule_zones.ts does, and never throws on what
  * an unvalidated peer sends: anything it cannot read is passed through for
- * the write path's own checks to see.
+ * the write path's own checks to see. {@link filterInboundSchedules} also reads
+ * stored schedules, for copies written before it existed.
  */
 
 /** The earliest UTC year a recurring schedule may start in, or an occurrence may be named in. */
@@ -48,7 +50,7 @@ function startYear(start: any): number | null {
  * Kept entries are the same objects in the same order. Non-array input is
  * returned unchanged.
  *
- * @param schedules - the wire `schedules` value from a payload
+ * @param schedules - the wire `schedules` value from a payload, or an event's stored schedules
  * @returns the schedules to store, and how many were left out
  */
 export function filterInboundSchedules<T>(schedules: T): { schedules: T; dropped: DroppedSchedules } {
@@ -66,7 +68,9 @@ export function filterInboundSchedules<T>(schedules: T): { schedules: T; dropped
       dropped.recurringExclusions++;
       return false;
     }
-    const year = startYear(entry.start);
+    const year = entry instanceof CalendarEventSchedule
+      ? entry.startDate?.toUTC().year ?? null
+      : startYear(entry.start);
     if (year !== null && year < EARLIEST_SCHEDULE_YEAR) {
       dropped.ancientStarts++;
       return false;
@@ -90,4 +94,49 @@ export function withoutScheduleIds<T>(schedules: T): T {
     return schedules;
   }
   return schedules.map(s => (s && typeof s === 'object' ? { ...s, id: undefined } : s)) as T;
+}
+
+/**
+ * Wire schedule entries whose exclusion flag, if they carry one, is the boolean
+ * {@link isExclusionEntry} reads it as. A value such as 0 or "false" would
+ * otherwise be counted as a cancellation and stored as a schedule. A missing or
+ * null flag is left as it is, and non-array input is returned unchanged.
+ *
+ * @param schedules - the wire `schedules` value from a payload
+ * @returns the same entries in the same order
+ */
+export function withBooleanExclusionFlags<T>(schedules: T): T {
+  if (!Array.isArray(schedules)) {
+    return schedules;
+  }
+  return schedules.map((entry) => {
+    const flag = entry?.isException;
+    return flag === undefined || flag === null || typeof flag === 'boolean'
+      ? entry
+      : { ...entry, isException: isExclusionEntry(entry) };
+  }) as T;
+}
+
+/**
+ * The entries of an update to an event this instance owns, matched to its stored
+ * rows by id. An entry that names a row takes that row's kind, whatever its own
+ * flag says: an update cannot turn a cancellation into a schedule, or back. Of
+ * several entries with one id only the last is kept. Non-array input is returned
+ * unchanged.
+ *
+ * @param schedules - the wire `schedules` value from a payload
+ * @param storedKinds - for each stored row's id, whether it is an exclusion
+ * @returns the entries left, in the same order
+ */
+export function matchedToStoredRows<T>(schedules: T, storedKinds: ReadonlyMap<string, boolean>): T {
+  if (!Array.isArray(schedules)) {
+    return schedules;
+  }
+  const lastIndex = new Map(schedules.map((entry, i) => [entry?.id, i]));
+  return schedules
+    .filter((entry, i) => !entry?.id || lastIndex.get(entry.id) === i)
+    .map((entry) => {
+      const isException = storedKinds.get(entry?.id);
+      return isException === undefined ? entry : { ...entry, isException };
+    }) as T;
 }

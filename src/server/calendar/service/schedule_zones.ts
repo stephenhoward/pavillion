@@ -26,9 +26,13 @@ function isRecord(value: unknown): value is WireSchedule {
 
 /**
  * The same exclusion test as reconcileSchedules' partition: any isException
- * other than undefined, null or false marks an exclusion row.
+ * other than undefined, null or false marks an exclusion row. A stored
+ * schedule is read by its own flag.
  */
 export function isExclusionEntry(entry: WireSchedule): boolean {
+  if (entry instanceof CalendarEventSchedule) {
+    return Boolean(entry.isExclusion);
+  }
   return entry.isException !== undefined && entry.isException !== null && entry.isException !== false;
 }
 

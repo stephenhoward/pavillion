@@ -4,7 +4,7 @@ import { DateTime } from 'luxon';
 import { v4 as uuidv4 } from 'uuid';
 import sinon from 'sinon';
 import rrule from 'rrule';
-import { Op, Utils } from 'sequelize';
+import { Op, Utils, type Transaction } from 'sequelize';
 import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
 import { CalendarEvent, CalendarEventSchedule, EventFrequency, type EventStatus } from '@/common/model/events';
@@ -940,6 +940,62 @@ describe('EventService.createEventSchedule — endDate/eventEndTime sync', () =>
     });
 
     expect(schedule.endDate).toBeNull();
+  });
+});
+
+describe('EventService.createEventSchedules', () => {
+  let service: EventService;
+  let sandbox: sinon.SinonSandbox;
+  let bulkCreate: sinon.SinonStub;
+
+  beforeEach(() => {
+    sandbox = sinon.createSandbox();
+    service = new EventService(new EventEmitter());
+    bulkCreate = sandbox.stub(EventScheduleEntity, 'bulkCreate').resolves([]);
+  });
+
+  afterEach(() => {
+    sandbox.restore();
+  });
+
+  it('writes every schedule in one call, converted as a single one is, and returns them in order', async () => {
+    const eventId = uuidv4();
+    const sentId = uuidv4();
+    const written = await service.createEventSchedules(eventId, [
+      { id: sentId, start: '2026-04-11T10:00:00Z', eventEndTime: '2026-04-11T12:00:00Z', timezone: 'UTC' },
+      { start: '2026-04-10T10:00:00Z', end: '2026-06-10T10:00:00Z', eventEndTime: '2026-04-10T12:00:00Z', timezone: 'UTC', frequency: 'weekly', interval: 1 },
+    ]);
+
+    expect(written.map(s => s.startDate!.day)).toEqual([11, 10]);
+    expect(written.map(s => s.endDate!.toUTC().toISO())).toEqual(['2026-04-11T12:00:00.000Z', '2026-06-10T10:00:00.000Z']);
+    expect(written[0].id).not.toBe(sentId);
+
+    expect(bulkCreate.callCount).toBe(1);
+    const rows = bulkCreate.firstCall.args[0];
+    expect(rows.map((r: EventScheduleEntity) => [r.id, r.event_id])).toEqual(written.map(s => [s.id, eventId]));
+    expect(rows[0].end_date).toEqual(new Date('2026-04-11T12:00:00Z'));
+  });
+
+  it('writes in the transaction it is given', async () => {
+    const tx = { id: 'tx' } as unknown as Transaction;
+    await service.createEventSchedules(uuidv4(), [{ start: '2026-04-11T10:00:00Z' }], tx);
+    expect(bulkCreate.firstCall.args[1].transaction).toBe(tx);
+  });
+
+  it('runs the model\'s checks, as a single save does, before any statement', async () => {
+    bulkCreate.restore();
+    const query = sandbox.stub(db, 'query').rejects(new Error('a statement was sent'));
+    sandbox.stub(EventScheduleEntity, 'fromModel').callsFake(() =>
+      EventScheduleEntity.build({ id: uuidv4(), hide_from_public: null }));
+
+    await expect(service.createEventSchedules(uuidv4(), [{ start: '2026-04-11T10:00:00Z' }]))
+      .rejects.toMatchObject({ name: 'AggregateError' });
+    expect(query.called).toBe(false);
+  });
+
+  it('writes nothing for an empty list', async () => {
+    expect(await service.createEventSchedules(uuidv4(), [])).toEqual([]);
+    expect(bulkCreate.called).toBe(false);
   });
 });
 
@@ -3469,6 +3525,100 @@ describe('EventInstanceService expansion cost', () => {
 
       expect(hasNth(event, 10)).toBe(false);
       expect(hasNth(event, 11)).toBe(true);
+    });
+  });
+
+  describe('a stored copy of another server\'s event', () => {
+    /** One-offs at 10:00 on successive days from 2090-01-01, after any run of these tests. */
+    const farDays = (n: number) => Array.from({ length: n }, (_, i) =>
+      schedule(DateTime.fromISO('2090-01-01T10:00').plus({ days: i }).toISO({ includeOffset: false })!));
+    const window = [new Date('1800-01-01T00:00:00Z'), new Date('2200-01-01T00:00:00Z')] as const;
+
+    function remoteWith(...schedules: CalendarEventSchedule[]): CalendarEvent {
+      const event = new CalendarEvent(uuidv4(), null);
+      event.schedules = schedules;
+      return event;
+    }
+
+    it('expands from 100 of 5,000 schedules and keeps all 5,000', () => {
+      const event = remoteWith(...farDays(5000).reverse());
+      const before = [...event.schedules];
+
+      const dates = service['rrules'](event).between(...window);
+
+      expect(dates).toHaveLength(100);
+      expect(dates[0]).toEqual(new Date('2090-01-01T10:00:00Z'));
+      expect(dates[99]).toEqual(new Date('2090-04-10T10:00:00Z'));
+      expect(event.schedules).toEqual(before);
+    });
+
+    it('expands from all 150 when the event is this server\'s own', () => {
+      expect(service['rrules'](eventWith(...farDays(150))).between(...window)).toHaveLength(150);
+    });
+
+    it('leaves out the schedules an inbound event may not store, and only there', () => {
+      const schedules = [
+        ...farDays(2),
+        schedule('1899-12-31T10:00', { frequency: YEARLY }),
+        schedule('2090-01-01T10:00', { frequency: DAILY, isExclusion: true, hideFromPublic: true }),
+      ];
+
+      expect(service['rrules'](remoteWith(...schedules)).between(...window)).toHaveLength(2);
+      const own = service['rrules'](eventWith(...schedules)).between(...window);
+      expect(own[0]).toEqual(new Date('1899-12-31T10:00:00Z'));
+      expect(own).not.toContainEqual(new Date('2090-01-01T10:00:00Z'));
+    });
+
+    it('keeps wall time in the zone of the earliest schedule left after filtering', () => {
+      const weekly = schedule('2090-01-02T10:00', { frequency: WEEKLY }, CHICAGO);
+      const ancient = schedule('1899-01-01T10:00', { frequency: YEARLY }, 'Asia/Tokyo');
+      const july = [new Date('2090-07-03T00:00:00Z'), new Date('2090-07-04T00:00:00Z')] as const;
+
+      // 10:00 in Chicago in daylight time; stepping in Tokyo's zone would give 16:00Z.
+      expect(service['rrules'](remoteWith(ancient, weekly)).between(...july)).toEqual([new Date('2090-07-03T15:00:00Z')]);
+    });
+
+    describe('with 1,001 cancellations, on the date of the one trimmed from the expansion', () => {
+      const last = DateTime.fromISO('2090-01-01T10:00', { zone: 'utc' }).plus({ days: 1000 });
+
+      function cancelledEvent(hideFromPublic: boolean): CalendarEvent {
+        const days = farDays(1001);
+        const event = remoteWith(days[1000], ...days.map(({ startDate }) =>
+          Object.assign(new CalendarEventSchedule(uuidv4(), startDate!), { isExclusion: true, hideFromPublic })));
+        // The expansion no longer knows the date is cancelled; the readers below must.
+        expect(service['rrules'](event).between(...window)).toEqual([last.toJSDate()]);
+        return event;
+      }
+
+      it('still hides or marks a stored instance', () => {
+        const hidden = new CalendarEventInstance(uuidv4(), cancelledEvent(true), last, null);
+        expect(service['dropHiddenCancellations']([hidden])).toEqual([]);
+
+        const shown = new CalendarEventInstance(uuidv4(), cancelledEvent(false), last, null);
+        service['markShownCancellations']([shown]);
+        expect(shown.isCancelled).toBe(true);
+      });
+
+      it.each([[true, 'hidden'], [false, 'cancelled-shown']])('still lists it as cancelled when hidden is %s', async (hide, state) => {
+        const { occurrences } = await service.listUpcomingOccurrences(cancelledEvent(hide), last.minus({ hours: 1 }), 5);
+        expect(occurrences.map(o => [o.start.toISO(), o.state])).toEqual([[last.toISO(), state]]);
+      });
+
+      it.each([true, false])('is not stored as taking place by its dated page when hidden is %s', async (hide) => {
+        const source = cancelledEvent(hide);
+        const entity = EventEntity.build({ id: source.id, calendar_id: null });
+        entity.setDataValue('schedules', source.schedules.map(s => EventScheduleEntity.fromModel(s)) as never);
+        sandbox.stub(EventInstanceEntity, 'findOne').resolves(null);
+        sandbox.stub(EventEntity, 'findByPk').resolves(entity);
+        sandbox.stub(service['categoryService'], 'getEventCategories').resolves([]);
+        sandbox.stub(eventInstanceInternals(service), 'fetchRemoteSourceActorMap').resolves(new Map());
+        const count = sandbox.stub(EventInstanceEntity, 'count').rejects(new Error('about to store the date'));
+
+        const instance = await service.findOrMaterializeInstanceWithDetails(source.id, last);
+
+        expect(instance?.isCancelled ?? null).toBe(hide ? null : true);
+        expect(count.called).toBe(false);
+      });
     });
   });
 

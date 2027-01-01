@@ -247,7 +247,7 @@ describe('EventService.updateRemoteEvent — schedules (integration)', () => {
       };
     }
 
-    it('rolls back content, schedule and event-row writes when a later schedule write fails', async () => {
+    it('rolls back content, schedule and event-row writes when the schedule writes fail', async () => {
       const id = await seedFullRemoteCopy();
       const before = await storedState(id);
       expect(before.event?.location_id).toBeTruthy();
@@ -255,14 +255,16 @@ describe('EventService.updateRemoteEvent — schedules (integration)', () => {
       expect(before.schedules).toHaveLength(1);
 
       const { eventService } = calendarInterface as unknown as { eventService: EventService };
-      const createSchedule = sandbox.stub(eventService, 'createEventSchedule');
-      createSchedule.callThrough();
-      // The second call, so the content writes and one new schedule have run.
-      createSchedule.onSecondCall().rejects(new Error('simulated schedule write failure'));
+      const createSchedules = sandbox.stub(eventService, 'createEventSchedules');
+      // After the rows are written, so the content writes and the new schedules have run.
+      createSchedules.callsFake(async (...args) => {
+        await createSchedules.wrappedMethod.apply(eventService, args);
+        throw new Error('simulated schedule write failure');
+      });
 
       await expect(update(id, fullUpdate())).rejects.toThrow('simulated schedule write failure');
 
-      expect(createSchedule.callCount).toBe(2);
+      expect(createSchedules.callCount).toBe(1);
       expect(await storedState(id)).toEqual(before);
     });
 
@@ -311,5 +313,146 @@ describe('EventService.updateRemoteEvent — schedules (integration)', () => {
       expect(await rowsOf(id)).toEqual(before);
       expect(await rowsOf(otherId)).toEqual(otherBefore);
     });
+
+    /** Adds rows on successive days, straight to the table. */
+    async function addRows(eventId: string, count: number, isExclusion: boolean): Promise<string[]> {
+      const rows = Array.from({ length: count }, (_, i) => ({
+        id: uuidv4(), event_id: eventId, timezone: 'UTC', start_date: at(9, 0, i).toJSDate(), is_exclusion: isExclusion,
+      }));
+      await EventScheduleEntity.bulkCreate(rows);
+      return rows.map(row => row.id);
+    }
+
+    async function kindsOf(eventId: string): Promise<{ schedules: number; cancellations: number }> {
+      const rows = await rowsOf(eventId);
+      const cancellations = rows.filter(row => row.is_exclusion).length;
+      return { schedules: rows.length - cancellations, cancellations };
+    }
+
+    it('counts entries that name a cancellation as cancellations when they leave out the flag', async () => {
+      const id = await seedOwned();
+      const [held] = await rowsOf(id);
+      const cancelled = await addRows(id, 120, true);
+
+      // As schedules, these would use up the limit and cost the new one its place.
+      const added = { ...daily(at(9), 5), id: undefined };
+      await update(id, { schedules: [{ id: held.id }, ...cancelled.map(cid => ({ id: cid })), added] });
+
+      expect(await kindsOf(id)).toEqual({ schedules: 2, cancellations: 120 });
+    });
+
+    it('holds new cancellations to the limit whatever the entries that name stored ones say', async () => {
+      const id = await seedOwned();
+      const [held] = await rowsOf(id);
+      const cancelled = await addRows(id, 1000, true);
+      const added = { ...cancellation(at(9, 0, 1), true), id: undefined };
+
+      await update(id, { schedules: [{ id: held.id }, ...cancelled.map(cid => ({ id: cid, isException: false })), added] });
+
+      expect(await kindsOf(id)).toEqual({ schedules: 1, cancellations: 1000 });
+      expect((await rowsOf(id)).map(row => row.id).sort()).toEqual([held.id, ...cancelled].sort());
+    });
+
+    it.each([
+      ['a cancellation into a schedule', true, false],
+      ['a schedule into a cancellation', false, true],
+    ])('does not turn %s', async (_label, isExclusion, isException) => {
+      const id = await seedOwned();
+      const [held] = await rowsOf(id);
+      const [row] = await addRows(id, 1, isExclusion);
+
+      await update(id, { schedules: [{ id: held.id }, { id: row, isException }] });
+
+      const stored = (await rowsOf(id)).find(r => r.id === row);
+      expect(stored?.is_exclusion).toBe(isExclusion);
+    });
+
+    it('drops a cancellation the update leaves out', async () => {
+      const id = await seedOwned();
+      const [held] = await rowsOf(id);
+      await addRows(id, 1, true);
+
+      await update(id, { schedules: [{ id: held.id }] });
+
+      expect(await kindsOf(id)).toEqual({ schedules: 1, cancellations: 0 });
+    });
+
+    it('writes a row once, from the last entry that names it', async () => {
+      const id = await seedOwned();
+      const [held] = await rowsOf(id);
+      const writes = sandbox.spy(EventScheduleEntity.prototype, 'update');
+      const entries = Array.from({ length: 300 }, (_, i) => oneOff(at(9, 0, i), at(11, 0, i), held.id));
+
+      const event = await calendarInterface.updateRemoteEvent(calendar, { id, schedules: entries });
+
+      expect(writes.callCount).toBe(1);
+      expect(event.schedules).toHaveLength(1);
+      expect((await rowsOf(id)).map(row => row.start_date)).toEqual([at(9, 0, 299).toJSDate()]);
+    });
+
+    it('refuses an unknown id before writing a new schedule, even past the limit', async () => {
+      const id = await seedOwned();
+      const before = await rowsOf(id);
+      const bulkCreate = sandbox.spy(EventScheduleEntity, 'bulkCreate');
+      const added = Array.from({ length: 150 }, (_, i) => ({ ...oneOff(at(9, 0, i), at(11, 0, i)), id: undefined }));
+
+      await expect(update(id, { schedules: [...added, oneOff(at(9, 0, 900), at(11, 0, 900))] }))
+        .rejects.toThrow('Schedule not found for event');
+
+      expect(bulkCreate.called).toBe(false);
+      expect(await rowsOf(id)).toEqual(before);
+    });
+
+    it.each([0, '', 'false'])('stores new entries flagged %j as the cancellations they are counted as', async (flag) => {
+      const id = await seedOwned();
+      const [held] = await rowsOf(id);
+      const flagged = Array.from({ length: 1001 }, (_, i) => ({ start: at(9, 0, i).toISO(), timezone: 'UTC', isException: flag }));
+
+      await update(id, { schedules: [{ id: held.id }, ...flagged] });
+      expect(await kindsOf(id)).toEqual({ schedules: 1, cancellations: 1000 });
+
+      const copy = await seedRemoteCopy([oneOff(at(9), at(11)), ...flagged]);
+      expect(await kindsOf(copy)).toEqual({ schedules: 1, cancellations: 1000 });
+    });
+  });
+
+  describe.each<[string, unknown]>([
+    ['a string', 'daily'],
+    ['an object with a length', { length: 2, 0: {}, 1: {} }],
+    ['a number', 7],
+  ])('when the schedules value is %s', (_label, value) => {
+    const notAList = value as Record<string, any>[];
+
+    it.each([
+      ['a remote copy', () => seedRemoteCopy([daily(at(9), 3), cancellation(at(9, 0, 1), true)])],
+      ['an event this instance owns', () => seedOwned()],
+    ])('an Update leaves the stored rows of %s as they are', async (_kind, seed) => {
+      const id = await seed();
+      const before = await rowsOf(id);
+
+      const event = await calendarInterface.updateRemoteEvent(calendar, {
+        id, content: { en: { name: 'Harvest Supper', description: '' } }, schedules: notAList,
+      });
+
+      expect(event.schedules).toEqual([]);
+      expect(event.content('en').name).toBe('Harvest Supper');
+      expect(await rowsOf(id)).toEqual(before);
+    });
+
+    it('a Create stores the event without schedules', async () => {
+      const id = await seedRemoteCopy(notAList);
+
+      expect(await rowsOf(id)).toEqual([]);
+      expect((await calendarInterface.getEventById(id)).content('en').name).toBe('Garden Party');
+    });
+  });
+
+  it('stores a copy whose schedules share a start and carry ids that are not strings', async () => {
+    const odd = Array.from({ length: 101 }, () => ({ ...oneOff(at(9), at(11)), id: { toString: 1 } }));
+    const id = await seedRemoteCopy(odd);
+    expect(await rowsOf(id)).toHaveLength(100);
+
+    await update(id, { schedules: odd });
+    expect(await rowsOf(id)).toHaveLength(100);
   });
 });

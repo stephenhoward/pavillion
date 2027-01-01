@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { DateTime } from 'luxon';
+import sinon from 'sinon';
 
 import { ValidationError } from '@/common/exceptions/base';
 import { CalendarEventSchedule } from '@/common/model/events';
@@ -8,8 +10,10 @@ import {
   MAX_COUNTED_STEPS,
   MAX_INTERVAL,
   MAX_SCHEDULES_PER_EVENT,
+  capInboundSchedules,
   validateSchedulesWithinLimits,
 } from '@/server/calendar/service/schedule_limits';
+import { spyOnRRuleVisits } from './rrule_visits';
 
 type Wire = Record<string, unknown>;
 
@@ -181,5 +185,153 @@ describe('validateSchedulesWithinLimits', () => {
     ])('refuses %s', (_name, incoming, rows, errors) => {
       expect(errorsOf(incoming, rows)).toEqual(errors);
     });
+  });
+});
+
+describe('capInboundSchedules', () => {
+  const NOW = DateTime.fromISO('2030-06-15T12:00:00Z', { zone: 'utc' });
+  const NONE = { droppedSchedules: 0, droppedExclusions: 0 };
+  let sandbox: sinon.SinonSandbox;
+  let visits: number[];
+
+  beforeEach(() => {
+    sandbox = sinon.createSandbox();
+    visits = spyOnRRuleVisits(sandbox);
+  });
+
+  afterEach(() => {
+    sandbox.restore();
+  });
+
+  const at = (offset: Record<string, number>): string => NOW.plus(offset).toISO()!;
+  const oneOff = (days: number, fields: Wire = {}): Wire => ({ start: at({ days }), timezone: 'UTC', ...fields });
+  const exclusion = (days: number, fields: Wire = {}): Wire => oneOff(days, { isException: true, ...fields });
+  /** One-offs on the days after now, the first of them tomorrow. */
+  const nextDays = (n: number): Wire[] => Array.from({ length: n }, (_, i) => oneOff(i + 1));
+
+  /** A fixed order that is not the ranked one. */
+  function shuffled<T>(list: T[]): T[] {
+    return list.map((item, i) => ({ item, key: (i * 7919) % 10007 })).sort((a, b) => a.key - b.key).map(({ item }) => item);
+  }
+
+  it('returns the same array when both limits are met exactly', () => {
+    const schedules = [...nextDays(MAX_SCHEDULES_PER_EVENT), ...copies(MAX_EXDATES_PER_EVENT, EXCLUSION)];
+    const result = capInboundSchedules(schedules, NOW);
+
+    expect(result.schedules).toBe(schedules);
+    expect(result.dropped).toEqual(NONE);
+  });
+
+  it.each([[undefined], [null], ['daily'], [{ start: 'x' }]])('returns %j unchanged', (value) => {
+    expect(capInboundSchedules(value, NOW)).toEqual({ schedules: value, dropped: NONE });
+  });
+
+  it('keeps the base schedule, what is running, then the soonest dates, in the order given', () => {
+    const base = oneOff(-3000);
+    const running = oneOff(-400, { frequency: 'weekly', interval: 1 });
+    const upcoming = nextDays(98);
+    const later = [oneOff(500), oneOff(600)];
+    const ended = oneOff(-1);
+    const schedules = shuffled([ended, ...later, ...upcoming, running, base]);
+
+    const { schedules: kept, dropped } = capInboundSchedules(schedules, NOW);
+
+    const wanted = new Set([base, running, ...upcoming]);
+    expect(kept).toEqual(schedules.filter(s => wanted.has(s)));
+    expect(dropped).toEqual({ droppedSchedules: 3, droppedExclusions: 0 });
+    expect(visits).toEqual([]);
+  });
+
+  it.each<[string, Wire, boolean]>([
+    ['a rule without an end', oneOff(-900, { frequency: 'daily' }), true],
+    ['a rule whose until is to come', oneOff(-900, { frequency: 'daily', end: at({ days: 1 }) }), true],
+    ['a rule whose until is past', oneOff(-900, { frequency: 'daily', end: at({ days: -1 }) }), false],
+    ['a rule counted past now', oneOff(-900, { frequency: 'daily', count: 1000 }), true],
+    ['a rule counted past now by its interval', oneOff(-900, { frequency: 'weekly', interval: 10, count: 20 }), true],
+    ['a rule whose count, sent as text, ended before now', oneOff(-900, { frequency: 'daily', count: '100' }), false],
+    ['a count that ended before a later until', oneOff(-900, { frequency: 'daily', count: 100, end: at({ days: 9 }) }), false],
+    ['a one-off still taking place', oneOff(-2, { eventEndTime: at({ days: 1 }) }), true],
+    ['a one-off that is over', oneOff(-2, { eventEndTime: at({ days: -1 }) }), false],
+  ])('ranks %s by whether it has ended', (_label, entry, kept) => {
+    const schedules = [oneOff(-3000), ...nextDays(99), entry];
+    expect(capInboundSchedules(schedules, NOW).schedules.includes(entry)).toBe(kept);
+    expect(visits).toEqual([]);
+  });
+
+  it('keeps the latest started of the running rules and the most recently ended of the rest', () => {
+    const rule = (days: number, fields: Wire = {}) => oneOff(days, { frequency: 'daily', ...fields });
+    const running = Array.from({ length: 101 }, (_, i) => rule(-100 - i));
+    // The earliest is the base schedule, so the one before it goes.
+    expect(capInboundSchedules(running, NOW).schedules).toEqual(running.filter((_, i) => i !== 99));
+
+    const ended = Array.from({ length: 101 }, (_, i) => rule(-300 - i, { end: at({ days: -100 + i }) }));
+    expect(capInboundSchedules(ended, NOW).schedules).toEqual(ended.slice(1));
+  });
+
+  it('keeps the nearest cancellations to come, then the most recent past ones', () => {
+    const past = Array.from({ length: 600 }, (_, i) => exclusion(-1 - i));
+    const upcoming = Array.from({ length: 600 }, (_, i) => exclusion(1 + i));
+    const schedules = shuffled([...past, ...upcoming]);
+
+    const { schedules: kept, dropped } = capInboundSchedules(schedules, NOW);
+
+    const wanted = new Set([...upcoming, ...past.slice(0, 400)]);
+    expect(kept).toEqual(schedules.filter(s => wanted.has(s)));
+    expect(dropped).toEqual({ droppedSchedules: 0, droppedExclusions: 200 });
+  });
+
+  it('counts entries it cannot read, and leaves them out first', () => {
+    const unreadable: unknown[] = [
+      null, 'daily', 7, {}, { start: 'soon' }, { start: { toString: 1 } }, { ...oneOff(1), byDay: [{ toString: 1 }] },
+    ];
+    const readable = nextDays(98);
+    const { schedules: kept, dropped } = capInboundSchedules([...unreadable, ...readable], NOW);
+
+    expect(kept).toEqual([null, 'daily', ...readable]);
+    expect(dropped).toEqual({ droppedSchedules: 5, droppedExclusions: 0 });
+
+    const badExclusion = { start: 'soon', isException: true };
+    const exclusions = Array.from({ length: 1000 }, (_, i) => exclusion(-i));
+    expect(capInboundSchedules([badExclusion, ...exclusions], NOW).schedules).toEqual(exclusions);
+  });
+
+  it('does not throw on ids that are not strings', () => {
+    const odd = (n: number, isException: boolean) => copies(n, { ...oneOff(1), isException, id: { toString: 1 } });
+    const { schedules: kept, dropped } = capInboundSchedules([...odd(101, false), ...odd(1001, true)], NOW);
+
+    expect(kept).toHaveLength(1100);
+    expect(dropped).toEqual({ droppedSchedules: 1, droppedExclusions: 1 });
+  });
+
+  it('keeps every entry it is asked to, and new ones only up to the limit', () => {
+    const named = Array.from({ length: 99 }, (_, i) => oneOff(-500 - i, { id: `s${i}` }));
+    const added = [oneOff(2), oneOff(1)];
+    const keepIds = new Set(named.map(s => String(s.id)));
+
+    expect(capInboundSchedules([...added, ...named], NOW, keepIds)).toEqual({
+      schedules: [added[1], ...named], dropped: { droppedSchedules: 1, droppedExclusions: 0 },
+    });
+
+    const cancelled = Array.from({ length: 1001 }, (_, i) => exclusion(i, { id: `x${i}` }));
+    const ids = new Set(cancelled.map(s => String(s.id)));
+    expect(capInboundSchedules(cancelled, NOW, ids).schedules).toBe(cancelled);
+    expect(capInboundSchedules([exclusion(1), ...cancelled], NOW, ids).schedules).toEqual(cancelled);
+  });
+
+  it('ranks stored schedules as it does wire ones, whatever order they load in', () => {
+    const wire = [
+      oneOff(-3000, { id: 'base' }),
+      ...Array.from({ length: 101 }, (_, i) => oneOff(5, { id: `same-${i}` })),
+      ...Array.from({ length: 1001 }, (_, i) => exclusion(i + 1, { id: `x${i}` })),
+    ];
+    const keptIds = (list: Wire[]) => {
+      const stored = list.map(s => CalendarEventSchedule.fromObject(s));
+      return capInboundSchedules(stored, NOW).schedules.map(s => s.id).sort();
+    };
+
+    expect(keptIds(wire)).toHaveLength(1100);
+    expect(keptIds(wire)).toContain('base');
+    expect(keptIds(wire)).not.toContain('x1000');
+    expect(keptIds(shuffled(wire))).toEqual(keptIds(wire));
   });
 });

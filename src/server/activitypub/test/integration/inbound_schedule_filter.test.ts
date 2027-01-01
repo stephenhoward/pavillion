@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import { v4 as uuidv4 } from 'uuid';
 import { EventEmitter } from 'events';
+import { DateTime } from 'luxon';
 import { Transaction } from 'sequelize';
 
 import { Calendar } from '@/common/model/calendar';
@@ -13,6 +14,11 @@ import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 import { EventObject } from '@/server/activitypub/model/object/event';
+import db from '@/server/common/entity/db';
+import { capInboundSchedules } from '@/server/calendar/service/schedule_limits';
+
+// The real functions, recorded, so their order against the transaction can be checked.
+vi.mock('@/server/calendar/service/schedule_limits', { spy: true });
 
 /**
  * The logger is silent under test, so calls are recorded by domain: other
@@ -307,6 +313,90 @@ describe('Inbound schedules are filtered before they are stored (integration)', 
       await expect(updateRemote(id, 'ids-unwritable', 'Harvest Supper', [weekly(), null as any])).rejects.toThrow();
 
       expect(await idsOf()).toEqual(before);
+    });
+  });
+
+  describe('more schedules than an event can have', () => {
+    /** 101 one-offs and 1,001 single-date cancellations on successive days, the furthest first. */
+    function tooMany(): Record<string, any>[] {
+      const day = (year: number, i: number) => new Date(Date.UTC(year, 0, 1 + i, 13)).toISOString();
+      return [
+        ...Array.from({ length: 101 }, (_, i) => ({ start: day(2090, 100 - i), timezone: 'UTC', isException: false })),
+        ...Array.from({ length: 1001 }, (_, i) => ({ start: day(2090, 1000 - i), timezone: 'UTC', isException: true })),
+      ];
+    }
+
+    async function expectTrimmed(id: string): Promise<void> {
+      const rows = await EventScheduleEntity.findAll({ where: { event_id: id }, order: [['start_date', 'DESC']] });
+      const positives = rows.filter(r => !r.is_exclusion);
+      const exclusions = rows.filter(r => r.is_exclusion);
+      expect(positives).toHaveLength(100);
+      expect(exclusions).toHaveLength(1000);
+      expect(positives[0].start_date.toISOString()).toBe('2090-04-10T13:00:00.000Z');
+      expect(exclusions[0].start_date.toISOString()).toBe(new Date(Date.UTC(2090, 0, 1000, 13)).toISOString());
+
+      // An id and two counts, and nothing else.
+      expect(calendarWarnings()).toEqual([
+        [{ eventId: id, droppedSchedules: 1, droppedExclusions: 1 }, expect.any(String)],
+      ]);
+    }
+
+    it('stores 100 schedules and 1,000 cancellations from a Create(Event)', async () => {
+      await expectTrimmed(await createRemote('cap-create', tooMany()));
+    });
+
+    it('stores the same from an Update(Event), trimmed before the transaction and written in one statement', async () => {
+      const id = await createRemote('cap-update', [weekly()]);
+      logCalls.length = 0;
+      vi.mocked(capInboundSchedules).mockClear();
+      const transaction = vi.spyOn(db, 'transaction');
+      const bulkCreate = vi.spyOn(EventScheduleEntity, 'bulkCreate');
+
+      try {
+        await updateRemote(id, 'cap-update', 'Harvest Supper', tooMany());
+
+        expect(capInboundSchedules).toHaveBeenCalledTimes(1);
+        expect(transaction).toHaveBeenCalled();
+        expect(vi.mocked(capInboundSchedules).mock.invocationCallOrder[0])
+          .toBeLessThan(transaction.mock.invocationCallOrder[0]);
+        expect(bulkCreate).toHaveBeenCalledTimes(1);
+        expect(bulkCreate.mock.calls[0][0]).toHaveLength(1100);
+      }
+      finally {
+        transaction.mockRestore();
+        bulkCreate.mockRestore();
+      }
+      await expectTrimmed(id);
+    });
+
+    it('expands a copy already stored with 5,000 schedules from 100, and changes no row', async () => {
+      const id = await createRemote('cap-stored', []);
+      const first = DateTime.utc().plus({ days: 10 }).startOf('day');
+      await EventScheduleEntity.bulkCreate(Array.from({ length: 5000 }, (_, i) => ({
+        id: uuidv4(), event_id: id, timezone: 'UTC', start_date: first.plus({ days: i }).toJSDate(),
+      })));
+
+      const stored = await calendarInterface.getEventById(id);
+      expect(stored.schedules).toHaveLength(5000);
+      await calendarInterface.buildEventInstances(stored);
+
+      const instances = await EventInstanceEntity.findAll({ where: { event_id: id }, order: [['start_time', 'ASC']] });
+      expect(instances.map(i => i.start_time)).toEqual(
+        Array.from({ length: 100 }, (_, i) => first.plus({ days: i }).toJSDate()),
+      );
+      expect(await EventScheduleEntity.count({ where: { event_id: id } })).toBe(5000);
+      expect(calendarWarnings()).toHaveLength(0);
+      const trims = logCalls.filter(c => c.domain === 'calendar' && c.level === 'debug').map(c => c.args[0]);
+      expect(trims).toContainEqual({
+        eventId: id, recurringExclusions: 0, ancientStarts: 0, droppedSchedules: 4900, droppedExclusions: 0,
+      });
+    });
+
+    it('hands the new event on with each schedule once', async () => {
+      const created = vi.fn();
+      eventBus.once('eventCreated', created);
+      await createRemote('cap-once', [weekly(), singleDateExclusion()]);
+      expect(created.mock.calls[0][0].event.schedules).toHaveLength(2);
     });
   });
 

@@ -34,10 +34,10 @@ import { normalizeExternalUrl } from '@/server/calendar/service/external_url';
 import { validateContentLanguages, foldContentLanguages } from '@/server/calendar/service/language_code';
 import { validateMediaTransform } from '@/server/calendar/service/media_transform';
 import { validateSchedulesByDay, validateSchedulesEndTime } from '@/server/calendar/service/schedule_by_day';
-import { validateSchedulesWithinLimits } from '@/server/calendar/service/schedule_limits';
+import { capInboundSchedules, validateSchedulesWithinLimits } from '@/server/calendar/service/schedule_limits';
 import { remapCancellations } from '@/server/calendar/service/cancellation_remap';
 import { normalizeScheduleZones, withStoredStartAndZone } from '@/server/calendar/service/schedule_zones';
-import { filterInboundSchedules, withoutScheduleIds } from '@/server/calendar/service/inbound_schedules';
+import { filterInboundSchedules, matchedToStoredRows, withBooleanExclusionFlags, withoutScheduleIds } from '@/server/calendar/service/inbound_schedules';
 import CategoryService from './categories';
 import { EventCategoryEntity } from '@/server/calendar/entity/event_category';
 import { EventSeriesEntity, EventSeriesContentEntity } from '@/server/calendar/entity/event_series';
@@ -216,6 +216,49 @@ function storableInboundSchedules<T>(eventId: string, schedules: T): T {
   return kept;
 }
 
+/**
+ * The schedules of an inbound event that fit the limits
+ * ({@link capInboundSchedules}). Logs one warning when any were left out: this
+ * instance's event id and the counts, never what the peer sent.
+ *
+ * @param eventId - this instance's own id for the event
+ * @param schedules - the wire `schedules` value from the payload
+ * @param keepIds - ids of entries to keep whatever the limits
+ * @returns the schedules to store
+ */
+function schedulesWithinLimits<T>(eventId: string, schedules: T, keepIds?: ReadonlySet<string>): T {
+  const { schedules: kept, dropped } = capInboundSchedules(schedules, DateTime.now(), keepIds);
+  if (dropped.droppedSchedules > 0 || dropped.droppedExclusions > 0) {
+    logger.warn({ eventId, ...dropped }, 'Left out schedules past the limits on an inbound event');
+  }
+  return kept;
+}
+
+/** Refuses an update whose entries name a schedule the event does not have. */
+function assertSchedulesStored(schedules: any[], storedIds: Iterable<string>): void {
+  const known = new Set(storedIds);
+  if (schedules.some(entry => entry?.id && !known.has(entry.id))) {
+    throw new Error('Schedule not found for event');
+  }
+}
+
+/** A new schedule row built from wire fields, and the schedule it holds. */
+function buildNewSchedule(eventId: string, scheduleParams: Record<string, any>): { schedule: CalendarEventSchedule; entity: EventScheduleEntity } {
+  const schedule = CalendarEventSchedule.fromObject(scheduleParams);
+
+  // For non-recurring events, sync endDate to eventEndTime so the database
+  // consistently reflects when the event ends for both instance generation
+  // and direct schedule queries.
+  if (!schedule.frequency && schedule.eventEndTime) {
+    schedule.endDate = schedule.eventEndTime;
+  }
+
+  schedule.id = uuidv4();
+  const entity = EventScheduleEntity.fromModel(schedule);
+  entity.event_id = eventId;
+  return { schedule, entity };
+}
+
 /** An update entry to write, and the zone it would be stored in had it not been normalized. */
 interface NormalizedUpdateEntry {
   schedule: Record<string, any>;
@@ -235,13 +278,11 @@ interface NormalizedUpdateEntry {
  * @returns each entry as it will be written, with its pre-normalization zone
  */
 function normalizeUpdateSchedules(
-  incoming: Iterable<any>,
+  incoming: any[],
   stored: EventScheduleEntity[],
 ): NormalizedUpdateEntry[] {
   const storedById = new Map(stored.map(s => [s.id, s]));
-  // Spread, not Array.from: an unvalidated peer value that is not iterable
-  // still fails here exactly as the caller's loop over it did.
-  const merged = [...incoming].map((schedule) => {
+  const merged = incoming.map((schedule) => {
     const row = schedule?.id ? storedById.get(schedule.id) : undefined;
     return row ? withStoredStartAndZone(schedule, row.toModel()) : schedule;
   });
@@ -1034,21 +1075,31 @@ class EventService {
   }
 
   async createEventSchedule(eventId: string, scheduleParams: Record<string,any>, tx?: Transaction): Promise<CalendarEventSchedule> {
-    const schedule = CalendarEventSchedule.fromObject(scheduleParams);
-
-    // For non-recurring events, sync endDate to eventEndTime so the database
-    // consistently reflects when the event ends for both instance generation
-    // and direct schedule queries.
-    if (!schedule.frequency && schedule.eventEndTime) {
-      schedule.endDate = schedule.eventEndTime;
-    }
-
-    schedule.id = uuidv4();
-    const scheduleEntity = EventScheduleEntity.fromModel(schedule);
-    scheduleEntity.event_id = eventId;
-    await scheduleEntity.save({ transaction: tx });
-
+    const { schedule, entity } = buildNewSchedule(eventId, scheduleParams);
+    await entity.save({ transaction: tx });
     return schedule;
+  }
+
+  /**
+   * Writes several new schedules of an event in one statement, each converted as
+   * {@link createEventSchedule} does. For the inbound paths, whose lists come
+   * from a peer.
+   *
+   * @param eventId - Event the rows belong to
+   * @param scheduleParams - Wire fields of each schedule
+   * @param tx - Enclosing transaction, if any
+   * @returns The schedules written, in the order given
+   */
+  async createEventSchedules(eventId: string, scheduleParams: Record<string,any>[], tx?: Transaction): Promise<CalendarEventSchedule[]> {
+    const built = scheduleParams.map(params => buildNewSchedule(eventId, params));
+    if (built.length > 0) {
+      // bulkCreate skips the model's own checks, which a single save runs, unless asked.
+      await EventScheduleEntity.bulkCreate(
+        built.map(({ entity }) => entity.get({ plain: true })),
+        { transaction: tx, validate: true },
+      );
+    }
+    return built.map(({ schedule }) => schedule);
   }
 
   /**
@@ -1884,10 +1935,18 @@ class EventService {
       eventParams.content = foldContentLanguages(eventParams.content);
     }
 
+    // A value that is not a list is read as none sent.
+    if (!Array.isArray(eventParams.schedules)) {
+      eventParams.schedules = undefined;
+    }
+
     // Filtered first, so a schedule that is not stored is never the base
     // schedule. One zone per event (DEC-023 rule 6): a peer may send several.
+    // Every entry becomes a new row, so the ids it came with mean nothing here.
     if (eventParams.schedules) {
+      eventParams.schedules = withoutScheduleIds(withBooleanExclusionFlags(eventParams.schedules));
       eventParams.schedules = storableInboundSchedules(eventParams.id, eventParams.schedules);
+      eventParams.schedules = schedulesWithinLimits(eventParams.id, eventParams.schedules);
       eventParams.schedules = normalizeScheduleZones(eventParams.schedules);
     }
 
@@ -1918,9 +1977,8 @@ class EventService {
     }
 
     if ( eventParams.schedules ) {
-      for( let schedule of eventParams.schedules ) {
-        event.addSchedule(await this.createEventSchedule(event.id, schedule as Record<string,any>));
-      }
+      // Replaces the ones fromObject made, which would count twice when expanded.
+      event.schedules = await this.createEventSchedules(event.id, eventParams.schedules);
     }
 
     // Emit eventCreated with calendar:null so the calendar-domain
@@ -1971,6 +2029,42 @@ class EventService {
     const resolved = eventParams.location
       ? await this.resolveRemoteLocationAndSpace(calendar, eventParams)
       : null;
+
+    // Filtered first, so an entry that is not stored neither picks the base
+    // schedule nor keeps the stored row it names. Trimmed before the transaction
+    // too, so the row lock and its connection are held only for what is written.
+    //
+    // A remote copy's schedules are replaced by the ones sent: its row ids are
+    // this instance's own, so an id from the peer names none of them, and an entry
+    // is never completed from a stored row. Only an event this instance owns,
+    // edited by a remote editor, is matched by id, and there no limit leaves out
+    // an entry that names a stored row. Which rows those are is read here, ahead of
+    // the lock; a row's kind never changes, and the ids are checked again under it.
+    //
+    // Nothing on this instance may reference a remote copy's schedule rows by
+    // id: every Update that carries schedules deletes them and writes new ones.
+    //
+    // A value that is not a list is read as none sent, which leaves the rows alone.
+    let incomingSchedules: any[] | null = Array.isArray(eventParams.schedules) ? eventParams.schedules : null;
+    if (incomingSchedules) {
+      incomingSchedules = withBooleanExclusionFlags(incomingSchedules);
+      const storedKinds = new Map<string, boolean>();
+      if (eventEntity.calendar_id === null) {
+        incomingSchedules = withoutScheduleIds(incomingSchedules);
+      }
+      else {
+        const storedRows = await EventScheduleEntity.findAll({
+          where: { event_id: eventEntity.id },
+          attributes: ['id', 'is_exclusion'],
+        });
+        storedRows.forEach(row => storedKinds.set(row.id, row.is_exclusion === true));
+        incomingSchedules = matchedToStoredRows(incomingSchedules, storedKinds);
+      }
+      incomingSchedules = storableInboundSchedules(eventEntity.id, incomingSchedules);
+      // Before the trim, which could otherwise leave out the entry to refuse.
+      assertSchedulesStored(incomingSchedules, storedKinds.keys());
+      incomingSchedules = schedulesWithinLimits(eventEntity.id, incomingSchedules, new Set(storedKinds.keys()));
+    }
 
     return db.transaction(async (tx) => {
       // One update at a time per event, so each replaces the rows the last
@@ -2078,40 +2172,30 @@ class EventService {
       }
 
       // Update schedules
-      if (eventParams.schedules) {
-        // First, so an entry that is not stored neither picks the base schedule
-        // nor keeps the stored row it names.
-        const storable = storableInboundSchedules(lockedEntity.id, eventParams.schedules);
-
-        // A remote copy's schedules are replaced by the ones sent: its row ids
-        // are this instance's own, so an id from the peer names none of them, and
-        // an entry is never completed from a stored row. Only an event this
-        // instance owns, edited by a remote editor, is matched by id.
-        //
-        // Nothing on this instance may reference a remote copy's schedule rows by
-        // id: every Update that carries schedules deletes them and writes new ones.
-        const schedules = lockedEntity.calendar_id === null
-          ? withoutScheduleIds(storable)
-          : storable;
-
+      if (incomingSchedules) {
         let existingSchedules = await EventScheduleEntity.findAll({ where: { event_id: eventParams.id }, transaction: tx });
         let existingScheduleIds = existingSchedules.map(s => s.id);
+        // A row can have gone since it was read above.
+        assertSchedulesStored(incomingSchedules, existingScheduleIds);
 
         // One zone per event (DEC-023 rule 6), chosen after the merge with the stored
         // rows, as on the owner update path.
-        for (const { schedule, mergedZone } of normalizeUpdateSchedules(schedules, existingSchedules)) {
+        const entries = normalizeUpdateSchedules(incomingSchedules, existingSchedules);
+        const newSchedules = await this.createEventSchedules(
+          eventParams.id,
+          entries.filter(({ schedule }) => !schedule.id).map(({ schedule }) => schedule),
+          tx,
+        );
+        for (const { schedule, mergedZone } of entries) {
           if (schedule.id) {
-            let scheduleEntity = existingSchedules.find(s => s.id === schedule.id);
-
-            if (!scheduleEntity) {
-              throw Error('Schedule not found for event');
-            }
+            // Checked above.
+            const scheduleEntity = existingSchedules.find(s => s.id === schedule.id)!;
 
             existingScheduleIds = existingScheduleIds.filter(id => id !== schedule.id);
 
             // Wire schedule keys are the model's own (start/end/eventEndTime/
             // isException); read them only through fromObject, as the
-            // new-schedule branch (createEventSchedule) does.
+            // new-schedule branch (createEventSchedules) does.
             const parsed = CalendarEventSchedule.fromObject(schedule);
 
             // For non-recurring events, sync endDate to eventEndTime (same as createEventSchedule)
@@ -2141,12 +2225,13 @@ class EventService {
               interval: parsed.interval ?? scheduleEntity.interval,
               count: parsed.count ?? scheduleEntity.count,
               by_day: byDayValue,
-              is_exclusion: parsed.isExclusion ?? scheduleEntity.is_exclusion,
+              // is_exclusion is not written: a row keeps its kind.
             }, { transaction: tx });
             event.addSchedule(scheduleEntity.toModel());
           }
           else {
-            event.addSchedule(await this.createEventSchedule(eventParams.id, schedule, tx));
+            // Written above, in the entries' order.
+            event.addSchedule(newSchedules.shift());
           }
         }
 
