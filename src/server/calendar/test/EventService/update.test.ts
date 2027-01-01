@@ -3,6 +3,7 @@ import { waitFor } from '@/server/common/test/helpers/emit-and-settle';
 import sinon from 'sinon';
 import { DateTime } from 'luxon';
 import { EventEmitter } from 'events';
+import { Op } from 'sequelize';
 
 import { Account } from '@/common/model/account';
 import { Calendar } from '@/common/model/calendar';
@@ -911,7 +912,7 @@ describe('updateEvent exclusion preservation (reconcileSchedules)', () => {
     // value: the positives the payload dropped, then the cancellation that
     // no longer lines up with any occurrence.
     expect(destroyStub.getCalls().map(c => c.args[0].where)).toEqual([
-      { id: ['positiveScheduleId'], event_id: eventId, is_exclusion: false },
+      { id: ['positiveScheduleId'], event_id: eventId, is_exclusion: { [Op.not]: true } },
       { id: ['exclusionScheduleId'], event_id: eventId, is_exclusion: true },
     ]);
 
@@ -1345,7 +1346,7 @@ describe('updateEvent exclusion preservation (reconcileSchedules)', () => {
     ]);
 
     expect(empty.destroys).toEqual([
-      { id: ['positiveScheduleId'], event_id: eventId, is_exclusion: false },
+      { id: ['positiveScheduleId'], event_id: eventId, is_exclusion: { [Op.not]: true } },
       { id: ['secondMondayId', 'fourthMondayId'], event_id: eventId, is_exclusion: true },
     ]);
     expect(echoOnly).toEqual(empty);
@@ -1364,8 +1365,8 @@ describe('updateEvent exclusion preservation (reconcileSchedules)', () => {
 
     // The replacement is created and the old positive destroyed, positive-scoped.
     expect(instanceSave.calledOnce).toBe(true);
-    const positiveDestroy = destroy.getCalls().find(c => (c.args[0] as Record<string, any>).where.is_exclusion === false);
-    expect((positiveDestroy?.args[0] as Record<string, any>).where).toEqual({ id: ['positiveScheduleId'], event_id: eventId, is_exclusion: false });
+    const positiveDestroy = destroy.getCalls().find(c => (c.args[0] as Record<string, any>).where.is_exclusion !== true);
+    expect((positiveDestroy?.args[0] as Record<string, any>).where).toEqual({ id: ['positiveScheduleId'], event_id: eventId, is_exclusion: { [Op.not]: true } });
 
     const moveWrite = staticUpdate.getCalls().find(c => (c.args[1] as Record<string, any>).where.id === 'secondMondayId');
     expect(moveWrite).toBeDefined();

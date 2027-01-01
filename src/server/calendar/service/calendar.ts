@@ -1877,7 +1877,7 @@ class CalendarService {
    *               AND EXISTS (
    *                 SELECT 1 FROM event_schedule
    *                 WHERE event_schedule.event_id = event.id
-   *                   AND NOT (event_schedule.is_exclusion = true
+   *                   AND NOT (COALESCE(event_schedule.is_exclusion, false) = true
    *                            AND event_schedule.hide_from_public = true)
    *               )
    *          ) AS lastEventActivity
@@ -1939,7 +1939,7 @@ class CalendarService {
             + 'WHERE "event"."calendar_id" = "CalendarEntity"."id" '
             + 'AND EXISTS (SELECT 1 FROM "event_schedule" '
             + 'WHERE "event_schedule"."event_id" = "event"."id" '
-            + 'AND NOT ("event_schedule"."is_exclusion" = true '
+            + 'AND NOT (COALESCE("event_schedule"."is_exclusion", false) = true '
             + 'AND "event_schedule"."hide_from_public" = true)))',
           ),
           'last_event_activity',
