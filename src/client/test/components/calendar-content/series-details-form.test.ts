@@ -30,6 +30,10 @@ const stubs = {
     template: '<div class="language-tab-stub"></div>',
     props: ['modelValue', 'languages', 'erroredTabs'],
     emits: ['update:modelValue', 'add-language', 'remove-language'],
+    methods: {
+      panelId(lang: string) { return `stub-${lang}-panel`; },
+      tabId(lang: string) { return `stub-${lang}-tab`; },
+    },
   },
   LanguagePicker: {
     template: '<div class="language-picker-stub"></div>',
@@ -184,5 +188,28 @@ describe('SeriesDetailsForm', () => {
     wrapper = createWrapper(series);
     await nextTick();
     expect(wrapper.find('#name-en').exists()).toBe(true);
+  });
+
+  it('should wire the selected language tab to the panel holding its fields', async () => {
+    const router: Router = createRouter({ history: createMemoryHistory(), routes: [] });
+    wrapper = mountComponent(SeriesDetailsForm, router, {
+      props: { series: createSpanishFrenchSeries(), disabled: false },
+      stubs: { LanguagePicker: stubs.LanguagePicker },
+    });
+    await nextTick();
+
+    const expectSelectedTabPanel = (language: string) => {
+      const tab = wrapper.find('[role="tab"][aria-selected="true"]');
+      const panel = wrapper.find(`[id="${tab.attributes('aria-controls')}"]`);
+      expect(panel.exists()).toBe(true);
+      expect(panel.attributes('role')).toBe('tabpanel');
+      expect(panel.attributes('aria-labelledby')).toBe(tab.attributes('id'));
+      expect(panel.find(`#name-${language}`).exists()).toBe(true);
+      expect(panel.find(`#description-${language}`).exists()).toBe(true);
+    };
+
+    expectSelectedTabPanel('es');
+    await wrapper.findAll('[role="tab"]')[1].trigger('click');
+    expectSelectedTabPanel('fr');
   });
 });

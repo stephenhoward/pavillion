@@ -74,6 +74,7 @@ watch(() => props.series, (newSeries) => {
 // emission carries the language actually shown, not the composable's default.
 watch(currentLanguage, (language) => emit('language-change', language), { immediate: true });
 
+const contentLangTabs = ref(null);
 const urlNameInput = ref(null);
 const nameInput = ref(null);
 const isNew = computed(() => !props.series.id);
@@ -138,6 +139,7 @@ defineExpose({ canSave });
 
     <!-- Multilingual name and description fields -->
     <LanguageTabSelector
+      ref="contentLangTabs"
       v-model="currentLanguage"
       :languages="series.getLanguages()"
       :errored-tabs="erroredTabs"
@@ -146,6 +148,9 @@ defineExpose({ canSave });
     />
 
     <div
+      :id="contentLangTabs?.panelId(currentLanguage)"
+      role="tabpanel"
+      :aria-labelledby="contentLangTabs?.tabId(currentLanguage)"
       :dir="iso6391.getDir(currentLanguage) === 'rtl' ? 'rtl' : 'ltr'"
       class="event-fields"
     >

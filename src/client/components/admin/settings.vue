@@ -37,6 +37,7 @@ const translationState = reactive({
 });
 
 const lang = useLanguageManagement();
+const contentLangTabs = ref<InstanceType<typeof LanguageTabSelector> | null>(null);
 
 // Registration mode options
 const registrationModes = [
@@ -181,38 +182,46 @@ async function updateSettings() {
           <!-- Translatable instance content (description + policy share one language tabset) -->
           <div class="translatable-fields">
             <LanguageTabSelector
+              ref="contentLangTabs"
               v-model="lang.currentLanguage.value"
               :languages="lang.languages.value"
             />
 
-            <div class="form-group">
-              <label for="instanceDescription" class="form-label">{{ t("instance_description") }}</label>
-              <p id="instance-description-help" class="form-description">{{ t("instance_description_help") }}</p>
-              <textarea
-                id="instanceDescription"
-                class="form-textarea"
-                :disabled="saving"
-                :maxlength="500"
-                :dir="currentLanguageDir()"
-                :placeholder="t('instance_description_placeholder')"
-                aria-describedby="instance-description-help"
-                v-model="translationState.descriptions[lang.currentLanguage.value]"
-              />
-            </div>
+            <div
+              :id="contentLangTabs?.panelId(lang.currentLanguage.value)"
+              role="tabpanel"
+              :aria-labelledby="contentLangTabs?.tabId(lang.currentLanguage.value)"
+              class="translatable-panel"
+            >
+              <div class="form-group">
+                <label for="instanceDescription" class="form-label">{{ t("instance_description") }}</label>
+                <p id="instance-description-help" class="form-description">{{ t("instance_description_help") }}</p>
+                <textarea
+                  id="instanceDescription"
+                  class="form-textarea"
+                  :disabled="saving"
+                  :maxlength="500"
+                  :dir="currentLanguageDir()"
+                  :placeholder="t('instance_description_placeholder')"
+                  aria-describedby="instance-description-help"
+                  v-model="translationState.descriptions[lang.currentLanguage.value]"
+                />
+              </div>
 
-            <div class="form-group">
-              <label for="instancePolicy" class="form-label">{{ t("instance_policy") }}</label>
-              <p id="instance-policy-help" class="form-description">{{ t("instance_policy_help") }}</p>
-              <textarea
-                id="instancePolicy"
-                class="form-textarea"
-                :disabled="saving"
-                :rows="15"
-                :dir="currentLanguageDir()"
-                :placeholder="t('instance_policy_placeholder')"
-                aria-describedby="instance-policy-help"
-                v-model="translationState.policies[lang.currentLanguage.value]"
-              />
+              <div class="form-group">
+                <label for="instancePolicy" class="form-label">{{ t("instance_policy") }}</label>
+                <p id="instance-policy-help" class="form-description">{{ t("instance_policy_help") }}</p>
+                <textarea
+                  id="instancePolicy"
+                  class="form-textarea"
+                  :disabled="saving"
+                  :rows="15"
+                  :dir="currentLanguageDir()"
+                  :placeholder="t('instance_policy_placeholder')"
+                  aria-describedby="instance-policy-help"
+                  v-model="translationState.policies[lang.currentLanguage.value]"
+                />
+              </div>
             </div>
           </div>
 
@@ -340,7 +349,8 @@ async function updateSettings() {
         // fields under a single shared LanguageTabSelector. Matches the
         // settings-form gap so the wrapped fields keep the same vertical
         // rhythm as the surrounding form-groups.
-        .translatable-fields {
+        .translatable-fields,
+        .translatable-panel {
           display: flex;
           flex-direction: column;
           gap: var(--pav-space-5);
