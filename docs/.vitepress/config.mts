@@ -173,6 +173,7 @@ export default defineConfig({
             { text: 'Group related events into a series', link: '/guides/calendar-owners/series' },
             { text: "Customize your calendar's identity", link: '/guides/calendar-owners/identity' },
             { text: 'Publish in multiple languages', link: '/guides/calendar-owners/multilingual' },
+            { text: 'Say who can attend an event', link: '/guides/calendar-owners/who-can-attend' },
           ],
         },
         {

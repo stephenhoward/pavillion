@@ -15,7 +15,7 @@ Two ways to read this section:
 
 **Quickstart** — the on-ramp, from login to first published event.
 
-**Build out your calendar** — recurring events, categories, places, series, identity, multilingual content. Everything that shapes what's *on* the calendar.
+**Build out your calendar** — recurring events, categories, places, series, identity, multilingual content, and [who can attend an event](./who-can-attend). Everything that shapes what's *on* the calendar.
 
 **Work with collaborators** — editors and shared calendar management.
 
