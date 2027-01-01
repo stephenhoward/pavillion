@@ -6,6 +6,7 @@ import { DEFAULT_LANGUAGE_CODE } from '@/common/i18n/languages';
 import { EventSeries } from '@/common/model/event_series';
 import { EventSeriesContent } from '@/common/model/event_series_content';
 import SeriesService from '@/client/service/series';
+import { useLocalizedContent } from '@/client/composables/useLocalizedContent';
 import CreateSeriesModal from '@/client/components/logged_in/calendar-content/create-series-modal.vue';
 
 const props = defineProps({
@@ -30,6 +31,7 @@ const { t } = useTranslation('event_editor', {
 });
 
 const seriesService = new SeriesService();
+const { localizedContent } = useLocalizedContent();
 const currentLanguage = computed(() => i18next.language);
 
 // Template ref to the "+ New series" trigger; focus returns here when the
@@ -120,7 +122,7 @@ function handleChange(event) {
  * Get the display name for a series
  */
 function getSeriesName(series) {
-  return series.content(currentLanguage.value)?.name || series.urlName || series.id;
+  return localizedContent(series).name || series.urlName || series.id;
 }
 
 // Watch for calendarId changes to reload series

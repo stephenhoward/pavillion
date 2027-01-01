@@ -131,6 +131,21 @@ describe('Series Tab Component', () => {
       expect(names[1].text()).toContain('Winter Concerts');
     });
 
+    it('names a series in another language without adding a language to it', async () => {
+      const series = new EventSeries('series-1', 'calendar-123', 'summer-festival', null);
+      series.addContent(EventSeriesContent.fromObject({
+        language: 'fr',
+        name: 'Festival d\'ete',
+      }));
+      vi.spyOn(SeriesService.prototype, 'loadSeries').mockResolvedValue([series]);
+
+      wrapper = createWrapper();
+      await flushPromises();
+
+      expect(wrapper.find('.series-info__name').text()).toBe('Festival d\'ete');
+      expect(series.getLanguages()).toEqual(['fr']);
+    });
+
     it('shows event counts for each series', async () => {
       const mockSeries = [
         createTestSeries('series-1', 'Summer Festival', 'summer-festival', 5),
