@@ -486,6 +486,79 @@ describe('EventService.updateRemoteEvent — schedules (integration)', () => {
     });
   });
 
+  describe.each<[string, unknown]>([
+    ['null', null],
+    ['a string', 'daily'],
+    ['a number', 7],
+    ['a boolean', true],
+    ['a nested list', [{ start: '2030-04-01T13:00:00Z' }]],
+  ])('when an entry of the schedules list is %s', (_label, value) => {
+    const unreadable = value as Record<string, any>;
+    const good = () => ({ ...oneOff(at(10, 30), at(12, 30)), id: undefined });
+
+    /** An event this instance owns, as a Create from a remote editor stores it. */
+    async function seedOwnedByEditor(schedules: Record<string, any>[]): Promise<string> {
+      const id = uuidv4();
+      await calendarInterface.addRemoteEvent(calendar, {
+        id,
+        calendarId: calendar.id,
+        content: { en: { name: 'Garden Party', description: '' } },
+        schedules,
+      });
+      return id;
+    }
+
+    it.each([
+      ['a remote copy', seedRemoteCopy],
+      ['an event this instance owns', seedOwnedByEditor],
+    ])('a Create of %s stores the other entry', async (_kind, seed) => {
+      const id = await seed([unreadable, good()]);
+
+      expect((await rowsOf(id)).map(row => row.start_date)).toEqual([at(10, 30).toJSDate()]);
+    });
+
+    it.each([
+      ['a remote copy', () => seedRemoteCopy([daily(at(9), 3)])],
+      ['an event this instance owns', () => seedOwned()],
+    ])('an Update of %s stores the other entry', async (_kind, seed) => {
+      const id = await seed();
+
+      await update(id, { schedules: [unreadable, good()] });
+
+      expect((await rowsOf(id)).map(row => row.start_date)).toEqual([at(10, 30).toJSDate()]);
+    });
+
+    it('an Update keeps the row of an owned event that the other entry names', async () => {
+      const id = await seedOwned();
+      const [held] = await rowsOf(id);
+
+      await update(id, { schedules: [unreadable, oneOff(at(10, 30), at(12, 30), held.id)] });
+
+      const rows = await rowsOf(id);
+      expect(rows.map(row => [row.id, row.start_date])).toEqual([[held.id, at(10, 30).toJSDate()]]);
+    });
+
+    it.each([
+      ['a remote copy', () => seedRemoteCopy([daily(at(9), 3), cancellation(at(9, 0, 1), true)])],
+      ['an event this instance owns', () => seedOwned()],
+    ])('an Update with nothing else leaves the stored rows of %s as they are', async (_kind, seed) => {
+      const id = await seed();
+      const before = await rowsOf(id);
+
+      await update(id, { content: { en: { name: 'Harvest Supper', description: '' } }, schedules: [unreadable] });
+
+      expect(await rowsOf(id)).toEqual(before);
+      expect((await calendarInterface.getEventById(id)).content('en').name).toBe('Harvest Supper');
+    });
+
+    it('a Create with nothing else stores the event without schedules', async () => {
+      const id = await seedRemoteCopy([unreadable]);
+
+      expect(await rowsOf(id)).toEqual([]);
+      expect((await calendarInterface.getEventById(id)).content('en').name).toBe('Garden Party');
+    });
+  });
+
   it('stores a copy whose schedules share a start and carry ids that are not strings', async () => {
     const odd = Array.from({ length: 101 }, () => ({ ...oneOff(at(9), at(11)), id: { toString: 1 } }));
     const id = await seedRemoteCopy(odd);

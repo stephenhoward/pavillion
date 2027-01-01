@@ -342,12 +342,19 @@ describe('Inbound schedules are filtered before they are stored (integration)', 
       }
     });
 
-    it('keeps every stored schedule when one of the entries cannot be written', async () => {
+    it('keeps every stored schedule when the new ones cannot be written', async () => {
       const id = await createRemote('ids-unwritable', [weekly(), singleDateExclusion()]);
       const idsOf = async () => (await EventScheduleEntity.findAll({ where: { event_id: id } })).map(r => r.id).sort();
       const before = await idsOf();
 
-      await expect(updateRemote(id, 'ids-unwritable', 'Harvest Supper', [weekly(), null as any])).rejects.toThrow();
+      const bulkCreate = vi.spyOn(EventScheduleEntity, 'bulkCreate').mockRejectedValueOnce(new Error('simulated write failure'));
+
+      try {
+        await expect(updateRemote(id, 'ids-unwritable', 'Harvest Supper', [weekly()])).rejects.toThrow('simulated write failure');
+      }
+      finally {
+        bulkCreate.mockRestore();
+      }
 
       expect(await idsOf()).toEqual(before);
     });

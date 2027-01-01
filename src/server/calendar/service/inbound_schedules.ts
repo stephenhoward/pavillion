@@ -5,9 +5,10 @@ import { isExclusionEntry, readWireStart } from '@/server/calendar/service/sched
  * Which schedules of an inbound federated event are stored.
  *
  * Works on wire records, as schedule_zones.ts does, and never throws on what
- * an unvalidated peer sends: an entry that is not a schedule is passed through
- * for the write path's own checks to see. {@link filterInboundSchedules} also reads
- * stored schedules, for copies written before it existed.
+ * an unvalidated peer sends. Both inbound paths read the wire value through
+ * {@link readableScheduleEntries} first; the others here still tolerate an entry
+ * that is not an object. {@link filterInboundSchedules} also reads stored
+ * schedules, for copies written before it existed.
  */
 
 /** The earliest UTC year a recurring schedule may start in, or an occurrence may be named in. */
@@ -18,6 +19,26 @@ export interface DroppedSchedules {
   recurringExclusions: number;
   ancientStarts: number;
   missingStarts: number;
+}
+
+/**
+ * The entries of an inbound schedules value that are objects, so one that
+ * cannot be read (null, a string, a number, a boolean or a list) costs the
+ * event none of the others.
+ *
+ * A value that is not a list, or a list with entries but no object among them,
+ * is read as none sent: an update then leaves the stored rows alone. An empty
+ * list is kept, and says the event has no schedules.
+ *
+ * @param schedules - the wire `schedules` value from a payload
+ * @returns the object entries in order, or undefined when none were sent
+ */
+export function readableScheduleEntries<T>(schedules: T): T | undefined {
+  if (!Array.isArray(schedules)) {
+    return undefined;
+  }
+  const entries = schedules.filter(entry => entry !== null && typeof entry === 'object' && !Array.isArray(entry));
+  return entries.length === 0 && schedules.length > 0 ? undefined : entries as T;
 }
 
 /**
@@ -77,8 +98,7 @@ export function filterInboundSchedules<T>(
 
 /**
  * Wire schedule entries without their ids, so each is written as a new row.
- * Entries that are not objects, and non-array input, are returned unchanged
- * for the write path's own checks to see.
+ * Entries that are not objects, and non-array input, are returned unchanged.
  *
  * @param schedules - the wire `schedules` value from a payload
  * @returns the same entries in the same order, naming no stored row
