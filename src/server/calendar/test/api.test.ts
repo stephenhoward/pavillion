@@ -702,7 +702,7 @@ describe('Editor API', () => {
 
     it('should fail with permission denied error', async () => {
       let grantStub = editorSandbox.stub(calendarInterface, 'grantEditAccessByEmail');
-      grantStub.rejects(new CalendarEditorPermissionError('Permission denied: cannot grant edit access'));
+      grantStub.rejects(new CalendarEditorPermissionError('Only calendar owner can grant editor access'));
       router.post('/handler', addRequestUser, (req, res) => {
         req.params.calendarId = 'cal-id';
         routes.grantEditAccess(req, res);
@@ -715,6 +715,26 @@ describe('Editor API', () => {
       expect(response.status).toBe(403);
       expect(response.body.errorName).toBe('CalendarEditorPermissionError');
       expect(response.body.error).toBe('Permission denied: cannot grant edit access');
+    });
+
+    it.each([
+      ['an array', ['email@pavillion.dev']],
+      ['an object', { address: 'email@pavillion.dev' }],
+      ['a number', 42],
+    ])('should fail with an email that is %s', async (_label, email) => {
+      let grantStub = editorSandbox.stub(calendarInterface, 'grantEditAccessByEmail');
+      router.post('/handler', addRequestUser, (req, res) => {
+        req.params.calendarId = 'cal-id';
+        routes.grantEditAccess(req, res);
+      });
+
+      const response = await request(testApp(router))
+        .post('/handler')
+        .send({ email });
+
+      expect(response.status).toBe(400);
+      expect(response.body.errorName).toBe('ValidationError');
+      expect(grantStub.called).toBe(false);
     });
 
     it('should fail with editor already exists error', async () => {

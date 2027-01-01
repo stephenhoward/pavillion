@@ -812,6 +812,44 @@ describe('Calendar Ownership and Editor Permissions', () => {
       mockAccountsInterface.inviteNewAccount = sandbox.stub().resolves(new AccountInvitation('invitation-id', 'new@test.com', owner));
     });
 
+    it.each([
+      ['a registered address', 'editor@test.com'],
+      ['an unregistered address', 'new@test.com'],
+      ['a federated address', 'Admin@beta.federation.local'],
+    ])('should refuse a non-owner before any account lookup for %s', async (_label, email) => {
+      sandbox.stub(service, 'getCalendar').resolves(calendar);
+      sandbox.stub(service, 'isCalendarOwner').resolves(false);
+      const remoteStub = sandbox.stub(calendarInternals(service), 'grantRemoteEditorAccess');
+
+      await expect(service.grantEditAccessByEmail(nonOwner, 'cal-id', email))
+        .rejects.toThrow(CalendarEditorPermissionError);
+      expect((mockAccountsInterface.getAccountByEmail as sinon.SinonStub).called).toBe(false);
+      expect((mockAccountsInterface.inviteNewAccount as sinon.SinonStub).called).toBe(false);
+      expect(remoteStub.called).toBe(false);
+    });
+
+    it('should report an unknown calendar before any account lookup', async () => {
+      sandbox.stub(service, 'getCalendar').resolves(null);
+
+      await expect(service.grantEditAccessByEmail(nonOwner, 'cal-id', 'editor@test.com'))
+        .rejects.toThrow(CalendarNotFoundError);
+      expect((mockAccountsInterface.getAccountByEmail as sinon.SinonStub).called).toBe(false);
+    });
+
+    it.each([
+      ['grant an existing account', 'editor@test.com', 'editor'],
+      ['invite a new person', 'new@test.com', 'invitation'],
+    ])('should let an administrator who is not the owner %s', async (_label, email, type) => {
+      sandbox.stub(service, 'getCalendar').resolves(calendar);
+      sandbox.stub(service, 'isCalendarOwner').resolves(false);
+      sandbox.stub(CalendarMemberEntity, 'create').resolves({} as any);
+      sandbox.stub(calendarInternals(service), 'sendEditorNotificationEmail').resolves();
+
+      const result = await service.grantEditAccessByEmail(admin, 'cal-id', email);
+
+      expect(result.type).toBe(type);
+    });
+
     it('should send one notification email to an existing account it grants', async () => {
       sandbox.stub(service, 'getCalendar').resolves(calendar);
       sandbox.stub(service, 'isCalendarOwner').resolves(true);
@@ -860,6 +898,8 @@ describe('Calendar Ownership and Editor Permissions', () => {
     });
 
     it('should send no notification email when it grants a remote editor', async () => {
+      sandbox.stub(service, 'getCalendar').resolves(calendar);
+      sandbox.stub(service, 'isCalendarOwner').resolves(true);
       const remoteStub = sandbox.stub(calendarInternals(service), 'grantRemoteEditorAccess')
         .resolves({ type: 'remote_editor', data: {} } as any);
       const sendStub = sandbox.stub(calendarInternals(service), 'sendEditorNotificationEmail').resolves();
