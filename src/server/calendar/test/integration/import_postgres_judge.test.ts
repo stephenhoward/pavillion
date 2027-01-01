@@ -12,6 +12,7 @@ import { ImportSourceEntity } from '@/server/calendar/entity/import_source';
 import EventService from '@/server/calendar/service/events';
 import { IcsImportHarness, vcalendar, vevent } from '@/server/calendar/test/integration/helpers/ics_import_harness';
 import db from '@/server/common/entity/db';
+import { assertDisposableTestDatabase } from '@/server/common/helper/test-database';
 // Importing the runner also turns on Sequelize CLS, as it does in production.
 import { runMigrations } from '@/server/common/migrations/runner';
 
@@ -28,11 +29,8 @@ if (process.env.REQUIRE_POSTGRES && !onPostgres) {
  * Refuses a database that is not on this machine or not named `*_test`.
  */
 async function rebuildSchema(): Promise<void> {
+  assertDisposableTestDatabase(db);
   const name = db.getDatabaseName();
-  const host = db.config.host ?? '';
-  if (!name.endsWith('_test') || !['localhost', '127.0.0.1', '::1'].includes(host)) {
-    throw new Error(`This suite erases its database, and "${name}" on "${host}" is not a local *_test database`);
-  }
   const [connected] = await db.query('SELECT current_database() AS name');
   if ((connected[0] as { name: string }).name !== name) {
     throw new Error(`This suite erases its database, and it is not connected to "${name}"`);
@@ -59,9 +57,9 @@ async function rebuildSchema(): Promise<void> {
  *   npx vitest run src/server/calendar/test/integration/import_postgres_judge.test.ts \
  *     --config vitest.integration.config.ts
  *
- * Set the variables on the command as shown and never export them: the other
- * integration suites rebuild whatever database they name, without the checks
- * this one makes first.
+ * Set the variables on the command as shown rather than exporting them, so they
+ * do not reach other runs. A database that is not a local `*_test` one is
+ * refused before it is erased.
  *
  * A skipped case fails today. The comment above it names the work that makes
  * it pass and removes the skip.
