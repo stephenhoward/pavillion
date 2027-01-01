@@ -13,6 +13,7 @@ import EmptyLayout from '@/client/components/common/empty_state.vue';
 import LoadingMessage from '@/client/components/common/loading_message.vue';
 import PillButton from '@/client/components/common/pill-button.vue';
 import { useToast } from '@/client/composables/useToast';
+import { useLocalizedContent } from '@/client/composables/useLocalizedContent';
 
 const props = defineProps({
   calendarId: {
@@ -32,6 +33,7 @@ const { t } = useTranslation('series', {
 });
 
 const toast = useToast();
+const { localizedContent } = useLocalizedContent();
 const seriesService = new SeriesService();
 const currentLanguage = computed(() => i18next.language);
 
@@ -219,7 +221,7 @@ onMounted(async () => {
         >
           <div class="series-info">
             <div class="series-info__name">
-              {{ series.content(currentLanguage)?.name || series.urlName }}
+              {{ localizedContent(series).name || series.urlName }}
             </div>
             <div class="series-info__meta">
               <span>{{ t('event_count', { count: series.eventCount || 0 }) }}</span>

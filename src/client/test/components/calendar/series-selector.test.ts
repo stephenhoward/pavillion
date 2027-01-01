@@ -117,6 +117,21 @@ describe('SeriesSelector', () => {
       expect(firstOption.attributes('value')).toBe('');
     });
 
+    it('names a series in another language without adding a language to it', async () => {
+      const series = new EventSeries('series-4', 'calendar-123', 'summer-festival');
+      series.addContent(EventSeriesContent.fromObject({
+        language: 'fr',
+        name: 'Festival d\'ete',
+      }));
+      mockLoadSeries.mockResolvedValue([series]);
+
+      wrapper = createWrapper();
+      await settle();
+
+      expect(wrapper.find('option[value="series-4"]').text()).toBe('Festival d\'ete');
+      expect(series.getLanguages()).toEqual(['fr']);
+    });
+
     it('should show all loaded series as options', async () => {
       wrapper = createWrapper();
 
