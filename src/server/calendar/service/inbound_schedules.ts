@@ -1,13 +1,12 @@
-import { DateTime } from 'luxon';
 import { CalendarEventSchedule } from '@/common/model/events';
-import { isExclusionEntry } from '@/server/calendar/service/schedule_zones';
+import { isExclusionEntry, readWireStart } from '@/server/calendar/service/schedule_zones';
 
 /**
  * Which schedules of an inbound federated event are stored.
  *
  * Works on wire records, as schedule_zones.ts does, and never throws on what
- * an unvalidated peer sends: anything it cannot read is passed through for
- * the write path's own checks to see. {@link filterInboundSchedules} also reads
+ * an unvalidated peer sends: an entry that is not a schedule is passed through
+ * for the write path's own checks to see. {@link filterInboundSchedules} also reads
  * stored schedules, for copies written before it existed.
  */
 
@@ -18,43 +17,33 @@ export const EARLIEST_SCHEDULE_YEAR = 1900;
 export interface DroppedSchedules {
   recurringExclusions: number;
   ancientStarts: number;
-}
-
-/**
- * The UTC year of a wire start, or null when it has no readable one.
- *
- * Not limited to strings: Luxon also reads a number or a one-element array
- * through its string form, and the schedule model parses the raw value.
- */
-function startYear(start: any): number | null {
-  if (!start) {
-    return null;
-  }
-  try {
-    const parsed = DateTime.fromISO(start, { setZone: true });
-    return parsed.isValid ? parsed.toUTC().year : null;
-  }
-  catch {
-    // A JSON object can carry its own toString key and have no string form.
-    return null;
-  }
+  missingStarts: number;
 }
 
 /**
  * Leaves out the schedules an inbound event may not store: an exclusion that
  * carries a frequency (a cancellation is a single instant, DEC-023 rule 3),
- * and a recurring schedule that starts before {@link EARLIEST_SCHEDULE_YEAR}.
+ * a recurring schedule that starts before {@link EARLIEST_SCHEDULE_YEAR}, and
+ * a recurring schedule with no start, or none that can be read.
  *
- * An entry that is both counts once, as a recurring exclusion. Single-date
- * exclusions, one-offs of any age and entries that cannot be read are kept.
+ * An update may leave out the start of a stored row it names, so an entry whose
+ * id is in `storedIds` is kept without one: the row keeps what it has.
+ *
+ * Each entry left out counts once, a recurring exclusion as that whatever its
+ * start. Single-date exclusions, one-offs and entries that are not schedules
+ * are kept.
  * Kept entries are the same objects in the same order. Non-array input is
  * returned unchanged.
  *
  * @param schedules - the wire `schedules` value from a payload, or an event's stored schedules
+ * @param storedIds - ids of the event's stored rows, where entries are matched to them
  * @returns the schedules to store, and how many were left out
  */
-export function filterInboundSchedules<T>(schedules: T): { schedules: T; dropped: DroppedSchedules } {
-  const dropped: DroppedSchedules = { recurringExclusions: 0, ancientStarts: 0 };
+export function filterInboundSchedules<T>(
+  schedules: T,
+  storedIds: ReadonlySet<string> = new Set(),
+): { schedules: T; dropped: DroppedSchedules } {
+  const dropped: DroppedSchedules = { recurringExclusions: 0, ancientStarts: 0, missingStarts: 0 };
   if (!Array.isArray(schedules)) {
     return { schedules, dropped };
   }
@@ -68,10 +57,15 @@ export function filterInboundSchedules<T>(schedules: T): { schedules: T; dropped
       dropped.recurringExclusions++;
       return false;
     }
-    const year = entry instanceof CalendarEventSchedule
-      ? entry.startDate?.toUTC().year ?? null
-      : startYear(entry.start);
-    if (year !== null && year < EARLIEST_SCHEDULE_YEAR) {
+    const start = entry instanceof CalendarEventSchedule ? entry.startDate : readWireStart(entry.start);
+    if (!start?.isValid) {
+      if (storedIds.has(entry.id)) {
+        return true;
+      }
+      dropped.missingStarts++;
+      return false;
+    }
+    if (start.toUTC().year < EARLIEST_SCHEDULE_YEAR) {
       dropped.ancientStarts++;
       return false;
     }

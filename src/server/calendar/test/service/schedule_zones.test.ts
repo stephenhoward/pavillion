@@ -163,6 +163,17 @@ describe('withStoredStartAndZone', () => {
     expect(withStoredStartAndZone(entry, stored)).toEqual(entry);
   });
 
+  it.each([['text', 'someday'], ['an object', {}], ['an object with no string form', { toString: 1 }]])(
+    'fills a start that cannot be read from the stored row: %s', (_label, start) => {
+      const entry = { id: 'a', timezone: LA, start, isException: false };
+      expect(withStoredStartAndZone(entry, stored)).toEqual({ ...entry, start: '2026-01-05T10:00:00.000+09:00' });
+    });
+
+  it('reads a start that cannot be read as none when the stored row has none', () => {
+    const entry = { id: 'a', timezone: LA, start: 'someday', isException: false };
+    expect(withStoredStartAndZone(entry, new CalendarEventSchedule('a'))).toEqual({ ...entry, start: null });
+  });
+
   it('replaces an invalid zone with the stored one, keeping the sent start', () => {
     const entry = { id: 'a', timezone: '+05:00', start: '2026-01-06T10:00:00.000Z', isException: false };
     expect(withStoredStartAndZone(entry, stored)).toEqual({ ...entry, timezone: TOKYO });

@@ -206,11 +206,12 @@ function applyScheduleZone(
  *
  * @param eventId - this instance's own id for the event
  * @param schedules - the wire `schedules` value from the payload
+ * @param storedIds - ids of the event's stored rows, where entries are matched to them
  * @returns the schedules to store
  */
-function storableInboundSchedules<T>(eventId: string, schedules: T): T {
-  const { schedules: kept, dropped } = filterInboundSchedules(schedules);
-  if (dropped.recurringExclusions > 0 || dropped.ancientStarts > 0) {
+function storableInboundSchedules<T>(eventId: string, schedules: T, storedIds?: ReadonlySet<string>): T {
+  const { schedules: kept, dropped } = filterInboundSchedules(schedules, storedIds);
+  if (Object.values(dropped).some(count => count > 0)) {
     logger.warn({ eventId, ...dropped }, 'Ignored unsupported schedules on an inbound event');
   }
   return kept;
@@ -2037,9 +2038,10 @@ class EventService {
     // A remote copy's schedules are replaced by the ones sent: its row ids are
     // this instance's own, so an id from the peer names none of them, and an entry
     // is never completed from a stored row. Only an event this instance owns,
-    // edited by a remote editor, is matched by id, and there no limit leaves out
-    // an entry that names a stored row. Which rows those are is read here, ahead of
-    // the lock; a row's kind never changes, and the ids are checked again under it.
+    // edited by a remote editor, is matched by id, and there neither a missing
+    // start nor a limit leaves out an entry that names a stored row. Which rows
+    // those are is read here, ahead of the lock; a row's kind never changes, and
+    // the ids are checked again under it.
     //
     // Nothing on this instance may reference a remote copy's schedule rows by
     // id: every Update that carries schedules deletes them and writes new ones.
@@ -2060,10 +2062,11 @@ class EventService {
         storedRows.forEach(row => storedKinds.set(row.id, row.is_exclusion === true));
         incomingSchedules = matchedToStoredRows(incomingSchedules, storedKinds);
       }
-      incomingSchedules = storableInboundSchedules(eventEntity.id, incomingSchedules);
+      const storedIds = new Set(storedKinds.keys());
+      incomingSchedules = storableInboundSchedules(eventEntity.id, incomingSchedules, storedIds);
       // Before the trim, which could otherwise leave out the entry to refuse.
-      assertSchedulesStored(incomingSchedules, storedKinds.keys());
-      incomingSchedules = schedulesWithinLimits(eventEntity.id, incomingSchedules, new Set(storedKinds.keys()));
+      assertSchedulesStored(incomingSchedules, storedIds);
+      incomingSchedules = schedulesWithinLimits(eventEntity.id, incomingSchedules, storedIds);
     }
 
     return db.transaction(async (tx) => {

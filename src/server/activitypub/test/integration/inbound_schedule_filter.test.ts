@@ -47,9 +47,9 @@ vi.mock('@/server/common/helper/logger', () => {
 });
 
 /**
- * Inbound ActivityPub events are stored without recurring exclusions and
- * without recurring schedules that start before 1900; everything else in the
- * event is stored as sent.
+ * Inbound ActivityPub events are stored without recurring exclusions, without
+ * recurring schedules that start before 1900 and without recurring schedules
+ * that have no start; everything else in the event is stored as sent.
  *
  * Path exercised, as the inbox drives a calendar-actor Create(Event) and
  * Update(Event):
@@ -118,6 +118,14 @@ describe('Inbound schedules are filtered before they are stored (integration)', 
     return { start: '1000-01-01T00:00:00Z', timezone: 'Asia/Tokyo', frequency: 'daily', interval: 1, isException: false };
   }
 
+  /** A repeating schedule with no start, and one whose start cannot be read. */
+  function withoutStart(): Record<string, any>[] {
+    return [
+      { timezone: 'Asia/Tokyo', frequency: 'daily', interval: 1, isException: false },
+      { start: 'someday', timezone: 'Asia/Tokyo', frequency: 'monthly', interval: 1, isException: false },
+    ];
+  }
+
   function parsePayload(slug: string, name: string, schedules: Record<string, any>[]): Record<string, any> {
     return EventObject.parseInboundEvent({
       type: 'Event',
@@ -162,13 +170,13 @@ describe('Inbound schedules are filtered before they are stored (integration)', 
     expect(exclusion.startDate!.toUTC().toISO()).toBe('2030-04-08T13:00:00.000Z');
   }
 
-  function expectOneWarning(eventId: string, recurringExclusions: number, ancientStarts: number): void {
+  function expectOneWarning(eventId: string, recurringExclusions: number, ancientStarts: number, missingStarts = 0): void {
     const warnings = calendarWarnings();
     expect(warnings).toHaveLength(1);
-    expect(warnings[0][0]).toEqual({ eventId, recurringExclusions, ancientStarts });
+    expect(warnings[0][0]).toEqual({ eventId, recurringExclusions, ancientStarts, missingStarts });
 
     const serialized = JSON.stringify(warnings);
-    for (const text of [ORIGIN, 'Garden Party', 'Harvest Supper', 'Bring a chair', 'Riverside Hall', '1000-01-01', '2030-04', 'Asia/Tokyo', 'monthly', 'daily']) {
+    for (const text of [ORIGIN, 'Garden Party', 'Harvest Supper', 'Bring a chair', 'Riverside Hall', '1000-01-01', 'someday', '2030-04', 'Asia/Tokyo', 'monthly', 'daily']) {
       expect(serialized).not.toContain(text);
     }
   }
@@ -227,6 +235,35 @@ describe('Inbound schedules are filtered before they are stored (integration)', 
     expectOneWarning(id, 1, 0);
   });
 
+  it('stores a Create(Event) without its repeating schedules that have no start', async () => {
+    const id = await createRemote('startless-create', [...withoutStart(), weekly(), singleDateExclusion()]);
+
+    expectOnlyWeeklyAndCancellation(await calendarInterface.getEventById(id));
+    expectOneWarning(id, 0, 0, 2);
+  });
+
+  it('stores an Update(Event) without its repeating schedules that have no start', async () => {
+    const id = await createRemote('startless-update', [weekly()]);
+    logCalls.length = 0;
+
+    await updateRemote(id, 'startless-update', 'Harvest Supper', [...withoutStart(), weekly(), singleDateExclusion()]);
+
+    const stored = await calendarInterface.getEventById(id);
+    expectOnlyWeeklyAndCancellation(stored);
+    expect(stored.content('en').name).toBe('Harvest Supper');
+    expectOneWarning(id, 0, 0, 2);
+  });
+
+  it('keeps an event whose only schedule repeats and has no start, with no dates', async () => {
+    const id = await createRemote('startless-only', withoutStart().slice(0, 1));
+
+    const stored = await calendarInterface.getEventById(id);
+    expect(stored.content('en').name).toBe('Garden Party');
+    expect(stored.schedules).toHaveLength(0);
+    await calendarInterface.buildEventInstances(stored);
+    expect(await EventInstanceEntity.count({ where: { event_id: id } })).toBe(0);
+  });
+
   describe('schedules on an Update(Event) that carry ids', () => {
     async function storedRow(eventId: string, isExclusion: boolean): Promise<EventScheduleEntity> {
       const row = await EventScheduleEntity.findOne({ where: { event_id: eventId, is_exclusion: isExclusion } });
@@ -268,7 +305,7 @@ describe('Inbound schedules are filtered before they are stored (integration)', 
     it.each([
       ['an exclusion flag for a recurring row', false, { isException: true }, { frequency: null, is_exclusion: true }],
       ['a year 1000 start for a recurring row', false, { start: '1000-01-01T00:00:00Z' }, { frequency: null, is_exclusion: null }],
-      ['a frequency for a single-date exclusion', true, { frequency: 'daily' }, { frequency: 'daily', is_exclusion: null }],
+      ['a frequency for a single-date exclusion', true, { frequency: 'daily', start: '2030-05-01T13:00:00Z' }, { frequency: 'daily', is_exclusion: null }],
     ])('stores only what the entry itself says when sent %s', async (_label, isExclusion, fields, expected) => {
       const slug = `ids-${uuidv4()}`;
       const id = await createRemote(slug, [weekly(), singleDateExclusion()]);
@@ -388,7 +425,7 @@ describe('Inbound schedules are filtered before they are stored (integration)', 
       expect(calendarWarnings()).toHaveLength(0);
       const trims = logCalls.filter(c => c.domain === 'calendar' && c.level === 'debug').map(c => c.args[0]);
       expect(trims).toContainEqual({
-        eventId: id, recurringExclusions: 0, ancientStarts: 0, droppedSchedules: 4900, droppedExclusions: 0,
+        eventId: id, recurringExclusions: 0, ancientStarts: 0, missingStarts: 0, droppedSchedules: 4900, droppedExclusions: 0,
       });
     });
 
