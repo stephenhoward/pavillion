@@ -433,6 +433,17 @@ describe('queueGate', () => {
       `queue-gate thresholds differ: update ${file} or QUEUE_GATE in lib/build.ts so they match`,
     ).toEqual(QUEUE_GATE);
   });
+
+  it('keeps the clear-backlog.md sweep stop one below the open limit', () => {
+    const file = '.agents/commands/clear-backlog.md';
+    const text = readFileSync(resolve(__dirname, '../../../../commands/clear-backlog.md'), 'utf-8');
+    const marker = text.match(/<!-- sweep-stop: open=(\d+) -->/);
+    expect(marker, `${file} has lost its sweep-stop marker`).not.toBeNull();
+    expect(
+      Number(marker![1]),
+      `the sweep stop in ${file} must be one below QUEUE_GATE.open in lib/build.ts`,
+    ).toBe(QUEUE_GATE.open - 1);
+  });
 });
 
 // =============================================================================
