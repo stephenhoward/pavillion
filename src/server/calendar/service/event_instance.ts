@@ -1321,9 +1321,9 @@ export default class EventInstanceService {
     }
 
     // 2. Load the event with BOTH schedules and the detail-page associations
-    //    in a single query. This eliminates the need for a second fetch on
-    //    the cancelled-shown path — every branch from here on works from the
-    //    same entity.
+    //    in one call (schedules and content are read by their own queries).
+    //    The cancelled-shown path then needs no second fetch — every branch
+    //    from here on works from the same entity.
     const eventEntity = await EventEntity.findByPk(eventId, {
       include: EVENT_DETAIL_INCLUDES,
     });

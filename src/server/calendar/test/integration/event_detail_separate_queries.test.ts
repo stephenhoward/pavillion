@@ -69,6 +69,8 @@ describe('Single-event lookups read schedules and content separately', () => {
   let series: EventSeries;
   let eventId: string;
   let starts: DateTime[];
+  let hiddenCancellation: DateTime;
+  let shownCancellation: DateTime;
 
   beforeAll(async () => {
     env = new TestEnvironment();
@@ -110,6 +112,12 @@ describe('Single-event lookups read schedules and content separately', () => {
       })),
     });
     eventId = event.id;
+
+    // Each cancellation adds an exclusion row to the 50 dated schedules.
+    hiddenCancellation = starts[2];
+    shownCancellation = starts[3];
+    await calendarInterface.cancelOccurrenceByDate(account, eventId, hiddenCancellation, true);
+    await calendarInterface.cancelOccurrenceByDate(account, eventId, shownCancellation, false);
   });
 
   afterAll(async () => {
@@ -122,8 +130,23 @@ describe('Single-event lookups read schedules and content separately', () => {
     for (const [language, content] of Object.entries(CONTENT)) {
       expect(event.content(language)).toMatchObject(content);
     }
-    expect(event.schedules.map(s => s.startDate!.toMillis()).sort((a, b) => a - b))
-      .toEqual(starts.map(s => s.toMillis()));
+
+    const byStart = [...event.schedules].sort((a, b) => a.startDate!.toMillis() - b.startDate!.toMillis());
+    expect(byStart.filter(s => !s.isExclusion).map(s => ({
+      start: s.startDate!.toMillis(),
+      end: s.eventEndTime?.toMillis(),
+    }))).toEqual(starts.map(start => ({
+      start: start.toMillis(),
+      end: start.plus({ hours: 2 }).toMillis(),
+    })));
+    expect(byStart.filter(s => s.isExclusion).map(s => ({
+      start: s.startDate!.toMillis(),
+      hidden: s.hideFromPublic,
+    }))).toEqual([
+      { start: hiddenCancellation.toMillis(), hidden: true },
+      { start: shownCancellation.toMillis(), hidden: false },
+    ]);
+
     expect(event.location?.id).toBe(location.id);
     expect(event.location?.name).toBe('Harbour Stage');
     expect(event.series?.id).toBe(series.id);
@@ -175,5 +198,16 @@ describe('Single-event lookups read schedules and content separately', () => {
     expect(stored.result!.id).toBe(materialized.result!.id);
     expectCompleteEvent(stored.result!.event);
     expectReadSeparately(stored.statements);
+  });
+
+  it('findOrMaterializeInstanceWithDetails does not join them on a shown cancelled date', async () => {
+    const { result, statements } = await captureStatements(
+      () => calendarInterface.findOrMaterializeInstanceWithDetails(eventId, shownCancellation),
+    );
+    // Built in memory from the loaded event rather than from a stored row.
+    expect(result?.id).toBe(`transient-${shownCancellation.toMillis()}`);
+    expect(result!.isCancelled).toBe(true);
+    expectCompleteEvent(result!.event);
+    expectReadSeparately(statements);
   });
 });
