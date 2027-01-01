@@ -54,6 +54,29 @@ import { filterInboundSchedules } from './inbound_schedules';
 
 const logger = createLogger('calendar');
 
+/** The minutes an event's single-date cancellations fall in, by visibility. */
+type CancellationMinutes = { shown: Set<number>; hidden: Set<number> };
+
+/** The UTC minute a start falls in, matching `isSameStoredStart`. */
+const minuteOf = (start: DateTime): number => Math.floor(start.toMillis() / 60000);
+
+/**
+ * Returns a converter, for use within one listing call, that turns each
+ * event's schedule rows into models once. All of an event's instances in that
+ * listing get the same array, so it must not be mutated in place.
+ */
+function createScheduleConverter(): (eventId: string, rows: EventScheduleEntity[]) => CalendarEventSchedule[] {
+  const converted = new Map<string, CalendarEventSchedule[]>();
+  return (eventId, rows) => {
+    let schedules = converted.get(eventId);
+    if (!schedules) {
+      schedules = rows.map(row => row.toModel());
+      converted.set(eventId, schedules);
+    }
+    return schedules;
+  };
+}
+
 /**
  * The parent event's has-many rows that every listing and detail query
  * attaches — content (one row per language) and schedules (including
@@ -832,12 +855,13 @@ export default class EventInstanceService {
         include: [...PER_EVENT_SEPARATE_INCLUDES, LocationEntity, MediaEntity],
       }],
     });
+    const schedulesFor = createScheduleConverter();
     const instances = eventInstances.map((instanceEntity) => {
       const instance = instanceEntity.toModel();
       // Populate schedules from the eager-loaded association so the cancellation
       // check below can match without any additional DB query.
       const scheduleEntities = (instanceEntity.event?.getDataValue('schedules') ?? []) as EventScheduleEntity[];
-      instance.event.schedules = scheduleEntities.map(s => s.toModel());
+      instance.event.schedules = schedulesFor(instance.event.id, scheduleEntities);
       return instance;
     });
     this.markShownCancellations(instances);
@@ -870,12 +894,13 @@ export default class EventInstanceService {
       order: [['start_time', 'ASC'], ['id', 'ASC']],
     });
 
+    const schedulesFor = createScheduleConverter();
     const instances = eventInstances.map((instanceEntity) => {
       const instance = instanceEntity.toModel();
       // Populate schedules from the eager-loaded association so shown-cancellation
       // matching can run without a second DB roundtrip.
       const scheduleEntities = (instanceEntity.event?.getDataValue('schedules') ?? []) as EventScheduleEntity[];
-      instance.event.schedules = scheduleEntities.map(s => s.toModel());
+      instance.event.schedules = schedulesFor(instance.event.id, scheduleEntities);
       return instance;
     });
     this.markShownCancellations(instances);
@@ -1074,6 +1099,7 @@ export default class EventInstanceService {
     const instanceEntities = await EventInstanceEntity.findAll(queryOptions);
 
     // Convert entities to models and augment with isRecurring
+    const schedulesFor = createScheduleConverter();
     const mappedInstances = instanceEntities
       // Defensive: an instance row always has its event (foreign key), but a
       // missing event would otherwise crash the mapping below.
@@ -1111,7 +1137,7 @@ export default class EventInstanceService {
         // Populate schedules from the eager-loaded association so
         // markShownCancellations() below can work without a second DB roundtrip.
         const scheduleEntities = (event.getDataValue('schedules') ?? []) as EventScheduleEntity[];
-        instance.event.schedules = scheduleEntities.map(s => s.toModel());
+        instance.event.schedules = schedulesFor(instance.event.id, scheduleEntities);
 
         // Attach isRecurring — read from the virtual attribute added by the EXISTS subquery.
         // Sequelize returns it as a number (0/1) in SQLite or boolean in PostgreSQL.
@@ -2021,9 +2047,10 @@ export default class EventInstanceService {
    * is still dropped by {@link isHiddenCancellation}.
    *
    * Reads only from the event's already-loaded schedules — no additional DB
-   * query. Starts are matched by {@link isSameStoredStart}.
+   * query. Starts are matched to the minute, as by {@link isSameStoredStart}.
    */
   private markShownCancellations(instances: CalendarEventInstance[]): void {
+    const index = new Map<CalendarEventSchedule[], CancellationMinutes>();
     for (const instance of instances) {
       if (instance.event?.status === 'cancelled') {
         instance.isCancelled = true;
@@ -2032,18 +2059,36 @@ export default class EventInstanceService {
       if (!schedules || schedules.length === 0) {
         continue;
       }
-      for (const schedule of schedules) {
-        if (
-          schedule.isExclusion
-          && !schedule.hideFromPublic
-          && schedule.startDate
-          && this.isSameStoredStart(schedule.startDate, instance.start)
-        ) {
-          instance.isCancelled = true;
-          break;
-        }
+      if (this.cancellationMinutes(schedules, index).shown.has(minuteOf(instance.start))) {
+        instance.isCancelled = true;
       }
     }
+  }
+
+  /**
+   * The cancellation minutes of a schedules array, built on first use and kept
+   * in `index`, which lives for one call. A start that is not a valid time is
+   * left out, so it matches nothing.
+   */
+  private cancellationMinutes(
+    schedules: CalendarEventSchedule[],
+    index: Map<CalendarEventSchedule[], CancellationMinutes>,
+  ): CancellationMinutes {
+    let minutes = index.get(schedules);
+    if (!minutes) {
+      minutes = { shown: new Set<number>(), hidden: new Set<number>() };
+      for (const schedule of schedules) {
+        if (!schedule.isExclusion || !schedule.startDate) {
+          continue;
+        }
+        const minute = minuteOf(schedule.startDate);
+        if (Number.isFinite(minute)) {
+          (schedule.hideFromPublic ? minutes.hidden : minutes.shown).add(minute);
+        }
+      }
+      index.set(schedules, minutes);
+    }
+    return minutes;
   }
 
   /**
@@ -2084,7 +2129,12 @@ export default class EventInstanceService {
    * (see {@link isHiddenCancellation}).
    */
   private dropHiddenCancellations(instances: CalendarEventInstance[]): CalendarEventInstance[] {
-    return instances.filter(instance => !this.isHiddenCancellation(instance));
+    const index = new Map<CalendarEventSchedule[], CancellationMinutes>();
+    return instances.filter((instance) => {
+      const schedules = instance.event?.schedules;
+      return !schedules
+        || !this.cancellationMinutes(schedules, index).hidden.has(minuteOf(instance.start));
+    });
   }
 
   /**
