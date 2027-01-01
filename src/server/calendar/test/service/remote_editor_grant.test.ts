@@ -256,6 +256,10 @@ describe('CalendarService.grantEditAccessByEmail - Remote Editors', () => {
 
       expect(result.type).toBe('remote_editor');
       expect((result.data as any).actorUri).toBe('https://beta.federation.local/users/Admin');
+      expect(axiosStub.secondCall.args[1]?.headers).toEqual({
+        'Accept': 'application/activity+json',
+        'User-Agent': 'Pavillion ActivityPub Server',
+      });
 
       // Verify UserActorEntity was created
       const userActor = await UserActorEntity.findOne({

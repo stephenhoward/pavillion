@@ -3,6 +3,7 @@ import { logError } from '@/server/common/helper/error-logger';
 import { REMOTE_OBJECT_FETCH_TIMEOUT_MS, REMOTE_OBJECT_MAX_BYTES } from '@/server/common/constants';
 import { resolvePublicAddress } from '@/server/common/helper/ip-validation';
 import { createPinnedHttpsAgent } from '@/server/common/helper/pinned-agent';
+import { activityPubGetHeaders } from '@/server/common/helper/federation-headers';
 import { federationRequestBounds } from '@/server/common/helper/request-bounds';
 import { createLogger } from '@/server/common/helper/logger';
 import { Calendar } from '@/common/model/calendar';
@@ -26,16 +27,6 @@ export interface SigningContext {
   /** The host process's bus-wired calendar interface, used to read the actor. */
   calendarInterface: CalendarInterface;
 }
-
-/**
- * User agent string for ActivityPub federation requests.
- */
-const USER_AGENT = 'Pavillion ActivityPub Server';
-
-/**
- * Accept header for ActivityPub requests.
- */
-const ACTIVITYPUB_ACCEPT_HEADER = 'application/activity+json';
 
 /**
  * Builds the Signature/Date headers for a signed outbound GET on behalf of
@@ -189,10 +180,7 @@ export async function fetchRemoteObject(
       return null;
     }
 
-    const headers: Record<string, string> = {
-      'Accept': ACTIVITYPUB_ACCEPT_HEADER,
-      'User-Agent': USER_AGENT,
-    };
+    const headers = activityPubGetHeaders();
 
     // When a signing context is provided, attach HTTP Signature headers. Fail
     // closed on any signing error — see buildSignedGetHeaders docstring.

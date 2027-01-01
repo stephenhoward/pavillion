@@ -4,6 +4,7 @@ import config from 'config';
 import axios from 'axios';
 
 import { createLogger } from '@/server/common/helper/logger';
+import { activityPubGetHeaders } from '@/server/common/helper/federation-headers';
 
 const logger = createLogger('activitypub');
 
@@ -1119,9 +1120,7 @@ class ActivityPubService {
     try {
       await validateUrlNotPrivate(actorUrl);
       profileResponse = await axios.get(actorUrl, {
-        headers: {
-          'Accept': 'application/activity+json',
-        },
+        headers: activityPubGetHeaders(),
         timeout: PUBLIC_KEY_FETCH_TIMEOUT_MS,
         maxRedirects: 0,
         // Caps the *response* body and the total time.

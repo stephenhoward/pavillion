@@ -32,6 +32,7 @@ import EmailInterface from '@/server/email/interface';
 import { logError } from '@/server/common/helper/error-logger';
 import { createLogger } from '@/server/common/helper/logger';
 import { isValidUuidV4 } from '@/server/common/helper/uuid';
+import { activityPubGetHeaders } from '@/server/common/helper/federation-headers';
 import { validateContentImageAlts, validateImageAlt } from '@/server/calendar/service/image_alt';
 import { validateContentLanguages } from '@/server/calendar/service/language_code';
 
@@ -668,9 +669,7 @@ class CalendarService {
     }
     try {
       actorResponse = await axios.get(actorUri, {
-        headers: {
-          'Accept': 'application/activity+json',
-        },
+        headers: activityPubGetHeaders(),
         timeout: PUBLIC_KEY_FETCH_TIMEOUT_MS,
         maxRedirects: 0,
         ...federationRequestBounds(ACTOR_PROFILE_MAX_BYTES),

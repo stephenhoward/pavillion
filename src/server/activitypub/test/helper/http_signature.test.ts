@@ -650,6 +650,35 @@ describe('HTTP Signature Verification', () => {
     expect(next.called).toBe(true);
   });
 
+  it('should send the shared ActivityPub headers on both key fetches', async () => {
+    parseRequestStub.returns({
+      params: {
+        keyId: 'https://example.com/users/someactor#main-key',
+        signature: 'validSignature',
+        headers: ['(request-target)', 'host', 'date'],
+      },
+    } as any);
+    axiosGetStub.onFirstCall().resolves({
+      status: 200,
+      data: { publicKey: 'https://example.com/users/someactor/key' },
+    });
+    axiosGetStub.onSecondCall().resolves({
+      status: 200,
+      data: { publicKeyPem: '-----BEGIN PUBLIC KEY-----\nALTERNATIVE_KEY\n-----END PUBLIC KEY-----' },
+    });
+    verifySignatureStub.returns(true);
+
+    await verifyHttpSignature(req as Request, res as Response, next as any);
+
+    expect(axiosGetStub.callCount).toBe(2);
+    for (const call of axiosGetStub.getCalls()) {
+      expect(call.args[1].headers).toEqual({
+        'Accept': 'application/activity+json',
+        'User-Agent': 'Pavillion ActivityPub Server',
+      });
+    }
+  });
+
   it('should handle errors gracefully', async () => {
     // Configure parseRequest to throw an error
     parseRequestStub.throws(new Error('Unexpected error'));
