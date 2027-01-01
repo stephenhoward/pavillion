@@ -54,6 +54,9 @@ export const MAX_LOCATION_LENGTH = 1024;
  */
 export const MAX_EXDATES_PER_EVENT = 1000;
 
+/** Longest unrecognised time zone name copied into the warn log. */
+const MAX_LOGGED_TZID_LENGTH = 64;
+
 // ---------------------------------------------------------------------------
 // Output types
 // ---------------------------------------------------------------------------
@@ -236,12 +239,12 @@ function extractTzid(value: DateWithTimeZone | undefined): string | undefined {
  *
  * @param tzid The TZID stamped by node-ical on DTSTART, if any.
  * @param fallbackTz The VCALENDAR-level X-WR-TIMEZONE (or undefined).
- * @param externalUid Used in the warn log only (no PII).
+ * @param externalUidLength Logged in place of the UID, which is feed text.
  */
 function resolveTimezone(
   tzid: string | undefined,
   fallbackTz: string | undefined,
-  externalUid: string,
+  externalUidLength: number,
 ): string {
   const zone = CalendarEventSchedule.parseZone(tzid)
     ?? CalendarEventSchedule.parseZone(fallbackTz);
@@ -250,9 +253,10 @@ function resolveTimezone(
   }
   logger.warn(
     {
-      externalUid,
-      requestedTzid: tzid ?? null,
-      fallbackTz: fallbackTz ?? null,
+      externalUidLength,
+      // Feed text too, but needed to diagnose the fallback, so only bounded.
+      requestedTzid: tzid === undefined ? null : truncate(tzid, MAX_LOGGED_TZID_LENGTH),
+      fallbackTz: fallbackTz === undefined ? null : truncate(fallbackTz, MAX_LOGGED_TZID_LENGTH),
     },
     'ICS event timezone unrecognized; falling back to UTC',
   );
@@ -393,7 +397,7 @@ export function mapVEvent(input: MapperInput): MapperOutput {
   // --- Timezone resolution -------------------------------------------------
 
   const tzid = extractTzid(vevent.start);
-  const zone = resolveTimezone(tzid, calendarFallbackTimezone, externalUid);
+  const zone = resolveTimezone(tzid, calendarFallbackTimezone, externalUid.length);
 
   // --- Title (SUMMARY) -----------------------------------------------------
 
