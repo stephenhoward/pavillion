@@ -544,7 +544,8 @@ const FREQUENCY_MAP: Record<EventFrequency, number> = {
  * options as an RFC 5545 RRULE and `assertSerializable()` refuses what they
  * cannot express (`src/server/calendar/service/export/ics_serializer.ts`).
  * {@link longIntervalDates} reads the same options to work out some rules'
- * dates itself, and ignores any other. Change all four together.
+ * dates itself, and ignores any other; a test in recurrence_window.test.ts
+ * fails when one is added. Change all four together.
  *
  * The rule is the schedule's as stored. {@link withinCountedSteps} may end it
  * sooner here; neither mirror applies that limit, and the export writes the

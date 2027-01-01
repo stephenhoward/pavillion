@@ -12,9 +12,9 @@ vi.mock('@/server/common/helper/logger', () => ({
 }));
 
 import { CalendarEvent, CalendarEventSchedule, EventFrequency } from '@/common/model/events';
-import EventInstanceService, { ruleOccurrencesBetween } from '@/server/calendar/service/event_instance';
+import EventInstanceService, { expandScheduleOccurrences, ruleOccurrencesBetween } from '@/server/calendar/service/event_instance';
 import { MAX_COUNTED_STEPS, MAX_WALK_DATES, countedStepsNeeded } from '@/server/calendar/service/schedule_limits';
-import { spyOnRRuleVisits, yieldWithoutEnd } from './rrule_visits';
+import { spyOnRRuleOptions, spyOnRRuleVisits, yieldWithoutEnd } from './rrule_visits';
 
 const { RRule } = rrule;
 type RuleOptions = NonNullable<ConstructorParameters<typeof RRule>[0]>;
@@ -364,6 +364,54 @@ describe('the counted-step multipliers', () => {
         expect(Math.max(0, ...visits), JSON.stringify({ interval, count })).toBeLessThanOrEqual(bound);
       }
     }
+  });
+});
+
+describe('the options a schedule\'s rule is built with', () => {
+  const { DAILY, WEEKLY, MONTHLY, YEARLY } = EventFrequency;
+  const date = (iso: string) => DateTime.fromISO(iso, { zone: 'utc' });
+  let sandbox: sinon.SinonSandbox;
+
+  beforeEach(() => {
+    sandbox = sinon.createSandbox();
+  });
+
+  afterEach(() => {
+    sandbox.restore();
+  });
+
+  /** A value for every field of a schedule, so that no option is left out for want of one. */
+  const everyField = {
+    id: 'a-schedule',
+    startDate: date('2026-01-05T10:00'),
+    endDate: date('2036-01-05T10:00'),
+    eventEndTime: date('2026-01-05T11:00'),
+    count: 5,
+    interval: 2,
+    byDay: ['MO', '1MO'],
+    isExclusion: false,
+    hideFromPublic: true,
+  };
+
+  // longIntervalDates() in event_instance.ts works out some rules' dates without
+  // rrule and ignores an option it does not know. If this fails, teach it the new
+  // option (or leave rules that have it to rrule), compare the two in the tests
+  // above, and only then add the option here. The client and the calendar export
+  // build the same rule: see buildScheduleRule().
+  it('are only those day arithmetic reads', () => {
+    expect([...Object.keys(everyField), 'frequency'].sort(), 'give a new field a value in everyField')
+      .toEqual(Object.keys(new CalendarEventSchedule()).sort());
+
+    const options = spyOnRRuleOptions(sandbox);
+    for (const frequency of [DAILY, WEEKLY, MONTHLY, YEARLY]) {
+      // An end date is used only without a count.
+      for (const count of [everyField.count, 0]) {
+        const s = Object.assign(new CalendarEventSchedule(), everyField, { frequency, count });
+        expect(expandScheduleOccurrences(s, s, null, 1)).toHaveLength(1);
+      }
+    }
+
+    expect([...options].sort()).toEqual(['byweekday', 'count', 'dtstart', 'freq', 'interval', 'until']);
   });
 });
 
