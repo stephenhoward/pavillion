@@ -80,6 +80,24 @@ describe('Activity Model fromObject Null Checks', () => {
       expect(result?.type).toBe('Create');
       expect(result?.actor).toBe('https://example.com/users/1');
     });
+
+    it('preserves published timestamp when present in source object', () => {
+      const result = CreateActivity.fromObject({
+        actor: 'https://example.com/users/1',
+        object: { id: 'https://example.com/event/123', type: 'Event' },
+        published: '2026-04-30T12:34:56.000Z',
+      });
+      expect(result?.published).toEqual(new Date('2026-04-30T12:34:56.000Z'));
+    });
+
+    it('leaves published unset when the source value is not a real date', () => {
+      const result = CreateActivity.fromObject({
+        actor: 'https://example.com/users/1',
+        object: { id: 'https://example.com/event/123', type: 'Event' },
+        published: '2026-13-01T00:00:00Z',
+      });
+      expect(result?.published).toBeNull();
+    });
   });
 
   describe('DeleteActivity', () => {
