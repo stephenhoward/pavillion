@@ -60,6 +60,7 @@ describe('Event API', () => {
     let eventStub = eventSandbox.stub(calendarInterface, 'listEvents');
     let calendarStub = eventSandbox.stub(calendarInterface, 'getCalendarByName');
     calendarStub.resolves(new Calendar('id', 'test'));
+    eventSandbox.stub(calendarInterface, 'userCanModifyCalendar').resolves(true);
     router.get('/handler', addRequestUser, (req, res) => {
       req.params.calendar = 'test';
       routes.listEvents(req,res);
@@ -71,6 +72,49 @@ describe('Event API', () => {
 
     expect(response.status).toBe(200);
     expect(eventStub.called).toBe(true);
+  });
+
+  it('listEvents: should fail without edit permissions', async () => {
+    let eventStub = eventSandbox.stub(calendarInterface, 'listEvents');
+    let calendarStub = eventSandbox.stub(calendarInterface, 'getCalendarByName');
+    let permissionStub = eventSandbox.stub(calendarInterface, 'userCanModifyCalendar');
+    const calendar = new Calendar('id', 'test');
+    calendarStub.resolves(calendar);
+    permissionStub.resolves(false);
+    router.get('/handler', addRequestUser, (req, res) => {
+      req.params.calendar = 'test';
+      routes.listEvents(req,res);
+    });
+    eventStub.resolves([]);
+
+    const response = await request(testApp(router))
+      .get('/handler');
+
+    expect(response.status).toBe(403);
+    expect(response.body.errorName).toBe('InsufficientCalendarPermissionsError');
+    expect(permissionStub.calledOnce).toBe(true);
+    expect(permissionStub.firstCall.args[1]).toBe(calendar);
+    expect(eventStub.called).toBe(false);
+  });
+
+  it('listEvents: should fail with an unknown calendar', async () => {
+    let eventStub = eventSandbox.stub(calendarInterface, 'listEvents');
+    let calendarStub = eventSandbox.stub(calendarInterface, 'getCalendarByName');
+    let permissionStub = eventSandbox.stub(calendarInterface, 'userCanModifyCalendar');
+    calendarStub.resolves(null);
+    permissionStub.resolves(false);
+    router.get('/handler', addRequestUser, (req, res) => {
+      req.params.calendar = 'unknown';
+      routes.listEvents(req,res);
+    });
+
+    const response = await request(testApp(router))
+      .get('/handler');
+
+    expect(response.status).toBe(404);
+    expect(response.body.errorName).toBe('CalendarNotFoundError');
+    expect(permissionStub.called).toBe(false);
+    expect(eventStub.called).toBe(false);
   });
 
   it('createEvent: should fail without account', async () => {
