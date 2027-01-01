@@ -487,7 +487,7 @@ behaviour.
 | `moderation.federatedReportByInstance` | Event and the sending host's registrable domain | 5 federated reports per 24 hours |
 | `editorGrant.byAccount` | Account | 20 editor additions or invitation resends per hour |
 | `publicWidget.byIp` | IP address | 300 per 15 minutes |
-| `publicEventInstance.byIp` | IP address | 120 per 15 minutes |
+| `publicEventInstance.byIp` | IP address | 120 public event-occurrence requests, event requests with `sameDayAs` included, per 15 minutes |
 | `publicCalendarList.byIp` | IP address | 60 per minute |
 | `configSite.byIp` | IP address | 60 per minute |
 | `widgetConfig.byAccount` | Account | 100 per 15 minutes |
