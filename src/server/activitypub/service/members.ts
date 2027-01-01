@@ -676,6 +676,8 @@ class ActivityPubService {
    * @returns The block, and whether this call created it
    * @throws {InsufficientCalendarPermissionsError} If the account may not modify the calendar
    * @throws {FollowRelationshipNotFoundError} If the calendar has no such follower
+   * @throws {InvalidRemoteCalendarIdentifierError} If the follower's canonical
+   *   address is too long to store
    */
   async blockFollower(
     account: Account,
@@ -754,7 +756,7 @@ class ActivityPubService {
     const canonicalUri = canonicalActorUri(actorUri);
     // An inbound actor with a query is never accepted, so blocking one would
     // look like it worked and refuse nothing.
-    if (!canonicalUri || canonicalUri.includes('?') || canonicalUri.length > MAX_ACTOR_URI_LENGTH) {
+    if (!canonicalUri || canonicalUri.includes('?')) {
       throw new InvalidRemoteCalendarIdentifierError('Not the address of an actor that can be blocked');
     }
 
@@ -830,6 +832,11 @@ class ActivityPubService {
     calendar: Calendar | null,
     knownActorId?: string,
   ): Promise<{ blockedActor: BlockedActor; created: boolean }> {
+    // Canonicalising can lengthen an address that fit the column as received.
+    if (canonicalUri.length > MAX_ACTOR_URI_LENGTH) {
+      throw new InvalidRemoteCalendarIdentifierError('Not the address of an actor that can be blocked');
+    }
+
     const calendarId = calendar?.id ?? null;
 
     // The canonical form is not stored, so SQL narrows to the actors that could

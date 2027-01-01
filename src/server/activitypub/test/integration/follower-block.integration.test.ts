@@ -384,6 +384,19 @@ describe('Blocking a follower (integration)', () => {
     }
   });
 
+  it('answers 400, and keeps the follower, when its canonical address is longer than the column', async () => {
+    // Canonicalising percent-encodes each 'é' to six characters: 76 stored, 256 canonical.
+    const longAddress = 'https://remote.example/calendars/' + 'é'.repeat(36) + 'aaaaaaa';
+    expect(new URL(longAddress).href).toHaveLength(256);
+    const followerId = await addFollower(longAddress);
+
+    const response = await block(followerId);
+
+    expect(response.status).toBe(400);
+    expect(response.body.errorName).toBe('InvalidRemoteCalendarIdentifierError');
+    expect(await followersFrom(longAddress)).toHaveLength(1);
+  });
+
   it('answers 400 for an id that is not a UUID', async () => {
     for (const response of [await block('not-a-uuid'), await unblock('not-a-uuid')]) {
       expect(response.status).toBe(400);

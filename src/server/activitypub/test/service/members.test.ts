@@ -1558,6 +1558,28 @@ describe("ActivityPubService - blocking followers", () => {
       expect(rows[0].is_public).toBe(false);
     });
 
+    // Canonicalising percent-encodes each 'é' to six characters: 76 stored, 256 or 255 canonical.
+    const longUri = (tail: string) => 'https://remote.example.com/calendars/' + 'é'.repeat(36) + tail;
+
+    it('refuses a follower whose canonical address is longer than the column', async () => {
+      await addFollower(CALENDAR_A, 'long-address', longUri('aaa'));
+
+      await expect(service.blockFollower(account, CALENDAR_A, 'long-address'))
+        .rejects.toThrow(InvalidRemoteCalendarIdentifierError);
+
+      expect(await BlockedActorEntity.count()).toBe(0);
+      expect(await FollowerCalendarEntity.findByPk('long-address')).not.toBeNull();
+      expect(await outboxRows()).toHaveLength(0);
+    });
+
+    it('accepts a canonical address that exactly fills the column', async () => {
+      await addFollower(CALENDAR_A, 'long-address', longUri('aa'));
+
+      const { blockedActor } = await service.blockFollower(account, CALENDAR_A, 'long-address');
+
+      expect(blockedActor.actorUri).toHaveLength(255);
+    });
+
     it('sends a Reject naming only the follow, with the actor as the peer knows itself', async () => {
       await service.blockFollower(account, CALENDAR_A, 'follower-calendar-a');
 

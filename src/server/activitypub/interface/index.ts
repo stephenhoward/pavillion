@@ -385,6 +385,8 @@ export default class ActivityPubInterface {
    * @returns The block, and whether this call created it
    * @throws {InsufficientCalendarPermissionsError} If the account may not modify the calendar
    * @throws {FollowRelationshipNotFoundError} If the calendar has no such follower
+   * @throws {InvalidRemoteCalendarIdentifierError} If the follower's canonical
+   *   address is too long to store
    */
   async blockFollower(
     account: Account,

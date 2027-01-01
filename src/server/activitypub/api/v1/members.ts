@@ -290,6 +290,12 @@ export default class ActivityPubMemberRoutes {
         errorName: 'FollowRelationshipNotFoundError',
       });
     }
+    else if (error instanceof InvalidRemoteCalendarIdentifierError) {
+      res.status(400).json({
+        error: error.message,
+        errorName: 'InvalidRemoteCalendarIdentifierError',
+      });
+    }
     else if (error instanceof BlockedActorNotFoundError) {
       res.status(404).json({
         error: error.message,
