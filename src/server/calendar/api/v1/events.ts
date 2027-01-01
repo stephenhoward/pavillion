@@ -76,6 +76,15 @@ export default class EventRoutes {
       return;
     }
 
+    const canModify = await this.service.userCanModifyCalendar(req.user as Account, calendar);
+    if (!canModify) {
+      res.status(403).json({
+        "error": "Insufficient permissions to modify this calendar",
+        errorName: 'InsufficientCalendarPermissionsError',
+      });
+      return;
+    }
+
     // Parse query parameters for filtering and searching
     const options: {
       search?: string;

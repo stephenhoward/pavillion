@@ -18,6 +18,7 @@ describe('Event Search API', () => {
 
   beforeEach(() => {
     calendarInterface = new CalendarInterface(new EventEmitter());
+    sandbox.stub(calendarInterface, 'userCanModifyCalendar').resolves(true);
     routes = new EventRoutes(calendarInterface);
     router = express.Router();
   });
