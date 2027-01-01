@@ -1,3 +1,4 @@
+import { inspect } from 'node:util';
 import { expect, describe, it, vi, afterEach } from 'vitest';
 import { flushPromises, VueWrapper } from '@vue/test-utils';
 import { createMemoryHistory, createRouter, Router, RouteRecordRaw } from 'vue-router';
@@ -244,5 +245,36 @@ describe('password_reset.vue setting the password', () => {
     expect(wrapper.find('#confirm-password').attributes('aria-invalid')).toBe('true');
     expect(wrapper.find('#new-password').attributes('aria-describedby')).toBe('reset-password-error');
     expect(wrapper.find('#confirm-password').attributes('aria-describedby')).toBe('reset-password-error');
+  });
+});
+
+describe('password_reset.vue console output', () => {
+  const CODE = 'secret-reset-code';
+  const PASSWORD = 'secretpassword123';
+
+  const failedRequest = () => new AxiosError('Network Error', 'ERR_NETWORK', {
+    url: `/api/auth/v1/reset-password/${CODE}`,
+    data: JSON.stringify({ code: CODE, password: PASSWORD }),
+  } as any);
+
+  it('logs neither the code nor the password when the link check and the new password are rejected', async () => {
+    const spies = (Object.keys(console) as (keyof Console)[])
+      .filter(name => typeof console[name] === 'function')
+      .map(name => sandbox.stub(console, name as any));
+    const get = sandbox.stub(axios, 'get');
+    get.onFirstCall().rejects(failedRequest());
+    get.onSecondCall().resolves({ status: 200, data: { valid: true } });
+    const post = sandbox.stub(axios, 'post').rejects(failedRequest());
+    const { wrapper } = await mountPasswordReset(realAuthn(), `/reset?code=${CODE}`);
+    await flushPromises();
+
+    await wrapper.find('button').trigger('click');
+    await flushPromises();
+    await submitPasswords(wrapper, PASSWORD);
+
+    expect(get.callCount).toBe(2);
+    expect(post.callCount).toBe(1);
+    const logged = spies.flatMap(spy => spy.args.map(args => inspect(args, { depth: Infinity })));
+    expect(logged.filter(line => line.includes(CODE) || line.includes(PASSWORD))).toEqual([]);
   });
 });

@@ -1,6 +1,7 @@
+import { inspect } from 'node:util';
 import { describe, it, expect, afterEach } from 'vitest';
 import sinon from 'sinon';
-import axios from 'axios';
+import axios, { AxiosError } from 'axios';
 
 import AuthenticationService, { ACCOUNT_CREATED_NOTICE, currentAccountId } from '@/client/service/authn';
 import { SessionExpiredError } from '@/common/exceptions/authentication';
@@ -429,6 +430,27 @@ describe('check_invite_token', () => {
   });
 });
 
+describe('reset_password', () => {
+  it('logs nothing when the request is rejected, and rejects with the same error', async () => {
+    const email = 'someone@example.com';
+    const error = new AxiosError(
+      'Request failed with status code 400', 'ERR_BAD_REQUEST',
+      { url: '/api/auth/v1/reset-password', data: JSON.stringify({ email }) } as any,
+    );
+    const authentication = makeAuth();
+    sandbox.stub(axios, 'post').rejects(error);
+    const spies = (Object.keys(console) as (keyof Console)[])
+      .filter(name => typeof console[name] === 'function')
+      .map(name => sandbox.stub(console, name as any));
+
+    await expect(authentication.reset_password(email)).rejects.toBe(error);
+
+    const logged = spies.flatMap(spy => spy.args.map(args => inspect(args, { depth: Infinity })));
+    expect(logged.filter(line => line.includes(email))).toEqual([]);
+    expect(spies.filter(spy => spy.called)).toEqual([]);
+  });
+});
+
 describe('Token Refresh', () => {
   it ( '_refresh_login 0 timer', () => {
 
@@ -473,14 +495,32 @@ describe('Token Refresh', () => {
     sandbox.stub(axios, 'get').rejects(new Error('network down'));
 
     let promise = authentication._refresh_login( Date.now() + 500 )
-      .then(
-        () => { throw new Error('should have rejected'); },
-        () => {
-          expect(authentication.sessionExpired.value).toBe(true);
-        },
-      );
+      .then(() => {
+        expect(authentication.sessionExpired.value).toBe(true);
+      });
     sandbox.clock.runAll();
     return promise;
+  });
+
+  it('_refresh_login failure leaves nothing unhandled and logs nothing', async () => {
+    // Nothing awaits the timer-driven refresh, so a rejection would reach the
+    // browser console, and the request's bearer token names the email.
+    const authentication = makeAuth();
+    sandbox.useFakeTimers();
+    authentication.localStore.setItem('jwt', fake_jwt);
+    sandbox.stub(axios, 'get').rejects(new AxiosError(
+      'Request failed with status code 401', 'ERR_BAD_REQUEST',
+      { url: '/api/auth/v1/token', headers: { Authorization: 'Bearer ' + fake_jwt } } as any,
+    ));
+    const spies = (Object.keys(console) as (keyof Console)[])
+      .filter(name => typeof console[name] === 'function')
+      .map(name => sandbox.stub(console, name as any));
+
+    const promise = authentication._refresh_login( Date.now() + 500 );
+    sandbox.clock.runAll();
+
+    await expect(promise).resolves.toBeUndefined();
+    expect(spies.filter(spy => spy.called)).toEqual([]);
   });
 
   it('_refresh_login failure keeps lastKnownEmail in memory only', async () => {
@@ -494,18 +534,15 @@ describe('Token Refresh', () => {
     sandbox.stub(axios, 'get').rejects(new Error('network down'));
 
     let promise = authentication._refresh_login( Date.now() + 500 )
-      .then(
-        () => { throw new Error('should have rejected'); },
-        () => {
-          expect(authentication.sessionExpired.value).toBe(true);
-          expect(authentication.lastKnownEmail).toBe('user@example.com');
-          expect(setItem.called).toBe(false);
-          const values = Object.values((authentication.localStore as any).store);
-          expect(values.some((v) => String(v).includes('user@example.com'))).toBe(false);
-          expect(Object.keys((authentication.localStore as any).store).length)
-            .toBeLessThan(Object.keys(storeBefore).length);
-        },
-      );
+      .then(() => {
+        expect(authentication.sessionExpired.value).toBe(true);
+        expect(authentication.lastKnownEmail).toBe('user@example.com');
+        expect(setItem.called).toBe(false);
+        const values = Object.values((authentication.localStore as any).store);
+        expect(values.some((v) => String(v).includes('user@example.com'))).toBe(false);
+        expect(Object.keys((authentication.localStore as any).store).length)
+          .toBeLessThan(Object.keys(storeBefore).length);
+      });
     sandbox.clock.runAll();
     return promise;
   });
@@ -935,13 +972,10 @@ describe('lastKnownAccountId', () => {
     authentication.localStore.setItem('jw_token', claims('account-a'));
     sandbox.stub(authentication, '_fetch_and_store_token').rejects(new Error('network down'));
 
-    const promise = authentication._refresh_login(Date.now() + 500).then(
-      () => { throw new Error('should have rejected'); },
-      () => {
-        expect(authentication.sessionExpired.value).toBe(true);
-        expect(authentication.lastKnownAccountId()).toBe('account-a');
-      },
-    );
+    const promise = authentication._refresh_login(Date.now() + 500).then(() => {
+      expect(authentication.sessionExpired.value).toBe(true);
+      expect(authentication.lastKnownAccountId()).toBe('account-a');
+    });
     sandbox.clock.runAll();
     return promise;
   });

@@ -485,19 +485,12 @@ export default class AuthenticationService {
       throw new EmptyValueError('no_email_provided');
     }
 
-    try {
-      let response = await axios.post( this._authUrl('/reset-password'), {
-        email: email,
-      });
+    // A failure is not logged: the request body carries the email address.
+    let response = await axios.post( this._authUrl('/reset-password'), {
+      email: email,
+    });
 
-      return response.data;
-
-    }
-    catch (error) {
-
-      console.log(error);
-      throw (error);
-    }
+    return response.data;
   }
 
   /**
@@ -706,12 +699,13 @@ export default class AuthenticationService {
           await this._fetch_and_store_token();
         }
       }
-      catch (error) {
+      catch {
         this._unset_token();
         // Surface the session-expired modal on the user's next visible
         // interaction for backgrounded tabs whose silent refresh failed.
+        // Not rethrown: nothing awaits this timer, so the browser would log
+        // the request, whose bearer token names the account's email.
         this.sessionExpired.value = true;
-        throw( error );
       }
     }
     else {
