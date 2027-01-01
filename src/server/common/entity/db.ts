@@ -5,6 +5,7 @@ import fs from 'fs/promises';
 import { mkdirSync } from 'fs';
 import { v4 as uuidv4 } from 'uuid';
 import logger from '@/server/common/helper/logger';
+import { assertDisposableTestDatabase } from '@/server/common/helper/test-database';
 
 // The entire `database` config object is handed to Sequelize as-is, so every
 // connection setting — dialect, credentials, pool, dialectOptions — is declared
@@ -36,6 +37,13 @@ const db = new Sequelize(
     ? { ...databaseConfig, transactionType: 'IMMEDIATE' }
     : databaseConfig,
 );
+
+// Tests erase through this connection (force sync, drop, truncate), and DB_*
+// variables can point it anywhere. Throwing on import, before anything connects,
+// keeps a test file and its teardown hooks from running at all.
+if (process.env.NODE_ENV === 'test') {
+  assertDisposableTestDatabase(db);
+}
 
 if (isFileBackedSqlite) {
   // Sequelize's SQLite path bypasses the afterConnect hook and opens a new

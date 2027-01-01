@@ -53,7 +53,8 @@ export class TestEnvironment {
 
   async init() {
     // Entities are now registered with global db (imported above)
-    // Sync the database first
+    // Sync the database first. This erases it; under NODE_ENV=test, importing
+    // db.ts has already refused any database that is not a disposable one.
     await db.sync({ force: true });
 
     // Now initialize the server - this will skip db sync in test mode
