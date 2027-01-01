@@ -89,3 +89,23 @@ describe('CalendarEventSchedule.eventEndTime', () => {
     expect(restored.eventEndTime!.zoneName).toBe(schedule.eventEndTime.zoneName);
   });
 });
+
+describe('CalendarEventSchedule.fromObject interval and count', () => {
+
+  it('reads a string of digits as its number', () => {
+    const schedule = CalendarEventSchedule.fromObject({ interval: '2', count: '03' });
+
+    expect(schedule.interval).toBe(2);
+    expect(schedule.count).toBe(3);
+  });
+
+  it.each([null, undefined, 0, 2, -1, 1.5, '', ' 3', '-1', '1.5', '1e3', 'three', true])(
+    'keeps %o as given',
+    (value) => {
+      const schedule = CalendarEventSchedule.fromObject({ interval: value, count: value });
+
+      expect(schedule.interval).toBe(value);
+      expect(schedule.count).toBe(value);
+    },
+  );
+});

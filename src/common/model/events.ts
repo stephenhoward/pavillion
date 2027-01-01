@@ -583,6 +583,15 @@ class CalendarEventSchedule extends Model {
   }
 
   /**
+   * An interval or count sent as a string of digits, as its number. Any other
+   * value is returned as given, so that whatever checks it still sees what was
+   * sent.
+   */
+  static parseDigits<T>(value: T): T | number {
+    return typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+  }
+
+  /**
    * Creates a CalendarEventSchedule instance from a plain object.
    *
    * When `timezone` names an IANA zone, start, end and eventEndTime are set in
@@ -610,8 +619,8 @@ class CalendarEventSchedule extends Model {
     if ( obj.frequency ) {
       schedule.frequency = CalendarEventSchedule.parseFrequency(obj.frequency);
     }
-    schedule.interval = obj.interval;
-    schedule.count = obj.count;
+    schedule.interval = CalendarEventSchedule.parseDigits(obj.interval) as number;
+    schedule.count = CalendarEventSchedule.parseDigits(obj.count) as number;
     schedule.byDay = obj.byDay;
     schedule.isExclusion = obj.isException;
     // Default to true to preserve prior EXDATE-only semantics when the field
