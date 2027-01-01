@@ -5,6 +5,7 @@ import {
   EARLIEST_SCHEDULE_YEAR,
   filterInboundSchedules,
   matchedToStoredRows,
+  readableScheduleEntries,
   withBooleanExclusionFlags,
 } from '@/server/calendar/service/inbound_schedules';
 import { isExclusionEntry } from '@/server/calendar/service/schedule_zones';
@@ -151,6 +152,29 @@ describe('withBooleanExclusionFlags', () => {
     expect(withBooleanExclusionFlags(entries)).toEqual(entries);
     expect('isException' in (withBooleanExclusionFlags(entries)[0] as object)).toBe(false);
     expect(withBooleanExclusionFlags('weekly')).toBe('weekly');
+  });
+});
+
+describe('readableScheduleEntries', () => {
+  it('keeps the entries that are objects, the same ones in the same order', () => {
+    const kept = readableScheduleEntries([null, weekly, 'daily', 7, true, undefined, [cancellation], cancellation]);
+
+    expect(kept).toHaveLength(2);
+    expect(kept![0]).toBe(weekly);
+    expect(kept![1]).toBe(cancellation);
+  });
+
+  it('keeps an empty list', () => {
+    expect(readableScheduleEntries([])).toEqual([]);
+  });
+
+  it.each([
+    ['a list with no object in it', [null, 'daily', 7, []]],
+    ['a string', 'daily'],
+    ['an object with a length', { length: 1, 0: {} }],
+    ['nothing', undefined],
+  ])('reads %s as none sent', (_label, value) => {
+    expect(readableScheduleEntries(value)).toBeUndefined();
   });
 });
 

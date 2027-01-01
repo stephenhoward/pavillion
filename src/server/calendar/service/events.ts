@@ -37,7 +37,7 @@ import { validateSchedulesByDay, validateSchedulesEndTime } from '@/server/calen
 import { capInboundSchedules, validateSchedulesWithinLimits } from '@/server/calendar/service/schedule_limits';
 import { remapCancellations } from '@/server/calendar/service/cancellation_remap';
 import { normalizeScheduleZones, withStoredStartAndZone } from '@/server/calendar/service/schedule_zones';
-import { filterInboundSchedules, matchedToStoredRows, withBooleanExclusionFlags, withoutScheduleIds } from '@/server/calendar/service/inbound_schedules';
+import { filterInboundSchedules, matchedToStoredRows, readableScheduleEntries, withBooleanExclusionFlags, withoutScheduleIds } from '@/server/calendar/service/inbound_schedules';
 import CategoryService from './categories';
 import { EventCategoryEntity } from '@/server/calendar/entity/event_category';
 import { EventSeriesEntity, EventSeriesContentEntity } from '@/server/calendar/entity/event_series';
@@ -1937,10 +1937,9 @@ class EventService {
       eventParams.content = foldContentLanguages(eventParams.content);
     }
 
-    // A value that is not a list is read as none sent.
-    if (!Array.isArray(eventParams.schedules)) {
-      eventParams.schedules = undefined;
-    }
+    // Entries that are not objects are left out. A value that is not a list, or
+    // a list of only such entries, is read as none sent.
+    eventParams.schedules = readableScheduleEntries(eventParams.schedules);
 
     // Filtered first, so a schedule that is not stored is never the base
     // schedule. One zone per event (DEC-023 rule 6): a peer may send several.
@@ -2047,8 +2046,9 @@ class EventService {
     // Nothing on this instance may reference a remote copy's schedule rows by
     // id: every Update that carries schedules deletes them and writes new ones.
     //
-    // A value that is not a list is read as none sent, which leaves the rows alone.
-    let incomingSchedules: any[] | null = Array.isArray(eventParams.schedules) ? eventParams.schedules : null;
+    // Entries that are not objects are left out. A value that is not a list, or a
+    // list of only such entries, is read as none sent, which leaves the rows alone.
+    let incomingSchedules: any[] | null = readableScheduleEntries(eventParams.schedules) ?? null;
     if (incomingSchedules) {
       incomingSchedules = withBooleanExclusionFlags(incomingSchedules);
       const storedKinds = new Map<string, boolean>();
