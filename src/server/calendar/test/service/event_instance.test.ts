@@ -112,6 +112,23 @@ describe('EventInstanceService.generateInstances', () => {
     expect(instances).toHaveLength(3);
   }, 5000);
 
+  it('gives every instance the event it was built from', () => {
+    const event = createEvent([
+      createSchedule({
+        startDate: DateTime.fromISO('2026-04-10T09:00:00Z'),
+        frequency: EventFrequency.DAILY,
+        count: 3,
+      }),
+    ]);
+
+    const instances = (service as any).generateInstances(event, new Date('2026-04-01T00:00:00Z'), HORIZON_MONTHS);
+
+    expect(instances).toHaveLength(3);
+    for (const instance of instances) {
+      expect(instance.event).toBe(event);
+    }
+  });
+
   it('should compute correct end time for non-recurring event with eventEndTime', () => {
     const start = DateTime.fromISO('2026-04-10T10:00:00');
     const endTime = DateTime.fromISO('2026-04-10T12:00:00');
@@ -678,11 +695,9 @@ describe('EventInstanceService.generateInstances', () => {
       }
 
       // Simulate the listing flow: schedules are populated on the event from
-      // eager-loaded DB associations before markShownCancellations runs. The
-      // in-memory serialization path used by generateInstances discards
-      // schedule field values through toObject/fromObject, so tests must
-      // re-attach the authoritative schedules — mirroring what list* methods
-      // do by mapping EventScheduleEntity.toModel() onto instance.event.
+      // eager-loaded DB associations before markShownCancellations runs,
+      // mirroring what list* methods do by mapping
+      // EventScheduleEntity.toModel() onto instance.event.
       for (const inst of instances) {
         inst.event.schedules = event.schedules;
       }
@@ -2400,6 +2415,37 @@ describe('EventInstanceService.buildEventInstances', () => {
     expect(after[0].id).toBe(original.id);
   });
 
+  it('builds rows from the event without copying it or its schedules', async () => {
+    const eventId = await createEventRow();
+    const first = DateTime.fromISO('2026-01-05T09:00:00.000Z', { zone: 'utc' });
+    const event = new CalendarEvent(eventId, calendarId);
+    event.schedules = [0, 15, 30].map((minute) => {
+      const start = first.set({ minute });
+      const schedule = new CalendarEventSchedule(uuidv4(), start);
+      schedule.frequency = EventFrequency.DAILY;
+      schedule.interval = 1;
+      schedule.count = 5;
+      // The first schedule is the base: every date takes its 90 minutes.
+      schedule.eventEndTime = start.plus({ minutes: minute === 0 ? 90 : 20 });
+      return schedule;
+    });
+    hideDate(event, first.plus({ days: 1 }));
+    hideDate(event, first.plus({ days: 3 }).set({ minute: 30 }));
+    const copyEvent = sinon.spy(CalendarEvent, 'fromObject');
+    const copySchedule = sinon.spy(CalendarEventSchedule, 'fromObject');
+
+    await service.buildEventInstances(event, FIRST_BUILD_AT);
+
+    expect(copyEvent.called).toBe(false);
+    expect(copySchedule.called).toBe(false);
+    const rows = await rowsFor(eventId);
+    expect(rows).toHaveLength(13);
+    for (const row of rows) {
+      expect(row.calendar_id).toBe(calendarId);
+      expect(row.end_time!.getTime() - row.start_time.getTime()).toBe(90 * 60 * 1000);
+    }
+  });
+
   it('removes the old past row when a past one-off event moves to a new date', async () => {
     const eventId = await createEventRow();
     await service.buildEventInstances(oneOffEvent(eventId, SERIES_START), FIRST_BUILD_AT);
@@ -3527,6 +3573,28 @@ describe('EventInstanceService expansion cost', () => {
     // Days -900 to 99 from the 15th are cancelled.
     expect(generate(event)[0]).toBe(first.plus({ days: 100 }).toISO());
     expect(total()).toBeLessThan(100 * 200);
+  });
+
+  it('gives every date of 100 daily schedules at different minutes the base schedule\'s length', () => {
+    const first = DateTime.fromISO('2026-12-15T10:00', { zone: 'utc' });
+    const slot = (i: number) => first.plus({ days: Math.floor(i / 100), minutes: i % 100 });
+    const event = eventWith(
+      ...Array.from({ length: 100 }, (_, minute) => {
+        const start = first.plus({ minutes: minute });
+        return Object.assign(schedule(start.toISO()!, { frequency: DAILY, count: 20 }), {
+          eventEndTime: start.plus({ minutes: minute === 0 ? 45 : 10 }),
+        });
+      }),
+      // Every date of the first ten days.
+      ...Array.from({ length: 1000 }, (_, i) =>
+        schedule(slot(i).toISO()!, { isExclusion: true, hideFromPublic: true })),
+    );
+
+    const instances = service['generateInstances'](event, NOW.toJSDate(), 6);
+
+    expect(instances).toHaveLength(100 * 20 - 1000);
+    expect(new Set(instances.map(i => i.start.toMillis())).size).toBe(instances.length);
+    expect(instances.filter(i => i.end!.diff(i.start, 'minutes').minutes !== 45)).toEqual([]);
   });
 
   describe('a daily or weekly rule with a step longer than a year', () => {

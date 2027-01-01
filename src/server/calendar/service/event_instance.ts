@@ -1625,8 +1625,11 @@ export default class EventInstanceService {
 
     const horizonMonths = await this.resolveGenerationHorizonMonths();
     const rows = this.generateInstances(event, now, horizonMonths).map(instance => ({
-      ...EventInstanceEntity.fromModel(instance).get({ plain: true }),
+      id: instance.id,
       event_id: event.id,
+      calendar_id: event.calendarId,
+      start_time: instance.start.toJSDate(),
+      end_time: instance.end ? instance.end.toJSDate() : null,
     }));
 
     if ( rows.length ) {
@@ -2367,12 +2370,7 @@ export default class EventInstanceService {
       // findOrMaterializeInstanceWithDetails computes end times identically.
       const endDate = this.computeOccurrenceEndTime(event, startDate);
 
-      return CalendarEventInstance.fromObject({
-        id: uuidv4(),
-        event: event,
-        start: startDate,
-        end: endDate,
-      });
+      return new CalendarEventInstance(uuidv4(), event, startDate, endDate);
     });
   }
 }
