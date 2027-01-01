@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import sinon from 'sinon';
+import config from 'config';
 import request from 'supertest';
 import express, { Application, Request, Response, NextFunction } from 'express';
 
@@ -133,6 +134,27 @@ describe('Media API', () => {
 
       expect(response.status).toBe(400);
       expect(response.body.errorName).toBe('MediaFileTooLargeError');
+    });
+
+    it('returns 400 MediaFileTooLargeError for a body over the configured size limit', async () => {
+      const oversized = Buffer.alloc(config.get<number>('media.maxFileSize') + 1);
+
+      const response = await request(app)
+        .post(`/api/v1/media/${VALID_CALENDAR_ID}`)
+        .attach('file', oversized, 'photo.png');
+
+      expect(response.status).toBe(400);
+      expect(response.body.errorName).toBe('MediaFileTooLargeError');
+      expect((mediaInterface.uploadFile as sinon.SinonStub).called).toBe(false);
+    });
+
+    it('returns 400 ValidationError for a file under an unexpected field name', async () => {
+      const response = await request(app)
+        .post(`/api/v1/media/${VALID_CALENDAR_ID}`)
+        .attach('other', Buffer.from('data'), 'photo.png');
+
+      expect(response.status).toBe(400);
+      expect(response.body.errorName).toBe('ValidationError');
     });
 
     it('returns 400 MediaInvalidTypeError when service throws MediaInvalidTypeError', async () => {

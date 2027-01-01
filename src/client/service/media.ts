@@ -65,6 +65,7 @@ export enum UploadErrorCode {
   FILE_TOO_LARGE = 'FILE_TOO_LARGE',
   INVALID_TYPE = 'INVALID_TYPE',
   PERMISSION_DENIED = 'PERMISSION_DENIED',
+  RATE_LIMITED = 'RATE_LIMITED',
 }
 
 /**
@@ -264,6 +265,7 @@ export default class MediaService {
           CalendarNotFoundError: UploadErrorCode.SERVER_ERROR,
           InsufficientCalendarPermissionsError: UploadErrorCode.PERMISSION_DENIED,
           MediaStorageError: UploadErrorCode.SERVER_ERROR,
+          RateLimitError: UploadErrorCode.RATE_LIMITED,
         };
 
         return {
