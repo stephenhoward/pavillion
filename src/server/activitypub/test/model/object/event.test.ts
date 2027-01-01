@@ -1572,6 +1572,46 @@ describe('EventObject', () => {
 
   describe('parseInboundEvent()', () => {
 
+    describe('content values that are not text', () => {
+      const peerEvent = (overrides: Record<string, unknown>) => ({
+        name: 'Title',
+        summary: 'Summary',
+        location: 'Hall',
+        startTime: '2027-03-01T18:00:00Z',
+        ...overrides,
+      });
+      const bare = { en: { name: 'Title', description: 'Summary' } };
+      const maps = ['nameMap', 'summaryMap', 'contentMap'];
+
+      it.each([
+        { title: 'name: 7', overrides: { name: 7 }, content: { en: { name: '7', description: 'Summary' } } },
+        { title: 'summary: 7', overrides: { summary: 7 }, content: { en: { name: 'Title', description: '7' } } },
+        { title: 'an object as name', overrides: { name: {} }, content: { en: { name: '', description: 'Summary' } } },
+        { title: 'an object as summary', overrides: { summary: {} }, content: { en: { name: 'Title', description: '' } } },
+        { title: 'a number in nameMap', overrides: { nameMap: { fr: 7 } }, content: { fr: { name: '7', description: '' } } },
+        { title: 'a number in summaryMap', overrides: { summaryMap: { fr: 7 } }, content: { fr: { name: '', description: '7' } } },
+        { title: 'a number in contentMap', overrides: { contentMap: { fr: 7 } }, content: { fr: { name: '', description: '7' } } },
+        ...maps.flatMap(map => [
+          { title: `an object in ${map}`, overrides: { [map]: { fr: {} } }, content: bare },
+          { title: `${map} as a string`, overrides: { [map]: 'ab' }, content: bare },
+          { title: `${map} as an array`, overrides: { [map]: ['ab'] }, content: bare },
+          { title: `${map} as null`, overrides: { [map]: null }, content: bare },
+          { title: `${map} as a number`, overrides: { [map]: 7 }, content: bare },
+        ]),
+        {
+          title: 'a language named for an inherited property in one map only',
+          overrides: { nameMap: { fr: 'Titre' }, summaryMap: { constructor: 'Text' } },
+          content: { fr: { name: 'Titre', description: '' }, constructor: { name: '', description: 'Text' } },
+        },
+      ])('should keep the rest of an event with $title', ({ overrides, content }) => {
+        const result = EventObject.parseInboundEvent(peerEvent(overrides));
+
+        expect(result.content).toEqual(content);
+        expect(result.location).toEqual({ name: 'Hall' });
+        expect(result.schedules).toEqual([{ start: '2027-03-01T18:00:00Z' }]);
+      });
+    });
+
     it('should normalize standard AS input into eventParams shape', () => {
       const apObject = {
         name: 'Test',
