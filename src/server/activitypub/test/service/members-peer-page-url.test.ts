@@ -55,7 +55,7 @@ describe('peer page URL population', () => {
    * Stubs the WebFinger hop and the actor-document GET that
    * lookupRemoteCalendar performs, with `declaredUrl` as the document's `url`.
    */
-  function stubActorDocument(declaredUrl: unknown): void {
+  function stubActorDocument(declaredUrl: unknown): sinon.SinonStub {
     const axiosStub = sandbox.stub(axios, 'get');
     axiosStub.onFirstCall().resolves({
       data: {
@@ -72,9 +72,21 @@ describe('peer page URL population', () => {
         url: declaredUrl,
       },
     });
+    return axiosStub;
   }
 
   describe('lookupRemoteCalendar', () => {
+    it('fetches the actor document with the shared ActivityPub headers', async () => {
+      const axiosStub = stubActorDocument(undefined);
+
+      await service.lookupRemoteCalendar('remote-cal@remote.example.com');
+
+      expect(axiosStub.secondCall.args[1]?.headers).toEqual({
+        'Accept': 'application/activity+json',
+        'User-Agent': 'Pavillion ActivityPub Server',
+      });
+    });
+
     it('returns the page URL the peer declared', async () => {
       stubActorDocument('https://remote.example.com/remote-cal');
 

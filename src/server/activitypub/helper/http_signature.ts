@@ -14,6 +14,7 @@ import { createPinnedHttpsAgent } from '@/server/common/helper/pinned-agent';
 import { federationRequestBounds } from '@/server/common/helper/request-bounds';
 import { logError } from '@/server/common/helper/error-logger';
 import { createLogger } from '@/server/common/helper/logger';
+import { activityPubGetHeaders } from '@/server/common/helper/federation-headers';
 import { flagActorLogUri } from '@/server/activitypub/helper/flag-actor-host';
 import { carriesFlag } from '@/server/activitypub/helper/inbox-acceptance-log';
 
@@ -429,12 +430,8 @@ async function fetchPublicKey(keyId: string): Promise<string | null> {
     }
 
     // Fetch the actor object with proper Accept headers
-    // TODO: find a better shared place to put the user agent identifier and use that variable here
     const response = await axios.get(actorUrl, {
-      headers: {
-        'Accept': 'application/activity+json, application/ld+json',
-        'User-Agent': 'Pavillion ActivityPub Server',
-      },
+      headers: activityPubGetHeaders(),
       timeout: PUBLIC_KEY_FETCH_TIMEOUT_MS,
       maxRedirects: 0,
       // SECURITY: connect to the address validated above rather than letting
@@ -475,10 +472,7 @@ async function fetchPublicKey(keyId: string): Promise<string | null> {
 
       // Some implementations provide direct URL to the key
       const keyResponse = await axios.get(actor.publicKey, {
-        headers: {
-          'Accept': 'application/activity+json, application/ld+json',
-          'User-Agent': 'Pavillion ActivityPub Server',
-        },
+        headers: activityPubGetHeaders(),
         timeout: PUBLIC_KEY_FETCH_TIMEOUT_MS,
         maxRedirects: 0,
         // SECURITY: pinned to the address validated above, as for the actor fetch.

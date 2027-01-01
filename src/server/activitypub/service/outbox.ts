@@ -6,6 +6,7 @@ import { Op } from "sequelize";
 import config from "config";
 import { logError } from '@/server/common/helper/error-logger';
 import { createLogger } from '@/server/common/helper/logger';
+import { activityPubGetHeaders } from '@/server/common/helper/federation-headers';
 
 const logger = createLogger('activitypub');
 
@@ -1087,10 +1088,7 @@ class ProcessOutboxService {
       // Mastodon content-negotiates the actor URL: without an ActivityPub
       // Accept it redirects to the HTML profile, which maxRedirects: 0 rejects.
       let response = await axios.get(profileUrl, {
-        headers: {
-          'Accept': 'application/activity+json',
-          'User-Agent': 'Pavillion ActivityPub Server',
-        },
+        headers: activityPubGetHeaders(),
         timeout: FEDERATION_HTTP_TIMEOUT_MS,
         maxRedirects: 0,
         ...federationRequestBounds(ACTOR_PROFILE_MAX_BYTES),

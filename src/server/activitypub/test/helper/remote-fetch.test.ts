@@ -14,6 +14,7 @@ import https from 'https';
 import axios from 'axios';
 import sinon from 'sinon';
 import { fetchRemoteObject } from '@/server/activitypub/helper/remote-fetch';
+import CalendarActorService from '@/server/activitypub/service/calendar_actor';
 import { REMOTE_OBJECT_FETCH_TIMEOUT_MS, REMOTE_OBJECT_MAX_BYTES } from '@/server/common/constants';
 import { mockDnsLookup, pinnedAddressOf, PUBLIC_IP, PRIVATE_IP } from '@/server/activitypub/test/helper/pinned-dns';
 
@@ -69,6 +70,31 @@ describe('fetchRemoteObject', () => {
 
     const callArgs = axiosGetStub.firstCall.args[1];
     expect(callArgs.headers['Accept']).toBe('application/activity+json');
+  });
+
+  it('should keep Signature and Date beside the shared headers on a signed GET', async () => {
+    const actorUri = 'https://local.example/calendars/mine';
+    sandbox.stub(CalendarActorService.prototype, 'getActorByCalendarId').resolves({ actorUri } as any);
+    sandbox.stub(CalendarActorService.prototype, 'signActivity').resolves({
+      keyId: `${actorUri}#main-key`,
+      signature: 'c2ln',
+      algorithm: 'rsa-sha256',
+      headers: '(request-target) host date',
+      date: 'Fri, 01 Jan 2027 00:00:00 GMT',
+    });
+    axiosGetStub.resolves({ status: 200, data: { type: 'Note' } });
+
+    await fetchRemoteObject('https://remote.example/notes/456', {
+      calendar: { id: 'calendar-id' } as any,
+      calendarInterface: {} as any,
+    });
+
+    expect(axiosGetStub.firstCall.args[1].headers).toEqual({
+      'Accept': 'application/activity+json',
+      'User-Agent': 'Pavillion ActivityPub Server',
+      'Signature': `keyId="${actorUri}#main-key",algorithm="rsa-sha256",headers="(request-target) host date",signature="c2ln"`,
+      'Date': 'Fri, 01 Jan 2027 00:00:00 GMT',
+    });
   });
 
   it('should use a 5 second timeout', async () => {
