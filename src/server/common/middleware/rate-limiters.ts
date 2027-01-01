@@ -158,8 +158,9 @@ export const limitPublicWidgetByIp: RequestHandler = isRateLimitEnabled()
   : noOpMiddleware;
 
 /**
- * Public event-instance detail endpoint rate limiter by IP.
- * Limits: 120 requests per IP per 15 minutes (default config).
+ * Public event-instance detail endpoint rate limiter by IP, shared with
+ * `?sameDayAs=` requests to the event detail endpoint.
+ * Limits: 120 requests per IP per 15 minutes across both (default config).
  *
  * Rationale: the endpoint can lazily materialize instance rows on cache
  * miss. The limit bounds anonymous-write throughput while remaining

@@ -1,4 +1,4 @@
-import express, { Request, Response, Application } from 'express';
+import express, { Request, Response, Application, RequestHandler } from 'express';
 import PublicCalendarInterface from '../../interface';
 import { SeriesNotFoundError } from '@/common/exceptions/series';
 import { EventNotFoundError } from '@/common/exceptions/calendar';
@@ -327,6 +327,19 @@ function toPublicInstanceObject(instance: CalendarEventInstance): Record<string,
   };
 }
 
+/**
+ * `?sameDayAs=` makes getEvent expand the event's recurrence for a date the
+ * caller chooses, so such a request draws on the same per-IP counter as the
+ * event-instance route. Requests without the parameter are not counted.
+ */
+const limitSameDayLookupByIp: RequestHandler = (req, res, next) => {
+  if (req.query.sameDayAs === undefined) {
+    next();
+    return;
+  }
+  limitPublicEventInstanceByIp(req, res, next);
+};
+
 export default class CalendarRoutes {
   private service: PublicCalendarInterface;
 
@@ -342,7 +355,7 @@ export default class CalendarRoutes {
     router.get('/calendar/:urlName/series', this.listSeries.bind(this));
     router.get('/calendar/:urlName/series/:seriesUrlName', this.getSeries.bind(this));
     router.get('/calendar/:calendar/events', this.listInstances.bind(this));
-    router.get('/events/:id', this.getEvent.bind(this));
+    router.get('/events/:id', limitSameDayLookupByIp, this.getEvent.bind(this));
     router.get(
       '/events/:eventId/instances/:startTime',
       limitPublicEventInstanceByIp,
