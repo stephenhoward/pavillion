@@ -73,6 +73,8 @@
     "confirming": "Confirmando tu nueva dirección de correo electrónico…",
     "success_message": "Tu dirección de correo electrónico ha sido actualizada. Ya puedes iniciar sesión con tu nueva dirección.",
     "go_login": "← volver a iniciar sesión",
-    "invalid_message": "Este enlace de confirmación es inválido o ha expirado. Por favor solicita el cambio de correo electrónico nuevamente."
+    "invalid_message": "Este enlace de confirmación es inválido o ha expirado. Por favor solicita el cambio de correo electrónico nuevamente.",
+    "confirm_failed": "No se pudo confirmar el cambio de tu correo electrónico. Puede ser un problema de conexión. Intenta de nuevo en un momento. Si después se rechaza el enlace, es posible que el cambio ya se haya hecho: intenta iniciar sesión con tu nueva dirección.",
+    "try_again": "Intentar de nuevo"
   }
 }

@@ -790,7 +790,18 @@ describe('confirmEmailChange', () => {
     } as any);
     sandbox.stub(axios, 'post').rejects(error);
 
-    await expect(authentication.confirmEmailChange('c'.repeat(32))).rejects.toThrow('Request failed with status 429');
+    await expect(authentication.confirmEmailChange('c'.repeat(32))).rejects.toMatchObject({
+      message: 'Request failed with status 429',
+      status: 429,
+    });
+  });
+
+  it('rejects with the original error when there is no response', async () => {
+    let authentication = makeAuth();
+    const error = new AxiosError('Network Error', 'ERR_NETWORK');
+    sandbox.stub(axios, 'post').rejects(error);
+
+    await expect(authentication.confirmEmailChange('d'.repeat(32))).rejects.toBe(error);
   });
 });
 

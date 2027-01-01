@@ -159,15 +159,16 @@ describe('EmailConfirm Component (client logged_out)', () => {
       wrapper.unmount();
     });
 
-    it('should render the same generic copy when confirm throws an error', async () => {
+    it.each([400, 403, 404])('should render the same generic copy for a %i answer', async (status) => {
       const authn = makeAuthn({
-        confirmEmailChange: vi.fn().mockRejectedValue(new Error('Network down')),
+        confirmEmailChange: vi.fn().mockRejectedValue(Object.assign(new Error('refused'), { status })),
       });
 
       const wrapper = await mountEmailConfirm(authn);
       await flushPromises();
 
       expect(wrapper.text()).toContain('confirmation link is invalid');
+      expect(wrapper.find('button').exists()).toBe(false);
       wrapper.unmount();
     });
 
@@ -195,6 +196,81 @@ describe('EmailConfirm Component (client logged_out)', () => {
       const loginLink = wrapper.find('a.forgot');
       expect(loginLink.exists()).toBe(true);
       expect(loginLink.attributes('href')).toBe('/auth/login');
+      wrapper.unmount();
+    });
+  });
+
+  describe('Could Not Confirm State', () => {
+    const noAnswer = () => new Error('Network Error');
+    const answered = (status: number) => Object.assign(new Error('failed'), { status });
+
+    it.each<[string, () => Error]>([
+      ['no answer', noAnswer],
+      ['a 500', () => answered(500)],
+      ['a 503', () => answered(503)],
+      ['a 429', () => answered(429)],
+    ])('should offer a retry, not call the link invalid, after %s', async (_case, failure) => {
+      const authn = makeAuthn({
+        confirmEmailChange: vi.fn().mockRejectedValue(failure()),
+      });
+
+      const wrapper = await mountEmailConfirm(authn);
+      await flushPromises();
+
+      expect(wrapper.find('[role="alert"]').text()).toContain('could not be confirmed');
+      expect(wrapper.text()).not.toContain('confirmation link is invalid');
+      expect(wrapper.find('button').text()).toBe('Try again');
+      expect(wrapper.find('a.forgot').attributes('href')).toBe('/auth/login');
+      wrapper.unmount();
+    });
+
+    it('should confirm again once per retry and keep focus on the heading', async () => {
+      let answer: (result: { valid: boolean }) => void = () => {};
+      const authn = makeAuthn({
+        confirmEmailChange: vi.fn()
+          .mockRejectedValueOnce(noAnswer())
+          .mockReturnValueOnce(new Promise((resolve) => {
+            answer = resolve;
+          })),
+      });
+
+      const wrapper = await mountEmailConfirm(authn);
+      document.body.appendChild(wrapper.element);
+      await flushPromises();
+
+      const button = wrapper.find('button');
+      button.trigger('click');
+      button.trigger('click');
+      await flushPromises();
+
+      expect(authn.confirmEmailChange).toHaveBeenCalledTimes(2);
+      expect(authn.confirmEmailChange).toHaveBeenLastCalledWith(TEST_TOKEN);
+      expect(wrapper.text()).toContain('Confirming your new email address');
+      expect(document.activeElement).toBe(wrapper.find('h2').element);
+
+      answer({ valid: true });
+      await flushPromises();
+
+      expect(wrapper.text()).toContain('Your email address has been updated');
+      expect(document.activeElement).toBe(wrapper.find('h2').element);
+      wrapper.element.remove();
+      wrapper.unmount();
+    });
+
+    it('should show the refusal copy when a retry is refused', async () => {
+      const authn = makeAuthn({
+        confirmEmailChange: vi.fn()
+          .mockRejectedValueOnce(noAnswer())
+          .mockResolvedValueOnce({ valid: false }),
+      });
+
+      const wrapper = await mountEmailConfirm(authn);
+      await flushPromises();
+      await wrapper.find('button').trigger('click');
+      await flushPromises();
+
+      expect(wrapper.text()).toContain('confirmation link is invalid');
+      expect(wrapper.find('button').exists()).toBe(false);
       wrapper.unmount();
     });
   });

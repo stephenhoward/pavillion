@@ -525,7 +525,9 @@ export default class AuthenticationService {
    *
    * @param {string} token - Email-change confirmation token (path param)
    * @returns {Promise<{valid: boolean}>} { valid: true } on success
-   * @throws Will throw if the token is null or empty, or on a non-2xx HTTP status
+   * @throws if the token is null or empty; an error naming the status, and
+   *   carrying it as `status`, on a non-2xx answer; or the original error if the
+   *   request got no response
    */
   async confirmEmailChange( token: string ): Promise<{valid: boolean}> {
 
@@ -541,10 +543,11 @@ export default class AuthenticationService {
       if ( axios.isAxiosError(error) ) {
         const axiosError = error as AxiosError;
         if ( axiosError.response ) {
-          throw new Error(`Request failed with status ${axiosError.response.status}`);
+          const { status } = axiosError.response;
+          throw Object.assign(new Error(`Request failed with status ${status}`), { status });
         }
       }
-      return { valid: false };
+      throw error;
     }
   }
 
