@@ -261,6 +261,31 @@ class ProcessInboxService {
   }
 
   /**
+   * Returns the host of an Announce's object IRI when the block list covers
+   * it, or null.
+   *
+   * The IRI is a claim by the sender, which a deny-list may act on: it can
+   * only add a rejection. The object is not fetched.
+   *
+   * @param message - The Announce payload
+   * @returns The matched host, or null
+   */
+  private async findBlockedAnnouncedObjectHost(message: any): Promise<string | null> {
+    if (!this.moderationInterface) {
+      return null;
+    }
+
+    const object = message?.object;
+    const iri = typeof object === 'string' ? object : object?.id;
+    if (!iri || typeof iri !== 'string') {
+      return null;
+    }
+
+    const host = this.extractDomainFromActorUri(iri);
+    return await isHostBlocked(this.moderationInterface, host) ? host : null;
+  }
+
+  /**
    * Logs the refusal of an activity from a blocked instance. The caller
    * decides how much of the actor may be recorded.
    *
@@ -295,6 +320,43 @@ class ProcessInboxService {
       calendar_id: calendar.id,
       calendar_url_name: calendar.urlName,
       reason: `Activity rejected from blocked instance: ${blockedHost}`,
+      message_id: activityId,
+    });
+  }
+
+  /**
+   * Logs the refusal of an Announce whose object is on a blocked instance.
+   * The object IRI is not recorded.
+   *
+   * @param rejection.blockedHost - The object host that matched the block list
+   * @param rejection.actorUri - The announcing actor
+   * @param rejection.calendar - The receiving calendar
+   * @param rejection.activityId - The activity's id
+   */
+  private logBlockedObjectRejection(rejection: {
+    blockedHost: string;
+    actorUri: string;
+    calendar: Calendar;
+    activityId: string;
+  }): void {
+    const { blockedHost, actorUri, calendar, activityId } = rejection;
+
+    logger.info({
+      domain: blockedHost,
+      activityType: 'Announce',
+      calendarId: calendar.id,
+      activityId,
+      actorUri,
+    }, '[INBOX] Rejected Announce of an object on a blocked instance');
+
+    logActivityRejection({
+      rejection_type: 'blocked_instance',
+      activity_type: 'Announce',
+      actor_uri: actorUri,
+      actor_domain: this.extractDomainFromActorUri(actorUri) || 'unknown',
+      calendar_id: calendar.id,
+      calendar_url_name: calendar.urlName,
+      reason: `Announce rejected: object is on blocked instance: ${blockedHost}`,
       message_id: activityId,
     });
   }
@@ -396,7 +458,8 @@ class ProcessInboxService {
       }
 
       // Reject the row if its verified origin or its actor is on a blocked
-      // instance (see findBlockedSenderHost).
+      // instance (see findBlockedSenderHost), or if it is an Announce of an
+      // object on one (see findBlockedAnnouncedObjectHost).
       const actorUri = (message.message as any)?.actor;
       const blockedHost = await this.findBlockedSenderHost(message.auth_origin, actorUri);
       if (blockedHost) {
@@ -424,6 +487,24 @@ class ProcessInboxService {
         return;
       }
 
+      if (message.type === 'Announce') {
+        const blockedObjectHost = await this.findBlockedAnnouncedObjectHost(message.message);
+        if (blockedObjectHost) {
+          this.logBlockedObjectRejection({
+            blockedHost: blockedObjectHost,
+            actorUri: String(actorUri),
+            calendar,
+            activityId: message.id,
+          });
+
+          await message.update({
+            processed_time: DateTime.now().toJSDate(),
+            processed_status: 'blocked',
+          });
+
+          return;
+        }
+      }
 
       // Relationship-based filtering for Calendar actors.
       //
@@ -480,11 +561,11 @@ class ProcessInboxService {
    * outbox). The trust contract for the local path is documented at
    * `handleLocalActivityDispatch`.
    *
-   * NOTE: the blocked-instance check and FILTERED_TYPES relationship check
-   * live on `processInboxMessage` above and are intentionally NOT inside
-   * this helper — local-origin activities bypass both by construction
-   * (you cannot block yourself; no relationship requirement applies to
-   * your own outbound traffic).
+   * NOTE: the blocked-instance checks (sender host, and the object host of an
+   * Announce) and the FILTERED_TYPES relationship check live on
+   * `processInboxMessage` above and are intentionally NOT inside this helper.
+   * Local dispatch bypasses all of them (you cannot block yourself; no
+   * relationship requirement applies to your own outbound traffic).
    *
    * @param calendar - The calendar context for the activity
    * @param message - The persisted inbox row (HTTP path: row written by

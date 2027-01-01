@@ -1698,6 +1698,130 @@ describe('Structured Logging for Activity Rejections', () => {
       expect(fields.actorUri).toBe(`https://${ACTOR_HOST}`);
       expect(Object.values(fields)).not.toContain(ACTOR_URI);
     });
+
+    describe('an Announce, whose object host is checked too', () => {
+      const OBJECT_HOST = 'events.blocked.example';
+      const OBJECT_IRI = `https://${OBJECT_HOST}/e/1`;
+
+      beforeEach(() => {
+        sandbox.stub(inboxInternals(service), 'isPersonActorUri').resolves(false);
+        sandbox.stub(inboxInternals(service), 'hasRelationshipWithCalendar').resolves(true);
+        vi.mocked(fetchRemoteObject).mockClear();
+      });
+
+      const buildAnnounce = (object: unknown) => buildRow({
+        type: 'Announce',
+        authOrigin: `https://${ORIGIN_HOST}`,
+        actor: ACTOR_URI,
+        extra: { object },
+      });
+
+      it.each([
+        ['an IRI', OBJECT_IRI],
+        ['an embedded object', { id: OBJECT_IRI, type: 'Event' }],
+      ])('is blocked when the object, given as %s, is on a blocked host', async (_label, object) => {
+        isBlockedStub.withArgs(OBJECT_HOST).resolves(true);
+
+        await service.processInboxMessage(buildAnnounce(object));
+
+        expect(settledStatus()).toBe('blocked');
+        expect(dispatchStub.called).toBe(false);
+        expect(vi.mocked(fetchRemoteObject)).not.toHaveBeenCalled();
+      });
+
+      it('asks about the object host normalized', async () => {
+        await service.processInboxMessage(buildAnnounce('https://EVENTS.blocked.example./e/1'));
+
+        expect(checkedHosts()).toContain(OBJECT_HOST);
+      });
+
+      it('is dispatched without asking about an object on this instance\'s own host', async () => {
+        await service.processInboxMessage(buildAnnounce(`https://${OWN_HOST}/events/1`));
+
+        expect(checkedHosts()).not.toContain(OWN_HOST);
+        expect(dispatchStub.calledOnce).toBe(true);
+        expect(settledStatus()).toBe('ok');
+      });
+
+      it('is dispatched when the object host is clean', async () => {
+        await service.processInboxMessage(buildAnnounce(OBJECT_IRI));
+
+        expect(checkedHosts()).toContain(OBJECT_HOST);
+        expect(dispatchStub.calledOnce).toBe(true);
+        expect(settledStatus()).toBe('ok');
+      });
+
+      it('does not apply the object host check to other activity types', async () => {
+        isBlockedStub.withArgs(OBJECT_HOST).resolves(true);
+
+        await service.processInboxMessage(buildRow({
+          authOrigin: `https://${ORIGIN_HOST}`,
+          actor: ACTOR_URI,
+          extra: { object: OBJECT_IRI },
+        }));
+
+        expect(checkedHosts()).not.toContain(OBJECT_HOST);
+        expect(settledStatus()).toBe('ok');
+      });
+
+      it('is marked error, undispatched, when the object host lookup fails', async () => {
+        isBlockedStub.withArgs(OBJECT_HOST).rejects(new Error('lookup failed'));
+
+        await service.processInboxMessage(buildAnnounce(OBJECT_IRI));
+
+        expect(settledStatus()).toBe('error');
+        expect(dispatchStub.called).toBe(false);
+      });
+
+      it('logs the announcer and the blocked host, never the object IRI', async () => {
+        isBlockedStub.withArgs(OBJECT_HOST).resolves(true);
+
+        await service.processInboxMessage(buildAnnounce(OBJECT_IRI));
+
+        const context = mockLogActivityRejection.mock.calls[0][0];
+        expect(Object.keys(context).sort()).toEqual([
+          'activity_type', 'actor_domain', 'actor_uri', 'calendar_id', 'calendar_url_name', 'message_id', 'reason', 'rejection_type',
+        ]);
+        expect(context).toMatchObject({
+          rejection_type: 'blocked_instance',
+          activity_type: 'Announce',
+          actor_uri: ACTOR_URI,
+          actor_domain: ACTOR_HOST,
+          calendar_id: TEST_CALENDAR_ID,
+          message_id: 'https://origin.example/activities/1',
+        });
+
+        const [fields] = apLogger.info.mock.calls[0];
+        expect(Object.keys(fields).sort()).toEqual(['activityId', 'activityType', 'actorUri', 'calendarId', 'domain']);
+        expect(fields).toMatchObject({ domain: OBJECT_HOST, activityType: 'Announce', actorUri: ACTOR_URI });
+
+        expect(JSON.stringify([context, fields])).not.toContain(OBJECT_IRI);
+      });
+
+      it('neither looks up nor fetches a blocked object with dispatch in place', async () => {
+        dispatchStub.restore();
+        const findObject = sandbox.stub(EventObjectEntity, 'findOne').rejects(new Error('must not be called'));
+        isBlockedStub.withArgs(OBJECT_HOST).resolves(true);
+
+        await service.processInboxMessage(buildAnnounce(OBJECT_IRI));
+
+        expect(findObject.called).toBe(false);
+        expect(vi.mocked(fetchRemoteObject)).not.toHaveBeenCalled();
+        expect(settledStatus()).toBe('blocked');
+      });
+
+      it('is dispatched by a service built without a moderation interface', async () => {
+        const unwired = new ProcessInboxService(new EventEmitter(), service.calendarInterface);
+        sandbox.stub(inboxInternals(unwired), 'isPersonActorUri').resolves(false);
+        sandbox.stub(inboxInternals(unwired), 'hasRelationshipWithCalendar').resolves(true);
+        const unwiredDispatch = sandbox.stub(inboxInternals(unwired), 'dispatchByType').resolves();
+
+        await unwired.processInboxMessage(buildAnnounce(OBJECT_IRI));
+
+        expect(unwiredDispatch.calledOnce).toBe(true);
+        expect(settledStatus()).toBe('ok');
+      });
+    });
   });
 
   describe('Blocked Instance on the Person-actor path', () => {
