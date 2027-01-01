@@ -661,6 +661,61 @@ describe('selectRoot', () => {
     expect(selectRoot([ready('pv-zzz', at), ready('pv-aaa', at)]).root).toBe('pv-aaa');
   });
 
+  it('takes a newer rank:1 root before an older unranked one of the same priority', () => {
+    const s = selectRoot([
+      ready('pv-old', '2026-11-01T00:00:00Z', { labels: ['spec:ready', 'office:engineering'] }),
+      ready('pv-new', '2026-11-09T00:00:00Z', { labels: ['spec:ready', 'office:engineering', 'rank:1'] }),
+    ], 'engineering');
+    expect(s).toMatchObject({ root: 'pv-new', kind: 'ready', priority: 1, rank: 1, skipped: [] });
+  });
+
+  it('takes an unranked P1 root before a rank:1 P2 root', () => {
+    const s = selectRoot([
+      ready('pv-p2', '2026-11-01T00:00:00Z', { priority: 2, labels: ['spec:ready', 'rank:1'] }),
+      ready('pv-p1', '2026-11-09T00:00:00Z'),
+    ]);
+    expect(s).toMatchObject({ root: 'pv-p1', priority: 1, rank: null });
+  });
+
+  it('takes rank:1 before an older rank:3', () => {
+    const s = selectRoot([
+      ready('pv-three', '2026-11-01T00:00:00Z', { labels: ['spec:ready', 'rank:3'] }),
+      ready('pv-one', '2026-11-09T00:00:00Z', { labels: ['spec:ready', 'rank:1'] }),
+    ]);
+    expect(s).toMatchObject({ root: 'pv-one', rank: 1 });
+  });
+
+  it.each(['rank:9', 'rank:x'])('ignores the malformed label %s', label => {
+    const s = selectRoot([
+      ready('pv-bad', '2026-11-09T00:00:00Z', { labels: ['spec:ready', label] }),
+      ready('pv-old', '2026-11-01T00:00:00Z'),
+    ]);
+    expect(s).toMatchObject({ root: 'pv-old', rank: null, skipped: [] });
+  });
+
+  it('orders equal ranks by time ready', () => {
+    const s = selectRoot([
+      ready('pv-aaa', '2026-11-09T00:00:00Z', { labels: ['spec:ready', 'rank:2'] }),
+      ready('pv-bbb', '2026-11-01T00:00:00Z', { labels: ['spec:ready', 'rank:2'] }),
+    ]);
+    expect(s).toMatchObject({ root: 'pv-bbb', rank: 2 });
+  });
+
+  it('names the rank in the gates reading when the pick has one', () => {
+    const beads = [ready('pv-a', '2026-11-14T00:00:00Z', { labels: ['spec:ready', 'rank:1'] })];
+    const g = evaluateGates({ beads, prs: [], now: NOW, mode: 'dry' });
+    expect(g.gates.find(r => r.check === 'nothing-to-build')?.reading)
+      .toBe('selected pv-a (P1, rank 1, ready 2026-11-14T00:00:00Z by updated_at); building none; ready 1');
+  });
+
+  it('resumes an unranked spec:building root before a rank:1 spec:ready one', () => {
+    const s = selectRoot([
+      ready('pv-a', '2026-10-01T00:00:00Z', { labels: ['spec:ready', 'rank:1'] }),
+      bead({ id: 'pv-b', labels: ['spec:building'] }),
+    ]);
+    expect(s).toMatchObject({ root: 'pv-b', kind: 'resume', rank: null });
+  });
+
   it('skips build:hold, needs-human, unanalysed and already-built roots with reasons', () => {
     const s = selectRoot([
       ready('pv-a', '2026-11-01T00:00:00Z', { labels: ['spec:ready', 'build:hold'] }),

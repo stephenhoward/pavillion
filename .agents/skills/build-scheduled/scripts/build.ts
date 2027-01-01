@@ -70,7 +70,7 @@ commands:
                                 A parked spec:building root, one that can only wait for a PR
                                 to merge or a bead to close, is skipped and named with its waits.
                                 A lane with two or more spec:building roots starts no other
-  select [--lane=<office>]      selected root, priority, time-ready source, skipped roots (JSON);
+  select [--lane=<office>]      selected root, priority, rank, time-ready source, skipped roots (JSON);
                                 the root gates with that lane selects. A parked root is skipped
                                 and named in "parked"
   build-state <root-id>         last Build state block, start decision, resume point and
