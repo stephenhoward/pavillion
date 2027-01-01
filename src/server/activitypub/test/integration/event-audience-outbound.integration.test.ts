@@ -129,17 +129,10 @@ function goldenForm(outbox: [string, ActivityPubOutboxMessageEntity][]): Record<
   ]));
 }
 
-/**
- * Activities keyed by id, in the JSON form a peer receives. A Create's own
- * `published` is left out: delivery drops it, because CreateActivity.fromObject
- * does not read it back from the stored row.
- */
+/** Activities keyed by id, in the JSON form a peer receives. */
 function peerForm(activities: StoredActivity[]): Record<string, StoredActivity> {
   return Object.fromEntries(activities.map((activity) => {
     const body = JSON.parse(JSON.stringify(activity));
-    if (body.type === 'Create') {
-      delete body.published;
-    }
     return [body.id, body];
   }));
 }

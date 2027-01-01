@@ -36,6 +36,12 @@ class CreateActivity extends ActivityPubActivity {
     if (json.cc) {
       activity.cc = json.cc;
     }
+    if (json.published) {
+      const published = new Date(json.published);
+      if (!isNaN(published.getTime())) {
+        activity.published = published;
+      }
+    }
 
     return activity;
   }
