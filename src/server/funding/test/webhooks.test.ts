@@ -57,6 +57,21 @@ import { capturedStripeEvent, capturedStripeEventPayload } from './fixtures/stri
  * exactly as Stripe sent it.
  */
 
+// The funding service's domain logger is created at import, so the lines it
+// writes can only be observed by replacing createLogger. Every other logger
+// stays real.
+const { fundingLogError } = vi.hoisted(() => ({ fundingLogError: vi.fn() }));
+
+vi.mock('@/server/common/helper/logger', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/server/common/helper/logger')>();
+  return {
+    ...original,
+    createLogger: (name: string) => name === 'funding'
+      ? { info: vi.fn(), warn: vi.fn(), error: fundingLogError, debug: vi.fn() }
+      : original.createLogger(name),
+  };
+});
+
 /**
  * The price on the captured customer.subscription.updated: $5.00 a month, in
  * millicents. A plan seeded to receive that capture carries the same billing
@@ -995,6 +1010,80 @@ describe('Webhook Handling', () => {
           where: { provider_subscription_id: 'sub_checkout_noaccount' },
         });
         expect(fundingPlan).toBeNull();
+        expect(fundingLogError.mock.calls).toEqual([
+          [{ eventId: 'evt_checkout_no_account', branch: 'missing_ids' }, expect.any(String)],
+        ]);
+      });
+
+      it('should log an error and create no plan when the account id is not a UUID', async () => {
+        const webhookPayload = capturedStripeEventPayload('checkout.session.completed', {
+          eventId: 'evt_checkout_bad_account',
+          subscriptionId: 'sub_checkout_badaccount',
+          customerId: 'cus_checkout_badaccount',
+          accountId: 'not-a-uuid',
+        });
+
+        mockConstructEvent.mockReturnValue(JSON.parse(webhookPayload) as any);
+
+        const response = await request(app)
+          .post('/api/funding/webhooks/stripe')
+          .set('stripe-signature', 'valid_signature')
+          .set('Content-Type', 'application/json')
+          .send(webhookPayload);
+
+        expect(response.status).toBe(200);
+        expect(await FundingPlanEntity.count()).toBe(0);
+        expect(fundingLogError.mock.calls).toEqual([
+          [{ eventId: 'evt_checkout_bad_account', branch: 'invalid_account_id' }, expect.any(String)],
+        ]);
+      });
+
+      it('should log an error and create no plan when the provider configuration row is gone', async () => {
+        const webhookPayload = capturedStripeEventPayload('checkout.session.completed', {
+          eventId: 'evt_checkout_no_provider',
+          subscriptionId: 'sub_checkout_noprovider',
+          customerId: 'cus_checkout_noprovider',
+          accountId: testAccountId,
+        });
+
+        await service.processWebhookEvent(createParseWebhookEvent()(webhookPayload), uuidv4());
+
+        expect(await FundingPlanEntity.count()).toBe(0);
+        expect(fundingLogError.mock.calls).toEqual([
+          [{ eventId: 'evt_checkout_no_provider', branch: 'missing_provider_config' }, expect.any(String)],
+        ]);
+      });
+
+      it.each([
+        ['is not valid JSON', 'not json', 'unparseable_calendar_ids'],
+        ['is not a list', '{"id":"a"}', 'calendar_ids_not_array'],
+      ])('should log an error and create the plan with no allocations when the calendar list %s', async (_label, calendarIds, branch) => {
+        const checkoutEvent = capturedStripeEvent('checkout.session.completed', {
+          eventId: 'evt_checkout_bad_cals',
+          subscriptionId: 'sub_checkout_badcals',
+          customerId: 'cus_checkout_badcals',
+          accountId: testAccountId,
+        });
+        (checkoutEvent.data.object.metadata as Record<string, string>).pavillion_calendar_ids = calendarIds;
+        const webhookPayload = JSON.stringify(checkoutEvent);
+
+        mockConstructEvent.mockReturnValue(JSON.parse(webhookPayload) as any);
+
+        const response = await request(app)
+          .post('/api/funding/webhooks/stripe')
+          .set('stripe-signature', 'valid_signature')
+          .set('Content-Type', 'application/json')
+          .send(webhookPayload);
+
+        expect(response.status).toBe(200);
+        const fundingPlan = await FundingPlanEntity.findOne({
+          where: { provider_subscription_id: 'sub_checkout_badcals' },
+        });
+        expect(fundingPlan?.account_id).toBe(testAccountId);
+        expect(await CalendarFundingPlanEntity.count()).toBe(0);
+        expect(fundingLogError.mock.calls).toEqual([
+          [{ eventId: 'evt_checkout_bad_cals', branch }, expect.any(String)],
+        ]);
       });
 
       it('should leave no plan or dedupe row behind when subscription retrieval throws', async () => {

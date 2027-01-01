@@ -113,6 +113,16 @@ type CheckoutCompletionWrite =
   | { kind: 'duplicate'; keptPlanId: string };
 
 /**
+ * Why a completed checkout, or the calendars it named, could not be read
+ */
+type CheckoutDropBranch =
+  | 'missing_ids'
+  | 'invalid_account_id'
+  | 'missing_provider_config'
+  | 'unparseable_calendar_ids'
+  | 'calendar_ids_not_array';
+
+/**
  * Service for managing funding operations
  *
  * Handles funding plan lifecycle, provider management, and webhook processing.
@@ -2424,6 +2434,7 @@ export default class FundingService {
    */
   private async completeCheckoutOnce(event: WebhookEvent, providerConfigId: string): Promise<CheckoutCompletionOutcome> {
     if (!event.subscriptionId || !event.customerId || !event.accountId) {
+      this.logUnreadableCheckout(event.eventId, 'missing_ids', 'Dropped a completed checkout; no funding plan was created');
       return 'handled';
     }
 
@@ -2441,12 +2452,14 @@ export default class FundingService {
 
     // Validate accountId from metadata
     if (!isValidUUID(event.accountId)) {
+      this.logUnreadableCheckout(event.eventId, 'invalid_account_id', 'Dropped a completed checkout; no funding plan was created');
       return 'handled';
     }
 
     // Retrieve subscription details from the provider for amount/currency/period
     const providerEntity = await ProviderConfigEntity.findByPk(providerConfigId);
     if (!providerEntity) {
+      this.logUnreadableCheckout(event.eventId, 'missing_provider_config', 'Dropped a completed checkout; no funding plan was created');
       return 'handled';
     }
 
@@ -2474,23 +2487,26 @@ export default class FundingService {
     const billingCycle: BillingCycle = periodMs > 60 * 24 * 60 * 60 * 1000 ? 'yearly' : 'monthly';
 
     // Parse and re-validate calendarIds from metadata before entering the transaction
+    // An unreadable list never loses the paid-for plan: it is created with no
+    // allocations, and reported once it exists.
     let ownedCalendarIds: string[] = [];
+    let calendarListFault: CheckoutDropBranch | null = null;
     if (event.calendarIds) {
-      let calendarIds: string[];
+      let calendarIds: unknown = [];
       try {
         calendarIds = JSON.parse(event.calendarIds);
       }
       catch {
-        // Invalid JSON in calendarIds metadata, skip calendar allocation
-        return 'handled';
+        calendarListFault = 'unparseable_calendar_ids';
       }
 
       if (!Array.isArray(calendarIds)) {
-        return 'handled';
+        calendarListFault = 'calendar_ids_not_array';
+        calendarIds = [];
       }
 
       // Filter to only valid UUIDs
-      const validCalendarIds = calendarIds.filter((cId) => isValidUUID(cId));
+      const validCalendarIds = (calendarIds as string[]).filter((cId) => isValidUUID(cId));
 
       // Re-validate ownership for each calendar
       for (const cId of validCalendarIds) {
@@ -2633,12 +2649,31 @@ export default class FundingService {
     }
 
     if (outcome.kind === 'created') {
+      if (calendarListFault) {
+        this.logUnreadableCheckout(event.eventId, calendarListFault, 'Created a funding plan covering no calendars; its calendar list could not be read');
+      }
       this.eventBus.emit('funding:plan:created', {
         fundingPlan: outcome.plan,
       });
     }
 
     return 'handled';
+  }
+
+  /**
+   * Report a completed checkout that could not be read in full
+   *
+   * Takes the event id and a fixed branch name only, never payload, customer
+   * or metadata values (DEC-004). The session return's event id carries the
+   * checkout session id.
+   *
+   * @param eventId - The webhook event's id
+   * @param branch - What could not be read
+   * @param message - What was done about it
+   * @private
+   */
+  private logUnreadableCheckout(eventId: string, branch: CheckoutDropBranch, message: string): void {
+    logger.error({ eventId, branch }, message);
   }
 
   /**
