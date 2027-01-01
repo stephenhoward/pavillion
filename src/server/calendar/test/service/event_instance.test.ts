@@ -776,6 +776,28 @@ describe('EventInstanceService.generateInstances', () => {
       expect(nonMatchingInstance.isCancelled).toBe(false);
     });
 
+    it('should match cancellations by minute when instances share a schedules array', () => {
+      const at = (iso: string) => DateTime.fromISO(iso, { zone: 'utc' });
+      const event = createEvent([
+        createSchedule({ startDate: at('2026-03-08T09:00:42'), isExclusion: true, hideFromPublic: false }),
+        createSchedule({ startDate: at('2026-03-15T09:00:42'), isExclusion: true, hideFromPublic: true }),
+        createSchedule({ startDate: at('not a date'), isExclusion: true, hideFromPublic: false }),
+        createSchedule({ startDate: at('not a date'), isExclusion: true, hideFromPublic: true }),
+      ]);
+      const instances = [
+        at('2026-03-08T09:00:00'),
+        at('2026-03-15T09:00:00'),
+        at('2026-03-22T09:00:00'),
+        at('not a date'),
+      ].map(start => new CalendarEventInstance(uuidv4(), event, start, null));
+
+      (service as any).markShownCancellations(instances);
+      const kept: CalendarEventInstance[] = (service as any).dropHiddenCancellations(instances);
+
+      expect(instances.map(i => i.isCancelled)).toEqual([true, false, false, false]);
+      expect(kept).toEqual([instances[0], instances[2], instances[3]]);
+    });
+
     // markShownCancellations must be a no-op when there are no shown-cancellation
     // schedules (the common case) so it doesn't produce false positives.
     it('should leave instances untouched when there are no shown cancellations', () => {

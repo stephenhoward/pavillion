@@ -7,6 +7,9 @@
  * linear in occurrences + schedules + content rows rather than their
  * product.
  *
+ * Each listing also converts an event's schedule rows into models once, and
+ * the event's instances share them.
+ *
  * Two groups:
  *   1. Equivalence: the four listing queries return the same events, in the
  *      same order, with the same cancelled dates, categories and languages
@@ -23,6 +26,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { EventEmitter } from 'events';
+import sinon from 'sinon';
 import { v4 as uuidv4 } from 'uuid';
 import { DateTime } from 'luxon';
 import { QueryTypes } from 'sequelize';
@@ -249,6 +253,28 @@ describe('Calendar listing load bound', () => {
         endDate: extraStart.plus({ days: 1 }).toISODate()!,
       });
       expect(instances.map(project)).toEqual(expectedListing([music.id, outdoors.id]));
+    });
+
+    it.each([
+      ['a calendar\'s listing', () => calendarInterface.listEventInstancesForCalendar(calendar), 4],
+      ['a date-range listing', () => calendarInterface.listEventInstancesWithFilters(calendar, {
+        startDate: weeklyStart.minus({ days: 1 }).toISODate()!,
+        endDate: extraStart.plus({ days: 1 }).toISODate()!,
+      }), 4],
+      ['a search', () => calendarInterface.listEventInstancesWithFilters(calendar, { search: 'concert' }), 3],
+      ['one event\'s listing', () => calendarInterface.listEventInstances(harbour), 3],
+    ])('converts each schedule row once for %s', async (_name, list, scheduleRows) => {
+      const toModel = sinon.spy(EventScheduleEntity.prototype, 'toModel');
+      try {
+        const instances = await list();
+
+        expect(toModel.callCount).toBe(scheduleRows);
+        const [first, second] = instances.filter(i => i.event.id === harbour.id);
+        expect(second.event.schedules).toBe(first.event.schedules);
+      }
+      finally {
+        toModel.restore();
+      }
     });
 
     it('returns a single instance by id with its categories and languages', async () => {

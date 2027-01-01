@@ -315,16 +315,35 @@ const MAX_FILTER_CATEGORY_IDS = 100;
  *
  * Allow-listed fields: id, start, end, isCancelled, event (shaped via
  * toPublicEventObject).
+ *
+ * A caller shaping a whole listing passes one `events` map to every call, so
+ * each event is projected once and shared. This assumes that within one
+ * listing, instances of an event differ only in start, end and isCancelled.
  */
-function toPublicInstanceObject(instance: CalendarEventInstance): Record<string, any> {
-  const obj = instance.toObject();
+function toPublicInstanceObject(
+  instance: CalendarEventInstance,
+  events: Map<string, Record<string, any>> = new Map(),
+): Record<string, any> {
+  let event = events.get(instance.event.id);
+  if (!event) {
+    event = projectEventModel(instance.event);
+    events.set(instance.event.id, event);
+  }
   return {
-    id: obj.id,
-    start: obj.start,
-    end: obj.end,
-    isCancelled: obj.isCancelled,
-    event: toPublicEventObject(obj.event),
+    id: instance.id,
+    start: instance.start.toISO(),
+    end: instance.end ? instance.end.toISO() : null,
+    isCancelled: instance.isCancelled,
+    event,
   };
+}
+
+/**
+ * Projects an event model, handing its schedule models to
+ * toPublicEventObject as they are.
+ */
+function projectEventModel(event: CalendarEvent): Record<string, any> {
+  return toPublicEventObject({ ...event.toObject(), schedules: event.schedules });
 }
 
 /**
@@ -565,7 +584,7 @@ export default class CalendarRoutes {
 
       res.json({
         ...toPublicSeriesObject(series),
-        events: events.map(event => toPublicEventObject(event.toObject())),
+        events: events.map(projectEventModel),
         pagination: {
           total,
           limit,
@@ -693,7 +712,8 @@ export default class CalendarRoutes {
         instances = await this.service.listEventInstances(calendar);
       }
 
-      res.json(instances.map(toPublicInstanceObject));
+      const projectedEvents = new Map<string, Record<string, any>>();
+      res.json(instances.map(instance => toPublicInstanceObject(instance, projectedEvents)));
     }
     catch (error: any) {
       // Log the full error for debugging
@@ -770,7 +790,7 @@ export default class CalendarRoutes {
         : null;
 
       res.json({
-        ...toPublicEventObject(event.toObject()),
+        ...projectEventModel(event),
         sameDayOccurrenceStart: sameDayOccurrence?.toUTC().toISO() ?? null,
       });
     }

@@ -17,7 +17,7 @@ import { EventCategoryContent } from '@/common/model/event_category_content';
 import { EventLocation, EventLocationContent, EventLocationSpace, EventLocationSpaceContent } from '@/common/model/location';
 import { Media } from '@/common/model/media';
 import { testApp } from '@/server/common/test/lib/express';
-import CalendarRoutes from '@/server/public/api/v1/calendar';
+import CalendarRoutes, { toPublicEventObject } from '@/server/public/api/v1/calendar';
 import PublicCalendarInterface from '@/server/public/interface';
 import CalendarInterface from '@/server/calendar/interface';
 
@@ -621,6 +621,44 @@ describe('Public API - toPublicEventObject shape contract', () => {
   });
 
   describe('listInstances', () => {
+    it('projects each event once and shares it across its instances', async () => {
+      const calendar = new Calendar('cal-id', 'test-calendar');
+      const recurring = makeRecurringEventWithMedia();
+      const single = new CalendarEvent('event-2', 'cal-id');
+      single.schedules = [new CalendarEventSchedule('sched-2', DateTime.fromISO('2026-03-03T18:00:00', { zone: 'America/Denver' }))];
+      const start = DateTime.fromISO('2026-03-03T10:00:00', { zone: 'utc' });
+      const instances = [
+        new CalendarEventInstance('inst-1', recurring, start, start.plus({ hours: 1 })),
+        new CalendarEventInstance('inst-2', single, start.plus({ days: 1 }), null),
+        new CalendarEventInstance('inst-3', recurring, start.plus({ weeks: 2 }), null),
+      ];
+      instances[2].isCancelled = true;
+      const expectedEvents = instances.map(i => JSON.parse(JSON.stringify(toPublicEventObject(i.event.toObject()))));
+
+      apiSandbox.stub(publicInterface, 'getCalendarByName').resolves(calendar);
+      apiSandbox.stub(publicInterface, 'listEventInstances').resolves(instances);
+      const fromObject = apiSandbox.spy(CalendarEventSchedule, 'fromObject');
+      const toObject = apiSandbox.spy(CalendarEvent.prototype, 'toObject');
+
+      router.get('/handler', (req, res) => {
+        req.params.calendar = 'test-calendar';
+        routes.listInstances(req, res);
+      });
+
+      const response = await request(testApp(router)).get('/handler');
+
+      expect(response.status).toBe(200);
+      expect(fromObject.callCount).toBe(0);
+      expect(toObject.callCount).toBe(2);
+      expect(response.body).toEqual(instances.map((instance, i) => ({
+        id: instance.id,
+        start: instance.start.toISO(),
+        end: instance.end?.toISO() ?? null,
+        isCancelled: instance.isCancelled,
+        event: expectedEvents[i],
+      })));
+    });
+
     it('strips schedules[], projects media, and computes recurrenceSummary', async () => {
       const calendar = new Calendar('cal-id', 'test-calendar');
       const event = makeRecurringEventWithMedia();
