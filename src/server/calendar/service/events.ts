@@ -2324,7 +2324,9 @@ class EventService {
     const event = await EventEntity.findOne({
       where: { id: eventId },
       include: [
-        EventContentEntity,
+        // Content and schedules are each read in their own query: joined, they
+        // would return languages x schedules rows.
+        { model: EventContentEntity, separate: true },
         // Eager-load the Place and its full Spaces tree (with eventCount) so
         // the event editor's location picker can render the layered list of
         // available Spaces inline — otherwise `place.spaces` is empty and the
@@ -2335,7 +2337,7 @@ class EventService {
         // content so the layered Place — Space header and per-Space
         // accessibility section render correctly.
         { model: LocationSpaceEntity, include: [LocationSpaceContentEntity] },
-        EventScheduleEntity,
+        { model: EventScheduleEntity, separate: true },
         MediaEntity,
         { model: EventSeriesEntity, include: [EventSeriesContentEntity] },
       ],

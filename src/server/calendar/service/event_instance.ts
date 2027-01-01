@@ -55,6 +55,20 @@ import { filterInboundSchedules } from './inbound_schedules';
 const logger = createLogger('calendar');
 
 /**
+ * The parent event's has-many rows that every listing and detail query
+ * attaches — content (one row per language) and schedules (including
+ * exclusion rows). Loaded with `separate: true`, so each is read once per
+ * event in its own query. Joined, they would return occurrences x schedules
+ * x languages rows for a listing, and schedules x languages for one event.
+ * Sequelize honours `separate` under the non-separate belongs-to `event`
+ * include.
+ */
+const PER_EVENT_SEPARATE_INCLUDES = [
+  { model: EventContentEntity, separate: true },
+  { model: EventScheduleEntity, separate: true },
+];
+
+/**
  * Associations eager-loaded onto the parent `EventEntity` by every
  * instance detail-path query (getEventInstanceWithDetails and the three
  * queries in findOrMaterializeInstanceWithDetails). Shared so the paths
@@ -63,26 +77,12 @@ const logger = createLogger('calendar');
  * options, so reusing this array across queries is safe.
  */
 const EVENT_DETAIL_INCLUDES = [
-  EventContentEntity,
+  ...PER_EVENT_SEPARATE_INCLUDES,
   { model: LocationEntity, include: [LocationContentEntity] },
   { model: LocationSpaceEntity, include: [LocationSpaceContentEntity] },
-  EventScheduleEntity,
   MediaEntity,
   CalendarEntity,
   { model: EventSeriesEntity, include: [EventSeriesContentEntity] },
-];
-
-/**
- * The parent event's has-many rows that every listing query attaches —
- * content (one row per language) and schedules (including exclusion rows).
- * Loaded with `separate: true`, so each is read once per event in its own
- * query instead of being joined onto every occurrence row, which would
- * return occurrences x schedules x languages rows. Sequelize honours
- * `separate` under the non-separate belongs-to `event` include.
- */
-const PER_EVENT_SEPARATE_INCLUDES = [
-  { model: EventContentEntity, separate: true },
-  { model: EventScheduleEntity, separate: true },
 ];
 
 const { RRule, Weekday } = rrule;
