@@ -96,7 +96,7 @@ const { RRule, Weekday } = rrule;
  * setting cannot be read. It is the longest option in DEFAULT_DATE_RANGES,
  * so a calendar's default range never runs past its materialized rows.
  *
- * Recurring rrule expansions are materialized for a rolling window of
+ * Recurring expansions are materialized for a rolling window of
  * [now, {@link generationWindowEnd}]. On each regeneration (event
  * create/update, or the weekly refresh) the window shifts forward and new
  * future occurrences are materialized.
@@ -107,8 +107,8 @@ const { RRule, Weekday } = rrule;
  * URLs (per DEC-004) for one-off events, their per-event ICS downloads, and
  * their OpenGraph / Twitter card meta tags across regenerations.
  *
- * Bounded recurring schedules (those with `count` or `until`) are still
- * honored by rrule; `between()` simply intersects the bounded series with
+ * Bounded recurring schedules (those with `count` or `until`) still end
+ * where they say; `between()` simply intersects the bounded series with
  * the window.
  */
 export const GENERATION_HORIZON_MONTHS = LONGEST_DEFAULT_DATE_RANGE_MONTHS;
@@ -234,6 +234,11 @@ const HAS_ENDED_LOOKAHEAD_MS = 2 * 366 * 24 * 60 * 60 * 1000;
 /** How far back `hasEnded` looks for an occurrence still in progress: a year. */
 const HAS_ENDED_LOOKBACK_MS = 366 * 24 * 60 * 60 * 1000;
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** A step of more days than this is longer than a year. */
+const DAYS_IN_LEAP_YEAR = 366;
+
 /** The upper bound of an open-ended rule walk: rrule's own last year. */
 const END_OF_RRULE_TIME = new Date(Date.UTC(9999, 11, 31));
 
@@ -274,7 +279,7 @@ function stepsUntil(rule: InstanceType<typeof RRule>, date: Date): number {
   if (freq === RRule.MONTHLY) {
     return Math.floor((years * 12 + date.getUTCMonth() - first.getUTCMonth()) / interval);
   }
-  const days = (date.getTime() - first.getTime()) / (24 * 60 * 60 * 1000);
+  const days = (date.getTime() - first.getTime()) / DAY_MS;
   return Math.floor(days / (freq === RRule.WEEKLY ? 7 : 1) / interval);
 }
 
@@ -309,7 +314,75 @@ function startNear(rule: InstanceType<typeof RRule>, lo: Date): InstanceType<typ
   return new RRule(options);
 }
 
-/** Dates a rule yields, and how many rrule visited to find them. */
+/**
+ * Whether a rule is daily or weekly with a step longer than a year. Its dates
+ * come from {@link longIntervalDates} instead of rrule.
+ */
+function hasLongInterval(rule: InstanceType<typeof RRule>): boolean {
+  const { freq, interval } = rule.options;
+  return (freq === RRule.DAILY && interval > DAYS_IN_LEAP_YEAR)
+    || (freq === RRule.WEEKLY && interval * 7 > DAYS_IN_LEAP_YEAR);
+}
+
+/**
+ * The floating dates of a daily or weekly rule, in order, worked out by day
+ * arithmetic: the same ones rrule gives. Reads only the options
+ * {@link buildScheduleRule} sets.
+ *
+ * With `lo`, a rule without a count begins at the step `lo` falls in, so a few
+ * dates before `lo` can come first. A counted rule is counted from its start.
+ */
+function* longIntervalDates(rule: InstanceType<typeof RRule>, lo: Date | null): Generator<Date> {
+  const { dtstart, freq, interval, count, until, byweekday } = rule.options;
+  const weekly = freq === RRule.WEEKLY;
+  // Days from Monday. rrule has given a weekly rule its start's weekday if it named none.
+  const weekdays = [...new Set(byweekday)].sort((a, b) => a - b);
+  const startMs = dtstart!.getTime();
+  const untilMs = until?.getTime() ?? Infinity;
+  // Like rrule, always take the first step, and no other that begins after the last year.
+  const lastStepMs = Math.max(startMs, END_OF_RRULE_TIME.getTime() + DAY_MS - 1);
+  const stepMs = interval * (weekly ? 7 : 1) * DAY_MS;
+  const firstStep = lo && !count ? Math.max(0, stepsUntil(rule, lo)) : 0;
+
+  let yielded = 0;
+  for (let step = stepStart(rule, firstStep).getTime(); step <= lastStepMs; step += stepMs) {
+    if (!weekly && weekdays.length > 0 && !weekdays.includes((new Date(step).getUTCDay() + 6) % 7)) {
+      continue;
+    }
+    for (const offset of weekly ? weekdays : [0]) {
+      const ms = step + offset * DAY_MS;
+      if (ms < startMs) continue;
+      if (ms > untilMs) return;
+      yield new Date(ms);
+      yielded++;
+      if (yielded === count) return;
+    }
+  }
+}
+
+/**
+ * A rule's floating dates in order, for as long as `accept` takes them, as
+ * `rule.all(accept)` gives them, whether rrule or {@link longIntervalDates}
+ * works them out. With `lo`, an uncounted rule's dates from well before it may
+ * be left out.
+ */
+function walkRule(
+  rule: InstanceType<typeof RRule>,
+  lo: Date | null,
+  accept: (date: Date, length: number) => boolean,
+): Date[] {
+  if (!hasLongInterval(rule)) {
+    return (lo ? startNear(rule, lo) : rule).all(accept);
+  }
+  const dates: Date[] = [];
+  for (const date of longIntervalDates(rule, lo)) {
+    if (!accept(date, dates.length)) break;
+    dates.push(date);
+  }
+  return dates;
+}
+
+/** Dates a rule yields, and how many were visited to find them. */
 interface RuleWalk {
   dates: Date[];
   visited: number;
@@ -330,7 +403,7 @@ export function ruleOccurrencesBetween(rule: InstanceType<typeof RRule>, lo: Dat
   }
   const dates: Date[] = [];
   let visited = 0;
-  startNear(rule, lo).all(date => {
+  walkRule(rule, lo, date => {
     visited++;
     if (date > hi) return false;
     if (date >= lo) dates.push(date);
@@ -341,8 +414,8 @@ export function ruleOccurrencesBetween(rule: InstanceType<typeof RRule>, lo: Dat
 
 /**
  * An event's occurrences, taking and returning true instants in instant
- * order. Rules and exrules are expanded by rrule in a
- * {@link WallClockFrame}. Single dates stay outside rrule and keep their
+ * order. Rules and exrules are expanded in a {@link WallClockFrame}, by
+ * {@link ruleOccurrencesBetween}. Single dates stay outside it and keep their
  * exact instants: one-off dates are merged in by instant (so two at the
  * same wall time in a repeated hour both survive), and exdates are matched
  * by instant, since a cancellation row stores the instant the occurrence
@@ -470,7 +543,9 @@ const FREQUENCY_MAP: Record<EventFrequency, number> = {
  * calendar export mirrors them too: `recurrenceRule()` writes the same
  * options as an RFC 5545 RRULE and `assertSerializable()` refuses what they
  * cannot express (`src/server/calendar/service/export/ics_serializer.ts`).
- * Change all three together.
+ * {@link longIntervalDates} reads the same options to work out some rules'
+ * dates itself, and ignores any other; a test in recurrence_window.test.ts
+ * fails when one is added. Change all four together.
  *
  * The rule is the schedule's as stored. {@link withinCountedSteps} may end it
  * sooner here; neither mirror applies that limit, and the export writes the
@@ -606,8 +681,7 @@ export function expandScheduleOccurrences(
   const hiMs = until
     ? frame.toFloating(DateTime.fromJSDate(until)).getTime() + FLOATING_WINDOW_SLACK_MS
     : END_OF_RRULE_TIME.getTime();
-  return rule
-    .all((floating, length) => length < limit && floating.getTime() <= hiMs)
+  return walkRule(rule, null, (floating, length) => length < limit && floating.getTime() <= hiMs)
     .map(floating => frame.fromFloating(floating).toJSDate())
     .filter(d => d.getTime() <= untilMs)
     .sort((a, b) => a.getTime() - b.getTime());
@@ -2179,13 +2253,13 @@ export default class EventInstanceService {
   }
 
   /**
-   * Generates event instances from the event's schedules using RRule.
+   * Generates event instances from the event's schedules.
    *
    * Instance materialization differentiates between two schedule kinds:
    *
-   * 1. **Recurring expansions (rrule)** are materialized for a forward
+   * 1. **Recurring expansions** are materialized for a forward
    *    rolling window of [now, {@link generationWindowEnd}]. Bounded
-   *    schedules (with `count` or `until`) are still honored by rrule —
+   *    schedules (with `count` or `until`) still end where they say —
    *    `between()` intersects the bounded series with the window.
    *
    * 2. **Non-recurring single occurrences (rdate)** are materialized 1:1
@@ -2234,8 +2308,8 @@ export default class EventInstanceService {
       // Minute-truncation invariant: event_instance.start_time is stored at
       // minute precision because the public instance slug (yyyymmdd-hhmm) and
       // the findOrMaterializeInstanceWithDetails cache-hit lookup both do
-      // exact equality against a minute-precise DateTime. RRule inherits
-      // sub-minute precision from dtstart if present, so truncate here —
+      // exact equality against a minute-precise DateTime. A rule's dates inherit
+      // sub-minute precision from its start if present, so truncate here —
       // this is the single materialization point for every stored row.
       // Enforced by migration 0025's unique index on (event_id, start_time).
       const startDate = DateTime.fromJSDate(date).startOf('minute');

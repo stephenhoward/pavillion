@@ -25,6 +25,17 @@ export function spyOnRRuleVisits(sandbox: sinon.SinonSandbox): number[] {
   return visits;
 }
 
+/** Records the name of every option the walked rules were built with. The set fills as calls are made. */
+export function spyOnRRuleOptions(sandbox: sinon.SinonSandbox): Set<string> {
+  const names = new Set<string>();
+  const original = prototype._iter;
+  sandbox.stub(prototype, '_iter').callsFake(function (this: unknown, result: IterResult) {
+    Object.keys((this as { origOptions: object }).origOptions).forEach(name => names.add(name));
+    return original.call(this, result);
+  });
+  return names;
+}
+
 /** Far past any bound under test, so that a missing one fails rather than hangs. */
 const YIELD_LIMIT = 1_000_000;
 

@@ -3507,6 +3507,82 @@ describe('EventInstanceService expansion cost', () => {
     expect(total()).toBeLessThan(100 * 200);
   });
 
+  describe('a daily or weekly rule with a step longer than a year', () => {
+    // 2026-12-21 is a Monday, one interval after each of these starts; 367 days before it is a Friday.
+    const DATE = '2026-12-21T10:00:00.000Z';
+    const day = DateTime.fromISO(DATE, { zone: 'utc' });
+    const daysBefore = day.minus({ days: 367 }).toISO()!;
+    const weeksBefore = day.minus({ weeks: 53 }).toISO()!;
+    const long: [string, string, ScheduleFields][] = [
+      ['daily', daysBefore, { frequency: DAILY, interval: 367 }],
+      ['weekly', weeksBefore, { frequency: WEEKLY, interval: 53 }],
+    ];
+    const withOptions: typeof long = [
+      ['daily on some weekdays', daysBefore, { frequency: DAILY, interval: 367, byDay: ['MO', 'FR'] }],
+      ['daily, counted', daysBefore, { frequency: DAILY, interval: 367, count: 2 }],
+      ['daily, counted past the steps an event may take', daysBefore, { frequency: DAILY, interval: 367, count: 1_000_000 }],
+      ['daily, with an end date', daysBefore, { frequency: DAILY, interval: 367, endDate: day.plus({ days: 1 }) }],
+      ['weekly on a weekday', weeksBefore, { frequency: WEEKLY, interval: 53, byDay: ['MO'] }],
+    ];
+
+    it.each([...long, ...withOptions])('gives its dates without calling rrule: %s', async (_name, start, fields) => {
+      const s = schedule(start, fields);
+      const event = eventWith(s);
+
+      expect(generate(event)).toEqual([DATE]);
+      expect((await upcoming(event, 1)).starts).toEqual([DATE]);
+      expect(service.hasEnded(event, NOW)).toBe(false);
+      expect(expandScheduleOccurrences(s, s, null, 2).map(d => d.toISOString())).toEqual([start, DATE]);
+      expect(expandScheduleOccurrences(s, s, day.toJSDate(), 10)).toHaveLength(2);
+      expect(scheduleOccursAt(s, s, day.toJSDate())).toBe(true);
+      expect(scheduleOccursAt(s, s, day.plus({ days: 1 }).toJSDate())).toBe(false);
+      expect(visits).toEqual([]);
+    });
+
+    it.each(long)('hides its dates without calling rrule: %s', async (_name, start, fields) => {
+      const event = eventWith(
+        schedule(DATE),
+        schedule('2026-12-22T10:00'),
+        schedule(start, { ...fields, isExclusion: true, hideFromPublic: true }),
+      );
+
+      expect(generate(event)).toEqual(['2026-12-22T10:00:00.000Z']);
+      expect((await upcoming(event, 5)).starts).toEqual(['2026-12-22T10:00:00.000Z']);
+      expect(visits).toEqual([]);
+    });
+
+    it.each(long)('leaves the dates of the event\'s other schedules as they are: %s', async (_name, start, fields) => {
+      const event = eventWith(
+        schedule(start, fields),
+        schedule('2026-12-16T12:00', { frequency: WEEKLY, endDate: day.plus({ days: 3 }) }),
+      );
+
+      expect(generate(event)).toEqual(['2026-12-16T12:00:00.000Z', DATE, '2026-12-23T12:00:00.000Z']);
+      // The ordinary rule alone.
+      expect(visits).toEqual([2]);
+    });
+
+    it('does not stop the search for a later date of another schedule', async () => {
+      const event = eventWith(
+        ...Array.from({ length: 100 }, () => schedule('0100-01-01T10:00', { frequency: WEEKLY, interval: 1000, byDay: ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'] })),
+        schedule('2070-01-01T10:00'),
+      );
+
+      expect((await upcoming(event, 50)).starts).toContain('2070-01-01T10:00:00.000Z');
+      expect(visits).toEqual([]);
+    });
+
+    it.each<[string, ScheduleFields]>([
+      ['366 days', { frequency: DAILY, interval: 366 }],
+      ['52 weeks', { frequency: WEEKLY, interval: 52 }],
+      ['1,000 months', { frequency: MONTHLY, interval: 1000 }],
+      ['1,000 years', { frequency: YEARLY, interval: 1000 }],
+    ])('leaves every other rule to rrule: every %s', (_name, fields) => {
+      expect(generate(eventWith(schedule('2026-12-20T10:00', fields)))).toEqual(['2026-12-20T10:00:00.000Z']);
+      expect(visits).toHaveLength(1);
+    });
+  });
+
   describe('intervals and counts of a billion', () => {
     it('expands an interval of a billion to its first date only', () => {
       const event = eventWith(schedule('2026-12-20T10:00', { frequency: DAILY, interval: 1_000_000_000 }));

@@ -16,7 +16,7 @@ import { isExclusionEntry, withStoredStartAndZone } from '@/server/calendar/serv
 /** The most schedules that add dates one event can have. */
 export const MAX_SCHEDULES_PER_EVENT = 100;
 
-/** The longest interval a rule can repeat at. A sanity bound: a long interval costs nothing to expand. */
+/** The longest interval an author can set. A stored schedule can hold a longer one. */
 export const MAX_INTERVAL = 1000;
 
 /** The most occurrences one rule can end after. */
@@ -30,7 +30,7 @@ export const MAX_COUNT = 10000;
 export const MAX_COUNTED_STEPS = 10000;
 
 /**
- * The most dates one rrule call may visit when a window is expanded. It cuts
+ * The most dates one walk of a rule may visit when a window is expanded. It cuts
  * short a rule the other bounds missed, and relies on windows staying under
  * about 54 years: a daily rule reaches it in a longer one.
  *
