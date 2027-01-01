@@ -382,6 +382,41 @@ describe('Save validation focus', () => {
     expect(document.activeElement).toBe(dateInput.element);
   });
 
+  it('ties the message of a save refused for its schedules to the schedule group', async () => {
+    const calendar = new Calendar('testId', 'testName');
+    calendar.addContent({ language: 'en', name: 'Test Calendar', description: '' });
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    const { wrapper } = await mountedEditorOnRoute('/event', [calendar], {}, {
+      stubs: { EventRecurrenceView: false },
+      attachTo: host,
+    });
+    currentWrapper = wrapper;
+
+    sinon.stub(EventService.prototype, 'saveEvent').rejects(
+      Object.assign(new Error('fail'), {
+        response: { status: 400, data: { error: 'schedules: too many', fields: { schedules: ['too many'] } } },
+      }),
+    );
+
+    await wrapper.find('#event-name-en').setValue('Server rejects the schedules');
+    await wrapper.find('.schedule-grid input[type="date"]').setValue('2030-06-01');
+    await wrapper.find('.schedule-grid input[type="time"]').setValue('18:00');
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+    await nextTick();
+
+    const message = wrapper.find('#event-schedule-error');
+    expect(message.attributes('role')).toBe('alert');
+    expect(message.text()).toContain('up to 100 schedules');
+    const group = wrapper.find('.schedule-list');
+    expect(group.attributes('aria-invalid')).toBe('true');
+    expect(group.attributes('aria-describedby')).toBe('event-schedule-error');
+    expect(group.element.contains(document.activeElement)).toBe(true);
+  });
+
   it('moves focus to the error box when the server rejects a save, each time it fails', async () => {
     const calendar = new Calendar('testId', 'testName');
     calendar.addContent({ language: 'en', name: 'Test Calendar', description: '' });

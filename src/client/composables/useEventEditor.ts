@@ -47,6 +47,23 @@ export interface EventEditorState {
 const SERVER_FIELD_ERROR_KEYS: Record<string, string> = {
   externalUrl: 'external_link.error_invalid_url',
   urlPrompt: 'external_link.error_prompt_required',
+  schedules: 'recurrence.error_schedules_refused',
+};
+
+/** Server fields the editor marks under another name. */
+const FORM_FIELD_NAMES: Record<string, string> = {
+  schedules: 'schedule',
+};
+
+/**
+ * The server's schedule limits, for the message about a refused schedule. The
+ * client cannot import server code; a test holds these to the server's values.
+ */
+const SCHEDULE_LIMITS = {
+  maxSchedules: 100,
+  maxInterval: 1000,
+  maxCount: 10000,
+  maxCountedOccurrences: 10000,
 };
 
 /**
@@ -548,7 +565,11 @@ export function useEventEditor(defaultLanguage: string = 'en') {
         state.errDetail = '';
         for (const field of Object.keys(serverFields)) {
           if (Object.hasOwn(SERVER_FIELD_ERROR_KEYS, field)) {
-            fieldErrors[field] = i18next.t(SERVER_FIELD_ERROR_KEYS[field], { ns: 'event_editor' });
+            const formField = Object.hasOwn(FORM_FIELD_NAMES, field) ? FORM_FIELD_NAMES[field] : field;
+            fieldErrors[formField] = i18next.t(SERVER_FIELD_ERROR_KEYS[field], {
+              ns: 'event_editor',
+              ...(field === 'schedules' ? SCHEDULE_LIMITS : {}),
+            });
           }
         }
       }

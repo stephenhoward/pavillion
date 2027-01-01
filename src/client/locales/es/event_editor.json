@@ -172,6 +172,7 @@
     "end_time_label": "Hora de finalización",
     "error_time_incomplete": "La hora está incompleta: revisa la hora, los minutos y AM/PM",
     "error_end_before_start": "El final es anterior al inicio. Si el evento continúa después de medianoche, cambia la fecha de finalización al día siguiente.",
+    "error_schedules_refused": "No se pudieron guardar estos horarios. Comprueba que cada horario que se repite tenga una fecha de inicio, que ningún final sea anterior a su inicio y que los días de la semana elegidos correspondan a la frecuencia de repetición. Un evento puede tener hasta {{maxSchedules}} horarios. Un horario puede repetirse cada 1 a {{maxInterval}} días, semanas, meses o años, y puede terminar después de 1 a {{maxCount}} repeticiones. En conjunto, los horarios que terminan después de un número de repeticiones pueden sumar como máximo {{maxCountedOccurrences}}, y un patrón que a menudo se salta un turno, como el quinto lunes del mes, cuenta más.",
     "timezone_label": "Zona horaria",
     "schedule_header": "Horario {{n}}",
     "every_day": "Todos los días",
