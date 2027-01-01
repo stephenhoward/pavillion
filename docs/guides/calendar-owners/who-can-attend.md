@@ -39,4 +39,6 @@ Anyone who can reach your calendar can read the whole event, including its descr
 
 ## If you change the answer later
 
-Choosing **Not open to the public** for an existing event does not remove it from calendars that already reposted it. If you need it taken down from one of them, message that calendar's owner.
+Choosing **Not open to the public** for an existing event does not remove it from calendars that already reposted it. If you need it taken down from one of them, message that calendar's owner. A calendar on another instance that starts following yours after the change may still repost the event automatically, because the event was first published as open to the public.
+
+Changing an event back to **Open to the public** doesn't make calendars that already have it in their feeds repost it automatically. Their curators can still repost it by hand.
