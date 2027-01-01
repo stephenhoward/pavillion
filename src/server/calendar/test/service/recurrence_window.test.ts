@@ -133,6 +133,133 @@ describe('ruleOccurrencesBetween', () => {
     expect(found).toBeGreaterThan(0);
     expect(found).toBeLessThan(40);
   });
+
+  describe('with a step longer than a year', () => {
+    // A Wednesday.
+    const dtstart = utc('2020-01-15T10:00:00.250');
+    const several = [RRule.SU, RRule.MO, RRule.WE, RRule.WE];
+    const longRules: [string, RuleOptions][] = [
+      ['every 367 days', { freq: RRule.DAILY, interval: 367, dtstart }],
+      ['every 367 days on its own weekday', { freq: RRule.DAILY, interval: 367, byweekday: [RRule.WE], dtstart }],
+      ['every 1,000 days', { freq: RRule.DAILY, interval: 1000, dtstart }],
+      ['every 1,002 days on other weekdays', { freq: RRule.DAILY, interval: 1002, byweekday: [RRule.MO, RRule.FR], dtstart }],
+      ['every 5,000 days', { freq: RRule.DAILY, interval: 5000, dtstart }],
+      ['every 53 weeks', { freq: RRule.WEEKLY, interval: 53, dtstart }],
+      ['every 53 weeks on several weekdays', { freq: RRule.WEEKLY, interval: 53, byweekday: several, dtstart }],
+      ['every 1,000 weeks', { freq: RRule.WEEKLY, interval: 1000, dtstart }],
+      ['every 1,001 weeks on several weekdays', { freq: RRule.WEEKLY, interval: 1001, byweekday: several, dtstart }],
+      ['every 3,000 weeks on a weekday before the start\'s', { freq: RRule.WEEKLY, interval: 3000, byweekday: [RRule.MO], dtstart }],
+    ];
+    const longWindows: [string, string][] = [
+      ['2019-01-01T00:00:00', '2019-06-01T00:00:00'],
+      ['2019-12-01T00:00:00', '2020-06-01T00:00:00'],
+      // Exactly the start, then months with no date of any of the rules.
+      ['2020-01-15T10:00:00.250', '2020-01-15T10:00:00.250'],
+      ['2020-02-01T00:00:00', '2020-12-31T00:00:00'],
+      ['2096-01-01T00:00:00', '2260-01-01T00:00:00'],
+      ['9700-01-01T00:00:00', '9999-12-31T23:59:59'],
+    ];
+
+    it.each(longRules)('matches plain rrule: %s', (_name, options) => {
+      const ends: Partial<RuleOptions>[] = [
+        {},
+        { count: 1 },
+        { count: 6 },
+        { until: utc('2020-01-19T10:00:00.250') },
+        { until: utc('2200-03-01T10:00:00') },
+        { count: 4, until: utc('2200-03-01T10:00:00') },
+      ];
+      let total = 0;
+      for (const end of ends) {
+        const found = longWindows.map(([lo, hi]) => expectSameAsPlain({ ...options, ...end }, utc(lo), utc(hi)));
+        expect(found[0]).toBe(0);
+        expect(found[3]).toBe(0);
+        total += found.reduce((sum, n) => sum + n);
+      }
+      expect(total).toBeGreaterThan(10);
+      expect(expectSameAsPlain(options, utc('2096-01-01T00:00:00'), utc('2260-01-01T00:00:00'))).toBeGreaterThan(0);
+    });
+
+    it.each<[string, RuleOptions]>([
+      ['every 367 days', { freq: RRule.DAILY, interval: 367 }],
+      ['every 53 weeks', { freq: RRule.WEEKLY, interval: 53 }],
+    ])('includes a step that falls exactly on the until: %s', (_name, options) => {
+      const stepMs = options.interval! * (options.freq === RRule.WEEKLY ? 7 : 1) * DAY_MS;
+      const until = new Date(dtstart.getTime() + 2 * stepMs);
+      const window = [dtstart, utc('2100-01-01T00:00:00')] as const;
+
+      expect(expectSameAsPlain({ ...options, dtstart, until }, ...window)).toBe(3);
+      expect(expectSameAsPlain({ ...options, dtstart, until: new Date(until.getTime() - 1) }, ...window)).toBe(2);
+    });
+
+    // 9999-12-31 is a Friday, and the week of 27 December runs into the next year.
+    it.each<[string, RuleOptions, string, string[]]>([
+      ['daily, on its last day', { freq: RRule.DAILY, interval: 400 }, '9999-12-31T23:59:59.999Z', ['9999-12-31T23:59:59.999Z']],
+      ['daily, on the day after', { freq: RRule.DAILY, interval: 400 }, '+010000-01-01T00:00:00.000Z', []],
+      ['weekly, on its last day', { freq: RRule.WEEKLY, interval: 60 }, '9999-12-31T23:59:59.999Z', ['9999-12-31T23:59:59.999Z']],
+      ['weekly, in its last week', { freq: RRule.WEEKLY, interval: 60, byweekday: [RRule.MO, RRule.SU] }, '9999-12-27T10:00:00.000Z',
+        ['9999-12-27T10:00:00.000Z', '+010000-01-02T10:00:00.000Z']],
+      ['weekly, in the week after', { freq: RRule.WEEKLY, interval: 60 }, '+010000-01-03T00:00:00.000Z', []],
+    ])('matches plain rrule for a later step at the end of the last year: %s', (_name, options, stepIso, expected) => {
+      const stepMs = options.interval! * (options.freq === RRule.WEEKLY ? 7 : 1) * DAY_MS;
+      const start = new Date(new Date(stepIso).getTime() - 3 * stepMs);
+      const lo = new Date('9999-12-01T00:00:00Z');
+      const hi = new Date('+010020-01-01T00:00:00Z');
+
+      expectSameAsPlain({ ...options, dtstart: start }, lo, hi);
+      expect(ruleOccurrencesBetween(new RRule({ ...options, dtstart: start }), lo, hi).dates.map(d => d.toISOString()))
+        .toEqual(expected);
+    });
+
+    it.each([RRule.DAILY, RRule.WEEKLY])('yields the first step alone when the next is past the last year (frequency %i)', (freq) => {
+      const end = utc('9999-12-31T23:59:59');
+      for (const interval of [3_000_000, 2_147_483_647]) {
+        expect(expectSameAsPlain({ freq, interval, dtstart }, utc('2000-01-01T00:00:00'), end)).toBe(1);
+        expect(expectSameAsPlain({ freq, interval, dtstart }, utc('2021-01-01T00:00:00'), end)).toBe(0);
+        // No later step is even visited.
+        expect(ruleOccurrencesBetween(new RRule({ freq, interval, dtstart }), utc('2000-01-01T00:00:00'), end).visited).toBe(1);
+      }
+      // Past the range of a JS Date, and of a number once in milliseconds.
+      for (const interval of [1e15, Number.MAX_VALUE]) {
+        expect(ruleOccurrencesBetween(new RRule({ freq, interval, dtstart }), utc('2000-01-01T00:00:00'), end))
+          .toEqual({ dates: [dtstart], visited: 1 });
+      }
+    });
+
+    it.each([20270101, 20270102, 20270103])('matches plain rrule for 30 rules generated from seed %i', (seed) => {
+      const pick = seeded(seed);
+      const weekdays = [RRule.MO, RRule.TU, RRule.WE, RRule.TH, RRule.FR, RRule.SA, RRule.SU];
+      let found = 0;
+      for (let i = 0; i < 30; i++) {
+        const freq = [RRule.DAILY, RRule.WEEKLY][i % 2];
+        const start = new Date(Date.UTC(1900 + pick(150), pick(12), 1 + pick(31), pick(24), pick(60)));
+        const shortest = freq === RRule.DAILY ? 367 : 53;
+        const interval = [shortest + pick(50), 1000 + pick(50), shortest + pick(9000)][pick(3)];
+        const options: RuleOptions = { freq, interval, dtstart: start };
+        if (pick(2)) {
+          options.byweekday = Array.from({ length: 1 + pick(4) }, () => weekdays[pick(7)]);
+        }
+        const end = pick(4);
+        if (end === 0) {
+          options.count = 1 + pick(20);
+        }
+        if (end === 1) {
+          options.until = new Date(start.getTime() + pick(500 * 365) * DAY_MS);
+        }
+        const lo = new Date(start.getTime() + (pick(300 * 365) - 365) * DAY_MS);
+        found += expectSameAsPlain(options, lo, new Date(lo.getTime() + (1 + pick(300 * 365)) * DAY_MS));
+      }
+      expect(found).toBeGreaterThan(50);
+    });
+
+    it('visits no dates from before the window\'s own step, unless the rule is counted', () => {
+      const options = { freq: RRule.DAILY, interval: 1001, dtstart: utc('1900-01-01T10:00:00') };
+      const window = [utc('2096-01-01T00:00:00'), utc('2099-01-01T00:00:00')] as const;
+
+      expect(ruleOccurrencesBetween(new RRule(options), ...window).visited).toBeLessThan(5);
+      expect(ruleOccurrencesBetween(new RRule({ ...options, count: 1000 }), ...window).visited).toBeGreaterThan(70);
+    });
+  });
 });
 
 describe('the counted-step multipliers', () => {
@@ -225,10 +352,15 @@ describe('the counted-step multipliers', () => {
         event.schedules = [s];
         visits.length = 0;
         service.hasEnded(event, DateTime.fromISO('1910-06-01T00:00', { zone: 'utc' }));
+        // rrule is not asked for the dates of a daily or weekly rule with a step longer than a year.
+        const walked = frequency === MONTHLY || frequency === YEARLY || interval * (frequency === WEEKLY ? 7 : 1) <= 366;
         // A rule cut short before 2120 is not walked at all there.
         const bound = count > 0 ? Math.min(countedStepsNeeded(s, s.startDate!), MAX_COUNTED_STEPS) : MAX_WALK_DATES - 1;
-        expect(visits.length).toBeGreaterThan(0);
+        expect(visits.length > 0, JSON.stringify({ interval, count })).toBe(walked);
         service.hasEnded(event, DateTime.fromISO('2120-06-01T00:00', { zone: 'utc' }));
+        if (!walked) {
+          expect(visits, JSON.stringify({ interval, count })).toEqual([]);
+        }
         expect(Math.max(0, ...visits), JSON.stringify({ interval, count })).toBeLessThanOrEqual(bound);
       }
     }
