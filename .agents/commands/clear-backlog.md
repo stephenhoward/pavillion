@@ -418,7 +418,7 @@ those two:
 - **Needs your decision** list: every dud/blocked/needs-human bead (with the
   reason) and every design-fork (with its written recommendation). For
   `needs-human`-class blockers, tag the bead so a future run skips it:
-  `bd update <id> --labels needs-human` (and a `--notes` explaining why). Never
+  `bd update <id> --add-label needs-human --append-notes "<why>"`. Never
   tag a `route:fix` bead here; only Phase 0b does. Fix-route roots in progress
   outside the sweep are listed here too, as is every conflict found after
   shipping (PR number and matching bead).
