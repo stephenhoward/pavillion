@@ -131,10 +131,8 @@ function toNumber(value: unknown): number {
   if (value === undefined || value === null) {
     return 0;
   }
-  if (typeof value === 'string') {
-    return /^\d+$/.test(value) ? Number(value) : NaN;
-  }
-  return typeof value === 'number' ? value : NaN;
+  const parsed = CalendarEventSchedule.parseDigits(value);
+  return typeof parsed === 'number' ? parsed : NaN;
 }
 
 /** Whether an interval or count is a whole number from 1 to `max`. */
