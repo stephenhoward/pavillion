@@ -37,6 +37,13 @@ the build labels travel with are written and parsed only by
 `scripts/lib/build.ts`); `build.ts build-state <root>` prints a root's last
 block as JSON.
 
+`rank:N` is not a state label and no state write removes it. It belongs on
+roots only, with N from 1 to 5. Within one priority, the approved and revise
+passes take the lowest N first and unranked roots last; equal ranks fall to
+the oldest. If a root carries several, the lowest counts; a malformed one
+(`rank:9`) is ignored. A rank never gates a root, and it does not order
+drafting. `rankOf` in `scripts/lib/spec.ts` is the one reader of the label.
+
 `route:fix` is not a state label and no pass writes or removes it: the
 maintainer, or tooling outside this repo, sets it on a root whose approval is
 its design review. A **sweep-owned fix root** is a root (no parent) that is

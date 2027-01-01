@@ -5,6 +5,7 @@
  * Exports:
  *   State table: STATE_LABELS, STATE_LABEL_OWNERS, labelsOwnedBy
  *   Spec state block: SPEC_STATE_HEADING, specReadyLine
+ *   Rank label: rankOf, compareRank
  *   Pure helpers: hasHeading, lastBlock, stateWriteArgs, stateWriteNotes, selectDrafting,
  *     selectApproved, selectRevise, unanalysedLeaves, reviseNote,
  *     revisionNumber, gateMisses, inspect
@@ -200,8 +201,34 @@ function labelsOf(b: Bead): string[] {
   return b.labels ?? [];
 }
 
+/**
+ * The rank a root's `rank:N` label gives it, N from 1 to 5: the lowest when
+ * there are several, null when there is none. A malformed label is ignored, so
+ * a typing slip neither stops a root nor moves it to the front.
+ */
+export function rankOf(labels: string[] | undefined): number | null {
+  const ranks = (labels ?? [])
+    .filter(l => /^rank:[1-5]$/.test(l))
+    .map(l => Number(l.slice('rank:'.length)));
+  return ranks.length ? Math.min(...ranks) : null;
+}
+
+/** Sort order of two `rankOf` results: lower number first, unranked last. */
+export function compareRank(a: number | null, b: number | null): number {
+  if (a === b) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return a - b;
+}
+
 function byPriorityThenOldest(a: Bead, b: Bead): number {
   return a.priority - b.priority || a.created_at.localeCompare(b.created_at);
+}
+
+function byPriorityThenRankThenOldest(a: Bead, b: Bead): number {
+  return a.priority - b.priority
+    || compareRank(rankOf(a.labels), rankOf(b.labels))
+    || a.created_at.localeCompare(b.created_at);
 }
 
 function toRow(b: Bead): Row {
@@ -242,7 +269,7 @@ export function selectDrafting(beads: Bead[]): Row[] {
 export function selectApproved(beads: Bead[]): ApprovedRow[] {
   return openRoots(beads)
     .filter(b => labelsOf(b).some(l => l === 'spec:approved' || l === 'spec:decomposing'))
-    .sort(byPriorityThenOldest)
+    .sort(byPriorityThenRankThenOldest)
     .map(b => ({
       ...toRow(b),
       labels: labelsOf(b).filter(l => l.startsWith('spec:') || l === NEEDS_HUMAN),
@@ -254,7 +281,7 @@ export function selectApproved(beads: Bead[]): ApprovedRow[] {
 export function selectRevise(beads: Bead[]): Row[] {
   return openRoots(beads)
     .filter(b => labelsOf(b).includes('spec:revise'))
-    .sort(byPriorityThenOldest)
+    .sort(byPriorityThenRankThenOldest)
     .map(toRow);
 }
 
