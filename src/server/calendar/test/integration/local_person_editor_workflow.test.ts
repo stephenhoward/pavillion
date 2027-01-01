@@ -320,6 +320,24 @@ describe('Local Person Editor Workflow - Integration', () => {
     });
   });
 
+  describe('Adding an editor to a calendar the caller does not own', () => {
+    it('should answer the same way for a registered and an unregistered address', async () => {
+      const ownerInfo = await accountService._setupAccount('otherowner@pavillion.dev', 'testpassword');
+      const otherCalendar = await calendarInterface.createCalendar(ownerInfo.account, 'otherownercalendar');
+      await accountService._setupAccount('outsider@pavillion.dev', 'testpassword');
+      const token = await env.login('outsider@pavillion.dev', 'testpassword');
+      const url = `/api/v1/calendars/${otherCalendar.id}/editors`;
+
+      const registered = await env.authPost(token, url, { email: 'otherowner@pavillion.dev' });
+      const unregistered = await env.authPost(token, url, { email: 'nobody@pavillion.dev' });
+
+      expect(registered.status).toBe(403);
+      expect(unregistered.status).toBe(registered.status);
+      expect(unregistered.body).toEqual(registered.body);
+      expect(await AccountInvitationEntity.findOne({ where: { email: 'nobody@pavillion.dev' } })).toBeNull();
+    });
+  });
+
   describe('Adding an existing account as an editor through the editors route', () => {
     const notifyOwnerEmail = 'notifyowner@pavillion.dev';
     const notifyEditorEmail = 'notifyeditor@pavillion.dev';

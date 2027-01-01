@@ -111,6 +111,14 @@ class EditorRoutes {
       return;
     }
 
+    if (typeof email !== 'string') {
+      ExpressHelper.sendValidationError(res, new ValidationError(
+        'Email must be a string',
+        { email: ['invalid_email'] },
+      ));
+      return;
+    }
+
     if (message !== undefined && !isValidInvitationMessage(message)) {
       ExpressHelper.sendValidationError(res, new ValidationError(
         `Message must be a string of at most ${MAX_INVITATION_MESSAGE_LENGTH} characters`,
@@ -127,7 +135,7 @@ class EditorRoutes {
     catch (error) {
       if (error instanceof CalendarEditorPermissionError) {
         res.status(403).json({
-          "error": error.message,
+          "error": "Permission denied: cannot grant edit access",
           errorName: error.name,
         });
       }

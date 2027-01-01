@@ -716,6 +716,20 @@ class CalendarService {
       throw new Error('AccountsInterface not available');
     }
 
+    // Get and validate calendar exists
+    const calendar = await this.getCalendar(calendarId);
+    if (!calendar) {
+      throw new CalendarNotFoundError();
+    }
+
+    // Check if granting account has permission (must be calendar owner or admin)
+    if (!grantingAccount.hasRole('admin')) {
+      const isOwner = await this.isCalendarOwner(grantingAccount, calendar);
+      if (!isOwner) {
+        throw new CalendarEditorPermissionError('Permission denied: only calendar owner can grant edit access');
+      }
+    }
+
     // Check if this is a federated email (e.g., Admin@beta.federation.local)
     const federatedInfo = this.parseFederatedEmail(email);
 
@@ -723,7 +737,7 @@ class CalendarService {
       // Handle federated user from remote instance
       return this.grantRemoteEditorAccess(
         grantingAccount,
-        calendarId,
+        calendar,
         federatedInfo.username,
         federatedInfo.domain,
       );
@@ -741,20 +755,6 @@ class CalendarService {
         type: 'editor',
         data: editor.toObject(),
       };
-    }
-
-    // Get and validate calendar exists
-    const calendar = await this.getCalendar(calendarId);
-    if (!calendar) {
-      throw new CalendarNotFoundError();
-    }
-
-    // Check if granting account has permission (must be calendar owner or admin)
-    if (!grantingAccount.hasRole('admin')) {
-      const isOwner = await this.isCalendarOwner(grantingAccount, calendar);
-      if (!isOwner) {
-        throw new CalendarEditorPermissionError('Permission denied: only calendar owner can grant edit access');
-      }
     }
 
     // Create account invitation
@@ -775,31 +775,17 @@ class CalendarService {
    * Grant editor access to a remote (federated) user
    *
    * @param grantingAccount - Account granting access
-   * @param calendarId - Calendar to grant access to
+   * @param calendar - Calendar to grant access to; the caller has already authorized the grant
    * @param remoteUsername - Username on the remote instance
    * @param remoteDomain - Domain of the remote instance
    * @returns Remote editor result with actor URI
    */
   private async grantRemoteEditorAccess(
     grantingAccount: Account,
-    calendarId: string,
+    calendar: Calendar,
     remoteUsername: string,
     remoteDomain: string,
   ): Promise<GrantEditAccessResult> {
-    // Get and validate calendar exists
-    const calendar = await this.getCalendar(calendarId);
-    if (!calendar) {
-      throw new CalendarNotFoundError();
-    }
-
-    // Check if granting account has permission (must be calendar owner or admin)
-    if (!grantingAccount.hasRole('admin')) {
-      const isOwner = await this.isCalendarOwner(grantingAccount, calendar);
-      if (!isOwner) {
-        throw new CalendarEditorPermissionError('Permission denied: only calendar owner can grant edit access');
-      }
-    }
-
     // Look up the remote user via WebFinger
     const remoteUser = await this.lookupRemoteUser(remoteUsername, remoteDomain);
 
@@ -814,7 +800,7 @@ class CalendarService {
     // Check if already an editor via CalendarMemberEntity
     const existingMember = await CalendarMemberEntity.findOne({
       where: {
-        calendar_id: calendarId,
+        calendar_id: calendar.id,
         user_actor_id: userActorResult.id,
       },
     });
@@ -826,7 +812,7 @@ class CalendarService {
     // Create membership
     await CalendarMemberEntity.create({
       id: uuidv4(),
-      calendar_id: calendarId,
+      calendar_id: calendar.id,
       user_actor_id: userActorResult.id,
       role: 'editor',
       granted_by: grantingAccount.id,
