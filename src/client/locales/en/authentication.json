@@ -73,6 +73,8 @@
     "confirming": "Confirming your new email address…",
     "success_message": "Your email address has been updated. You can now sign in with your new address.",
     "go_login": "← back to sign in",
-    "invalid_message": "This confirmation link is invalid or has expired. Please request the email change again."
+    "invalid_message": "This confirmation link is invalid or has expired. Please request the email change again.",
+    "confirm_failed": "Your email change could not be confirmed. This may be a connection problem. Try again in a moment. If the link is then refused, the change may already have been made, so try signing in with your new address.",
+    "try_again": "Try again"
   }
 }

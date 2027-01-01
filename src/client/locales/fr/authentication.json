@@ -73,6 +73,8 @@
     "confirming": "Confirmation de votre nouvelle adresse e-mail…",
     "success_message": "Votre adresse e-mail a été mise à jour. Vous pouvez désormais vous connecter avec votre nouvelle adresse.",
     "go_login": "← retour à la connexion",
-    "invalid_message": "Ce lien de confirmation est invalide ou a expiré. Veuillez demander à nouveau le changement d'adresse e-mail."
+    "invalid_message": "Ce lien de confirmation est invalide ou a expiré. Veuillez demander à nouveau le changement d'adresse e-mail.",
+    "confirm_failed": "Le changement de votre adresse e-mail n'a pas pu être confirmé. Il s'agit peut-être d'un problème de connexion. Réessayez dans un instant. Si le lien est ensuite refusé, il est possible que le changement ait déjà été effectué : essayez de vous connecter avec votre nouvelle adresse.",
+    "try_again": "Réessayer"
   }
 }

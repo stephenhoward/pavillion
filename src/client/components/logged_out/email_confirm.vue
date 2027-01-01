@@ -17,24 +17,25 @@ const authn = inject('authn') as AuthenticationService;
  *
  * - 'confirming': consume in flight (also the initial state)
  * - 'success':    token consumed; the email change is committed
- * - 'invalid':    token rejected, expired, missing, or network failure
+ * - 'invalid':    token rejected, expired or missing
+ * - 'failed':     no answer, a server fault or a rate limit; can be retried
  *
  * Anti-enumeration posture (mirrors the backend collapse and apply-confirm):
- * every failure mode — unknown / expired / already-consumed / address-now-taken
- * / network error — renders the same single 'invalid' copy. The page never
- * reveals which failure occurred.
+ * every refusal — unknown / expired / already-consumed / address-now-taken —
+ * renders the same single 'invalid' copy. The page never reveals which one
+ * occurred.
  */
-type RenderState = 'confirming' | 'success' | 'invalid';
+type RenderState = 'confirming' | 'success' | 'invalid' | 'failed';
 
 const state = reactive({
   render: 'confirming' as RenderState,
 });
 
-// Template ref to the terminal-state heading. Only one terminal branch
-// (success or invalid) ever renders, so this resolves to whichever one is
-// shown. After the async consume settles we move focus here so the screen
-// reader announces the title + message on the freshly-swapped view
-// (WCAG 4.1.3 / 2.4.3) — the in-flight live region is unreliable.
+// Template ref to the heading of whichever branch is shown. After the async
+// consume settles we move focus here so the screen reader announces the title +
+// message on the freshly-swapped view (WCAG 4.1.3 / 2.4.3) — the in-flight live
+// region is unreliable. A retry also moves focus here, since the button that had
+// it is removed.
 const resultHeading = ref<HTMLElement | null>(null);
 
 onMounted(async () => {
@@ -43,11 +44,19 @@ onMounted(async () => {
   // the network. The router param is required, but be explicit.
   if (!token) {
     state.render = 'invalid';
-    await nextTick();
-    resultHeading.value?.focus();
+    await focusHeading();
     return;
   }
 
+  await confirm(token);
+});
+
+async function focusHeading() {
+  await nextTick();
+  resultHeading.value?.focus();
+}
+
+async function confirm(token: string) {
   try {
     const result = await authn.confirmEmailChange(token);
     if (result?.valid === true) {
@@ -62,22 +71,34 @@ onMounted(async () => {
       state.render = 'invalid';
     }
   }
-  catch {
-    // Network or server failure: same anti-enumeration posture as the backend —
-    // collapse to the generic invalid copy.
-    state.render = 'invalid';
+  catch (error) {
+    // Not logged: the request URL carries the token.
+    const status = (error as { status?: number }).status;
+    const refused = status !== undefined && status < 500 && status !== 429;
+    state.render = refused ? 'invalid' : 'failed';
   }
   // Move focus to the terminal-state heading after the view swaps.
-  await nextTick();
-  resultHeading.value?.focus();
-});
+  await focusHeading();
+}
+
+async function retry() {
+  if (state.render !== 'failed') {
+    return;
+  }
+  state.render = 'confirming';
+  await focusHeading();
+  await confirm(route.params.token as string);
+}
 </script>
 
 <template>
   <div>
     <!-- Confirming state (initial + while the consume is in flight) -->
     <div v-if="state.render === 'confirming'" class="welcome-card">
-      <h2>{{ t('title') }}</h2>
+      <h2
+        ref="resultHeading"
+        tabindex="-1"
+      >{{ t('title') }}</h2>
       <p
         class="status-message confirm-message"
         role="status"
@@ -104,7 +125,26 @@ onMounted(async () => {
       >{{ t('go_login') }}</router-link>
     </div>
 
-    <!-- Invalid / expired / failed state -->
+    <!-- Could not be confirmed: says nothing about the link itself -->
+    <div v-else-if="state.render === 'failed'" class="welcome-card">
+      <h2
+        ref="resultHeading"
+        tabindex="-1"
+      >{{ t('title') }}</h2>
+      <p
+        class="confirm-message"
+        role="alert"
+      >{{ t('confirm_failed') }}</p>
+      <button type="button" class="btn btn--pill btn--primary" @click="retry">
+        {{ t('try_again') }}
+      </button>
+      <router-link
+        class="forgot"
+        :to="{ name: 'login' }"
+      >{{ t('go_login') }}</router-link>
+    </div>
+
+    <!-- Invalid / expired state -->
     <div v-else class="welcome-card">
       <h2
         ref="resultHeading"
