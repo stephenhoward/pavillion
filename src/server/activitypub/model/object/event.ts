@@ -55,12 +55,28 @@ function stripHtmlTags(html: string): string {
 }
 
 /**
- * Reads a peer's location value as text: a string as sent, a finite number in
- * its string form, anything else as absent.
+ * Reads a peer's value as text: a string as sent, a finite number in its
+ * string form, anything else as absent.
  */
-function locationText(value: unknown): string | undefined {
+function peerText(value: unknown): string | undefined {
   if (typeof value === 'string') return value;
   return Number.isFinite(value) ? String(value) : undefined;
+}
+
+/**
+ * Reads a peer's language map (`nameMap` and its siblings) as text by
+ * language. A value that is not a plain object is an empty map, and an entry
+ * that is not text is left out.
+ */
+function peerTextMap(value: unknown): Record<string, string> {
+  const map: Record<string, string> = Object.create(null);
+  if (isRecord(value)) {
+    for (const [lang, entry] of Object.entries(value)) {
+      const text = peerText(entry);
+      if (text !== undefined) map[lang] = text;
+    }
+  }
+  return map;
 }
 
 /**
@@ -565,20 +581,22 @@ class EventObject extends ActivityPubObject {
       const content: Record<string, { name: string; description: string }> = {};
 
       // nameMap and summaryMap provide per-language content
-      const nameMap = apObject.nameMap || {};
-      const summaryMap = apObject.summaryMap || {};
-      const contentMap = apObject.contentMap || {};
+      const nameMap = peerTextMap(apObject.nameMap);
+      const summaryMap = peerTextMap(apObject.summaryMap);
+      const contentMap = peerTextMap(apObject.contentMap);
       const allLanguages = new Set([...Object.keys(nameMap), ...Object.keys(summaryMap), ...Object.keys(contentMap)]);
 
       // Resolve description: prefer summary, fall back to content (strip HTML)
-      const bareDescription = apObject.summary
-        ? stripHtmlTags(apObject.summary)
+      const bareName = peerText(apObject.name);
+      const summary = peerText(apObject.summary);
+      const bareDescription = summary
+        ? stripHtmlTags(summary)
         : (typeof apObject.content === 'string' ? stripHtmlTags(apObject.content) : '');
 
       // If there's a bare name/summary/content but no maps, use 'en' as default language
-      if (allLanguages.size === 0 && (apObject.name || bareDescription)) {
+      if (allLanguages.size === 0 && (bareName || bareDescription)) {
         content.en = {
-          name: apObject.name ? stripHtmlTags(apObject.name) : '',
+          name: bareName ? stripHtmlTags(bareName) : '',
           description: bareDescription,
         };
       }
@@ -1256,7 +1274,7 @@ class EventObject extends ActivityPubObject {
       }
 
       if (virtualUrl) {
-        return { name: stripHtmlTags(locationText(virtual.name) || virtualUrl), virtualUrl };
+        return { name: stripHtmlTags(peerText(virtual.name) || virtualUrl), virtualUrl };
       }
 
       // Fallback: try the first non-null element
@@ -1287,7 +1305,7 @@ class EventObject extends ActivityPubObject {
   private static _normalizeSingleLocation(location: Record<string, any>): Record<string, any> {
     const normalized: Record<string, any> = {};
 
-    const name = locationText(location.name);
+    const name = peerText(location.name);
     if (name) {
       normalized.name = stripHtmlTags(name);
     }
@@ -1303,7 +1321,7 @@ class EventObject extends ActivityPubObject {
         ['country', addr.addressCountry],
       ] as const;
       for (const [key, value] of fields) {
-        const text = locationText(value);
+        const text = peerText(value);
         if (text) normalized[key] = stripHtmlTags(text);
       }
     }
