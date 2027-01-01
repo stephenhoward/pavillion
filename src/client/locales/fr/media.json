@@ -41,7 +41,8 @@
     "NOT_AN_IMAGE": "Ce fichier n'est pas une image. Veuillez sélectionner un fichier image.",
     "TOO_MANY_FILES": "Trop de fichiers sélectionnés. Maximum autorisé : {{maxFiles}}",
     "SINGLE_FILE_ONLY": "Une seule image peut être téléversée à la fois.",
-    "PERMISSION_DENIED": "Vous n'avez pas la permission de téléverser des images dans ce calendrier."
+    "PERMISSION_DENIED": "Vous n'avez pas la permission de téléverser des images dans ce calendrier.",
+    "RATE_LIMITED": "Trop de demandes. Veuillez réessayer plus tard."
   },
   "status": {
     "pending": "En attente",

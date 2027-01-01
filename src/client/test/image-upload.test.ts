@@ -1,4 +1,6 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { flushPromises } from '@vue/test-utils';
+import axios, { AxiosError, AxiosResponse } from 'axios';
 import { createMemoryHistory, createRouter, Router } from 'vue-router';
 import ImageUpload from '@/client/components/common/media/image-upload.vue';
 import { mountComponent } from '@/client/test/lib/vue';
@@ -73,6 +75,21 @@ describe('ImageUpload Integration', () => {
   });
 
   // UI Error Handling Tests
+  it('should say the upload limit was reached when the server answers 429', async () => {
+    const response = { status: 429, data: { errorName: 'RateLimitError' } } as AxiosResponse;
+    const post = vi.spyOn(axios, 'post').mockRejectedValue(
+      new AxiosError('Too Many Requests', AxiosError.ERR_BAD_REQUEST, undefined, undefined, response),
+    );
+
+    await wrapper.vm.preprocessAddedFiles([new File(['test'], 'test.jpg', { type: 'image/jpeg' })]);
+
+    await vi.waitFor(async () => {
+      await flushPromises();
+      expect(wrapper.find('.error-banner').text()).toBe('Too many requests. Please try again later.');
+    });
+    post.mockRestore();
+  });
+
   it('should display error message for single file mode when multiple files are selected', async () => {
     // Mock multiple files being dropped/selected
     const mockFiles = [

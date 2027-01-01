@@ -53,7 +53,7 @@ export default class MediaRoutes {
       ...ExpressHelper.loggedInOnly,
       limitMediaUploadByAccount,
       this.assertUploadAccess.bind(this),
-      upload.single('file'),
+      this.receiveFile.bind(this),
       this.uploadFile.bind(this),
     );
 
@@ -81,6 +81,23 @@ export default class MediaRoutes {
     catch (error) {
       this.sendUploadError(res, error);
     }
+  }
+
+  /**
+   * Read the multipart body, answering the upload middleware's own refusals
+   */
+  receiveFile(req: Request, res: Response, next: NextFunction): void {
+    upload.single('file')(req, res, (err: unknown) => {
+      if (!err) {
+        next();
+        return;
+      }
+      if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+        this.sendUploadError(res, new MediaFileTooLargeError());
+        return;
+      }
+      res.status(400).json({ error: 'Invalid file upload', errorName: 'ValidationError' });
+    });
   }
 
   /**

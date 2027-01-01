@@ -41,7 +41,8 @@
     "NOT_AN_IMAGE": "Este archivo no es una imagen. Por favor, selecciona un archivo de imagen.",
     "TOO_MANY_FILES": "Demasiados archivos seleccionados. Máximo permitido: {{maxFiles}}",
     "SINGLE_FILE_ONLY": "Solo se puede subir una imagen a la vez.",
-    "PERMISSION_DENIED": "No tienes permiso para subir imágenes a este calendario."
+    "PERMISSION_DENIED": "No tienes permiso para subir imágenes a este calendario.",
+    "RATE_LIMITED": "Demasiadas solicitudes. Por favor intenta de nuevo más tarde."
   },
   "status": {
     "pending": "Pendiente",
