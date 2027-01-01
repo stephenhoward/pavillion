@@ -172,6 +172,7 @@
     "end_time_label": "End Time",
     "error_time_incomplete": "Time is incomplete — check the hour, minutes and AM/PM",
     "error_end_before_start": "The end is before the start. If the event runs past midnight, set the end date to the next day.",
+    "error_schedules_refused": "These schedules could not be saved. Check that every repeating schedule has a start date, that no end is before its start, and that the chosen weekdays fit how often it repeats. An event can have up to {{maxSchedules}} schedules. A schedule can repeat every 1 to {{maxInterval}} days, weeks, months or years, and can end after 1 to {{maxCount}} occurrences. Together, the schedules that end after a number of occurrences can add up to at most {{maxCountedOccurrences}}, and a pattern that often skips a turn, such as the 5th Monday of the month, counts for more.",
     "timezone_label": "Timezone",
     "schedule_header": "Schedule {{n}}",
     "every_day": "Every day",

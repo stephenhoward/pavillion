@@ -12,6 +12,7 @@ import CalendarService from '@/client/service/calendar';
 import EventService from '@/client/service/event';
 import CategoryService from '@/client/service/category';
 import ModelService from '@/client/service/models';
+import { MAX_COUNT, MAX_COUNTED_STEPS, MAX_INTERVAL, MAX_SCHEDULES_PER_EVENT } from '@/server/calendar/service/schedule_limits';
 import enEventEditor from '@/client/locales/en/event_editor.json';
 import esEventEditor from '@/client/locales/es/event_editor.json';
 import frEventEditor from '@/client/locales/fr/event_editor.json';
@@ -1535,6 +1536,33 @@ describe('useEventEditor', () => {
         urlPrompt: 'external_link.error_prompt_required',
       });
       expect(state.errDetail).toBe('');
+    });
+
+    it('should mark the schedule section and state the limits the server enforces', async () => {
+      const { state, fieldErrors, translate } = await saveRejectedWith(
+        serverError('schedules: an event can have at most 100 schedules', { schedules: ['too many'] }),
+      );
+
+      expect({ ...fieldErrors }).toEqual({ schedule: 'recurrence.error_schedules_refused' });
+      expect(translate.calledWith('recurrence.error_schedules_refused', {
+        ns: 'event_editor',
+        maxSchedules: MAX_SCHEDULES_PER_EVENT,
+        maxInterval: MAX_INTERVAL,
+        maxCount: MAX_COUNT,
+        maxCountedOccurrences: MAX_COUNTED_STEPS,
+      })).toBe(true);
+      expect(state.err).toBe('error_saving_event');
+      expect(state.errDetail).toBe('');
+    });
+
+    it.each([
+      ['en', enEventEditor],
+      ['es', esEventEditor],
+      ['fr', frEventEditor],
+    ])('should state every schedule limit in %s', (_language, messages) => {
+      for (const name of ['maxSchedules', 'maxInterval', 'maxCount', 'maxCountedOccurrences']) {
+        expect(messages.recurrence.error_schedules_refused).toContain(`{{${name}}}`);
+      }
     });
 
     it('should fall back to the save error banner for a field the editor cannot mark', async () => {
