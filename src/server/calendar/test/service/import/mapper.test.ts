@@ -816,11 +816,30 @@ describe('ICS mapper: mapVEvent', () => {
         // intentionally absent: no fallback at all
       });
       expect(out.schedule.startDate!.zoneName).toBe('UTC');
-      expect(warnSpy.called).toBe(true);
-      const warnArgs = warnSpy.firstCall.args[0] as Record<string, unknown>;
-      expect(warnArgs.externalUid).toBe('tz-utc-fallback');
-      expect(warnArgs.requestedTzid).toBe('NotAZone/Invalid');
-      expect(warnArgs.fallbackTz).toBeNull();
+      expect(warnSpy.callCount).toBe(1);
+      expect(warnSpy.firstCall.args).toEqual([
+        { externalUidLength: 'tz-utc-fallback'.length, requestedTzid: 'NotAZone/Invalid', fallbackTz: null },
+        'ICS event timezone unrecognized; falling back to UTC',
+      ]);
+    });
+
+    it('cuts over-long TZID values to 64 characters in the warn log', async () => {
+      const { default: logger } = await import('@/server/common/helper/logger');
+      const warnSpy = sandbox.spy(logger, 'warn');
+      const uid = 'private-uid@example.com';
+
+      const vevent = makeVEvent({
+        uid,
+        start: makeDtz('2026-06-01T14:00:00Z', 'A'.repeat(300)),
+        end: makeDtz('2026-06-01T15:00:00Z', 'A'.repeat(300)),
+      });
+      mapVEvent({ vevent, calendarPrimaryLanguage: 'en', calendarFallbackTimezone: 'B'.repeat(300) });
+
+      expect(warnSpy.callCount).toBe(1);
+      expect(warnSpy.firstCall.args).toEqual([
+        { externalUidLength: uid.length, requestedTzid: 'A'.repeat(64), fallbackTz: 'B'.repeat(64) },
+        'ICS event timezone unrecognized; falling back to UTC',
+      ]);
     });
 
     it('does NOT emit a warn when TZID is recognized', async () => {
