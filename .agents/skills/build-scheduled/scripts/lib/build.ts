@@ -41,8 +41,10 @@ import {
   type Bead,
   type StateLabel,
   SPEC_STATE_HEADING,
+  compareRank,
   hasHeading,
   labelsOwnedBy,
+  rankOf,
   stateWriteArgs,
 } from '../../../plan-scheduled/scripts/lib/spec.js';
 
@@ -129,6 +131,8 @@ export interface Selection {
   kind: 'resume' | 'ready' | null;
   /** The pick's priority (0 highest); null on resume or no pick. */
   priority: number | null;
+  /** The pick's rank (rankOf); null when it has none, on resume or no pick. */
+  rank: number | null;
   /** Source of the pick's time ready; null on resume or no pick. */
   source: ReadySource | null;
   /** The pick's time ready; null on resume or no pick. */
@@ -711,10 +715,12 @@ function holdReason(b: BuildBead): string | null {
  * (parkedOn) is skipped with what it waits on and listed in `parked`; with
  * the open PRs unread none is parked, nor is a root whose chain plan is
  * missing or failed. Otherwise the highest-priority open spec:ready root,
- * earliest ready among equals, ties by id. Time ready is the label-event
- * time when known, else the root's last `## Spec state` line, else
- * updated_at; an unparsable time skips the root rather than falling
- * through. A ready root the backlog sweep ships (sweepOwnedFix) is skipped.
+ * lowest rank among equals (rankOf; unranked last), then earliest ready,
+ * ties by id. A rank only orders: it never makes a root eligible or not.
+ * Time ready is the label-event time when known, else the root's last
+ * `## Spec state` line, else updated_at; an unparsable time skips the root
+ * rather than falling through. A ready root the backlog sweep ships
+ * (sweepOwnedFix) is skipped.
  * A ready root whose own lane is full (laneFull) is not eligible.
  * Every skipped candidate is named with a reason, except that a full lane
  * is named only when nothing resumes.
@@ -854,7 +860,7 @@ function selectFrom(
     }
   }
 
-  const candidates: { id: string; priority: number; at: string; source: ReadySource }[] = [];
+  const candidates: { id: string; priority: number; rank: number | null; at: string; source: ReadySource }[] = [];
   const fullLanes = new Set<string>();
   for (const b of roots.filter(r => labelsOf(r).includes('spec:ready'))) {
     const state = parseBuildState(b.notes);
@@ -875,7 +881,7 @@ function selectFrom(
       continue;
     }
     const [at, source] = ready as [string, ReadySource];
-    const candidate = { id: b.id, priority: b.priority, at, source };
+    const candidate = { id: b.id, priority: b.priority, rank: rankOf(b.labels), at, source };
     if (Number.isNaN(Date.parse(candidate.at))) {
       skipped.push({ id: b.id, reason: `unparsable ${candidate.source} timestamp ${JSON.stringify(candidate.at)}` });
       continue;
@@ -895,13 +901,18 @@ function selectFrom(
 
   const census = `building ${building.join(', ') || 'none'}; ready ${candidates.length}`;
   const counts = { census, fullLanes: [...fullLanes] };
-  const none = { priority: null, source: null, at: null, skipped, parked };
+  const none = { priority: null, rank: null, source: null, at: null, skipped, parked };
   if (resume !== null) return { selection: { root: resume, kind: 'resume', ...none }, ...counts };
-  candidates.sort((a, b) => a.priority - b.priority || Date.parse(a.at) - Date.parse(b.at) || a.id.localeCompare(b.id));
+  candidates.sort((a, b) => a.priority - b.priority
+    || compareRank(a.rank, b.rank)
+    || Date.parse(a.at) - Date.parse(b.at)
+    || a.id.localeCompare(b.id));
   const pick = candidates[0];
   if (!pick) return { selection: { root: null, kind: null, ...none }, ...counts };
   return {
-    selection: { root: pick.id, kind: 'ready', priority: pick.priority, source: pick.source, at: pick.at, skipped, parked },
+    selection: {
+      root: pick.id, kind: 'ready', priority: pick.priority, rank: pick.rank, source: pick.source, at: pick.at, skipped, parked,
+    },
     ...counts,
   };
 }
@@ -988,7 +999,8 @@ export function evaluateGates({ beads, prs, plans, now, mode, lane }: GatesInput
     add({ check: 'nothing-to-build', verdict: 'fail', reading });
   }
   else {
-    const reading = `selected ${selection.root}${inLane} (P${selection.priority}, ready ${selection.at} by ${selection.source})${unlabelled}${census}`;
+    const rank = selection.rank === null ? '' : `, rank ${selection.rank}`;
+    const reading = `selected ${selection.root}${inLane} (P${selection.priority}${rank}, ready ${selection.at} by ${selection.source})${unlabelled}${census}`;
     add({ check: 'nothing-to-build', verdict: 'pass', reading });
   }
 
