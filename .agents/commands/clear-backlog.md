@@ -2,7 +2,8 @@
 
 Easy-win-first backlog sweep. Surveys open beads, triages them into tiers,
 preflights the candidates to drop stale/blocked work, and ships the **Tier A
-easy wins** autonomously — one branch/PR per bead — regardless of priority.
+easy wins** autonomously — one branch/PR per bead — regardless of priority
+(a scheduled run orders each tier first; see Phase 3).
 Reports what shipped and surfaces the beads that need a human decision.
 
 Use it to drain the long tail of small, well-scoped chores quickly.
@@ -26,12 +27,13 @@ under `--scheduled`, the fix tier ships approved fix-route roots (Phase 1).
 - `--confirm` — present the Tier A/B/medium/C triage and ask which batch to run before
   dispatching anything (human-in-loop mode).
 - `--triage-only` / `--dry-run` — run the settle step (Phase 0b), produce the
-  tiered triage report, and stop. No changes beyond what settle makes.
+  tiered triage report, and stop. No changes beyond what settle makes. With
+  `--scheduled` it is the **scheduled dry read** (see "Scheduled mode").
 - `--include-b` — after Tier A completes, also run Tier B (small + one
   decision). Implies the same per-bead dispatch flow, with the advisor gate:
   each Tier-B bead's decision is made by the advisor agent, the PR title
   carries a `[Tier B]` prefix, and at most **3 Tier-B PRs** ship per run.
-- `--scheduled` — unattended weekly mode. Implies `--include-b`; asks no
+- `--scheduled` — unattended mode, run several times a week. Implies `--include-b`; asks no
   questions and never waits on a human (anything that would have been a
   confirmation or a "needs your decision" prompt goes into the report
   instead); runs the **queue gate** before dispatching anything, ships the
@@ -317,11 +319,20 @@ these differences:
    implementer on Sonnet with its fix-tier variant, whose scope paragraph points
    at the root's `# Implementation Context`.
 2. **PR convention.** No title prefix. The choices already recorded on the bead
-   go under `## Decision made on your behalf`, as the fix-tier variant describes.
+   go under `## Decision made on your behalf`, as the implementer's *Scheduled
+   run: choices* bullet describes.
 3. **Hard cap: 3 fix-route PRs per run.** Beads beyond the cap are not
    dispatched; list them in the report as *deferred (fix-route cap)*.
 
 Then run Tier A.
+
+**Order within a tier (`--scheduled` only).** In Tier A, Tier B and medium,
+before the tier's cap is applied, beads of type `bug` (`issue_type` in the JSON)
+come first, by priority (0 is highest), then by age (`created_at`, oldest
+first); then every other bead in the same order. Dispatch in that order. The fix
+tier keeps its query's order.
+
+Docs-only and test-only beads keep ordinary Tier-A places, in this order.
 
 Dispatch one **lightweight implementer** subagent per surviving Tier A bead,
 on Sonnet (Agent tool `model: "sonnet"`; see "Model rule" below).
@@ -366,7 +377,8 @@ passed, repeat Phase 2 + Phase 3 for the Tier B set, with three additions:
 2. **`[Tier B]` PR convention.** The PR title carries a `[Tier B]` prefix, and
    the PR description includes the advisor's rationale **verbatim** under a
    `## Decision made on your behalf` heading, so the reviewer can re-derive
-   the call at merge time.
+   the call at merge time. Under `--scheduled`, check the rationale first as
+   "Public text" says; that is the one exception to copying it verbatim.
 3. **Hard cap: 3 Tier-B PRs per run.** Tier-B beads beyond the cap are not
    dispatched; list them in the report as *deferred (Tier-B cap)* with their
    advisor verdicts if already obtained, so a future run or a human can pick
@@ -380,7 +392,8 @@ the medium set, one PR per leaf, with the Tier-B additions applied:
    Sonnet) executes it without re-opening it.
 2. **`[Medium]` PR convention.** The PR title carries a `[Medium]` prefix and
    the description includes the advisor's rationale **verbatim** under a
-   `## Decision made on your behalf` heading, parallel to Tier B.
+   `## Decision made on your behalf` heading, parallel to Tier B and with the
+   same "Public text" check.
 3. **Hard cap: 2 medium PRs per run.** Qualifying leaves beyond the cap are not
    dispatched; list them in the report as *deferred (medium cap)*.
 
@@ -469,6 +482,53 @@ Contract:
 - The orchestrator applies the decision (bakes it into the implementer's
   scope, or re-tiers the bead) and carries the rationale into the `[Tier B]`
   or `[Medium]` PR. It does not edit, soften, or summarize the advisor's rationale.
+  The one exception is a scheduled run's "Public text" check, which replaces a
+  rationale whole or leaves it out, and never rewords it.
+- **In a scheduled run**, the advisor's prompt says so and carries the
+  public-text rule below, pasted whole. The advisor writes the rationale to meet
+  it, and returns anything it had to leave out separately, marked for the local
+  report only.
+
+## Public text (`--scheduled` only)
+
+What a scheduled run publishes is public before anyone has read it. This is the
+one statement of the rule; it follows the reasoning of
+[DEC-016](../../docs/decisions/dec-016-health-report-disclosure-boundary.md).
+Paste the block whole into every implementer and advisor prompt of a scheduled
+run: a subagent sees only its prompt, so a pointer to this section does not
+reach it.
+
+> **Public-text rule (this is a scheduled run).** It covers branch names, commit
+> messages, everything the diff adds (code comments, test names, docs), PR
+> titles, bodies and comments, and everything copied into them: recorded choices
+> and advisor rationale, rejected alternatives included.
+>
+> - No bead id, no office name, and no reference from outside the repo.
+> - Nothing about a security fault this PR does not itself fix: not the fault,
+>   where it is, whether it can be reached, or that it has no mitigation.
+> - A bead labelled `security` or `cve-watch`, or any watch or escalation bead,
+>   carries no recorded choices and no advisor rationale in its PR.
+> - When unsure, leave it out. Do not say in public that something was left out,
+>   except by the fixed line `Rationale withheld; see the run report`. Report
+>   each omission back to the orchestrator.
+
+Before dispatching a Tier-B or medium implementer, the orchestrator checks the
+advisor's rationale against the rule. The first of these that applies decides:
+
+1. the bead is a security, watch or escalation bead: pass no rationale and no
+   withheld line, and tell the implementer to leave the section out;
+2. the rationale breaks the rule: pass `Rationale withheld; see the run report`
+   in place of the whole rationale;
+3. otherwise: pass the rationale to the implementer verbatim.
+
+The advisor's decision and the scope paragraph written for any implementer get
+the same check: take out what the rule forbids before they go into the prompt.
+When a rationale is withheld or dropped (1 or 2), give the implementer only what
+to do, not why, and tell it not to explain the choice anywhere in the PR.
+
+The implementer never receives a rationale that failed the check. The full
+rationale, and every omission the orchestrator makes or a subagent reports, is
+recorded only in the local report.
 
 ## Run-level stop rule (all modes)
 
@@ -500,13 +560,28 @@ them):
 
 ## Scheduled mode (`--scheduled`)
 
-Unattended weekly run. Everything above applies, plus:
+Unattended run, several times a week. Everything above applies, plus:
 
 **Queue gate — before any dispatch.** Using `gh pr list`, count open non-draft
 PRs that are passing CI and have no unresolved change request. The gate fails at
 **10 or more**, or when the **oldest** such PR is **older than 7 days**. This
 sweep also stands down at **9 or more**, its own sweep stop (below). To stand
 down, dispatch nothing and write a short report recording the gate reading.
+
+**Scheduled dry read (`--scheduled --triage-only`).** Shows what a scheduled run
+would do, in the order it would do it. It differs from a scheduled run as follows:
+
+- it prints the queue-gate reading and the start count, then goes on whatever
+  they say; neither the gate nor the sweep stop ends it;
+- it prints the fix tier, Tier A, Tier B and medium, each in its scheduled order
+  (Phase 3), with each bead's type and priority;
+- it dispatches nothing and consults no advisor: a call that would go to the
+  advisor is printed as such;
+- it writes no report file, and writes to no bead outside Phase 0b: no label, no
+  note, no status change.
+
+Phase 0b still runs, as in every mode, so the dry read can close or reopen
+beads whose pull requests have merged or closed.
 
 **Sweep stop — before every dispatch.** The sweep stops at **9** open PRs,
 counting its own. The running count, across every tier, is:
@@ -572,8 +647,11 @@ incrementally so a run cut off mid-sweep still leaves a record of what it did:
      leaves the bead undispatched, and a **waiting** line for a blocked fix root;
    - a **deferred (sweep stop)** line, with the bead's tier, when the sweep stop
      leaves it undispatched;
+   - on every **deferred** line above, the bead's type and priority;
    - each **Tier-B** or **medium decision**, with the advisor's rationale, when the advisor
-     returns;
+     returns, in full even if the pull request withholds it;
+   - a **withheld** line naming the bead, what was left out of its public text
+     and why, when the orchestrator withholds it or a subagent reports it;
    - a **shipped** line (PR number and a one-line what) when the implementer
      reports its PR, or a needs-decision line if it refused on a blocker.
 
@@ -609,16 +687,9 @@ Dispatch a **general-purpose** subagent per bead on Sonnet
     missing. These replace the triggers in the "Refuse-and-report on blockers"
     bullet below; what to do on a refusal is unchanged. Size or an excluded
     surface alone is not a reason to refuse.
-  - If the notes hold `## Decisions made for you` blocks, carry their choices,
-    with the alternatives, in the PR body under `## Decision made on your
-    behalf`. Leave out refusals, `none`, and answers a later block changed; omit
-    the section if nothing is left. A bead labelled `security`, or a watch or
-    escalation bead, carries no choices at all.
-  - Keep private text out of the branch name, commits, PR title and the whole PR
-    body: no bead ids, office names or references from outside the repo, and
-    nothing about a security fault this PR does not fix. When unsure, leave it
-    out.
-  - Write the PR body to a file and pass it with `--body-file`, never inline.
+- **Say whether the run is scheduled.** If it is, paste in the whole public-text
+  rule (see "Public text") and the *Scheduled run: choices* bullet below. Leave
+  both out of a manual run's prompt.
 - **Load skills before editing/committing**: `git-workflow` (NO bead IDs in
   branch/commit/PR; conventional commits; no invented scope) and
   `standards-routing` (find and follow the relevant project standards). Follow
@@ -642,6 +713,21 @@ Dispatch a **general-purpose** subagent per bead on Sonnet
   lint + targeted tests passed.** Do not close the bead: Phase 0b of a later
   run closes it once the pull request merges. Candidate selection reads only
   `--status=open`, so an in-progress bead is not picked up again.
+  - **Scheduled run: choices.** Whatever the bead's tier, if its notes hold
+    `## Decisions made for you` blocks (the heading may carry a suffix such as
+    `(revision 2)`), read every block in order and carry their lines, with their
+    alternatives, in the PR body under `## Decision made on your behalf`. A bead
+    labelled `security` or `cve-watch`, or any watch or escalation bead, carries
+    none: the public-text rule bars it. Leave out refusals, stops
+    (`**A:** stopped — …` records a halt, not a choice), `none`, and answers a
+    later block changed. The lines were
+    written for the maintainer, so apply the public-text rule to each: remove
+    what it forbids, and leave the line out if it makes no sense without that.
+    If the prompt also gives an advisor's rationale or the fixed withheld line,
+    copy it verbatim under the same heading, ahead of these lines; never open a
+    second heading. Omit the section if nothing is left. Write the PR body to a
+    file and, in the `gh pr edit` call above and any other `gh pr` call that
+    takes a body, use `--body-file <file>` in place of `--body`.
 - **Refuse-and-report on blockers.** If the bead turns out NOT to be a small
   leaf chore (real ripples, ambiguous scope, premise doesn't match current
   code, a needed dependency is missing), STOP: leave the bead open with no PR
@@ -656,7 +742,8 @@ Dispatch a **general-purpose** subagent per bead on Sonnet
   `@media`-only vs `[data-theme]` token-pattern drift, and recommend a visual QA
   pass in both themes before merge. If you find, after the PR is open, that it
   overlaps planned work, leave the PR ready (never `gh pr ready --undo`, never
-  a draft) and report the matching bead.
+  a draft) and report the matching bead. In a scheduled run, also list what the
+  public-text rule made you leave out, and why, or say nothing was.
 
 ## Operational gotchas (verified)
 
@@ -706,3 +793,8 @@ This command has no automated tests. To sanity-check after an edit:
    with children, closed roots and child beads are not printed; blocked and
    in-progress roots are printed but not dispatched; and no more than 3 would
    ship.
+9. `/clear-backlog --scheduled --triage-only` — confirm it prints the queue-gate
+   reading and then the tiers whatever that reading is, lists every Tier-A bug
+   ahead of every other Tier-A bead (Tier B and medium likewise), dispatches
+   nothing, consults no advisor and writes no report file. It cannot show a
+   withheld rationale or a cap deferral: check those in the next run reports.
