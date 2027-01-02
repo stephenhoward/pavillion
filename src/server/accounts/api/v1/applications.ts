@@ -36,7 +36,6 @@ export default class AccountApplicationRouteHandlers {
       '/applications',
       limitApplicationByIp,
       limitApplicationByEmail,
-      ...ExpressHelper.noUserOnly,
       validateStringFields(['email']),
       this.applyToRegister.bind(this),
     );

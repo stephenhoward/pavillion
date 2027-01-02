@@ -119,7 +119,7 @@ const HIGH_ABUSE_RISK_ROUTES: { method: string; path: string }[] = [
   // Application-gated signup path — IP + email limiters.
   { method: 'POST', path: '/api/v1/applications' },
   { method: 'POST', path: '/api/v1/applications/confirm/:token' },
-  // Calendar-editor invitation acceptance (noUserOnly) — IP limiter.
+  // Calendar-editor invitation acceptance — IP limiter.
   { method: 'POST', path: '/api/v1/invitations/:code' },
   // Invitation check returns the invited email (address-harvesting surface) — IP limiter.
   { method: 'GET', path: '/api/v1/invitations/:code' },

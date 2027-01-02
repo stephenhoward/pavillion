@@ -20,7 +20,7 @@ const VALID_PASSWORD = 'password123';
 const mountAcceptInvite = async (
   acceptInvitation: ReturnType<typeof vi.fn>,
   checkInviteToken: ReturnType<typeof vi.fn> = vi.fn().mockResolvedValue({ valid: true, email: INVITED_EMAIL }),
-  options: { query?: Record<string, string>; attachTo?: HTMLElement } = {},
+  options: { query?: Record<string, string>; attachTo?: HTMLElement; session?: { email: string | null } } = {},
 ) => {
   const router: Router = createRouter({
     history: createMemoryHistory(),
@@ -29,9 +29,14 @@ const mountAcceptInvite = async (
   await router.push({ path: '/invitation', query: options.query ?? { code: 'invite-code' } });
   await router.isReady();
 
+  const session = options.session ?? { email: null };
   const authn = {
     check_invite_token: checkInviteToken,
     accept_invitation: acceptInvitation,
+    userEmail: vi.fn(() => session.email),
+    logout: vi.fn(() => {
+      session.email = null;
+    }),
   };
 
   const wrapper = mountComponent(AcceptInvite, router, { provide: { authn }, ...(options.attachTo ? { attachTo: options.attachTo } : {}) } as any);
@@ -179,6 +184,55 @@ describe('accept_invite.vue', () => {
     await submitValidPassword(wrapper);
 
     expect(wrapper.find('#accept-invite-error').text()).toContain(enRegistration.accept_invite.rate_limited);
+  });
+
+  describe('when someone is already signed in', () => {
+    const SIGNED_IN_EMAIL = "o'brien@example.com";
+    const copy = enRegistration.accept_invite;
+
+    it('names the account and offers sign out in place of the form', async () => {
+      const acceptInvitation = vi.fn();
+      const { wrapper } = await mountAcceptInvite(acceptInvitation, undefined, { session: { email: SIGNED_IN_EMAIL } });
+
+      expect(wrapper.text()).toContain(SIGNED_IN_EMAIL);
+      expect(wrapper.find('button').text()).toBe(copy.sign_out_button);
+      expect(wrapper.find('form').exists()).toBe(false);
+      expect(acceptInvitation).not.toHaveBeenCalled();
+    });
+
+    it('signs out, keeps the code and shows the form for the same invitation', async () => {
+      const host = document.createElement('div');
+      document.body.appendChild(host);
+      const acceptInvitation = vi.fn().mockResolvedValue({ signedIn: true });
+      const { wrapper, router, authn } = await mountAcceptInvite(
+        acceptInvitation, undefined, { session: { email: SIGNED_IN_EMAIL }, attachTo: host },
+      );
+
+      await wrapper.find('button').trigger('click');
+      await flushPromises();
+
+      expect(authn.logout).toHaveBeenCalledTimes(1);
+      expect(router.currentRoute.value.query.code).toBe('invite-code');
+      expect(document.activeElement).toBe(wrapper.find('h3').element);
+
+      await submitValidPassword(wrapper);
+
+      expect(acceptInvitation).toHaveBeenCalledWith('invite-code', VALID_PASSWORD, INVITED_EMAIL);
+      wrapper.unmount();
+      host.remove();
+    });
+
+    it('does not accept when a sign-in happened elsewhere after the form was shown', async () => {
+      const session: { email: string | null } = { email: null };
+      const acceptInvitation = vi.fn();
+      const { wrapper } = await mountAcceptInvite(acceptInvitation, undefined, { session });
+
+      session.email = SIGNED_IN_EMAIL;
+      await submitValidPassword(wrapper);
+
+      expect(acceptInvitation).not.toHaveBeenCalled();
+      expect(wrapper.text()).toContain(SIGNED_IN_EMAIL);
+    });
   });
 
   describe('invitation check', () => {

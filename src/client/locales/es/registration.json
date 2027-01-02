@@ -62,6 +62,9 @@
     "rate_limited": "Se han recibido demasiadas solicitudes desde tu red. Espera unos minutos e intenta de nuevo.",
     "check_failed_title": "No pudimos comprobar tu invitación",
     "check_failed": "No se pudo comprobar la invitación. Puede ser un problema de conexión. Intenta de nuevo con el mismo enlace.",
-    "try_again": "Intentar de nuevo"
+    "try_again": "Intentar de nuevo",
+    "signed_in_title": "Cierra sesión para aceptar esta invitación",
+    "signed_in_explanation": "Has iniciado sesión como {{email}}. Cierra sesión primero para crear la cuenta de esta invitación.",
+    "sign_out_button": "Cerrar sesión"
   }
 }

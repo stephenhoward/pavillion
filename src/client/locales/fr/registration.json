@@ -62,6 +62,9 @@
     "rate_limited": "Trop de demandes proviennent de votre réseau. Patientez quelques minutes, puis réessayez.",
     "check_failed_title": "Impossible de vérifier votre invitation",
     "check_failed": "L'invitation n'a pas pu être vérifiée. Il s'agit peut-être d'un problème de connexion. Réessayez avec le même lien.",
-    "try_again": "Réessayer"
+    "try_again": "Réessayer",
+    "signed_in_title": "Déconnectez-vous pour accepter cette invitation",
+    "signed_in_explanation": "Vous êtes connecté en tant que {{email}}. Déconnectez-vous d'abord pour créer le compte lié à cette invitation.",
+    "sign_out_button": "Se déconnecter"
   }
 }
