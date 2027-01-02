@@ -654,7 +654,7 @@ form {
     justify-content: flex-end;
 
     @media (max-width: 599px) {
-      flex-direction: column-reverse;
+      flex-direction: column;
 
       button {
         width: 100%;
