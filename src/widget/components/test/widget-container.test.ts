@@ -15,6 +15,7 @@ import { createRouter, createMemoryHistory, Router } from 'vue-router';
 import { createPinia, setActivePinia } from 'pinia';
 import I18NextVue from 'i18next-vue';
 import i18next from 'i18next';
+import { Settings } from 'luxon';
 
 import WidgetContainer from '../widget-container.vue';
 import CalendarService from '@/site/service/calendar';
@@ -56,6 +57,13 @@ async function mountContainerAt(path: string): Promise<{ wrapper: VueWrapper; ro
   return { wrapper, router };
 }
 
+/** LIST_PATH's November days in Los Angeles, whose clocks go back on the first. */
+function expectListPathRange(url: string): void {
+  const params = new URL(url, 'http://localhost').searchParams;
+  expect(params.get('startDate')).toBe('2026-11-01T00:00:00.000-07:00');
+  expect(params.get('endDate')).toBe('2026-11-30T23:59:59.999-08:00');
+}
+
 function eventRequestUrls(): string[] {
   return vi.mocked(ModelService.listModels).mock.calls
     .map((call) => String(call[0]))
@@ -76,8 +84,11 @@ beforeAll(async () => {
 
 describe('widget-container mount ordering', () => {
   let wrapper: VueWrapper | null = null;
+  let savedDefaultZone: typeof Settings.defaultZone;
 
   beforeEach(() => {
+    savedDefaultZone = Settings.defaultZone;
+    Settings.defaultZone = 'America/Los_Angeles';
     setActivePinia(createPinia());
     useWidgetStore().configuredView = 'list';
     vi.mocked(CalendarService.prototype.getCalendarByUrlName)
@@ -88,6 +99,7 @@ describe('widget-container mount ordering', () => {
   afterEach(() => {
     wrapper?.unmount();
     wrapper = null;
+    Settings.defaultZone = savedDefaultZone;
     vi.clearAllMocks();
   });
 
@@ -118,8 +130,7 @@ describe('widget-container mount ordering', () => {
     const urls = eventRequestUrls();
     expect(urls.length).toBeGreaterThan(0);
     for (const url of urls) {
-      expect(url).toContain('startDate=2026-11-01');
-      expect(url).toContain('endDate=2026-11-30');
+      expectListPathRange(url);
     }
   });
 
@@ -129,8 +140,7 @@ describe('widget-container mount ordering', () => {
 
     const urls = categoryRequestUrls();
     expect(urls).toHaveLength(1);
-    expect(urls[0]).toContain('startDate=2026-11-01');
-    expect(urls[0]).toContain('endDate=2026-11-30');
+    expectListPathRange(urls[0]);
   });
 });
 

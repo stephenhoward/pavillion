@@ -1,13 +1,12 @@
 import { expect, describe, it, beforeEach, afterEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
-import { DateTime } from 'luxon';
+import { DateTime, Settings } from 'luxon';
 import { usePublicCalendarStore } from '@/site/stores/publicCalendarStore';
 import CalendarEventInstance from '@/common/model/event_instance';
 import { EventCategory } from '@/common/model/event_category';
 import { CalendarEvent } from '@/common/model/events';
 import { Calendar } from '@/common/model/calendar';
 import { Media } from '@/common/model/media';
-import { getDefaultDateRange, LONGEST_DEFAULT_DATE_RANGE_MONTHS } from '@/common/utils/datePresets';
 import ModelService from '@/client/service/models';
 import CalendarService from '@/site/service/calendar';
 
@@ -21,13 +20,17 @@ vi.mock('@/client/service/models', () => ({
 
 describe('publicCalendarStore - Search and Date Filter Extensions', () => {
   let store: ReturnType<typeof usePublicCalendarStore>;
+  let savedDefaultZone: typeof Settings.defaultZone;
 
   beforeEach(() => {
+    savedDefaultZone = Settings.defaultZone;
+    Settings.defaultZone = 'Europe/Berlin';
     setActivePinia(createPinia());
     store = usePublicCalendarStore();
   });
 
   afterEach(() => {
+    Settings.defaultZone = savedDefaultZone;
     vi.clearAllMocks();
   });
 
@@ -579,13 +582,23 @@ describe('publicCalendarStore - Search and Date Filter Extensions', () => {
 
       const url = vi.mocked(ModelService.listModels).mock.calls[0][0] as string;
       const params = new URL(url, 'http://localhost').searchParams;
-      const defaultEnd = getDefaultDateRange('2weeks').endDate;
-      expect(params.get('startDate')).toBe(DateTime.fromISO(defaultEnd).plus({ days: 1 }).toISODate());
-      expect(params.get('endDate')).toBe(
-        DateTime.now().startOf('day').plus({ months: LONGEST_DEFAULT_DATE_RANGE_MONTHS }).toISODate(),
-      );
+      expect(params.get('startDate')).toBe('2026-11-25T00:00:00.000+01:00');
+      expect(params.get('endDate')).toBe('2027-11-10T23:59:59.999+01:00');
       expect(params.has('search')).toBe(false);
       expect(params.has('categories')).toBe(false);
+    });
+
+    it('starts one millisecond after the default range ends', async () => {
+      vi.mocked(ModelService.listModels).mockResolvedValue({ items: [] } as any);
+
+      await store.loadEvents('test-calendar');
+      await store.loadNextEventDate();
+
+      const [events, nextEvent] = vi.mocked(ModelService.listModels).mock.calls
+        .map(([url]) => new URL(url as string, 'http://localhost').searchParams);
+      const defaultRangeEnd = DateTime.fromISO(events.get('endDate')!).toMillis();
+      const searchStart = DateTime.fromISO(nextEvent.get('startDate')!).toMillis();
+      expect(searchStart - defaultRangeEnd).toBe(1);
     });
 
     it('takes the earliest instance date and leaves allEvents alone', async () => {
@@ -791,7 +804,7 @@ describe('publicCalendarStore - Search and Date Filter Extensions', () => {
       );
     });
 
-    it('appends startDate and endDate query params when provided', async () => {
+    it('sends the first and last instants of the days, percent-encoded', async () => {
       const ModelService = await import('@/client/service/models');
       (ModelService.default.listModels as any).mockResolvedValue({ items: [] });
 
@@ -801,8 +814,24 @@ describe('publicCalendarStore - Search and Date Filter Extensions', () => {
       });
 
       expect(ModelService.default.listModels).toHaveBeenCalledWith(
-        '/api/public/v1/calendar/test-calendar/categories?startDate=2025-11-15&endDate=2025-11-21',
+        '/api/public/v1/calendar/test-calendar/categories'
+        + '?startDate=2025-11-15T00%3A00%3A00.000%2B01%3A00&endDate=2025-11-21T23%3A59%3A59.999%2B01%3A00',
       );
+    });
+
+    it('sends the same bounds as the events request for the same range', async () => {
+      const ModelService = await import('@/client/service/models');
+      (ModelService.default.listModels as any).mockResolvedValue({ items: [] });
+      const range = { startDate: '2026-03-29', endDate: '2026-03-29' };
+
+      await store.loadEvents('test-calendar', range);
+      await store.loadCategories('test-calendar', range);
+
+      const query = '?startDate=2026-03-29T00%3A00%3A00.000%2B01%3A00&endDate=2026-03-29T23%3A59%3A59.999%2B02%3A00';
+      expect((ModelService.default.listModels as any).mock.calls).toEqual([
+        [`/api/public/v1/calendar/test-calendar/events${query}`],
+        [`/api/public/v1/calendar/test-calendar/categories${query}`],
+      ]);
     });
 
     it('appends search query param when provided (>= 3 chars)', async () => {
@@ -838,10 +867,13 @@ describe('publicCalendarStore - Search and Date Filter Extensions', () => {
       });
 
       const callArg = (ModelService.default.listModels as any).mock.calls[0][0] as string;
-      expect(callArg).toContain('/api/public/v1/calendar/test-calendar/categories?');
-      expect(callArg).toContain('search=yoga+class');
-      expect(callArg).toContain('startDate=2025-11-15');
-      expect(callArg).toContain('endDate=2025-11-21');
+      const url = new URL(callArg, 'http://localhost');
+      expect(url.pathname).toBe('/api/public/v1/calendar/test-calendar/categories');
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        search: 'yoga class',
+        startDate: '2025-11-15T00:00:00.000+01:00',
+        endDate: '2025-11-21T23:59:59.999+01:00',
+      });
     });
 
     it('sets hasLoadedCategories to true after a successful fetch', async () => {

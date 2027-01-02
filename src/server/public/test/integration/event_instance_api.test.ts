@@ -1,7 +1,7 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
 import request from 'supertest';
 import { EventEmitter } from 'events';
-import { DateTime } from 'luxon';
+import { DateTime, Settings } from 'luxon';
 import { v4 as uuidv4 } from 'uuid';
 
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
@@ -10,6 +10,8 @@ import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
 import { formatInstanceSlug } from '@/common/utils/instance-slug';
 import { EventContentEntity, EventEntity, EventScheduleEntity } from '@/server/calendar/entity/event';
+import { EventCategoryAssignmentEntity } from '@/server/calendar/entity/event_category_assignment';
+import { EventCategoryEntity } from '@/server/calendar/entity/event_category';
 import { EventInstanceEntity } from '@/server/calendar/entity/event_instance';
 
 /**
@@ -873,6 +875,101 @@ describe('GET /api/public/v1/events/:eventId/instances/:startTime', () => {
 
       expect(response.status).toBe(404);
       expect(await EventInstanceEntity.findOne({ where })).toBeNull();
+    });
+  });
+
+  describe('date range bounds on the events and categories listings', () => {
+    const EVENTS = '/api/public/v1/calendar/instancecal/events';
+    const CATEGORIES = '/api/public/v1/calendar/instancecal/categories';
+    let categoryId: string;
+
+    async function createEventAt(startIso: string, name: string): Promise<void> {
+      const endIso = DateTime.fromISO(startIso).plus({ hours: 1 }).toUTC().toISO()!;
+      const eventId = await createOneShotEvent(startIso, endIso, name);
+      await EventCategoryAssignmentEntity.create({ id: uuidv4(), event_id: eventId, category_id: categoryId });
+    }
+
+    /** Names, starting with `prefix`, of the events listed for the range. */
+    async function listedNames(prefix: string, range: Record<string, string>): Promise<string[]> {
+      const response = await request(env.app).get(EVENTS).query(range);
+      expect(response.status).toBe(200);
+      return response.body
+        .map((i: any) => i.event.content.en.name)
+        .filter((name: string) => name.startsWith(prefix));
+    }
+
+    async function categoryCount(range: Record<string, string>): Promise<number> {
+      const response = await request(env.app).get(CATEGORIES).query(range);
+      expect(response.status).toBe(200);
+      return response.body.find((c: any) => c.id === categoryId).eventCount;
+    }
+
+    beforeAll(async () => {
+      // Written directly: the category routes open a transaction, which on
+      // SQLite's single connection races the one handleEventCreated opens.
+      categoryId = uuidv4();
+      await EventCategoryEntity.create({ id: categoryId, calendar_id: calendarId });
+
+      // Around January 8 in Los Angeles (UTC-8).
+      await createEventAt('2023-01-08T07:30:00Z', 'LA day before, 11:30 PM');
+      await createEventAt('2023-01-08T08:00:00Z', 'LA first instant');
+      await createEventAt('2023-01-09T07:30:00Z', 'LA 11:30 PM');
+      await createEventAt('2023-01-09T08:00:00Z', 'LA next day, first instant');
+
+      // Around February 10 in UTC.
+      await createEventAt('2023-02-09T23:59:00Z', 'UTC day before, last minute');
+      await createEventAt('2023-02-10T00:00:00Z', 'UTC first instant');
+      await createEventAt('2023-02-10T23:59:00Z', 'UTC last minute');
+      await createEventAt('2023-02-11T00:00:00Z', 'UTC next day, first instant');
+    });
+
+    it('covers exactly the day whose instants are sent, with matching category counts', async () => {
+      const range = { startDate: '2023-01-08T00:00:00.000-08:00', endDate: '2023-01-08T23:59:59.999-08:00' };
+
+      expect(await listedNames('', range)).toEqual(['LA first instant', 'LA 11:30 PM']);
+      expect(await categoryCount(range)).toBe(2);
+    });
+
+    it('filters from a start instant sent alone', async () => {
+      expect(await listedNames('LA', { startDate: '2023-01-09T00:00:00.000-08:00' }))
+        .toEqual(['LA next day, first instant']);
+    });
+
+    it('filters up to an end instant sent alone', async () => {
+      expect(await listedNames('LA', { endDate: '2023-01-08T23:59:59.999-08:00' }))
+        .toEqual(['LA day before, 11:30 PM', 'LA first instant', 'LA 11:30 PM']);
+    });
+
+    it('accepts an instant together with a plain date', async () => {
+      expect(await listedNames('', { startDate: '2023-01-08T00:00:00.000-08:00', endDate: '2023-01-08' }))
+        .toEqual(['LA first instant']);
+    });
+
+    it.each([EVENTS, CATEGORIES])('answers 400 on %s for a time with no offset', async (url) => {
+      const response = await request(env.app).get(url).query({ startDate: '2023-01-08T00:00:00.000' });
+
+      expect(response.status).toBe(400);
+      expect(response.body.errorName).toBe('ValidationError');
+    });
+
+    describe('when the process is not in UTC', () => {
+      let savedDefaultZone: typeof Settings.defaultZone;
+
+      beforeEach(() => {
+        savedDefaultZone = Settings.defaultZone;
+        Settings.defaultZone = 'America/Los_Angeles';
+      });
+
+      afterEach(() => {
+        Settings.defaultZone = savedDefaultZone;
+      });
+
+      it('reads plain dates as UTC days', async () => {
+        const range = { startDate: '2023-02-10', endDate: '2023-02-10' };
+
+        expect(await listedNames('', range)).toEqual(['UTC first instant', 'UTC last minute']);
+        expect(await categoryCount(range)).toBe(2);
+      });
     });
   });
 });

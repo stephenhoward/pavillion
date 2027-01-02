@@ -1,6 +1,13 @@
-import { describe, it, expect } from 'vitest';
-import { DateTime } from 'luxon';
-import { getThisWeek, getNextWeek, getDefaultDateRange, LONGEST_DEFAULT_DATE_RANGE_MONTHS } from '@/common/utils/datePresets';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { DateTime, Settings } from 'luxon';
+import {
+  dayEndInstant,
+  dayStartInstant,
+  getThisWeek,
+  getNextWeek,
+  getDefaultDateRange,
+  LONGEST_DEFAULT_DATE_RANGE_MONTHS,
+} from '@/common/utils/datePresets';
 
 describe('Date Preset Utilities', () => {
   describe('getThisWeek', () => {
@@ -225,6 +232,65 @@ describe('Date Preset Utilities', () => {
   describe('LONGEST_DEFAULT_DATE_RANGE_MONTHS', () => {
     it('is the month span of the longest default range option', () => {
       expect(LONGEST_DEFAULT_DATE_RANGE_MONTHS).toBe(12);
+    });
+  });
+
+  describe('dayStartInstant and dayEndInstant', () => {
+    let savedDefaultZone: typeof Settings.defaultZone;
+
+    beforeEach(() => {
+      savedDefaultZone = Settings.defaultZone;
+    });
+
+    afterEach(() => {
+      Settings.defaultZone = savedDefaultZone;
+    });
+
+    it.each([
+      {
+        name: 'clocks go forward',
+        zone: 'America/Los_Angeles',
+        date: '2026-03-08',
+        nextDate: '2026-03-09',
+        start: '2026-03-08T00:00:00.000-08:00',
+        end: '2026-03-08T23:59:59.999-07:00',
+      },
+      {
+        name: 'clocks go back',
+        zone: 'Europe/Berlin',
+        date: '2026-10-25',
+        nextDate: '2026-10-26',
+        start: '2026-10-25T00:00:00.000+02:00',
+        end: '2026-10-25T23:59:59.999+01:00',
+      },
+      {
+        name: 'midnight is skipped',
+        zone: 'America/Santiago',
+        date: '2026-09-06',
+        nextDate: '2026-09-07',
+        start: '2026-09-06T01:00:00.000-03:00',
+        end: '2026-09-06T23:59:59.999-03:00',
+      },
+      {
+        name: 'midnight comes twice',
+        zone: 'Atlantic/Azores',
+        date: '2026-10-25',
+        nextDate: '2026-10-26',
+        start: '2026-10-25T00:00:00.000+00:00',
+        end: '2026-10-25T23:59:59.999-01:00',
+      },
+    ])('covers the whole day when $name ($zone)', ({ zone, date, nextDate, start, end }) => {
+      Settings.defaultZone = zone;
+
+      expect(dayStartInstant(date)).toBe(start);
+      expect(dayEndInstant(date)).toBe(end);
+      expect(DateTime.fromISO(end).plus({ milliseconds: 1 }).toMillis())
+        .toBe(DateTime.fromISO(dayStartInstant(nextDate)).toMillis());
+    });
+
+    it('returns an unreadable date unchanged', () => {
+      expect(dayStartInstant('not-a-date')).toBe('not-a-date');
+      expect(dayEndInstant('2026-02-30')).toBe('2026-02-30');
     });
   });
 });
