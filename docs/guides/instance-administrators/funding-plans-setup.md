@@ -10,7 +10,7 @@ Pavillion supports voluntary funding plans — recurring contributions from the 
 
 ## Find embedded calendars without cover
 
-On the admin **Calendars** page, **Embedded without cover** lists the calendars that have a website set for embedding but no cover that allows it. The number beside it is how many there are on your instance. A later release will show visitors to those websites a notice in place of the calendar's events, and this list lets you act first.
+On the admin **Calendars** page, **Embedded without cover** lists the calendars that have a website set for embedding but no cover that allows it. The number beside it is how many there are on your instance. Where one of these calendars is embedded, visitors see a short notice in place of the calendar's events, with a link to its public page.
 
 For each calendar listed, do one of two things:
 

@@ -38,7 +38,7 @@ Your domain is saved when you click <Btn>Update</Btn>. It can take up to a minut
 
 Once a domain is saved, the box shows it in gray until you type a new one. Changing the domain replaces the old one. The site you used to allow stops showing your calendar as soon as the change takes effect — worth remembering if you're moving your website to a new address and the old one is still live. There's no button to clear the domain altogether; to take your calendar off a site, remove the embed code from that site.
 
-On instances that ask calendars to be [covered by a funding plan](funding.md) for embedding, the Allowed Domain section will ask for a funding plan before it saves a domain. Only the calendar's owner can start one; an editor sees a note saying the owner can enable embedding instead.
+On instances that ask calendars to be [covered by a funding plan](funding.md) for embedding, the Allowed Domain section will ask for a funding plan before it saves a domain. Only the calendar's owner can start one; an editor sees a note saying the owner can enable embedding instead. If your calendar isn't covered, or its coverage ends later, visitors to your website see a short notice in place of your events, with a link to your [public calendar page](public-url.md). The public page itself doesn't change.
 
 ### Things that trip people up
 
