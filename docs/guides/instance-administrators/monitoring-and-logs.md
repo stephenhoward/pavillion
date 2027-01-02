@@ -360,7 +360,7 @@ The cleanup needs the app container to be running. With none running, the script
 
 **If you pin `PAVILLION_IMAGE_TAG` in `.env`:**
 
-- Pinned to a version, such as `v1.1.0`: `./bin/deploy.sh` redeploys that version, and after a healthy redeploy it still removes the application images no container uses, other than `previous`.
+- Pinned to a version, such as `0.12.0`: `./bin/deploy.sh` redeploys that version, and after a healthy redeploy it still removes the application images no container uses, other than `previous`.
 - Pinned to `previous`: the script stops before downloading an image and tells you to change the setting. It reads `PAVILLION_IMAGE_TAG` from your shell as well as from `.env`, so remove it from both (`unset PAVILLION_IMAGE_TAG` clears it in the shell), or set it to the version you want to run, then run the script again. [Rollback](./upgrading#rollback) explains the setting.
 
 **If the download fails for lack of space.** The script reports `docker compose pull failed` and points to this section. Only on a server that runs nothing but Pavillion, and only while every Pavillion container is up, you can make room for the download. First list the containers:

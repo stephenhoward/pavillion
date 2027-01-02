@@ -99,10 +99,11 @@ Check that containers are running:
 docker compose ps
 ```
 
-You should see four containers running:
+You should see five containers running:
 - `pavillion-app` - The application server
 - `pavillion-worker` - The background job processor
 - `pavillion-autoheal` - Container health monitor and auto-restarter
+- `pavillion-socket-proxy` - The only container with access to the Docker socket; `autoheal` works through it
 - `pavillion-db` - The PostgreSQL database
 
 Test the health endpoint:
@@ -182,7 +183,7 @@ docker compose --profile standalone up -d
 docker compose ps
 ```
 
-You should see four containers: `pavillion-app`, `pavillion-worker`, `pavillion-db`, and `pavillion-caddy`.
+You should see six containers: `pavillion-app`, `pavillion-worker`, `pavillion-db`, `pavillion-autoheal`, `pavillion-socket-proxy`, and `pavillion-caddy`.
 
 #### Per-Instance Caddy Snippets (`caddy-extras.d/`)
 
@@ -342,9 +343,11 @@ by default. If your provider caps concurrent connections below that, lower
 |--------|---------------|-------------|
 | `pavillion-db` | `/var/lib/postgresql/data` | PostgreSQL database files |
 | `pavillion-media` | `/app/storage/media` | Uploaded media files (if using local storage) |
+| `pavillion-backups` | `/backups` (worker) | Database backups; bound to the `BACKUP_HOST_DIR` folder on the host, `/opt/pavillion/backups` by default |
 | `./config/local.yaml` | `/app/config/local.yaml` | Instance configuration (bind mount) |
 | `pavillion-caddy-data` | `/data` | Caddy TLS certificates and state (standalone mode) |
 | `pavillion-caddy-config` | `/config` | Caddy runtime configuration (standalone mode) |
+| `pavillion-autoheal-proxy-sock` | `/run/proxy` | Socket shared by `socket-proxy` and `autoheal` |
 
 ## Health Monitoring & Auto-Recovery
 
