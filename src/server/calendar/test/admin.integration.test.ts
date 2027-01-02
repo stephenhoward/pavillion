@@ -370,6 +370,38 @@ describe('Admin Calendars API - GET /api/v1/admin/calendars', () => {
     });
   });
 
+  describe('sort value logging', () => {
+    it('logs the sort values the service accepted', async () => {
+      listStub.resolves({
+        items: [],
+        pagination: { currentPage: 1, totalPages: 0, totalCount: 0, limit: 20 },
+        embeddedWithoutCoverCount: 0,
+      });
+      logCalls.length = 0;
+
+      await request(buildAuthApp(buildAdmin()))
+        .get('/api/v1/admin/calendars')
+        .query({ sortBy: 'eventCount', sortDir: 'asc' });
+
+      expect(logCalls).toEqual([[
+        'info',
+        expect.objectContaining({ sortBy: 'eventCount', sortDir: 'asc' }),
+        'Admin calendars list request',
+      ]]);
+    });
+
+    it.each(['sortBy', 'sortDir'])('does not log a rejected %s value', async (param) => {
+      listStub.rejects(new ValidationError(`Invalid ${param} value`));
+      logCalls.length = 0;
+
+      await request(buildAuthApp(buildAdmin()))
+        .get('/api/v1/admin/calendars')
+        .query({ [param]: 'caller-supplied-text' });
+
+      expect(JSON.stringify(logCalls)).not.toContain('caller-supplied-text');
+    });
+  });
+
   describe('validation errors', () => {
     it('returns 400 when service rejects invalid sortBy', async () => {
       listStub.rejects(new ValidationError('Invalid sortBy value: must be one of created, lastActivity, eventCount'));

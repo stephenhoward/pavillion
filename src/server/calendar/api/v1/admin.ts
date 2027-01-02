@@ -48,11 +48,6 @@ export default class AdminCalendarRouteHandlers {
     const page = parseInt(req.query.page as string) || 1;
     const limit = parseInt(req.query.limit as string) || 20;
 
-    logger.info(
-      { hasSearch: !!search, hasOpenReports, embeddedWithoutCover, sortBy, sortDir, page, limit },
-      'Admin calendars list request',
-    );
-
     try {
       const filters: AdminCalendarListFilters = {
         search,
@@ -65,6 +60,13 @@ export default class AdminCalendarRouteHandlers {
       };
 
       const result = await this.service.listAllCalendarsForAdmin(filters);
+
+      // Logged after the service call, which rejects unknown sort values, so
+      // that caller-supplied text does not reach the log.
+      logger.info(
+        { hasSearch: !!search, hasOpenReports, embeddedWithoutCover, sortBy, sortDir, page, limit },
+        'Admin calendars list request',
+      );
 
       res.json(result);
     }
