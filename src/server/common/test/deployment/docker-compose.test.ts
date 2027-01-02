@@ -136,6 +136,13 @@ describe('Docker Compose Configuration', () => {
       expect(compose.services[service].security_opt).toContain('no-new-privileges:true');
     });
 
+    it('should pass the media S3 endpoint to the app service', () => {
+      const composePath = path.join(PROJECT_ROOT, 'docker-compose.yml');
+      const compose = parseYaml(fs.readFileSync(composePath, 'utf8'));
+
+      expect(compose.services.app.environment).toContain('S3_ENDPOINT=${S3_ENDPOINT:-}');
+    });
+
     it('should configure worker healthcheck targeting port 3001', () => {
       const composePath = path.join(PROJECT_ROOT, 'docker-compose.yml');
       const content = fs.readFileSync(composePath, 'utf8');
