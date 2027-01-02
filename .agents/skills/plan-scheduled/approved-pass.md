@@ -1,9 +1,30 @@
 # Approved pass
 
 Takes every root of `spec.ts select approved` (open roots carrying
-`spec:approved` or `spec:decomposing`) to `spec:ready`, in the printed order,
-with no cap. Labels and the state write are defined in labels-and-blocks.md;
-the write discipline (one call, append only, mid-run re-read) is in SKILL.md.
+`spec:approved` or `spec:decomposing`) that is not held to `spec:ready`, in
+the printed order. There is no cap, but there is a hold: see *Select*. Labels
+and the state write are defined in labels-and-blocks.md; the write discipline
+(one call, append only, mid-run re-read) is in SKILL.md.
+
+## Select
+
+While a lane already has eight open roots at `spec:ready`
+(`READY_HOLD_PER_LANE` in `scripts/lib/spec.ts`), its other `spec:approved`
+roots are held: the row's `held` gives the reason, the pass does not take the
+root, and the root keeps its label. labels-and-blocks.md says which roots are
+exempt.
+
+Run `spec.ts select approved` again before **each** root, because every root
+taken to `spec:ready` adds to its lane's count. Take the first row that is not
+held and that this run has not yet handled; stop when there is none. A root is
+**handled** once this run has dealt with its row in any way: it reached
+`spec:ready`, missed its gate, was stopped at `spec:blocked`, or was reported
+*skipped (needs-human)*, *skipped (taken mid-run)* or as `also_revise`. Keep
+the list of handled ids: several of these roots come back in every later
+selection, and the loop would never end without it.
+
+The held list for the report is the held rows of the last call, except one
+flagged `needs_human`, which is reported *skipped (needs-human)* instead.
 
 ## Route
 
@@ -187,5 +208,7 @@ leaf created, for the maintainer to decide; whether the gate bound blocked
 it, with what never completed; for each fix-route root,
 `fix route: single bead` if it reached `spec:ready` or
 `fix route: stopped, needs more than one PR — <why>` if it was stopped (one
-left `spec:decomposing` is reported only as that); and roots skipped for
-also carrying `spec:revise`.
+left `spec:decomposing` is reported only as that); roots skipped for also
+carrying `spec:revise`; and each held root, with its `held` reason, which
+names its lane and that lane's count (one flagged `needs_human` is reported
+as skipped, not held).

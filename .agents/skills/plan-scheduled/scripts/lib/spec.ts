@@ -7,6 +7,8 @@
  *   Spec state block: SPEC_STATE_HEADING, specReadyLine
  *   Rank label: rankOf, compareRank
  *   Plan label: planRank
+ *   Lanes: LANES, Lane, UNLABELLED_LANE, laneOf
+ *   Ready hold: READY_HOLD_PER_LANE
  *   Pure helpers: hasHeading, lastBlock, stateWriteArgs, stateWriteNotes,
  *     draftingCandidates, selectDrafting, notTakenDrafting, selectApproved,
  *     selectRevise, unanalysedLeaves, reviseNote, revisionNumber, gateMisses,
@@ -65,6 +67,8 @@ export interface ApprovedRow extends Row {
   labels: string[];
   /** Also carries `spec:revise`: the revise pass takes it instead. */
   also_revise: boolean;
+  /** Why the ready hold keeps the pass from taking the root, or null when it may. */
+  held: string | null;
 }
 
 /**
@@ -213,12 +217,36 @@ export function stateWriteNotes(target: StateLabel, now: Date, notes = ''): stri
 }
 
 // =============================================================================
-// Selections
+// Lanes
 // =============================================================================
 
 function labelsOf(b: Bead): string[] {
   return b.labels ?? [];
 }
+
+/** The offices a scheduled run can be restricted to, one lane each. */
+export const LANES = ['product', 'engineering', 'operations'] as const;
+export type Lane = typeof LANES[number];
+
+/** The lane of a root that carries no office label. */
+export const UNLABELLED_LANE: Lane = 'engineering';
+
+const OFFICE_LABELS = LANES.map(lane => `office:${lane}`);
+
+/**
+ * A root's lane, from its own office labels only: exactly one names it,
+ * none puts it in UNLABELLED_LANE, two or more put it in no lane at all.
+ */
+export function laneOf(b: Bead): { lane: Lane; unlabelled: boolean } | { conflict: string[] } {
+  const offices = labelsOf(b).filter(l => OFFICE_LABELS.includes(l));
+  if (offices.length > 1) return { conflict: offices };
+  if (offices.length === 0) return { lane: UNLABELLED_LANE, unlabelled: true };
+  return { lane: offices[0].slice('office:'.length) as Lane, unlabelled: false };
+}
+
+// =============================================================================
+// Selections
+// =============================================================================
 
 /** The lowest N among the labels `pattern` matches, N being its first group, or null. */
 function lowestLabelNumber(labels: string[] | undefined, pattern: RegExp): number | null {
@@ -393,8 +421,53 @@ export function notTakenDrafting(beads: Bead[]): NotTakenDrafting {
   return { by_type: byType, plan_labelled: planLabelled };
 }
 
-/** Approved-pass roots: open roots carrying `spec:approved` or `spec:decomposing`. */
+/**
+ * How many open `spec:ready` roots a lane may have before the approved pass
+ * holds its other roots. Changed only by a deliberate edit here: no flag or
+ * environment variable sets it.
+ */
+export const READY_HOLD_PER_LANE = 8;
+
+/** Open `spec:ready` roots per lane, `route:fix` roots included on purpose. */
+function readyPerLane(beads: Bead[]): Map<Lane, number> {
+  const counts = new Map<Lane, number>();
+  for (const b of openRoots(beads)) {
+    const own = laneOf(b);
+    if (!labelsOf(b).includes('spec:ready') || 'conflict' in own) continue;
+    counts.set(own.lane, (counts.get(own.lane) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * Roots the ready hold never applies to: urgent work, fixes, roots the
+ * maintainer named or ranked, roots already being decomposed (they must be
+ * finished), and roots the revise pass takes instead.
+ */
+function isHoldExempt(b: Bead): boolean {
+  const labels = labelsOf(b);
+  return b.priority === 0
+    || b.issue_type === 'bug'
+    || planRank(labels) !== null
+    || rankOf(labels) !== null
+    || ['route:fix', 'spec:decomposing', 'spec:revise'].some(l => labels.includes(l));
+}
+
+function heldReason(b: Bead, ready: Map<Lane, number>): string | null {
+  const own = laneOf(b);
+  if ('conflict' in own || isHoldExempt(b)) return null;
+  const count = ready.get(own.lane) ?? 0;
+  if (count < READY_HOLD_PER_LANE) return null;
+  return `${own.lane} lane has ${count} ready (hold at ${READY_HOLD_PER_LANE})`;
+}
+
+/**
+ * Approved-pass roots: open roots carrying `spec:approved` or
+ * `spec:decomposing`. A root the ready hold stops stays in the rows with its
+ * reason in `held`.
+ */
 export function selectApproved(beads: Bead[]): ApprovedRow[] {
+  const ready = readyPerLane(beads);
   return openRoots(beads)
     .filter(b => labelsOf(b).some(l => l === 'spec:approved' || l === 'spec:decomposing'))
     .sort(byPriorityThenRankThenOldest)
@@ -402,6 +475,7 @@ export function selectApproved(beads: Bead[]): ApprovedRow[] {
       ...toRow(b),
       labels: labelsOf(b).filter(l => l.startsWith('spec:') || l === NEEDS_HUMAN),
       also_revise: labelsOf(b).includes('spec:revise'),
+      held: heldReason(b, ready),
     }));
 }
 

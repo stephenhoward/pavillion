@@ -513,6 +513,90 @@ describe('selectApproved', () => {
     ]);
     expect(out.map(r => r.id)).toEqual(['first-older', 'first-newer', 'third']);
   });
+
+  describe('the ready hold', () => {
+    const ENGINEERING_HELD = 'engineering lane has 8 ready (hold at 8)';
+
+    const readyRoots = (count: number, overrides: Partial<Bead> = {}): Bead[] =>
+      Array.from({ length: count }, (_, i) =>
+        bead({ id: `ready-${i}`, labels: ['spec:ready', 'office:engineering'], ...overrides }));
+
+    const approved = (overrides: Partial<Bead> = {}): Bead =>
+      bead({ id: 'root', labels: ['spec:approved', 'office:engineering'], ...overrides });
+
+    /** The `held` value of the one approved root among `beads`. */
+    const heldOf = (...beads: Bead[]): string | null => {
+      const out = selectApproved(beads);
+      expect(out.map(r => r.id)).toEqual(['root']);
+      return out[0].held;
+    };
+
+    it('holds nothing while the lane has seven ready', () => {
+      expect(heldOf(...readyRoots(7), approved())).toBeNull();
+    });
+
+    it('holds an unplanned, unranked task once the lane has eight ready', () => {
+      expect(heldOf(...readyRoots(8), approved())).toBe(ENGINEERING_HELD);
+    });
+
+    it('holds a feature as it holds a task', () => {
+      expect(heldOf(...readyRoots(8), approved({ issue_type: 'feature' }))).toBe(ENGINEERING_HELD);
+    });
+
+    it('names the lane and its full count in the reason', () => {
+      const ready = readyRoots(9, { labels: ['spec:ready', 'office:product'] });
+      expect(heldOf(...ready, approved({ labels: ['spec:approved', 'office:product'] })))
+        .toBe('product lane has 9 ready (hold at 8)');
+    });
+
+    it.each<[string, Partial<Bead>]>([
+      ['a P0 root', { priority: 0 }],
+      ['a bug', { issue_type: 'bug' }],
+      ['a route:fix root', { labels: ['spec:approved', 'office:engineering', 'route:fix'] }],
+      ['a plan:N root', { labels: ['spec:approved', 'office:engineering', 'plan:3'] }],
+      ['a rank:N root', { labels: ['spec:approved', 'office:engineering', 'rank:5'] }],
+      ['a spec:decomposing root', { labels: ['spec:decomposing', 'office:engineering'] }],
+    ])('never holds %s', (_kind, overrides) => {
+      expect(heldOf(...readyRoots(8), approved(overrides))).toBeNull();
+    });
+
+    it.each(['plan:4', 'rank:9'])('holds a root whose only exemption is the malformed %s', label => {
+      const root = approved({ labels: ['spec:approved', 'office:engineering', label] });
+      expect(heldOf(...readyRoots(8), root)).toBe(ENGINEERING_HELD);
+    });
+
+    it('leaves a root that also carries spec:revise to the revise pass, not held', () => {
+      const root = approved({ labels: ['spec:approved', 'spec:revise', 'office:engineering'] });
+      expect(heldOf(...readyRoots(8), root)).toBeNull();
+    });
+
+    it('does not hold one lane for the count of another', () => {
+      expect(heldOf(...readyRoots(8), approved({ labels: ['spec:approved', 'office:product'] }))).toBeNull();
+    });
+
+    it('counts ready route:fix roots', () => {
+      const ready = readyRoots(8, { labels: ['spec:ready', 'office:engineering', 'route:fix'] });
+      expect(heldOf(...ready, approved())).toBe(ENGINEERING_HELD);
+    });
+
+    it.each<[string, Partial<Bead>]>([
+      ['closed ready roots', { status: 'closed' }],
+      ['ready children', { parent: 'epic' }],
+      ['ready roots with two office labels', { labels: ['spec:ready', 'office:engineering', 'office:product'] }],
+    ])('does not count %s', (_kind, overrides) => {
+      expect(heldOf(...readyRoots(8, overrides), approved())).toBeNull();
+    });
+
+    it('counts and holds a root with no office label as engineering', () => {
+      expect(heldOf(...readyRoots(8, { labels: ['spec:ready'] }), approved())).toBe(ENGINEERING_HELD);
+      expect(heldOf(...readyRoots(8), approved({ labels: ['spec:approved'] }))).toBe(ENGINEERING_HELD);
+    });
+
+    it('does not hold a root with two office labels', () => {
+      const root = approved({ labels: ['spec:approved', 'office:engineering', 'office:product'] });
+      expect(heldOf(...readyRoots(8), root)).toBeNull();
+    });
+  });
 });
 
 describe('selectRevise', () => {

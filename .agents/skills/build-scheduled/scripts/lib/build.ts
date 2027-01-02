@@ -7,9 +7,9 @@
  *
  * Exports:
  *   Constants: QUEUE_GATE, GH_PR_LIMIT, MAX_FIRINGS, MAX_BUILDING_PER_LANE, ROOT_ID, RUN_ID,
- *     REPORT_DIR, LOCK_PATH, TRUNK, STALL_REPORT_MAX, LANES, UNLABELLED_LANE
+ *     REPORT_DIR, LOCK_PATH, TRUNK, STALL_REPORT_MAX
  *   Pure: validateFlags, parseLane, laneArgs, assertRootId, lockDecision,
- *     passingCi, queueGate, laneOf, filterLane,
+ *     passingCi, queueGate, filterLane,
  *     priorEpicGate, selectRoot, parkedOn, evaluateGates, scanNotes,
  *     parseBuildState, parseSpecState,
  *     buildStateWriteArgs, stateWriteCommand, chainPlanInput,
@@ -18,6 +18,8 @@
  *     applyFiring, parseLock, lockHeldBy,
  *     recordedPrExpectations, validateRecordedPr, nextLevelStart, prTextCheck,
  *     securityHold, validatePublishTarget
+ *   Re-exported from plan-scheduled's spec.ts: LANES, Lane, UNLABELLED_LANE,
+ *     laneOf
  *   CLI helpers (injectable Runner): execRunner, readBeads, readOpenPrs,
  *     readBead, readChildren, readSelectionInputs, runPreflight,
  *     releaseLock, runGates, runSelect, runQueueGate, runDryRun,
@@ -39,14 +41,21 @@ import { join } from 'node:path';
 // consumes the planner's spec:ready, so both state writes share one table.
 import {
   type Bead,
+  type Lane,
   type StateLabel,
+  LANES,
   SPEC_STATE_HEADING,
+  UNLABELLED_LANE,
   compareRank,
   hasHeading,
   labelsOwnedBy,
+  laneOf,
   rankOf,
   stateWriteArgs,
 } from '../../../plan-scheduled/scripts/lib/spec.js';
+
+export { LANES, UNLABELLED_LANE, laneOf };
+export type { Lane };
 
 // =============================================================================
 // Constants
@@ -166,13 +175,6 @@ export type Runner = (cmd: string, args: string[]) => RunResult;
 // =============================================================================
 // Flags and ids
 // =============================================================================
-
-/** The offices a scheduled run can be restricted to, one lane each. */
-export const LANES = ['product', 'engineering', 'operations'] as const;
-export type Lane = typeof LANES[number];
-
-/** The lane of a root that carries no office label. */
-export const UNLABELLED_LANE: Lane = 'engineering';
 
 const LANE_FLAG = '--lane';
 const LANE_PREFIX = `${LANE_FLAG}=`;
@@ -561,19 +563,6 @@ function labelsOf(b: BuildBead): string[] {
 
 function isRoot(b: BuildBead): boolean {
   return b.parent == null;
-}
-
-const OFFICE_LABELS = LANES.map(lane => `office:${lane}`);
-
-/**
- * A root's lane, from its own office labels only: exactly one names it,
- * none puts it in UNLABELLED_LANE, two or more put it in no lane at all.
- */
-export function laneOf(b: BuildBead): { lane: Lane; unlabelled: boolean } | { conflict: string[] } {
-  const offices = labelsOf(b).filter(l => OFFICE_LABELS.includes(l));
-  if (offices.length > 1) return { conflict: offices };
-  if (offices.length === 0) return { lane: UNLABELLED_LANE, unlabelled: true };
-  return { lane: offices[0].slice('office:'.length) as Lane, unlabelled: false };
 }
 
 /** A root the selection reads: open, spec:ready or spec:building. */

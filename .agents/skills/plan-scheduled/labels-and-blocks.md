@@ -21,7 +21,7 @@ rows, and each script accepts only its own labels as a write target.
 | `spec:drafted` | Description, design and acceptance written; advisors reviewed (or none applied — then without `advised`). Waiting for the maintainer to approve or revise. | this mode |
 | `spec:blocked` | Drafting or revising was refused in whole or part, an advisor still requested changes after one refinement, a revise reached an already-decomposed root, decomposition missed its gate three times, or a fix-route root needs more than one pull request. Waiting for the maintainer, who restarts it by setting a label, never by removing one: `spec:approved` if its notes hold a Planned hierarchy heading (the approved pass resumes it), otherwise `spec:revise` with a note. Exception: a stopped fix-route root needs a new Planned hierarchy block with a row per leaf before `spec:approved`, or it stops again (the `route:fix` paragraph below). | this mode |
 | `spec:revise` | The maintainer sent the spec back with a note in the notes field. The next run re-drafts it and ends it on an *Outcome labels* row (`spec:drafted`, or `spec:blocked` on a refusal). | maintainer only |
-| `spec:approved` | The maintainer approved the spec. The next run decomposes it. | maintainer only |
+| `spec:approved` | The maintainer approved the spec. The next run decomposes it, unless the ready hold (below) keeps it at this label while its lane has eight ready. | maintainer only |
 | `spec:decomposing` | Decomposition or analysis is in progress, or was interrupted. The next run completes it rather than starting over. | this mode |
 | `spec:ready` | Every leaf except `decision`-type `Decide:` leaves has an Implementation Context block; for a single-bead root, the root's own notes hold it. An open `Decide:` leaf awaits the maintainer and blocks its dependents. This mode is finished with the root. | this mode |
 | `spec:building` | A scheduled build is under way, was cut between firings, or is parked: it can only wait for a PR to merge or a bead to close. A later scheduled build resumes it once it is neither held nor parked. | build-scheduled |
@@ -42,8 +42,9 @@ roots only, with N from 1 to 5. Within one priority, the approved and revise
 passes and the build's selection of a `spec:ready` root take the lowest N
 first and unranked roots last; equal ranks fall to the oldest in the passes
 and to the earliest ready in the build. If a root carries several, the lowest
-counts; a malformed one (`rank:9`) is ignored. A rank never gates a root, and
-it does not order drafting. `rankOf` in `scripts/lib/spec.ts` is the one
+counts; a malformed one (`rank:9`) is ignored. A rank never gates a root, with
+one exception: a valid one exempts the root from the approved pass's hold
+(below). It does not order drafting. `rankOf` in `scripts/lib/spec.ts` is the one
 reader of the label.
 
 `plan:N` is not a state label either; this mode reads it and never writes or
@@ -52,8 +53,17 @@ with N from 1 to 3, to name the root for drafting. If a root carries several,
 the lowest counts; any other form (`plan:4`) is ignored. `plan:N` alone
 chooses what is drafted, apart from P0 roots and the one bug slot
 (drafting-pass.md, *Select*); `rank:N` orders only the approved and revise
-passes and the build. `planRank` in `scripts/lib/spec.ts` is the one reader
-of the label.
+passes and the build. A valid `plan:N` also exempts the root from the approved
+pass's hold. `planRank` in `scripts/lib/spec.ts` is the one reader of the
+label.
+
+The **hold** keeps a `spec:approved` root at that label while its lane already
+has eight open roots at `spec:ready` (approved-pass.md, *Select*). The lane is
+the root's `office:*` label; a root with none counts as engineering, and one
+with two is in no lane, so it is never held and never counted. `route:fix`
+roots count. Never held: a P0 root, a bug, a `route:fix` root, a root with a
+valid `plan:N` or `rank:N`, a root already at `spec:decomposing`, and a root
+that also carries `spec:revise`, which the revise pass takes.
 
 `route:fix` is not a state label and no pass writes or removes it: the
 maintainer, or tooling outside this repo, sets it on a root whose approval is
