@@ -592,6 +592,20 @@ describe('MetaTags Helper', () => {
         expect((iface.current!.findNextStoredOccurrence as sinon.SinonStub).called).toBe(false);
       });
 
+      it('states the next stored occurrence of an event with several dated schedules', async () => {
+        const iface = createMockInterface();
+        const event = createMockEvent();
+        addSchedule(event, '2025-11-26T23:00:00Z', NEW_YORK);
+        addSchedule(event, '2026-12-03T23:00:00Z', NEW_YORK);
+        (iface.current!.findNextStoredOccurrence as sinon.SinonStub).resolves(
+          DateTime.fromISO('2026-12-03T23:00:00Z', { zone: 'utc' }),
+        );
+
+        const result = await buildUndated(event, iface);
+
+        expect(result!.description).toMatch(new RegExp(`^${datePattern('Thursday, December 3', '6:00 PM', 'EST')} · A great event$`));
+      });
+
       it('keeps the date prefix whole within the 200-character budget', async () => {
         const event = createMockEvent({ description: 'Bring a friend and a snack. '.repeat(20) });
         addSchedule(event, '2025-11-26T23:00:00Z', NEW_YORK);

@@ -299,12 +299,12 @@ function formatDatePrefix(start: DateTime, zone: string, language: string): stri
  * Picks the instant a link preview states for an event.
  *
  * - An occurrence page states its own occurrence.
- * - An undated recurring event states its next stored occurrence that is not
- *   cancelled. Hidden and shown cancellations are skipped without trace, and
- *   with no such occurrence stored it states nothing, so a preview never
- *   reveals a hidden date (DEC-023). A failed lookup is caught here so the
- *   rest of the meta tags survive it.
- * - An undated one-off states its start, unless a cancellation row (hidden or
+ * - An undated event that recurs or has several dates states its next stored
+ *   occurrence that is not cancelled. Hidden and shown cancellations are
+ *   skipped without trace, and with no such occurrence stored it states
+ *   nothing, so a preview never reveals a hidden date (DEC-023). A failed
+ *   lookup is caught here so the rest of the meta tags survive it.
+ * - An undated one-off (a single date, no recurrence) states its start, unless a cancellation row (hidden or
  *   shown) sits on that start or any cancellation repeats. A repeating one
  *   could cover the start, and its rule is not expanded here to find out.
  */
@@ -321,8 +321,9 @@ async function resolvePreviewStart(
   // Derived from schedules: CalendarEvent.isRecurring is filled only by the
   // public API projection, never by getEventById.
   const schedules = event.schedules ?? [];
-  const isRecurring = schedules.some(s => !s.isExclusion && s.frequency);
-  if (isRecurring) {
+  const dates = schedules.filter(s => !s.isExclusion);
+  const isOneOff = dates.length === 1 && !dates[0].frequency;
+  if (!isOneOff) {
     try {
       return await iface.findNextStoredOccurrence(event, DateTime.utc());
     }
@@ -458,9 +459,9 @@ function resolveField<T extends TranslatedContentModel>(
  * Wrapped in a 2-second timeout and try/catch -- returns null on any failure
  * so that pages degrade gracefully to no meta tags rather than erroring. The
  * timeout bounds asynchronous waits only: its timer cannot preempt synchronous
- * work. An undated page expands no recurrence: a recurring event's date is read
- * from its stored occurrences. A lookup that throws only drops the date, not
- * the meta tags.
+ * work. An undated page expands no recurrence: the date of an event that recurs
+ * or has several dates is read from its stored occurrences. A lookup that throws
+ * only drops the date, not the meta tags.
  *
  * @param publicInterface - Holder containing the public calendar interface
  * @param params - Parsed event page parameters from parseEventPageParams
