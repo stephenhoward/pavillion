@@ -51,7 +51,7 @@
   input {
     width: 100%;
     padding: 0.75rem 2.5rem 0.75rem 2.5rem; // space for icon on both sides
-    border-radius: 9999px;
+    border-radius: var(--pav-border-radius-search);
     border: 1px solid var(--pav-color-stone-200);
     background: var(--pav-color-stone-50);
     color: var(--pav-color-stone-900);
@@ -95,7 +95,7 @@
     padding: 0.25rem;
     background: transparent;
     border: none;
-    border-radius: 9999px;
+    border-radius: var(--pav-border-radius-search);
     color: var(--pav-color-stone-500);
     cursor: pointer;
     display: flex;

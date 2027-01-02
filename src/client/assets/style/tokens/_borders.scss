@@ -27,7 +27,8 @@
   
   /* Semantic Border Radius Aliases */
   --pav-border-radius-button: var(--pav-border-radius-2xl);      /* 20px - current standard */
-  --pav-border-radius-input: var(--pav-border-radius-full);       /* Circular */
+  --pav-border-radius-input: var(--pav-border-radius-md);        /* 8px - all form fields */
+  --pav-border-radius-search: var(--pav-border-radius-full);     /* Pill shape - standalone search and filter bars only */
   --pav-border-radius-card: var(--pav-border-radius-lg);         /* 12px - cards/panels */
   --pav-border-radius-modal: var(--pav-border-radius-xl);        /* 16px - modals */
   --pav-border-radius-badge: var(--pav-border-radius-full);      /* Pill shape */
@@ -103,7 +104,8 @@ $pav-border-radii: (
 // Semantic border radius mapping
 $pav-border-radius-semantic: (
   button: '2xl',
-  input: '2xl',
+  input: 'md',
+  search: 'full',
   card: lg,
   modal: xl,
   badge: full,

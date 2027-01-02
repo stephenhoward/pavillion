@@ -639,7 +639,7 @@ onMounted(async () => {
     gap: var(--pav-space-3);
     padding: var(--pav-space-4);
     background: var(--pav-color-surface-secondary);
-    border-radius: var(--pav-border-radius-input);
+    border-radius: var(--pav-border-radius-full);
 
     .detail-row {
       display: flex;
