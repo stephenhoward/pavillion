@@ -49,7 +49,7 @@ Everything else lives under **Settings → Account → Funding Plan**: your plan
 
 **Cancelling** takes effect at the end of the billing period you've already paid for, and your extended features continue until then. If you change your mind before that date, <Btn>Keep My Plan</Btn> withdraws the cancellation and the plan carries on as if nothing happened.
 
-Your calendars stay online whether or not you have a plan. When coverage ends, your public calendar page carries on as before, but an embed on your own website stops showing your events.
+Your calendars stay online whether or not you have a plan. When coverage ends, your public calendar page carries on as before, but an embed on your own website no longer shows your events. Visitors to the embed see a short notice with a link to your public calendar page instead.
 
 ## Things that trip people up
 
