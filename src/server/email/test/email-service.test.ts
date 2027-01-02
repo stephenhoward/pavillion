@@ -1,12 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import sinon from 'sinon';
+import { inspect } from 'node:util';
 
 /**
  * Tests for Email Domain Core Functionality
  *
  * These tests verify:
  * - Transport selection logic (test vs development vs mailpit vs smtp)
- * - EmailService.sendEmail() method with mock transport
+ * - EmailService.sendEmail() and sendEmailOrThrow() with mock transport
  * - MailConfig type validation
  * - Recipient address never reaches logs (DEC-004, privacy-playbook/logging.md)
  */
@@ -347,6 +348,97 @@ describe('EmailService.sendEmail recipient-address log safety', () => {
     expect(errorArgs).toContain('example.com');
     expect(errorArgs).toContain('EENVELOPE');
     expect(errorArgs).toContain('550');
+  });
+});
+
+describe('EmailService.sendEmailOrThrow', () => {
+  let sandbox: sinon.SinonSandbox;
+
+  const mailData = {
+    emailAddress: 'recipient@example.com',
+    subject: 'Test Subject',
+    textMessage: 'Test content',
+  };
+
+  beforeEach(() => {
+    sandbox = sinon.createSandbox();
+    vi.resetModules();
+    vi.stubEnv('NODE_ENV', 'test');
+  });
+
+  afterEach(() => {
+    sandbox.restore();
+    vi.unstubAllEnvs();
+  });
+
+  it('should return the message info when the transport accepts the message', async () => {
+    const { createEmailService } = await import('../service/email');
+    const service = createEmailService();
+    const info = { messageId: 'test-message-id', envelope: { from: 'sender@example.com', to: ['recipient@example.com'] } };
+    sandbox.stub(service.transportInstance, 'sendMail').resolves(info);
+
+    const result = await service.sendEmailOrThrow(mailData);
+
+    expect(result).toBe(info);
+  });
+
+  it('should throw EmailNotSentError, leaking no address, when the transport error quotes the recipient', async () => {
+    // Import the class after resetModules so instanceof sees the service's copy.
+    const { createEmailService } = await import('../service/email');
+    const { EmailNotSentError } = await import('@/common/exceptions');
+    const service = createEmailService();
+    const rejection = '550 5.1.1 <recipient@example.com>: Recipient address rejected';
+    sandbox.stub(service.transportInstance, 'sendMail').rejects(Object.assign(new Error(rejection), {
+      code: 'EENVELOPE',
+      responseCode: 550,
+      command: 'RCPT TO',
+      response: rejection,
+      recipient: 'recipient@example.com',
+      rejected: ['recipient@example.com'],
+    }));
+
+    const thrown = await service.sendEmailOrThrow(mailData).catch((error: unknown) => error) as Error;
+
+    expect(thrown).toBeInstanceOf(EmailNotSentError);
+    expect(thrown.name).toBe('EmailNotSentError');
+    expect(thrown.message).toBe(new EmailNotSentError().message);
+    expect(thrown.cause).toBeUndefined();
+    // JSON.stringify skips an Error's message and stack, so read own properties.
+    const ownValues = Object.getOwnPropertyNames(thrown)
+      .map((key) => inspect((thrown as unknown as Record<string, unknown>)[key]))
+      .join(' || ');
+    expect(ownValues).toContain(thrown.message);
+    expect(ownValues).not.toContain('recipient@example.com');
+
+    expect(mockLoggerError).toHaveBeenCalledTimes(1);
+    const errorArgs = flattenCallArgs(mockLoggerError);
+    expect(errorArgs).not.toContain('recipient@example.com');
+    expect(errorArgs).toContain('example.com');
+    expect(errorArgs).toContain('EENVELOPE');
+  });
+
+  it('should throw and log a failure when the transport returns nothing', async () => {
+    const { createEmailService } = await import('../service/email');
+    const service = createEmailService();
+    sandbox.stub(service.transportInstance, 'sendMail').resolves(undefined);
+
+    await expect(service.sendEmailOrThrow(mailData)).rejects.toMatchObject({ name: 'EmailNotSentError' });
+    expect(mockLoggerError).toHaveBeenCalledTimes(1);
+  });
+
+  it('should be exposed on EmailInterface', async () => {
+    const { default: EmailService } = await import('../service/email');
+    const { default: EmailInterface } = await import('../interface');
+    const emailInterface = new EmailInterface();
+    const info = { messageId: 'test-message-id', envelope: { from: 'sender@example.com', to: ['recipient@example.com'] } };
+    const sendMailStub = sandbox.stub(EmailService.transportInstance, 'sendMail');
+
+    sendMailStub.resolves(info);
+    await expect(emailInterface.sendEmailOrThrow(mailData)).resolves.toBe(info);
+
+    sendMailStub.rejects(new Error('Sending failed'));
+    await expect(emailInterface.sendEmailOrThrow(mailData)).rejects.toMatchObject({ name: 'EmailNotSentError' });
+    await expect(emailInterface.sendEmail(mailData)).resolves.toBeNull();
   });
 });
 

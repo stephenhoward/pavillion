@@ -1,6 +1,7 @@
 import config from 'config';
 import { SentMessageInfo } from 'nodemailer';
 
+import { EmailNotSentError } from '@/common/exceptions';
 import { MailConfig, MailData, MailTransportType } from '@/server/email/model/types';
 import { MailTransport } from '@/server/email/transport/mail-transport';
 import { SmtpTransport } from '@/server/email/transport/smtp-transport';
@@ -168,6 +169,31 @@ class EmailServiceClass {
    * @returns Promise resolving to the message info or null if sending failed
    */
   public async sendEmail(data: MailData): Promise<SentMessageInfo | null> {
+    return this.attemptSend(data);
+  }
+
+  /**
+   * Sends an email using the configured transport, reporting a refusal.
+   *
+   * @param data - Mail data object containing email details
+   * @returns Promise resolving to the message info
+   * @throws {EmailNotSentError} If the message could not be sent
+   */
+  public async sendEmailOrThrow(data: MailData): Promise<SentMessageInfo> {
+    const info = await this.attemptSend(data);
+    if (!info) {
+      throw new EmailNotSentError();
+    }
+    return info;
+  }
+
+  /**
+   * Hands a message to the transport and logs the outcome.
+   *
+   * @param data - Mail data object containing email details
+   * @returns Promise resolving to the message info or null if sending failed
+   */
+  private async attemptSend(data: MailData): Promise<SentMessageInfo | null> {
     // Log only the recipient domain, never the full address: recipient addresses
     // are PII (DEC-004, privacy-playbook/logging.md). The domain aids ops
     // diagnostics (e.g. a whole domain bouncing) without identifying an individual.

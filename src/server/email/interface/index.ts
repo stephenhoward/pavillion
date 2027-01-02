@@ -21,6 +21,17 @@ export default class EmailInterface {
   }
 
   /**
+   * Sends an email using the configured transport, reporting a refusal.
+   *
+   * @param data - Mail data object containing email details
+   * @returns Promise resolving to the message info
+   * @throws {EmailNotSentError} If the message could not be sent
+   */
+  async sendEmailOrThrow(data: MailData): Promise<SentMessageInfo> {
+    return EmailService.sendEmailOrThrow(data);
+  }
+
+  /**
    * Gets the most recently sent email.
    * Only available when using the testing transport.
    *
