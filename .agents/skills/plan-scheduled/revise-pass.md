@@ -14,7 +14,9 @@ work*, SKILL.md).
 refusals below. A root with a Planned hierarchy heading has been through the
 approved pass; re-drafting would leave its children or Implementation Context
 describing a different spec. Refuse it: number the revision (step 2) and, in
-one call, append only a `## Decisions made for you (revision N)` block whose
+one call, append only these blocks: for a bug fix, `## Maintainer check (revision N)`
+with this refusal as an `unsure` question line (labels-and-blocks.md, *Note
+blocks*); then, for every root, `## Decisions made for you (revision N)`, whose
 first item is
 `- **Q:** Re-draft this root? — **A:** refused — it was already decomposed; edit its leaves by hand, keeping their titles, then set spec:approved to resume`,
 with a state write to `spec:blocked`.
@@ -60,8 +62,10 @@ write with the drafting pass's **Write** call and file layout, with only the
 re-drafted fields, and `F=<session-scratchpad>/<id>-rev<N>`. The notes file
 holds, in order: `## Advisory Review (revision N)` (omitted when no field was
 re-drafted); `## Revision notes (revision N)`, saying how the note was
-addressed, what was not, and why; then `## Decisions made for you (revision N)`,
-holding only refusals and open questions per labels-and-blocks.md, or `none`.
+addressed, what was not, and why; on a bug fix, `## Maintainer check (revision N)`,
+new every time, also when no field was re-drafted or the note was refused;
+then, directly after it, `## Decisions made for you (revision N)`, holding only
+refusals and open questions per labels-and-blocks.md, or `none`.
 Read back with `bd show <id> --json | jq -r '.[0].notes'`: the new blocks
 follow every earlier one, unchanged.
 

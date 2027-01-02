@@ -11,8 +11,8 @@
  *   Ready hold: READY_HOLD_PER_LANE
  *   Pure helpers: hasHeading, lastBlock, stateWriteArgs, stateWriteNotes,
  *     draftingCandidates, selectDrafting, notTakenDrafting, selectApproved,
- *     selectRevise, unanalysedLeaves, reviseNote, revisionNumber, gateMisses,
- *     inspect
+ *     selectRevise, unanalysedLeaves, reviseNote, maintainerCheck,
+ *     revisionNumber, gateMisses, inspect
  *   CLI helpers: bdSelect, bdNotTakenDrafting, bdInspect, bdLeaves, bdNotes
  *
  * Operator-facing flow: .agents/skills/plan-scheduled/SKILL.md
@@ -93,9 +93,11 @@ export type StateLabel = (typeof STATE_LABELS)[number];
 export type StateLabelOwner = 'plan-scheduled' | 'build-scheduled';
 
 /**
- * Which skill's script may write each label. `spec:revise` and
- * `spec:approved` are set only by the maintainer; plan-scheduled owns them
- * because its passes consume them.
+ * Which skill's script may write each label. `spec:revise` is set only by the
+ * maintainer. `spec:approved` is set by the maintainer, or by tooling outside
+ * this repo, under the maintainer's rule for bug fixes whose Maintainer check
+ * needs nothing; never by this mode. plan-scheduled owns both because its
+ * passes consume them.
  */
 export const STATE_LABEL_OWNERS: Record<StateLabel, StateLabelOwner> = {
   'spec:drafted': 'plan-scheduled',
@@ -519,7 +521,7 @@ export function unanalysedLeaves(beads: Bead[], rootId: string): { id: string; t
 }
 
 // =============================================================================
-// Revise note, revision number, gate misses
+// Revise note, maintainer check, revision number, gate misses
 // =============================================================================
 
 const DECISIONS = 'Decisions made for you';
@@ -555,6 +557,65 @@ export function reviseNote(notes: string | undefined): string {
   return trimBlank(lines).join('\n');
 }
 
+const MAINTAINER_CHECK = 'Maintainer check';
+const CHECK_HEADING = /^## Maintainer check( \(revision [0-9]+\))?$/;
+const DECISIONS_HEADING = new RegExp(`^## ${DECISIONS}( \\(revision [0-9]+\\))?$`);
+const DECISION_ITEM = /^- \*\*Q:\*\* \S.*? — \*\*A:\*\* \S.*$/;
+const REFUSED_ITEM = / — \*\*A:\*\* refused\b/i;
+const PULL_REQUESTS = /^pull requests: (1|more than 1)$/;
+const NEEDS_NONE = 'needs: none';
+const NEEDS_QUESTION =
+  /^- \*\*Q:\*\* (\S.*?) — \*\*Recommended:\*\* (\S.*?) — \*\*Because:\*\* (visible|sensitive|decision|unsure)$/;
+
+export interface MaintainerCheck {
+  pull_requests: '1' | 'more than 1';
+  /** What the maintainer has to decide; empty for `needs: none`. */
+  needs: {
+    question: string;
+    recommended: string;
+    reason: 'visible' | 'sensitive' | 'decision' | 'unsure';
+  }[];
+}
+
+/**
+ * The Maintainer check the notes end on, or null. Null makes the spec wait for
+ * approval, so anything unexpected gives null rather than "nothing needed":
+ * every line from the last check heading to the end of the notes must be the
+ * check's own, its Decisions block's, or blank. A later note therefore voids
+ * the check, and so does a refusal beside `needs: none`.
+ */
+export function maintainerCheck(notes: string | undefined): MaintainerCheck | null {
+  const lines = (notes ?? '').split('\n');
+  const start = lines.map(l => hasHeading(l, MAINTAINER_CHECK)).lastIndexOf(true);
+  const heading = start === -1 ? null : CHECK_HEADING.exec(lines[start]);
+  if (!heading) return null;
+
+  const tail = lines.slice(start + 1).filter(l => !/^[ \t]*$/.test(l));
+  const next = tail.findIndex(l => l.startsWith('#'));
+  const decisionsHeading = next === -1 ? null : DECISIONS_HEADING.exec(tail[next]);
+  if (!decisionsHeading || decisionsHeading[1] !== heading[1]) return null;
+  const decisions = tail.slice(next + 1);
+  const empty = decisions.length === 1 && decisions[0] === 'none';
+  if (!empty && !(decisions.length > 0 && decisions.every(l => DECISION_ITEM.test(l)))) return null;
+
+  const [first, ...rest] = tail.slice(0, next);
+  const count = PULL_REQUESTS.exec(first ?? '');
+  if (!count || rest.length === 0) return null;
+  const pull_requests = count[1] as MaintainerCheck['pull_requests'];
+  if (rest.length === 1 && rest[0] === NEEDS_NONE) {
+    return decisions.some(l => REFUSED_ITEM.test(l)) ? null : { pull_requests, needs: [] };
+  }
+
+  const needs: MaintainerCheck['needs'] = [];
+  for (const line of rest) {
+    const match = NEEDS_QUESTION.exec(line);
+    if (!match) return null;
+    const [, question, recommended, reason] = match;
+    needs.push({ question, recommended, reason: reason as MaintainerCheck['needs'][number]['reason'] });
+  }
+  return { pull_requests, needs };
+}
+
 /** 1 + the count of `Decisions made for you (revision K)` headings. */
 export function revisionNumber(notes: string | undefined): number {
   const re = headingRegex(`${DECISIONS} \\(revision [0-9]+\\)`, 'gi');
@@ -588,6 +649,18 @@ export interface Inspection {
     advisory_review: boolean;
     decisions: boolean;
   };
+  /** The last Maintainer check, or null when there is none a reader may act on. */
+  maintainer_check: MaintainerCheck | null;
+}
+
+/**
+ * `maintainerCheck` with the label rule: a `security` root always needs the
+ * maintainer, so a block without a `sensitive` line cannot be right for it.
+ */
+function maintainerCheckOf(b: Bead): MaintainerCheck | null {
+  const check = maintainerCheck(b.notes);
+  if (labelsOf(b).includes('security') && !check?.needs.some(n => n.reason === 'sensitive')) return null;
+  return check;
 }
 
 /** What the passes route on, from one `bd show --json` row. */
@@ -613,6 +686,7 @@ export function inspect(b: Bead): Inspection {
       advisory_review: hasHeading(b.notes, 'Advisory Review'),
       decisions: hasHeading(b.notes, DECISIONS),
     },
+    maintainer_check: maintainerCheckOf(b),
   };
 }
 

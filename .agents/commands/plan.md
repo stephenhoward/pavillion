@@ -179,6 +179,28 @@ bd update <id> --add-label shaped
 bd update <id> --add-label advised
 ```
 
+**Mark an old Maintainer check outdated** (attended only; `--scheduled` skips this step). A `## Maintainer check` judges the spec it was written with. When this phase rewrote the description, design or acceptance of an existing bead, `--reshape` included, test for one:
+
+```bash
+npx tsx .agents/skills/plan-scheduled/scripts/spec.ts last-block <id> "Maintainer check"
+```
+
+Exit 1 means there is none: skip this step. If the bead carries `spec:revise` with a note not yet acted on (`spec.ts revise-note <id>` prints it), deal with that note first, because the pair hides it. Otherwise append this pair from a file, in one call of its own, after every other notes write of this phase:
+
+```
+## Maintainer check (outdated)
+outdated: the spec changed
+
+## Decisions made for you
+<the `- **Q:**` lines of the last such block, or `none`>
+```
+
+```bash
+bd update <id> --append-notes "$(cat <file>)"
+```
+
+Copy only the `- **Q:**` lines that `last-block <id> "Decisions made for you"` prints: text after them is an old revise note, and copying it would bring it back as a new one. Give the second heading no suffix, because `(revision N)` and `(decomposition gate)` headings are counted. Keep the pair last, or a plain-text revise note added later is not found.
+
 Read back to verify:
 
 ```bash
@@ -192,6 +214,7 @@ Check:
 - [ ] Notes contain references and (if ADVISE ran) Advisory Review section
 - [ ] `shaped` label present
 - [ ] `advised` label present (if ADVISE ran)
+- [ ] If the bead had a Maintainer check and a field was rewritten, the outdated pair is the last thing in the notes
 
 Delete the scratchpad:
 
