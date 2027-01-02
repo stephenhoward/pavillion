@@ -313,7 +313,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, computed, watch, nextTick, onBeforeUnmount, onMounted, useId } from 'vue';
+import { reactive, ref, computed, watch, nextTick, onMounted, useId } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import { useTranslation } from 'i18next-vue';
 import i18next from 'i18next';
@@ -328,6 +328,7 @@ import { ValidationError } from '@/common/exceptions/base';
 import CalendarService from '@/client/service/calendar';
 import FundingService from '@/client/service/funding';
 import type { UploadResult } from '@/client/service/media';
+import { useBeforeUnload } from '@/client/composables/useBeforeUnload';
 import { useLanguageManagement } from '@/client/composables/useLanguageManagement';
 import { useUnsavedChanges } from '@/client/composables/useUnsavedChanges';
 import LoadingMessage from '@/client/components/common/loading_message.vue';
@@ -720,21 +721,7 @@ const stayOnPage = async () => {
   }
 };
 
-/** Asks the browser to confirm a reload or a closed tab. iOS ignores it. */
-const warnBeforeUnload = (event: BeforeUnloadEvent) => {
-  event.preventDefault();
-};
-watch(hasUnsavedChanges, (unsaved) => {
-  if (unsaved) {
-    window.addEventListener('beforeunload', warnBeforeUnload);
-  }
-  else {
-    window.removeEventListener('beforeunload', warnBeforeUnload);
-  }
-});
-onBeforeUnmount(() => {
-  window.removeEventListener('beforeunload', warnBeforeUnload);
-});
+useBeforeUnload(hasUnsavedChanges);
 
 // An edit answers a failed Save: the error has been read and acted on.
 watch(liveSnapshot, () => {
