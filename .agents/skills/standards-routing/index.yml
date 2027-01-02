@@ -46,7 +46,7 @@ frontend:
     description: Accessibility standards for UI components
     skill: frontend-accessibility
   components:
-    description: PascalCase naming, two-tier sharing, TypeScript props, v-model, a11y checklist
+    description: kebab-case file naming, form fields, two-tier sharing, TypeScript props, v-model, a11y checklist
     skill: frontend-components
   css:
     description: SCSS styling conventions
