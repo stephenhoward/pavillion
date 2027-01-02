@@ -35,7 +35,9 @@
     "success_message": "Gracias. Tu solicitud está ahora bajo revisión.",
     "go_login": "← volver a iniciar sesión",
     "invalid_message": "Este enlace de confirmación no es válido o ha caducado. Por favor, vuelve a solicitarlo.",
-    "reapply_link": "Solicitar de nuevo"
+    "reapply_link": "Solicitar de nuevo",
+    "confirm_failed": "No se pudo confirmar tu solicitud. Puede ser un problema de conexión. Intenta de nuevo en un momento. Si después se rechaza el enlace, es posible que tu solicitud ya esté bajo revisión.",
+    "try_again": "Intentar de nuevo"
   },
   "accept_invite": {
     "bad_invite_title": "Esta invitación no se puede usar",

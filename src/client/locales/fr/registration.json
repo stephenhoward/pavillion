@@ -35,7 +35,9 @@
     "success_message": "Merci. Votre demande est maintenant à l'examen.",
     "go_login": "← retour à la connexion",
     "invalid_message": "Ce lien de confirmation est invalide ou a expiré. Veuillez refaire votre demande.",
-    "reapply_link": "Refaire une demande"
+    "reapply_link": "Refaire une demande",
+    "confirm_failed": "Votre demande n'a pas pu être confirmée. Il s'agit peut-être d'un problème de connexion. Réessayez dans un instant. Si le lien est ensuite refusé, il est possible que votre demande soit déjà à l'examen.",
+    "try_again": "Réessayer"
   },
   "accept_invite": {
     "bad_invite_title": "Cette invitation ne peut pas être utilisée",

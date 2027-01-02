@@ -833,6 +833,24 @@ describe('confirmApplication', () => {
 
     await expect(authentication.confirmApplication('c'.repeat(32))).rejects.toThrow('Network down');
   });
+
+  it('rejects with the original error when there is no response', async () => {
+    let authentication = makeAuth();
+    const error = new AxiosError('Network Error', 'ERR_NETWORK');
+    sandbox.stub(axios, 'post').rejects(error);
+
+    await expect(authentication.confirmApplication('d'.repeat(32))).rejects.toBe(error);
+  });
+
+  it('rejects with an error carrying the status of a non-2xx answer', async () => {
+    let authentication = makeAuth();
+    const error = new AxiosError('failed', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status: 429, data: {}, statusText: '', headers: {}, config: {} as any,
+    });
+    sandbox.stub(axios, 'post').rejects(error);
+
+    await expect(authentication.confirmApplication('e'.repeat(32))).rejects.toMatchObject({ status: 429 });
+  });
 });
 
 describe('refreshToken', () => {

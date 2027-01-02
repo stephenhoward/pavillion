@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, inject, onMounted } from 'vue';
+import { reactive, ref, inject, nextTick, onMounted } from 'vue';
 import { useRoute } from 'vue-router';
 import { useTranslation } from 'i18next-vue';
 
@@ -17,17 +17,23 @@ const authn = inject('authn') as AuthenticationService;
  *
  * - 'confirming': POST in flight (also the initial state)
  * - 'success':    POST succeeded; show success copy
- * - 'invalid':    token rejected, expired, missing, or network failure
+ * - 'invalid':    token rejected, expired or missing
+ * - 'failed':     no answer, a server fault or a rate limit; can be retried
  *
- * Anti-enumeration / email-scanner protection: all failure modes (404,
- * expired, already-consumed, network error) collapse to the same 'invalid'
- * state and the same single user-facing copy.
+ * Anti-enumeration / email-scanner protection: every refusal (unknown,
+ * expired, already-consumed) collapses to the same 'invalid' state and the
+ * same single user-facing copy.
  */
-type RenderState = 'confirming' | 'success' | 'invalid';
+type RenderState = 'confirming' | 'success' | 'invalid' | 'failed';
 
 const state = reactive({
   render: 'confirming' as RenderState,
 });
+
+// Template ref to the heading of whichever branch is shown. Focus moves there
+// once the POST settles, so the screen reader announces the swapped-in view
+// (WCAG 4.1.3 / 2.4.3), and on a retry, since the button that had it is removed.
+const resultHeading = ref<HTMLElement | null>(null);
 
 onMounted(async () => {
   const token = route.params.token as string;
@@ -35,26 +41,50 @@ onMounted(async () => {
   // hitting the network. The router param is required, but be explicit.
   if (!token) {
     state.render = 'invalid';
+    await focusHeading();
     return;
   }
 
+  await confirm(token);
+});
+
+async function focusHeading() {
+  await nextTick();
+  resultHeading.value?.focus();
+}
+
+async function confirm(token: string) {
   try {
     const confirmed = await authn.confirmApplication(token);
     state.render = confirmed ? 'success' : 'invalid';
   }
-  catch {
-    // Network or server failure: same anti-enumeration posture as the
-    // backend — collapse to the generic invalid copy.
-    state.render = 'invalid';
+  catch (error) {
+    // Not logged: the request URL carries the token.
+    const status = (error as { status?: number }).status;
+    const refused = status !== undefined && status < 500 && status !== 429;
+    state.render = refused ? 'invalid' : 'failed';
   }
-});
+  await focusHeading();
+}
+
+async function retry() {
+  if (state.render !== 'failed') {
+    return;
+  }
+  state.render = 'confirming';
+  await focusHeading();
+  await confirm(route.params.token as string);
+}
 </script>
 
 <template>
   <div>
     <!-- Confirming state (initial + while POST is in flight) -->
     <div v-if="state.render === 'confirming'" class="welcome-card">
-      <h2>{{ t('title') }}</h2>
+      <h2
+        ref="resultHeading"
+        tabindex="-1"
+      >{{ t('title') }}</h2>
       <p
         class="status-message confirm-message"
         role="status"
@@ -66,7 +96,10 @@ onMounted(async () => {
 
     <!-- Success state -->
     <div v-else-if="state.render === 'success'" class="welcome-card">
-      <h2>{{ t('title') }}</h2>
+      <h2
+        ref="resultHeading"
+        tabindex="-1"
+      >{{ t('title') }}</h2>
       <p
         class="success-message confirm-message"
         role="status"
@@ -78,9 +111,31 @@ onMounted(async () => {
       >{{ t('go_login') }}</router-link>
     </div>
 
-    <!-- Invalid / expired / failed state -->
+    <!-- Could not be confirmed: says nothing about the link itself -->
+    <div v-else-if="state.render === 'failed'" class="welcome-card">
+      <h2
+        ref="resultHeading"
+        tabindex="-1"
+      >{{ t('title') }}</h2>
+      <p
+        class="confirm-message"
+        role="alert"
+      >{{ t('confirm_failed') }}</p>
+      <button type="button" class="btn btn--pill btn--primary" @click="retry">
+        {{ t('try_again') }}
+      </button>
+      <router-link
+        class="forgot"
+        :to="{ name: 'login' }"
+      >{{ t('go_login') }}</router-link>
+    </div>
+
+    <!-- Invalid / expired state -->
     <div v-else class="welcome-card">
-      <h2>{{ t('title') }}</h2>
+      <h2
+        ref="resultHeading"
+        tabindex="-1"
+      >{{ t('title') }}</h2>
       <p
         class="invalid-message confirm-message"
         role="alert"

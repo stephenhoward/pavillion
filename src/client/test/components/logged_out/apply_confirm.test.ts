@@ -111,13 +111,14 @@ describe('ApplyConfirm Component (client logged_out)', () => {
       wrapper.unmount();
     });
 
-    it('should render the same generic copy when POST throws a network error', async () => {
-      const authn = makeAuthn(vi.fn().mockRejectedValueOnce(new Error('Network down')));
+    it.each([400, 403, 404])('should render the same generic copy for a %i answer', async (status) => {
+      const authn = makeAuthn(vi.fn().mockRejectedValue(Object.assign(new Error('refused'), { status })));
 
       const wrapper = await mountApplyConfirm(authn);
       await flushPromises();
 
       expect(wrapper.text()).toContain('confirmation link is invalid');
+      expect(wrapper.find('button').exists()).toBe(false);
       wrapper.unmount();
     });
 
@@ -130,6 +131,97 @@ describe('ApplyConfirm Component (client logged_out)', () => {
       const reapplyLink = wrapper.find('a.forgot');
       expect(reapplyLink.exists()).toBe(true);
       expect(reapplyLink.attributes('href')).toBe('/auth/apply');
+      wrapper.unmount();
+    });
+  });
+
+  describe('Could Not Confirm State', () => {
+    const noAnswer = () => new Error('Network Error');
+    const answered = (status: number) => Object.assign(new Error('failed'), { status });
+
+    it.each<[string, () => Error]>([
+      ['no answer', noAnswer],
+      ['a 500', () => answered(500)],
+      ['a 503', () => answered(503)],
+      ['a 429', () => answered(429)],
+    ])('should offer a retry, not call the link invalid, after %s', async (_case, failure) => {
+      const authn = makeAuthn(vi.fn().mockRejectedValue(failure()));
+
+      const wrapper = await mountApplyConfirm(authn);
+      await flushPromises();
+
+      expect(wrapper.find('[role="alert"]').text()).toContain('could not be confirmed');
+      expect(wrapper.text()).not.toContain('confirmation link is invalid');
+      expect(wrapper.find('button').text()).toBe('Try again');
+      expect(wrapper.find('a.forgot').attributes('href')).toBe('/auth/login');
+      wrapper.unmount();
+    });
+
+    it('should confirm again once per retry and keep focus on the heading', async () => {
+      let answer: (confirmed: boolean) => void = () => {};
+      const authn = makeAuthn(vi.fn()
+        .mockRejectedValueOnce(noAnswer())
+        .mockReturnValueOnce(new Promise((resolve) => {
+          answer = resolve;
+        })));
+
+      const wrapper = await mountApplyConfirm(authn);
+      document.body.appendChild(wrapper.element);
+      await flushPromises();
+
+      const button = wrapper.find('button');
+      button.trigger('click');
+      button.trigger('click');
+      await flushPromises();
+
+      expect(authn.confirmApplication).toHaveBeenCalledTimes(2);
+      expect(authn.confirmApplication).toHaveBeenLastCalledWith(TEST_TOKEN);
+      expect(wrapper.text()).toContain('Confirming your email address');
+      expect(document.activeElement).toBe(wrapper.find('h2').element);
+
+      answer(true);
+      await flushPromises();
+
+      expect(wrapper.text()).toContain('application is now under review');
+      expect(document.activeElement).toBe(wrapper.find('h2').element);
+      wrapper.element.remove();
+      wrapper.unmount();
+    });
+
+    it('should show the refusal copy when a retry is refused', async () => {
+      const authn = makeAuthn(vi.fn()
+        .mockRejectedValueOnce(noAnswer())
+        .mockResolvedValueOnce(false));
+
+      const wrapper = await mountApplyConfirm(authn);
+      await flushPromises();
+      await wrapper.find('button').trigger('click');
+      await flushPromises();
+
+      expect(wrapper.text()).toContain('confirmation link is invalid');
+      expect(wrapper.find('button').exists()).toBe(false);
+      wrapper.unmount();
+    });
+  });
+
+  describe('Result Focus', () => {
+    it.each<[string, boolean, string]>([
+      ['success', true, 'application is now under review'],
+      ['refusal', false, 'confirmation link is invalid'],
+    ])('should move focus to the heading on %s', async (_case, confirmed, copy) => {
+      let answer: (value: boolean) => void = () => {};
+      const authn = makeAuthn(vi.fn().mockReturnValueOnce(new Promise((resolve) => {
+        answer = resolve;
+      })));
+
+      const wrapper = await mountApplyConfirm(authn);
+      document.body.appendChild(wrapper.element);
+      answer(confirmed);
+      await flushPromises();
+
+      expect(wrapper.text()).toContain(copy);
+      expect(document.activeElement).toBe(wrapper.find('h2').element);
+      wrapper.element.remove();
       wrapper.unmount();
     });
   });
