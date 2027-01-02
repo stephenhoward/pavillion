@@ -149,7 +149,7 @@ services:
 
   # PostgreSQL database for development
   db:
-    image: postgres:17
+    image: postgres:19
     container_name: pavillion-dev-db
     environment:
       - POSTGRES_DB=pavillion_dev

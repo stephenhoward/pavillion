@@ -264,7 +264,7 @@ services:
 
   # PostgreSQL database for alpha instance
   db_alpha:
-    image: postgres:17
+    image: postgres:19
     container_name: pavillion-federation-db-alpha
     environment:
       - POSTGRES_DB=alpha_db
@@ -283,7 +283,7 @@ services:
 
   # PostgreSQL database for beta instance
   db_beta:
-    image: postgres:17
+    image: postgres:19
     container_name: pavillion-federation-db-beta
     environment:
       - POSTGRES_DB=beta_db
