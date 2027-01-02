@@ -482,6 +482,23 @@ describe('Unsaved Changes Detection', () => {
       expect(await asksOnBack(wrapper)).toBe(true);
     });
 
+    it('should have the browser ask on reload only while there are unsaved changes', async () => {
+      const reloadIsWarned = () => {
+        const event = new Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      const wrapper = await mountReady('/event/event-1', storedEvent());
+      expect(reloadIsWarned()).toBe(false);
+
+      await wrapper.find('#event-name-en').setValue('Renamed Event');
+      expect(reloadIsWarned()).toBe(true);
+
+      await wrapper.find('form').trigger('submit');
+      await flushPromises();
+      expect(reloadIsWarned()).toBe(false);
+    });
+
     it('should navigate without asking after a change is saved', async () => {
       const wrapper = await mountReady('/event/event-1', storedEvent());
       const vm = wrapper.vm as any;

@@ -1224,6 +1224,7 @@ import iso6391 from 'iso-639-1-dir';
 import { languageDisplayName } from '@/common/i18n/language-names';
 
 // Composables
+import { useBeforeUnload } from '@/client/composables/useBeforeUnload';
 import { useEventEditor } from '@/client/composables/useEventEditor';
 import { useLocationManagement } from '@/client/composables/useLocationManagement';
 import { createEventSnapshot, useUnsavedChanges } from '@/client/composables/useUnsavedChanges';
@@ -1313,6 +1314,7 @@ const {
   cancelLeave,
   setupNavigationGuard,
 } = useUnsavedChanges();
+useBeforeUnload(isDirty);
 
 // Language management composable.
 // onLanguageRemoved drops the per-language content from the event so the
