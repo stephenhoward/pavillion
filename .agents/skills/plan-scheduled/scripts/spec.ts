@@ -5,6 +5,7 @@
  *
  * Usage:
  *   npx tsx .agents/skills/plan-scheduled/scripts/spec.ts select <drafting|approved|revise>
+ *   npx tsx .agents/skills/plan-scheduled/scripts/spec.ts not-taken drafting
  *   npx tsx .agents/skills/plan-scheduled/scripts/spec.ts inspect <root-id>
  *   npx tsx .agents/skills/plan-scheduled/scripts/spec.ts leaves <root-id>
  *   npx tsx .agents/skills/plan-scheduled/scripts/spec.ts last-block <root-id> <heading>
@@ -23,6 +24,7 @@ import {
   type StateLabel,
   labelsOwnedBy,
   bdSelect,
+  bdNotTakenDrafting,
   bdInspect,
   bdLeaves,
   bdNotes,
@@ -39,7 +41,10 @@ const USAGE = `usage: spec.ts <command> [args]
 commands:
   select <drafting|approved|revise>   pass candidates (JSON rows): approved and revise by
                                       priority, then rank, then oldest; drafting by
-                                      priority, then oldest
+                                      slot (p0, product, health, bug), then the
+                                      needs-human roots with a null slot
+  not-taken drafting                  what select drafting leaves: eligible roots counted
+                                      by type, and each plan:N root with its reason (JSON)
   inspect <root-id>                   status, labels, field presence, routing headings (JSON)
   leaves <root-id>                    leaves under the root still to analyse (JSON rows)
   last-block <root-id> <heading>      body of the last block with that heading (text)
@@ -69,6 +74,11 @@ try {
       const [which] = args;
       if (!SELECTIONS.includes(which as Selection)) fail(USAGE);
       json(bdSelect(which as Selection));
+      break;
+    }
+    case 'not-taken': {
+      if (args[0] !== 'drafting') fail(USAGE);
+      json(bdNotTakenDrafting());
       break;
     }
     case 'inspect': {

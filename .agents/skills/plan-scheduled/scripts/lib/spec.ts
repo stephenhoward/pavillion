@@ -6,10 +6,12 @@
  *   State table: STATE_LABELS, STATE_LABEL_OWNERS, labelsOwnedBy
  *   Spec state block: SPEC_STATE_HEADING, specReadyLine
  *   Rank label: rankOf, compareRank
- *   Pure helpers: hasHeading, lastBlock, stateWriteArgs, stateWriteNotes, selectDrafting,
- *     selectApproved, selectRevise, unanalysedLeaves, reviseNote,
- *     revisionNumber, gateMisses, inspect
- *   CLI helpers: bdSelect, bdInspect, bdLeaves, bdNotes
+ *   Plan label: planRank
+ *   Pure helpers: hasHeading, lastBlock, stateWriteArgs, stateWriteNotes,
+ *     draftingCandidates, selectDrafting, notTakenDrafting, selectApproved,
+ *     selectRevise, unanalysedLeaves, reviseNote, revisionNumber, gateMisses,
+ *     inspect
+ *   CLI helpers: bdSelect, bdNotTakenDrafting, bdInspect, bdLeaves, bdNotes
  *
  * Operator-facing flow: .agents/skills/plan-scheduled/SKILL.md
  */
@@ -40,6 +42,23 @@ export interface Row {
   needs_human: boolean;
   title: string;
 }
+
+export type DraftingSlot = 'p0' | 'product' | 'health' | 'bug';
+
+export interface DraftingRow extends Row {
+  /** The slot the root fills; null for a `needs_human` root, reported but never taken. */
+  slot: DraftingSlot | null;
+}
+
+/** What the drafting pass leaves behind, for the report. */
+export interface NotTakenDrafting {
+  /** Eligible roots `selectDrafting` did not return, counted by issue type. */
+  by_type: Record<string, number>;
+  /** Open `plan:N` roots outside the spec pipeline that were not returned. */
+  plan_labelled: { id: string; reason: NotTakenReason }[];
+}
+
+export type NotTakenReason = 'no office label' | 'children started' | 'already advised' | 'slots full';
 
 export interface ApprovedRow extends Row {
   /** The root's `spec:*` and `needs-human` labels, for the report. */
@@ -201,19 +220,33 @@ function labelsOf(b: Bead): string[] {
   return b.labels ?? [];
 }
 
+/** The lowest N among the labels `pattern` matches, N being its first group, or null. */
+function lowestLabelNumber(labels: string[] | undefined, pattern: RegExp): number | null {
+  const numbers = (labels ?? []).flatMap(l => {
+    const match = pattern.exec(l);
+    return match ? [Number(match[1])] : [];
+  });
+  return numbers.length ? Math.min(...numbers) : null;
+}
+
 /**
  * The rank a root's `rank:N` label gives it, N from 1 to 5: the lowest when
  * there are several, null when there is none. A malformed label is ignored, so
  * a typing slip neither stops a root nor moves it to the front.
  */
 export function rankOf(labels: string[] | undefined): number | null {
-  const ranks = (labels ?? [])
-    .filter(l => /^rank:[1-5]$/.test(l))
-    .map(l => Number(l.slice('rank:'.length)));
-  return ranks.length ? Math.min(...ranks) : null;
+  return lowestLabelNumber(labels, /^rank:([1-5])$/);
 }
 
-/** Sort order of two `rankOf` results: lower number first, unranked last. */
+/**
+ * The N of a root's `plan:N` label, N from 1 to 3, read as `rankOf` reads
+ * `rank:N`. It names the root for drafting and orders it within its slot.
+ */
+export function planRank(labels: string[] | undefined): number | null {
+  return lowestLabelNumber(labels, /^plan:([1-3])$/);
+}
+
+/** Sort order of two `rankOf` or two `planRank` results: lower number first, null last. */
 export function compareRank(a: number | null, b: number | null): number {
   if (a === b) return 0;
   if (a === null) return 1;
@@ -245,24 +278,119 @@ function openRoots(beads: Bead[]): Bead[] {
   return beads.filter(b => b.parent == null && b.status === 'open');
 }
 
-/**
- * Drafting-pass candidates: open `office:*` roots carrying no `spec:*` label
- * and no Advisory Review heading, none of whose children has started or
- * closed. Rows flagged `needs_human` are reported, never taken.
- */
-export function selectDrafting(beads: Bead[]): Row[] {
-  const started = new Set(
+function hasOffice(b: Bead): boolean {
+  return labelsOf(b).some(l => l.startsWith('office:'));
+}
+
+function inPipeline(b: Bead): boolean {
+  return labelsOf(b).some(l => l.startsWith('spec:'));
+}
+
+function isAdvised(b: Bead): boolean {
+  return hasHeading(b.notes, 'Advisory Review');
+}
+
+/** Ids of beads with a child that has started or closed. */
+function startedParents(beads: Bead[]): Set<string> {
+  return new Set(
     beads
       .filter(b => b.parent != null && (b.status === 'in_progress' || b.status === 'closed'))
       .map(b => b.parent as string),
   );
+}
+
+/**
+ * Roots eligible for drafting, by priority then oldest: open `office:*` roots
+ * carrying no `spec:*` label and no Advisory Review heading, none of whose
+ * children has started or closed. `selectDrafting` picks from these.
+ */
+export function draftingCandidates(beads: Bead[]): Bead[] {
+  const started = startedParents(beads);
   return openRoots(beads)
-    .filter(b => labelsOf(b).some(l => l.startsWith('office:')))
-    .filter(b => !labelsOf(b).some(l => l.startsWith('spec:')))
-    .filter(b => !hasHeading(b.notes, 'Advisory Review'))
-    .filter(b => !started.has(b.id))
-    .sort(byPriorityThenOldest)
-    .map(toRow);
+    .filter(b => hasOffice(b) && !inPipeline(b) && !isAdvised(b) && !started.has(b.id))
+    .sort(byPriorityThenOldest);
+}
+
+function isSlotBug(b: Bead): boolean {
+  return b.issue_type === 'bug' && (b.priority === 1 || b.priority === 2);
+}
+
+function byPlan(a: Bead, b: Bead): number {
+  return compareRank(planRank(a.labels), planRank(b.labels));
+}
+
+/**
+ * The drafting pass's roots, each with the slot it fills: every P0 root, then
+ * two planned product roots, one planned engineering or operations root, and
+ * one P1 or P2 bug. A slot with no candidate stays empty. The `needs_human`
+ * roots that would have competed follow with a null slot: reported, never
+ * taken.
+ */
+export function selectDrafting(beads: Bead[]): DraftingRow[] {
+  const candidates = draftingCandidates(beads);
+  const needsHuman = (b: Bead) => labelsOf(b).includes(NEEDS_HUMAN);
+  const planned = (b: Bead) => planRank(b.labels) !== null;
+  const free = candidates.filter(b => !needsHuman(b));
+  const taken = new Map<Bead, DraftingSlot>();
+
+  // Array sorts are stable, so each order falls back to candidate order.
+  const fill = (
+    slot: DraftingSlot,
+    count: number,
+    fits: (b: Bead) => boolean,
+    order: (a: Bead, b: Bead) => number = () => 0,
+  ) => {
+    free
+      .filter(b => !taken.has(b) && fits(b))
+      .sort(order)
+      .slice(0, count)
+      .forEach(b => taken.set(b, slot));
+  };
+
+  fill('p0', Infinity, b => b.priority === 0);
+  fill('product', 2, b => planned(b) && labelsOf(b).includes('office:product'), byPlan);
+  fill(
+    'health',
+    1,
+    b => planned(b) && labelsOf(b).some(l => l === 'office:engineering' || l === 'office:operations'),
+    (a, b) => a.priority - b.priority || byPlan(a, b),
+  );
+  fill('bug', 1, isSlotBug);
+
+  const held = candidates.filter(b => needsHuman(b) && (b.priority === 0 || planned(b) || isSlotBug(b)));
+  return [
+    ...[...taken].map(([b, slot]) => ({ ...toRow(b), slot })),
+    ...held.map(b => ({ ...toRow(b), slot: null })),
+  ];
+}
+
+/**
+ * What `selectDrafting` leaves: a count by type of the eligible roots, and
+ * each `plan:N` root with the first reason that applies, so a root the
+ * maintainer named never drops out of the report unexplained.
+ */
+export function notTakenDrafting(beads: Bead[]): NotTakenDrafting {
+  const returned = new Set(selectDrafting(beads).map(r => r.id));
+  const started = startedParents(beads);
+
+  const byType: Record<string, number> = {};
+  for (const b of draftingCandidates(beads)) {
+    if (returned.has(b.id)) continue;
+    const type = b.issue_type ?? 'unknown';
+    byType[type] = (byType[type] ?? 0) + 1;
+  }
+
+  const reasonFor = (b: Bead): NotTakenReason => {
+    if (!hasOffice(b)) return 'no office label';
+    if (started.has(b.id)) return 'children started';
+    if (isAdvised(b)) return 'already advised';
+    return 'slots full';
+  };
+  const planLabelled = openRoots(beads)
+    .filter(b => planRank(b.labels) !== null && !inPipeline(b) && !returned.has(b.id))
+    .map(b => ({ id: b.id, reason: reasonFor(b) }));
+
+  return { by_type: byType, plan_labelled: planLabelled };
 }
 
 /** Approved-pass roots: open roots carrying `spec:approved` or `spec:decomposing`. */
@@ -441,13 +569,17 @@ function bdShow(beadId: string, deps: SpawnDeps): Bead {
   return rows[0];
 }
 
-export function bdSelect(which: Selection, deps: SpawnDeps = {}): Row[] | ApprovedRow[] {
+export function bdSelect(which: Selection, deps: SpawnDeps = {}): Row[] | DraftingRow[] | ApprovedRow[] {
   const beads = bdList(deps);
   switch (which) {
     case 'drafting': return selectDrafting(beads);
     case 'approved': return selectApproved(beads);
     case 'revise': return selectRevise(beads);
   }
+}
+
+export function bdNotTakenDrafting(deps: SpawnDeps = {}): NotTakenDrafting {
+  return notTakenDrafting(bdList(deps));
 }
 
 export function bdLeaves(rootId: string, deps: SpawnDeps = {}): { id: string; title: string }[] {

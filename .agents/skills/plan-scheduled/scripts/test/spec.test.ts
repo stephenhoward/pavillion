@@ -18,7 +18,10 @@ import {
   stateWriteNotes,
   rankOf,
   compareRank,
+  planRank,
+  draftingCandidates,
   selectDrafting,
+  notTakenDrafting,
   selectApproved,
   selectRevise,
   unanalysedLeaves,
@@ -27,6 +30,7 @@ import {
   gateMisses,
   inspect,
   bdSelect,
+  bdNotTakenDrafting,
   bdInspect,
 } from '../lib/spec.js';
 
@@ -223,7 +227,29 @@ describe('compareRank', () => {
   });
 });
 
-describe('selectDrafting', () => {
+describe('planRank', () => {
+  it.each([1, 2, 3])('reads plan:%i', n => {
+    expect(planRank(['office:product', `plan:${n}`])).toBe(n);
+  });
+
+  it('takes the lowest of several', () => {
+    expect(planRank(['plan:3', 'plan:2'])).toBe(2);
+  });
+
+  it.each(['plan:0', 'plan:4', 'plan:12', 'plan:x', 'plan:', 'plan:1 ', 'Plan:1', 'rank:1'])(
+    'ignores "%s"', label => {
+      expect(planRank([label])).toBeNull();
+      expect(planRank([label, 'plan:3'])).toBe(3);
+    },
+  );
+
+  it('is null without a plan label', () => {
+    expect(planRank([])).toBeNull();
+    expect(planRank(undefined)).toBeNull();
+  });
+});
+
+describe('draftingCandidates', () => {
   const rows: Bead[] = [
     bead({ id: 'root-a', labels: ['office:engineering'], priority: 2, created_at: '2026-10-02T00:00:00Z' }),
     bead({ id: 'root-b', labels: ['office:product'], priority: 1 }),
@@ -241,15 +267,206 @@ describe('selectDrafting', () => {
   ];
 
   it('selects open office roots with no spec label, no Advisory Review heading and no started children', () => {
-    const ids = selectDrafting(rows).map(r => r.id);
+    const ids = draftingCandidates(rows).map(r => r.id);
     expect(ids).toEqual(['root-g', 'root-b', 'root-e', 'root-i', 'root-a']);
   });
 
-  it('orders by priority then oldest first and flags needs-human', () => {
-    const out = selectDrafting(rows);
-    expect(out[0]).toMatchObject({ id: 'root-g', needs_human: true, priority: 0 });
-    expect(out.find(r => r.id === 'root-b')?.needs_human).toBe(false);
+  it('orders by priority then oldest first and keeps needs-human roots', () => {
+    const out = draftingCandidates(rows);
+    expect(out[0]).toMatchObject({ id: 'root-g', priority: 0 });
     expect(out.map(r => r.id).indexOf('root-e')).toBeLessThan(out.map(r => r.id).indexOf('root-a'));
+  });
+});
+
+describe('selectDrafting', () => {
+  const product = (id: string, ...labels: string[]) => bead({ id, labels: ['office:product', ...labels] });
+  const health = (id: string, ...labels: string[]) => bead({ id, labels: ['office:engineering', ...labels] });
+  const bug = (id: string, priority: number, ...labels: string[]) =>
+    bead({ id, priority, issue_type: 'bug', labels: ['office:engineering', ...labels] });
+  const slots = (rows: Bead[]) => selectDrafting(rows).map(r => [r.id, r.slot]);
+
+  it('takes a new planned P2 root and leaves an old unnamed P1 root', () => {
+    expect(slots([
+      { ...product('old-unnamed'), priority: 1, created_at: '2026-01-01T00:00:00Z' },
+      { ...product('new-planned', 'plan:1'), created_at: '2026-12-01T00:00:00Z' },
+    ])).toEqual([['new-planned', 'product']]);
+  });
+
+  it('fills every slot in order: all P0 roots, two product, one health, one bug', () => {
+    expect(slots([
+      bug('bug-2', 2),
+      bug('bug-1', 1),
+      health('health-2', 'plan:2'),
+      { ...health('health-1', 'plan:1'), labels: ['office:operations', 'plan:1'] },
+      product('product-3', 'plan:3'),
+      product('product-2', 'plan:2'),
+      product('product-1', 'plan:1'),
+      { ...product('urgent-1'), priority: 0 },
+      { ...health('urgent-2'), priority: 0 },
+    ])).toEqual([
+      ['urgent-1', 'p0'],
+      ['urgent-2', 'p0'],
+      ['product-1', 'product'],
+      ['product-2', 'product'],
+      ['health-1', 'health'],
+      ['bug-1', 'bug'],
+    ]);
+  });
+
+  it('leaves a slot with no candidate empty', () => {
+    expect(slots([
+      product('product-1', 'plan:1'),
+      product('product-2', 'plan:1'),
+      product('product-3', 'plan:1'),
+      health('unnamed'),
+    ])).toEqual([['product-1', 'product'], ['product-2', 'product']]);
+    expect(slots([])).toEqual([]);
+  });
+
+  it('orders product by plan number, then priority, then oldest', () => {
+    expect(slots([
+      { ...product('p1-second', 'plan:2'), priority: 1 },
+      product('p2-first', 'plan:1'),
+      product('p2-second', 'plan:2'),
+    ])).toEqual([['p2-first', 'product'], ['p1-second', 'product']]);
+    expect(slots([
+      product('p2', 'plan:1'),
+      { ...product('p1-newer', 'plan:1'), priority: 1, created_at: '2026-10-02T00:00:00Z' },
+      { ...product('p1-older', 'plan:1'), priority: 1 },
+    ])).toEqual([['p1-older', 'product'], ['p1-newer', 'product']]);
+  });
+
+  it('orders health by priority, then plan number, then oldest', () => {
+    const p1Third = { ...health('p1-third', 'plan:3'), priority: 1 };
+    const p1Second = { ...health('p1-second', 'plan:2'), priority: 1, created_at: '2026-10-02T00:00:00Z' };
+    const p1SecondOlder = { ...health('p1-second-older', 'plan:2'), priority: 1 };
+    const p2First = health('p2-first', 'plan:1');
+    expect(slots([p2First, p1Third])).toEqual([['p1-third', 'health']]);
+    expect(slots([p2First, p1Third, p1Second])).toEqual([['p1-second', 'health']]);
+    expect(slots([p2First, p1Third, p1Second, p1SecondOlder])).toEqual([['p1-second-older', 'health']]);
+  });
+
+  it('takes the oldest bug of the highest priority, and never a P3 bug', () => {
+    expect(slots([
+      { ...bug('p1-newer', 1), created_at: '2026-10-02T00:00:00Z' },
+      bug('p1-older', 1),
+      { ...bug('p2-oldest', 2), created_at: '2026-01-01T00:00:00Z' },
+    ])).toEqual([['p1-older', 'bug']]);
+    expect(slots([bug('p3', 3)])).toEqual([]);
+  });
+
+  it('leaves the bug slot to the next bug when a planned bug fills the health slot', () => {
+    expect(slots([bug('planned', 1, 'plan:1'), bug('next', 2)]))
+      .toEqual([['planned', 'health'], ['next', 'bug']]);
+  });
+
+  it('gives the bug slot to a planned bug that found its own slot full', () => {
+    expect(slots([bug('first', 1, 'plan:1'), bug('second', 1, 'plan:2'), bug('unnamed', 2)]))
+      .toEqual([['first', 'health'], ['second', 'bug']]);
+  });
+
+  it('charges no other slot for a P0 root, planned or a bug', () => {
+    expect(slots([
+      { ...product('urgent-planned', 'plan:1'), priority: 0 },
+      bug('urgent-bug', 0),
+      product('product-1', 'plan:1'),
+      product('product-2', 'plan:2'),
+      bug('bug-1', 1),
+    ])).toEqual([
+      ['urgent-planned', 'p0'],
+      ['urgent-bug', 'p0'],
+      ['product-1', 'product'],
+      ['product-2', 'product'],
+      ['bug-1', 'bug'],
+    ]);
+  });
+
+  it('returns a root of two offices once', () => {
+    expect(slots([product('both', 'office:engineering', 'plan:1')])).toEqual([['both', 'product']]);
+  });
+
+  it('ignores plan:4 and uses the lowest of several plan labels', () => {
+    expect(slots([
+      product('four', 'plan:4'),
+      product('second', 'plan:2'),
+      product('lowest', 'plan:3', 'plan:1'),
+    ])).toEqual([['lowest', 'product'], ['second', 'product']]);
+  });
+
+  it('gives the slot of a needs-human root to the next root and returns it last with no slot', () => {
+    const out = selectDrafting([
+      { ...product('held-urgent', 'needs-human'), priority: 0 },
+      bug('held-bug', 1, 'needs-human'),
+      health('held-health', 'plan:1', 'needs-human'),
+      health('next-health', 'plan:2'),
+      bug('next-bug', 2),
+    ]);
+    expect(out.map(r => [r.id, r.slot, r.needs_human])).toEqual([
+      ['next-health', 'health', false],
+      ['next-bug', 'bug', false],
+      ['held-urgent', null, true],
+      ['held-bug', null, true],
+      ['held-health', null, true],
+    ]);
+  });
+
+  it('leaves out a needs-human root that competes for no slot', () => {
+    expect(slots([product('task', 'needs-human'), bug('p3', 3, 'needs-human')])).toEqual([]);
+  });
+
+  it('takes the same roots whatever their rank', () => {
+    expect(slots([
+      { ...product('newest', 'plan:1', 'rank:1'), created_at: '2026-10-03T00:00:00Z' },
+      { ...product('middle', 'plan:1', 'rank:4'), created_at: '2026-10-02T00:00:00Z' },
+      { ...product('oldest', 'plan:1', 'rank:5'), created_at: '2026-10-01T00:00:00Z' },
+    ])).toEqual([['oldest', 'product'], ['middle', 'product']]);
+  });
+});
+
+describe('notTakenDrafting', () => {
+  it('counts by type the eligible roots that were not returned', () => {
+    const out = notTakenDrafting([
+      bead({ id: 'taken', issue_type: 'bug', labels: ['office:product'] }),
+      bead({ id: 'bug', issue_type: 'bug', labels: ['office:product'], created_at: '2026-10-02T00:00:00Z' }),
+      bead({ id: 'task-1', labels: ['office:product'] }),
+      bead({ id: 'task-held', labels: ['office:product', 'needs-human'] }),
+      bead({ id: 'bug-held', issue_type: 'bug', labels: ['office:product', 'needs-human'] }),
+      bead({ id: 'feature', issue_type: 'feature', labels: ['office:operations'] }),
+      bead({ id: 'no-office' }),
+      bead({ id: 'drafted', labels: ['office:product', 'spec:drafted'] }),
+    ]);
+    expect(out).toEqual({ by_type: { bug: 1, task: 2, feature: 1 }, plan_labelled: [] });
+  });
+
+  it('gives each leftover planned root the first reason that applies', () => {
+    const advised = '## Advisory Review\n- ok';
+    const out = notTakenDrafting([
+      bead({ id: 'taken-1', labels: ['office:product', 'plan:1'] }),
+      bead({ id: 'taken-2', labels: ['office:product', 'plan:1'] }),
+      bead({ id: 'full', labels: ['office:product', 'plan:1'] }),
+      bead({ id: 'no-office', labels: ['plan:1'], notes: advised }),
+      bead({ id: 'no-office.1', parent: 'no-office', status: 'closed' }),
+      bead({ id: 'started', labels: ['office:product', 'plan:1'], notes: advised }),
+      bead({ id: 'started.1', parent: 'started', status: 'in_progress' }),
+      bead({ id: 'advised', labels: ['office:product', 'plan:1'], notes: advised }),
+    ]);
+    expect(out.plan_labelled).toEqual([
+      { id: 'full', reason: 'slots full' },
+      { id: 'no-office', reason: 'no office label' },
+      { id: 'started', reason: 'children started' },
+      { id: 'advised', reason: 'already advised' },
+    ]);
+  });
+
+  it('lists no planned root that was returned, is in the pipeline, is not open, is a child or has an invalid label', () => {
+    const out = notTakenDrafting([
+      bead({ id: 'held', labels: ['office:product', 'plan:1', 'needs-human'] }),
+      bead({ id: 'drafted', labels: ['office:product', 'plan:1', 'spec:drafted'] }),
+      bead({ id: 'closed', labels: ['plan:1'], status: 'closed' }),
+      bead({ id: 'child', labels: ['plan:1'], parent: 'drafted' }),
+      bead({ id: 'invalid', labels: ['plan:4'] }),
+    ]);
+    expect(out.plan_labelled).toEqual([]);
   });
 });
 
@@ -518,6 +735,16 @@ describe('bdSelect', () => {
   it('throws when bd fails', () => {
     const spawn = () => fakeSpawn('', 'boom', 1);
     expect(() => bdSelect('drafting', { spawnFn: spawn as never })).toThrow(/bd list/);
+  });
+});
+
+describe('bdNotTakenDrafting', () => {
+  it('reads the whole store and reports what the drafting pass leaves', () => {
+    const spawn = (_cmd: string, args: string[]) => {
+      expect(args).toEqual(['list', '--all', '--limit', '0', '--json']);
+      return fakeSpawn(JSON.stringify([bead({ id: 'a', labels: ['office:product'] })]));
+    };
+    expect(bdNotTakenDrafting({ spawnFn: spawn as never })).toEqual({ by_type: { task: 1 }, plan_labelled: [] });
   });
 });
 
