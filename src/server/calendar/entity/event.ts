@@ -280,6 +280,21 @@ class EventScheduleEntity extends Model {
   @Column({ type: DataType.BOOLEAN, allowNull: false, defaultValue: true })
   declare hide_from_public: boolean;
 
+  /**
+   * True when the feed import wrote this cancellation row.
+   *
+   * Intentionally not mapped in toModel/fromModel: it is server-only provenance
+   * that must never reach CalendarEventSchedule, the API or
+   * `pavillion:schedules`.
+   *
+   * The import writes, keeps and deletes only rows it marked; the owner's
+   * cancel, restore and edit paths never set it. Write to an existing exclusion
+   * row with a column-scoped update or a save of the loaded instance, never a
+   * rebuild through fromModel, which would reset the marker.
+   */
+  @Column({ type: DataType.BOOLEAN, allowNull: false, defaultValue: false })
+  declare import_owned: boolean;
+
   @BelongsTo(() => EventEntity)
   declare event: EventEntity;
 
