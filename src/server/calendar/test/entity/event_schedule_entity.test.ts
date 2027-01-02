@@ -8,6 +8,12 @@ import { CalendarEventSchedule } from '@/common/model/events';
 import '@/server/calendar/entity/event';
 
 describe('EventScheduleEntity', () => {
+  it('defaults import_owned to false on a built row', () => {
+    const entity = EventScheduleEntity.build({ id: 'sched-1', is_exclusion: true });
+
+    expect(entity.import_owned).toBe(false);
+  });
+
   describe('fromModel', () => {
     it('stores the timezone from the schedule model', () => {
       const startDate = DateTime.fromISO('2025-05-24T08:00:00.000', { zone: 'America/Los_Angeles' });
