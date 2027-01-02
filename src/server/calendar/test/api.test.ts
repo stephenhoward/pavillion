@@ -4,6 +4,8 @@ import request from 'supertest';
 import express from 'express';
 import { EventEmitter } from 'events';
 
+import { Account } from '@/common/model/account';
+import AccountInvitation from '@/common/model/invitation';
 import { CalendarEvent } from '@/common/model/events';
 import { Calendar } from '@/common/model/calendar';
 import { CalendarEditor } from '@/common/model/calendar_editor';
@@ -1080,13 +1082,16 @@ describe('Editor API', () => {
     });
 
     it('should succeed and return invitation details when resent', async () => {
-      const mockInvitation = {
-        id: 'invitation-id',
-        email: 'test@example.com',
-        expiration_time: new Date('2025-10-01T00:00:00Z'),
-      };
+      const invitation = new AccountInvitation(
+        'invitation-id',
+        'test@example.com',
+        new Account('inviter-id'),
+        undefined,
+        new Date('2025-10-01T00:00:00Z'),
+        'cal-id',
+      );
       let resendStub = editorSandbox.stub(calendarInterface, 'resendCalendarInvitation');
-      resendStub.resolves(mockInvitation as any);
+      resendStub.resolves(invitation);
       router.post('/handler', addRequestUser, (req, res) => {
         req.params.calendarId = 'cal-id';
         req.params.invitationId = 'invitation-id';

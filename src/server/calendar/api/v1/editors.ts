@@ -367,7 +367,7 @@ class EditorRoutes {
           invitation: {
             id: invitation.id,
             email: invitation.email,
-            expiresAt: invitation.expiration_time?.toISOString() || null,
+            expiresAt: invitation.expirationTime?.toISOString() || null,
           },
         });
       }
