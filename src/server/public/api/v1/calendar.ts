@@ -735,7 +735,6 @@ export default class CalendarRoutes {
       else {
         res.status(500).json({
           "error": "Failed to retrieve events",
-          "details": error.message,
         });
       }
     }
