@@ -22,7 +22,8 @@
  *      run, update `last_fetched_at`, return.
  *   5. Parse VCALENDAR via `node-ical`. Extract VEVENTs.
  *   6. Open transaction.
- *   7. For each VEVENT:
+ *   7. For each VEVENT not marked CLASS:PRIVATE or CONFIDENTIAL (a marked one
+ *      is left out; an event imported from it earlier is not touched):
  *      - Map to Pavillion shape via the mapper.
  *      - Dedup by `(import_source_id, external_uid, external_recurrence_id ?? '')`.
  *      - Dispatch: NEW → create; EXISTS+locally_edited → source_last_seen_at only;
@@ -78,7 +79,13 @@ import type CalendarService from '@/server/calendar/service/calendar';
 import EventService from '@/server/calendar/service/events';
 import { Fetcher, createImageFetchPolicy, type FetcherResult } from '@/server/calendar/service/import/fetcher';
 import { verificationAllowsSync } from '@/common/model/import_source';
-import { mapVEvent, type MapperOutput } from '@/server/calendar/service/import/mapper';
+import {
+  mapVEvent,
+  externalIdentity,
+  isMarkedNotPublic,
+  overridesOf,
+  type MapperOutput,
+} from '@/server/calendar/service/import/mapper';
 import db from '@/server/common/entity/db';
 import { type DispatchTally, trackDispatch } from '@/server/common/helper/emit-after-tx';
 import { createLogger } from '@/server/common/helper/logger';
@@ -406,6 +413,8 @@ export type PreparedIcs =
     existingKeys: string[];
     parseErrorCount: number;
     firstErrorMessage: string | null;
+    /** VEVENTs left out because they are marked private or confidential. */
+    skippedNotPublic: number;
     /** Stored media id for each image URL fetched in the prepare phase. */
     mediaIdByImageUrl: Map<string, string>;
     /** Image phase counts for the run. */
@@ -712,7 +721,26 @@ class SyncService {
     let parseErrorCount = 0;
     let firstErrorMessage: string | null = null;
 
+    // Keys of VEVENTs marked private or confidential. They are not imported,
+    // but they are still in the feed, so they count as seen.
+    const notPublicKeys = new Set<string>();
+    let skippedNotPublic = 0;
+
     for (const vevent of vevents) {
+      const notPublic = isMarkedNotPublic(vevent);
+      // A private series takes its overrides with it, whatever they say.
+      const leftOut = notPublic
+        ? [vevent, ...overridesOf(vevent)]
+        : overridesOf(vevent).filter(isMarkedNotPublic);
+      for (const item of leftOut) {
+        const identity = externalIdentity(item);
+        notPublicKeys.add(dedupKey(identity.external_uid, identity.external_recurrence_id));
+      }
+      if (notPublic) {
+        skippedNotPublic++;
+        continue;
+      }
+
       try {
         mappedEvents.push(mapVEvent({
           vevent,
@@ -745,7 +773,7 @@ class SyncService {
     // unattached. Both are accepted.
     let decided: DecidedItems;
     try {
-      decided = this.decideItems(mappedEvents, await this.loadExistingOrigins(target, opts.dedupScope), opts.dedupScope);
+      decided = this.decideItems(mappedEvents, await this.loadExistingOrigins(target, opts.dedupScope), opts.dedupScope, notPublicKeys);
     }
     catch (error) {
       return { kind: 'failed', error };
@@ -754,7 +782,7 @@ class SyncService {
     const imagePhase = await this.fetchImages(decided.items, target, opts.account);
     if (imagePhase.attempted) {
       try {
-        decided = this.decideItems(mappedEvents, await this.loadExistingOrigins(target, opts.dedupScope), opts.dedupScope);
+        decided = this.decideItems(mappedEvents, await this.loadExistingOrigins(target, opts.dedupScope), opts.dedupScope, notPublicKeys);
       }
       catch (error) {
         return { kind: 'failed', error };
@@ -768,6 +796,7 @@ class SyncService {
       existingKeys: decided.existingKeys,
       parseErrorCount,
       firstErrorMessage,
+      skippedNotPublic,
       mediaIdByImageUrl: imagePhase.mediaIdByImageUrl,
       images: imagePhase.images,
     };
@@ -861,12 +890,13 @@ class SyncService {
       duplicateOriginsByKey: Map<string, number>;
     },
     dedupScope: ProcessIcsOptions['dedupScope'],
+    notPublicKeys: Set<string>,
   ): DecidedItems {
     const { existingByKey } = loaded;
     // Consumed per key below; copied so a second decision pass starts clean.
     const duplicateOriginsByKey = new Map(loaded.duplicateOriginsByKey);
     const items: PreparedItem[] = [];
-    const seenKeys = new Set<string>();
+    const seenKeys = new Set<string>(notPublicKeys);
 
     for (const mapped of mappedEvents) {
       const key = dedupKey(mapped.external_uid, mapped.external_recurrence_id ?? null);
