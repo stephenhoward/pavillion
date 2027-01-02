@@ -2,7 +2,12 @@ import { defineStore } from 'pinia';
 import { DateTime } from 'luxon';
 import { EventCategory } from '@/common/model/event_category';
 import CalendarEventInstance from '@/common/model/event_instance';
-import { getDefaultDateRange, LONGEST_DEFAULT_DATE_RANGE_MONTHS } from '@/common/utils/datePresets';
+import {
+  dayEndInstant,
+  dayStartInstant,
+  getDefaultDateRange,
+  LONGEST_DEFAULT_DATE_RANGE_MONTHS,
+} from '@/common/utils/datePresets';
 import type { Calendar, DefaultDateRange } from '@/common/model/calendar';
 import type { Media } from '@/common/model/media';
 import ModelService from '@/client/service/models';
@@ -323,11 +328,11 @@ export const usePublicCalendarStore = defineStore('publicCalendar', {
         }
 
         if (filters?.startDate) {
-          params.append('startDate', filters.startDate);
+          params.append('startDate', dayStartInstant(filters.startDate));
         }
 
         if (filters?.endDate) {
-          params.append('endDate', filters.endDate);
+          params.append('endDate', dayEndInstant(filters.endDate));
         }
 
         if (params.toString()) {
@@ -392,8 +397,8 @@ export const usePublicCalendarStore = defineStore('publicCalendar', {
         const effectiveStartDate = filters?.startDate ?? defaultRange.startDate;
         const effectiveEndDate = filters?.endDate ?? defaultRange.endDate;
 
-        params.append('startDate', effectiveStartDate);
-        params.append('endDate', effectiveEndDate);
+        params.append('startDate', dayStartInstant(effectiveStartDate));
+        params.append('endDate', dayEndInstant(effectiveEndDate));
 
         // Append query parameters if any were added
         if (params.toString()) {
@@ -451,7 +456,10 @@ export const usePublicCalendarStore = defineStore('publicCalendar', {
       }
 
       try {
-        const params = new URLSearchParams({ startDate, endDate });
+        const params = new URLSearchParams({
+          startDate: dayStartInstant(startDate),
+          endDate: dayEndInstant(endDate),
+        });
         const data = await ModelService.listModels(
           `/api/public/v1/calendar/${calendarUrlName}/events?${params.toString()}`,
         );

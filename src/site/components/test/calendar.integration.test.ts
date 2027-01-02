@@ -12,7 +12,7 @@ import { Calendar, CalendarContent } from '@/common/model/calendar';
 import CalendarEventInstance from '@/common/model/event_instance';
 import { CalendarEvent, CalendarEventContent } from '@/common/model/events';
 import { INSTANCE_SLUG_PATTERN } from '@/common/utils/instance-slug';
-import { DateTime } from 'luxon';
+import { DateTime, Settings } from 'luxon';
 
 vi.mock('../../service/calendar');
 vi.mock('@/client/service/models');
@@ -849,6 +849,7 @@ describe('calendar.vue - calendar views', () => {
   let pinia;
   let router;
   let mockCalendar: Calendar;
+  let savedDefaultZone: typeof Settings.defaultZone;
 
   /** The query strings of every events request made so far. */
   function eventFetches(): URLSearchParams[] {
@@ -877,6 +878,9 @@ describe('calendar.vue - calendar views', () => {
   }
 
   beforeEach(() => {
+    savedDefaultZone = Settings.defaultZone;
+    Settings.defaultZone = 'America/Los_Angeles';
+
     pinia = createPinia();
     setActivePinia(pinia);
 
@@ -895,6 +899,7 @@ describe('calendar.vue - calendar views', () => {
   });
 
   afterEach(() => {
+    Settings.defaultZone = savedDefaultZone;
     vi.clearAllMocks();
     containerWidth.value = null;
   });
@@ -908,8 +913,9 @@ describe('calendar.vue - calendar views', () => {
     // that starts after the window; the list itself is fetched once.
     const fetches = eventFetches();
     expect(fetches).toHaveLength(2);
-    expect(fetches[0].get('startDate')).not.toBe('2026-03-01');
-    expect(fetches[1].get('startDate')! > fetches[0].get('endDate')!).toBe(true);
+    expect(fetches[0].get('startDate')!.slice(0, 10)).not.toBe('2026-03-01');
+    expect(DateTime.fromISO(fetches[1].get('startDate')!).toMillis())
+      .toBe(DateTime.fromISO(fetches[0].get('endDate')!).toMillis() + 1);
     expect(wrapper.find('.month-view').exists()).toBe(false);
     expect(wrapper.find('.empty-state').exists()).toBe(true);
     expect(wrapper.find('[role="radiogroup"]').exists()).toBe(false);
@@ -955,8 +961,8 @@ describe('calendar.vue - calendar views', () => {
 
     const fetches = eventFetches();
     expect(fetches).toHaveLength(1);
-    expect(fetches[0].get('startDate')).toBe('2026-03-01');
-    expect(fetches[0].get('endDate')).toBe('2026-03-31');
+    expect(fetches[0].get('startDate')).toBe('2026-03-01T00:00:00.000-08:00');
+    expect(fetches[0].get('endDate')).toBe('2026-03-31T23:59:59.999-07:00');
 
     expect(wrapper.find('.month-view').exists()).toBe(true);
     expect(wrapper.find('.events-container').exists()).toBe(false);
@@ -975,8 +981,8 @@ describe('calendar.vue - calendar views', () => {
 
     const fetches = eventFetches();
     expect(fetches).toHaveLength(1);
-    expect(fetches[0].get('startDate')).toBe('2026-03-01');
-    expect(fetches[0].get('endDate')).toBe('2026-03-31');
+    expect(fetches[0].get('startDate')).toBe('2026-03-01T00:00:00.000-08:00');
+    expect(fetches[0].get('endDate')).toBe('2026-03-31T23:59:59.999-07:00');
 
     expect(router.currentRoute.value.query).toEqual({
       startDate: '2026-03-10',
@@ -997,8 +1003,8 @@ describe('calendar.vue - calendar views', () => {
 
     const fetches = eventFetches();
     expect(fetches).toHaveLength(1);
-    expect(fetches[0].get('startDate')).toBe('2026-04-01');
-    expect(fetches[0].get('endDate')).toBe('2026-04-30');
+    expect(fetches[0].get('startDate')).toBe('2026-04-01T00:00:00.000-07:00');
+    expect(fetches[0].get('endDate')).toBe('2026-04-30T23:59:59.999-07:00');
     expect(router.currentRoute.value.query.date).toBe('2026-04-15');
   });
 
@@ -1034,8 +1040,8 @@ describe('calendar.vue - calendar views', () => {
 
     const fetches = eventFetches();
     expect(fetches).toHaveLength(1);
-    expect(fetches[0].get('startDate')).toBe('2026-02-01');
-    expect(fetches[0].get('endDate')).toBe('2026-02-07');
+    expect(fetches[0].get('startDate')).toBe('2026-02-01T00:00:00.000-08:00');
+    expect(fetches[0].get('endDate')).toBe('2026-02-07T23:59:59.999-08:00');
     expect(router.currentRoute.value.query).toEqual({ startDate: '2026-02-01', endDate: '2026-02-07' });
     expect(wrapper.find('.date-range-section').exists()).toBe(true);
   });

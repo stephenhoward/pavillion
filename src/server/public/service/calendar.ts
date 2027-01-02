@@ -5,6 +5,8 @@ import CalendarInterface from '@/server/calendar/interface';
 import { DateTime } from 'luxon';
 import { logError } from '@/server/common/helper/error-logger';
 
+const DATE_BOUND_PATTERN = /^\d{4}-\d{2}-\d{2}(T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d{3})?(Z|[+-]((0\d|1[0-3]):[0-5]\d|14:00)))?$/;
+
 /**
  * Service for public calendar operations
  *
@@ -55,10 +57,10 @@ export default class PublicCalendarService {
     const { startDate, endDate, search } = options!;
 
     // Validate date formats if provided (mirrors listEventInstancesWithFilters).
-    if (startDate && !this.isValidISODate(startDate)) {
+    if (startDate && !this.isValidDateBound(startDate)) {
       throw new Error('Invalid date format');
     }
-    if (endDate && !this.isValidISODate(endDate)) {
+    if (endDate && !this.isValidDateBound(endDate)) {
       throw new Error('Invalid date format');
     }
 
@@ -168,10 +170,10 @@ export default class PublicCalendarService {
     endDate?: string;
   }): Promise<CalendarEventInstance[]> {
     // Validate date formats if provided
-    if (options.startDate && !this.isValidISODate(options.startDate)) {
+    if (options.startDate && !this.isValidDateBound(options.startDate)) {
       throw new Error('Invalid date format');
     }
-    if (options.endDate && !this.isValidISODate(options.endDate)) {
+    if (options.endDate && !this.isValidDateBound(options.endDate)) {
       throw new Error('Invalid date format');
     }
 
@@ -208,17 +210,16 @@ export default class PublicCalendarService {
   }
 
   /**
-   * Validate ISO date format (YYYY-MM-DD)
+   * Validate a date range bound: a plain date (YYYY-MM-DD), or an instant
+   * (YYYY-MM-DDTHH:mm:ss[.SSS]) with `Z` or an offset of at most 14:00.
    */
-  private isValidISODate(dateString: string): boolean {
-    const isoDatePattern = /^\d{4}-\d{2}-\d{2}$/;
-    if (!isoDatePattern.test(dateString)) {
+  private isValidDateBound(bound: string): boolean {
+    if (!DATE_BOUND_PATTERN.test(bound)) {
       return false;
     }
 
-    // Check if it's a valid date using Luxon
-    const date = DateTime.fromISO(dateString);
-    return date.isValid;
+    // The pattern admits impossible dates such as 30 February
+    return DateTime.fromISO(bound).isValid;
   }
 
   /**

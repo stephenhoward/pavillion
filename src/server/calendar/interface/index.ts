@@ -526,6 +526,10 @@ export default class CalendarInterface {
    * List event instances for a calendar with combined filters.
    * Augments each instance with isRecurring on the event object.
    *
+   * startDate and endDate are inclusive. Each is either a plain date
+   * (YYYY-MM-DD), meaning that whole UTC day, or an ISO instant with an offset,
+   * used as it is.
+   *
    * @param calendar - The calendar to filter events for
    * @param options - Filter options (search, categories, startDate, endDate)
    * @returns Filtered event instances, each augmented with isRecurring

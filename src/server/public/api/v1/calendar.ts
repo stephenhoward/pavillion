@@ -503,7 +503,7 @@ export default class CalendarRoutes {
 
       if (error.message === 'Invalid date format') {
         res.status(400).json({
-          "error": "Invalid date format. Please use YYYY-MM-DD format.",
+          "error": "Invalid date format. Please use YYYY-MM-DD, or YYYY-MM-DDTHH:mm:ss with Z or a ±HH:MM offset.",
           errorName: 'ValidationError',
         });
       }
@@ -722,7 +722,7 @@ export default class CalendarRoutes {
       // Handle specific error types
       if (error.message === 'Invalid date format') {
         res.status(400).json({
-          "error": "Invalid date format. Please use YYYY-MM-DD format.",
+          "error": "Invalid date format. Please use YYYY-MM-DD, or YYYY-MM-DDTHH:mm:ss with Z or a ±HH:MM offset.",
           errorName: 'ValidationError',
         });
       }

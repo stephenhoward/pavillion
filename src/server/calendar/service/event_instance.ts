@@ -771,6 +771,16 @@ export function occurrenceEndTime(event: CalendarEvent, startTime: DateTime): Da
   return frame.fromFloating(floatingEnd).setZone(startTime.zone);
 }
 
+/**
+ * The instant a date range bound names. A plain date (YYYY-MM-DD) is the start
+ * or end of that UTC day; an ISO instant with an offset is used as it is.
+ */
+function resolveDateBound(bound: string, edge: 'start' | 'end'): Date {
+  const instant = DateTime.fromISO(bound, { zone: 'utc' });
+  const isPlainDate = bound.length === 10;
+  return (isPlainDate && edge === 'end' ? instant.endOf('day') : instant).toJSDate();
+}
+
 export default class EventInstanceService {
   private eventBus: EventEmitter;
   private categoryService: CategoryService;
@@ -956,6 +966,10 @@ export default class EventInstanceService {
    * Each result includes an `isRecurring` boolean derived from whether the event
    * has any schedules (via a lightweight EXISTS subquery).
    *
+   * startDate and endDate are inclusive. Each is either a plain date
+   * (YYYY-MM-DD), meaning that whole UTC day, or an ISO instant with an offset,
+   * used as it is.
+   *
    * @param calendar - The calendar to filter events for
    * @param options - Filter options (search, categories, startDate, endDate)
    * @returns Filtered event instances, each augmented with isRecurring on the event
@@ -1057,37 +1071,11 @@ export default class EventInstanceService {
     }
 
     // Handle date range filter
-    const instanceWhere: any = {};
-
     if (options.startDate || options.endDate) {
-      if (options.startDate && options.endDate) {
-        // Both start and end date provided - filter by range
-        const startDateTime = DateTime.fromISO(options.startDate).startOf('day');
-        const endDateTime = DateTime.fromISO(options.endDate).endOf('day');
-
-        instanceWhere.start_time = {
-          [Op.gte]: startDateTime.toJSDate(),
-          [Op.lte]: endDateTime.toJSDate(),
-        };
-      }
-      else if (options.startDate) {
-        // Only start date provided - events on or after this date
-        const startDateTime = DateTime.fromISO(options.startDate).startOf('day');
-        instanceWhere.start_time = {
-          [Op.gte]: startDateTime.toJSDate(),
-        };
-      }
-      else if (options.endDate) {
-        // Only end date provided - events on or before this date
-        const endDateTime = DateTime.fromISO(options.endDate).endOf('day');
-        instanceWhere.start_time = {
-          [Op.lte]: endDateTime.toJSDate(),
-        };
-      }
-    }
-
-    if (Object.keys(instanceWhere).length > 0) {
-      Object.assign(queryOptions.where, instanceWhere);
+      queryOptions.where.start_time = {
+        ...(options.startDate && { [Op.gte]: resolveDateBound(options.startDate, 'start') }),
+        ...(options.endDate && { [Op.lte]: resolveDateBound(options.endDate, 'end') }),
+      };
     }
 
     // Only pass replacements when a filter uses them, so an unfiltered

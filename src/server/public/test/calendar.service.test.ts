@@ -162,6 +162,59 @@ describe('PublicCalendarService.listCategoriesForCalendar', () => {
   });
 });
 
+describe('PublicCalendarService date bounds', () => {
+  let sandbox: sinon.SinonSandbox;
+  let calendarInterface: sinon.SinonStubbedInstance<CalendarInterface>;
+  let service: PublicCalendarService;
+  let calendar: Calendar;
+
+  beforeEach(() => {
+    sandbox = sinon.createSandbox();
+    calendarInterface = sandbox.createStubInstance(CalendarInterface);
+    calendarInterface.getCategories.resolves([]);
+    calendarInterface.listEventInstancesWithFilters.resolves([]);
+    service = new PublicCalendarService(calendarInterface as unknown as CalendarInterface);
+    calendar = new Calendar('cal-id', 'test-calendar');
+  });
+
+  afterEach(() => {
+    sandbox.restore();
+  });
+
+  it.each([
+    '2026-05-01',
+    '2026-05-01T00:00:00Z',
+    '2026-05-01T23:59:59.999-08:00',
+    '2026-05-01T00:00:00.000+01:00',
+    '2026-05-01T00:00:00.000+05:45',
+    '2026-05-01T00:00:00.000+14:00',
+  ])('passes %s through unchanged for events and categories', async (bound) => {
+    await service.listEventInstancesWithFilters(calendar, { startDate: bound, endDate: bound });
+    await service.listCategoriesForCalendar(calendar, { startDate: bound, endDate: bound });
+
+    expect(calendarInterface.listEventInstancesWithFilters.callCount).toBe(2);
+    for (const call of calendarInterface.listEventInstancesWithFilters.getCalls()) {
+      expect(call.args[1]).toMatchObject({ startDate: bound, endDate: bound });
+    }
+  });
+
+  it.each([
+    ['a time with no offset', '2026-05-01T00:00:00.000'],
+    ['an offset over 14 hours', '2026-05-01T00:00:00.000+14:30'],
+    ['hour 24', '2026-05-01T24:00:00.000Z'],
+    ['minute 60', '2026-05-01T00:60:00.000Z'],
+    ['an impossible date with a time', '2026-02-30T00:00:00.000Z'],
+    ['a plus sign decoded as a space', '2026-05-01T00:00:00.000 01:00'],
+    ['text after a valid value', '2026-05-01T00:00:00.000Z; x'],
+  ])('refuses %s, as either bound, for events and categories', async (_name, bound) => {
+    for (const options of [{ startDate: bound }, { endDate: bound }]) {
+      await expect(service.listEventInstancesWithFilters(calendar, options)).rejects.toThrow('Invalid date format');
+      await expect(service.listCategoriesForCalendar(calendar, options)).rejects.toThrow('Invalid date format');
+    }
+    expect(calendarInterface.listEventInstancesWithFilters.called).toBe(false);
+  });
+});
+
 function makeInstance(instanceId: string, eventId: string): CalendarEventInstance {
   const event = new CalendarEvent(eventId, 'cal-id');
   return new CalendarEventInstance(instanceId, event, DateTime.now(), null);

@@ -124,3 +124,39 @@ export function getDefaultDateRange(rangeType: DefaultDateRange = '2weeks', refe
     endDate: endDate.toISODate() as string,
   };
 }
+
+/** The first instant of the day, which is the earlier midnight where clocks going back repeat it. */
+function firstInstant(day: DateTime): DateTime {
+  return DateTime.min(...day.startOf('day').getPossibleOffsets()) as DateTime;
+}
+
+/**
+ * Get the first instant of a day in the browser's zone.
+ *
+ * For browser code only: on the server the default zone is the process zone,
+ * which no date may depend on (DEC-023 rule 4).
+ *
+ * @param date - ISO date string (YYYY-MM-DD)
+ * @returns ISO date-time string with offset, or the input unchanged if it cannot be read
+ */
+export function dayStartInstant(date: string): string {
+  const day = DateTime.fromISO(date);
+  return day.isValid ? firstInstant(day).toISO() as string : date;
+}
+
+/**
+ * Get the last instant of a day in the browser's zone: one millisecond before
+ * the next day's first instant.
+ *
+ * For browser code only: on the server the default zone is the process zone,
+ * which no date may depend on (DEC-023 rule 4).
+ *
+ * @param date - ISO date string (YYYY-MM-DD)
+ * @returns ISO date-time string with offset, or the input unchanged if it cannot be read
+ */
+export function dayEndInstant(date: string): string {
+  const day = DateTime.fromISO(date);
+  return day.isValid
+    ? firstInstant(day.plus({ days: 1 })).minus({ milliseconds: 1 }).toISO() as string
+    : date;
+}
