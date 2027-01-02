@@ -17,6 +17,9 @@ import { startTestServer, TestEnvironment } from './helpers/test-server';
  * Long place names, addresses and space names in the place picker wrap inside
  * their cards, clear of the selected tick and the "Add space" button.
  *
+ * The leave dialog stacks its buttons in the order the keyboard and a screen
+ * reader reach them, Stay first.
+ *
  * Runs in the Chromium project and, through its testMatch entry, the WebKit
  * (iPhone 13) project.
  */
@@ -222,6 +225,20 @@ test.describe('Event editor at phone width', () => {
     });
 
     expect(overlaps).toEqual({ title: false, bottomNav: false });
+  });
+
+  test('stacks the leave dialog buttons in document order', async ({ page }) => {
+    await openFilledEditor(page, env.baseURL);
+    await page.locator('header.page-header').getByRole('button', { name: 'Cancel', exact: true }).click();
+
+    const dialog = page.getByRole('dialog');
+    const buttons = dialog.locator('.dialog-actions button');
+    await expect(buttons).toHaveText(['Stay', 'Leave']);
+    await expect(buttons.first()).toBeFocused();
+
+    const stayBox = (await buttons.first().boundingBox())!;
+    const leaveBox = (await buttons.last().boundingBox())!;
+    expect(leaveBox.y, 'Leave is below Stay').toBeGreaterThanOrEqual(stayBox.y + stayBox.height);
   });
 
   for (const width of [320, 390]) {
