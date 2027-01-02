@@ -36,10 +36,11 @@ under `--scheduled`, the fix tier ships approved fix-route roots (Phase 1).
   confirmation or a "needs your decision" prompt goes into the report
   instead); runs the **queue gate** before dispatching anything, ships the
   **fix tier** (approved fix-route roots) first at up to **3 PRs**, then at most
-  **8 Tier-A PRs** and **2 medium PRs**, and writes the per-run **report file** as it goes — see
-  "Scheduled mode" below. Mutually exclusive
-  with `--confirm`. The queue gate runs ONLY in this mode: a manual
-  invocation (any other argument combination) never checks the queue.
+  **8 Tier-A PRs** and **2 medium PRs**, holds every tier to the **sweep stop**
+  (9 open PRs, its own included), and writes the per-run **report file** as it
+  goes — see "Scheduled mode" below. Mutually exclusive with `--confirm`. The
+  queue gate and the sweep stop apply ONLY in this mode: a manual invocation
+  (any other argument combination) never checks the queue.
 - `--bead-ids <id>[,<id>...]` — skip selection/triage; run exactly these beads
   through preflight + dispatch. Use for a curated set you already chose.
 - `--parallel` — dispatch up to **3** implementers concurrently (default:
@@ -302,6 +303,11 @@ searched. This check runs in every mode, `--triage-only` included.
 
 ### PHASE 3: Execute Tier A (default)
 
+**Sweep stop (`--scheduled` only).** Check the running count before every
+dispatch, in every tier, and dispatch nothing while it is at the stop (see
+"Scheduled mode"). The per-tier caps below still apply; whichever limit is
+reached first holds.
+
 **Fix tier first (`--scheduled` only).** Before Tier A, dispatch the fix-tier
 beads that passed Phase 2, in the query's order. The serial default,
 `--parallel` and the same-file overlap warning below apply as for Tier A, with
@@ -378,8 +384,8 @@ the medium set, one PR per leaf, with the Tier-B additions applied:
 3. **Hard cap: 2 medium PRs per run.** Qualifying leaves beyond the cap are not
    dispatched; list them in the report as *deferred (medium cap)*.
 
-The queue gate, the run-level stop rule and the merge rule are unchanged: the
-run opens PRs and never merges one.
+The queue gate, the sweep stop, the run-level stop rule and the merge rule are
+unchanged: the run opens PRs and never merges one.
 
 ### PHASE 4: Design-fork analysis path
 
@@ -405,14 +411,14 @@ Tier A implementer with the chosen option baked into its scope.
 Emit a final report with the sections below. In `--scheduled` mode the report
 file already holds every line except the tally and suggested-next — each was
 appended when it happened (see "Scheduled mode") — so Phase 5 appends only
-those two:
+those two and records the number of PRs opened under the gate reading:
 
 - **Shipped** table: `bead | PR # | one-line what`. Each bead is held
   `in_progress` with its PR noted; a later run's settle step closes it once
   the pull request merges.
 - **Fix route** (`--scheduled` only): every fix-tier bead that shipped (PR number
   and a one-line what; not repeated in the Shipped table), was deferred
-  (fix-route cap), or is waiting (blocked by `<id>`).
+  (fix-route cap or sweep stop), or is waiting (blocked by `<id>`).
 - **Settled** list: each bead Phase 0b closed (PR merged) or reopened (PR
   closed unmerged), with its pull request number.
 - **Needs your decision** list: every dud/blocked/needs-human bead (with the
@@ -497,13 +503,36 @@ them):
 Unattended weekly run. Everything above applies, plus:
 
 **Queue gate — before any dispatch.** Using `gh pr list`, count open non-draft
-PRs that are passing CI and have no unresolved change request. If that count
-is **10 or more**, or the **oldest** such PR is **older than 7 days**, stand
-down: dispatch nothing and write a short report recording the gate reading.
+PRs that are passing CI and have no unresolved change request. The gate fails at
+**10 or more**, or when the **oldest** such PR is **older than 7 days**. This
+sweep also stands down at **9 or more**, its own sweep stop (below). To stand
+down, dispatch nothing and write a short report recording the gate reading.
+
+**Sweep stop — before every dispatch.** The sweep stops at **9** open PRs,
+counting its own. The running count, across every tier, is:
+
+- the start reading from the queue gate, plus
+- the PRs this run has opened, whatever their CI says, plus
+- the implementers dispatched and not yet heard back from.
+
+When it reaches 9, stop dispatching. In-flight work counts because implementers
+can run in parallel, so counting opened PRs alone would overshoot. An implementer
+that reports no PR gives its place back, and dispatching may resume. Advisors and
+Phase 4 analysis subagents open no PR and take no place. Do not re-read
+`gh pr list` mid-run: it would miss this run's PRs whose CI is still pending.
+Once nothing is in flight and the count is still at the stop, list the beads left
+over in the report as *deferred (sweep stop)*.
+
+The stop is one short of the queue gate's limit, which the scheduled builds share,
+so a sweep alone never closes that gate. Before it existed, the scheduled runs of
+2026-12-17 and 2026-12-19 each opened 11 PRs and left the queue above 10.
 
 <!-- queue-gate: open=10 age-days=7 -->
-<!-- The marker above pins these thresholds to QUEUE_GATE in
-     .agents/skills/build-scheduled/scripts/lib/build.ts; change both together. -->
+<!-- sweep-stop: open=9 -->
+<!-- The queue-gate marker pins its thresholds to QUEUE_GATE in
+     .agents/skills/build-scheduled/scripts/lib/build.ts; change both together.
+     The sweep-stop marker is pinned by build.test.ts to one below
+     QUEUE_GATE.open; no code reads it. -->
 
 **Fix-route cap.** At most **3 fix-route PRs** per scheduled run (Phase 3),
 dispatched before Tier A.
@@ -514,13 +543,13 @@ dispatched before Tier A.
 **Medium cap.** At most **2 medium PRs** per scheduled run (Phase 3), dispatched
 after Tier B.
 
-The queue-gate values and the fix-route, Tier-A, Tier-B and medium caps are fixed constants sized to the
-maintainer's review capacity — they change only by a deliberate edit to this
-command, never inline by a running agent. The gate and the cap exist so an
-unattended run cannot pile PRs onto an already-full review queue; a human
-running this command by hand is making that call themselves, which is why
-manual invocations skip the gate and have no Tier-A cap, and run no fix or
-medium tier.
+The queue-gate values, the sweep stop and the fix-route, Tier-A, Tier-B and
+medium caps are fixed constants sized to the maintainer's review capacity — they
+change only by a deliberate edit to this command, never inline by a running
+agent. The gate, the stop and the caps exist so an unattended run cannot pile PRs
+onto an already-full review queue; a human running this command by hand is making
+that call themselves, which is why manual invocations skip the gate and the stop,
+have no Tier-A cap, and run no fix or medium tier.
 
 **Per-run report, written as the run goes.** The report lives at
 `reports/clear-backlog/<YYYY-MM-DD>.md` in the workspace (`reports/` is
@@ -528,9 +557,10 @@ gitignored — verify, and add the pattern if missing). It is written
 incrementally so a run cut off mid-sweep still leaves a record of what it did:
 
 1. **Create it before the first dispatch** — after the queue gate and Phase
-   0b — with the queue-gate reading (counts and verdict) and the **settled**
-   list (each bead Phase 0b closed or reopened, with its pull request number).
-   A stand-down run writes the gate reading and stops.
+   0b — with the queue-gate reading (counts and verdict), under it the start
+   count and the sweep stop, and the **settled** list (each bead Phase 0b closed
+   or reopened, with its pull request number). A stand-down run writes the gate
+   reading, start count and stop, records 0 PRs opened, and ends there.
 2. **Append each line when it happens**, not at the end:
    - a **needs-decision** line (with the reason) as Phase 1 or Phase 2 drops
      the bead, and a **spec in flight** line (with the matching label or bead)
@@ -540,6 +570,8 @@ incrementally so a run cut off mid-sweep still leaves a record of what it did:
    - a **deferred (fix-route cap)**, **deferred (Tier-A cap)**, **deferred
      (Tier-B cap)** or **deferred (medium cap)** line, with reasons, when the cap
      leaves the bead undispatched, and a **waiting** line for a blocked fix root;
+   - a **deferred (sweep stop)** line, with the bead's tier, when the sweep stop
+     leaves it undispatched;
    - each **Tier-B** or **medium decision**, with the advisor's rationale, when the advisor
      returns;
    - a **shipped** line (PR number and a one-line what) when the implementer
@@ -547,7 +579,9 @@ incrementally so a run cut off mid-sweep still leaves a record of what it did:
 
    Fix-tier shipped, deferred and waiting lines go under *Fix route*.
 3. **Phase 5 appends only** the before/after open-bead tally (PRs opened and
-   beads closed by merge counted separately) and the suggested-next summary.
+   beads closed by merge counted separately) and the suggested-next summary, and
+   adds the number of PRs the run opened under the gate reading, beside the start
+   count and the stop.
 
 The report is local and gitignored, so bead IDs are allowed there — they
 remain forbidden in branches, commits, and PRs.
@@ -658,7 +692,7 @@ This command has no automated tests. To sanity-check after an edit:
    decision), each recorded in the **settled** list except the open one. A
    `route:fix` bead whose PR closed unmerged also gains `needs-human`; other
    beads do not.
-6. For `--scheduled`: with 10+ qualifying PRs open (or a stale one), confirm the
+6. For `--scheduled`: with 9 or more qualifying PRs open (or a stale one), confirm the
    run stands down and writes a gate-reading report with zero dispatches; and
    confirm a normal run writes `reports/clear-backlog/<date>.md` and that the
    path is gitignored (`git check-ignore reports/clear-backlog/x.md`).
