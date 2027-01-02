@@ -2,6 +2,7 @@ import express, { NextFunction, Request, Response } from 'express';
 import { Account } from '@/common/model/account';
 import { validatePassword } from '@/common/validation/password';
 import { ValidationError } from '@/common/exceptions/base';
+import { EmailNotSentError } from '@/common/exceptions/email';
 import AccountsInterface from '@/server/accounts/interface';
 import ExpressHelper from '@/server/common/helper/express';
 import { logError } from '@/server/common/helper/error-logger';
@@ -71,6 +72,10 @@ export default class AccountInvitationRouteHandlers {
     catch (error) {
       if (error instanceof ValidationError) {
         ExpressHelper.sendValidationError(res, error);
+        return;
+      }
+      if (error instanceof EmailNotSentError) {
+        res.status(502).json({ error: 'The email could not be sent', errorName: 'EmailNotSentError' });
         return;
       }
       logError(error, 'Error creating invitation');
@@ -159,14 +164,25 @@ export default class AccountInvitationRouteHandlers {
   }
 
   async resendInvite(req: Request, res: Response) {
-    const invitation = await this.service.resendInvite(req.params.id);
-    if (invitation) {
-      res.status(200);
-      res.json(invitation);
+    try {
+      const invitation = await this.service.resendInvite(req.params.id);
+      if (invitation) {
+        res.status(200);
+        res.json(invitation);
+      }
+      else {
+        res.status(404);
+        res.json({ error: 'Invitation not found', errorName: 'InvitationNotFoundError' });
+      }
     }
-    else {
-      res.status(404);
-      res.json({ error: 'Invitation not found', errorName: 'InvitationNotFoundError' });
+    catch (error) {
+      if (error instanceof EmailNotSentError) {
+        res.status(502).json({ error: 'The email could not be sent', errorName: 'EmailNotSentError' });
+        return;
+      }
+      logError(error, 'Error resending invitation');
+      res.status(500);
+      res.json({ error: 'Failed to resend invitation', errorName: 'InvitationResendError' });
     }
   }
 }

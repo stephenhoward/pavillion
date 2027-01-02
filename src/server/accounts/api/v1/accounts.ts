@@ -5,6 +5,7 @@ import { AccountAlreadyExistsError, AccountRegistrationClosedError } from '@/ser
 import { Account } from '@/common/model/account';
 import { logError } from '@/server/common/helper/error-logger';
 import { ValidationError } from '@/common/exceptions/base';
+import { EmailNotSentError } from '@/common/exceptions/email';
 import { createLogger } from '@/server/common/helper/logger';
 import { limitRegisterByIp, limitRegisterByEmail } from '@/server/common/middleware/rate-limiters';
 import { validateStringFields } from '@/server/common/middleware/validation';
@@ -51,6 +52,12 @@ export default class AccountRouteHandlers {
       }
       else if ( error instanceof AccountRegistrationClosedError ) {
         res.status(400).json({ error: 'registration_closed', errorName: 'AccountRegistrationClosedError' });
+        return;
+      }
+      else if ( error instanceof EmailNotSentError ) {
+        // Safe to reveal: the service throws this whether or not the address has an account.
+        // It can show that the mail server refused the address, which is accepted.
+        res.status(502).json({ error: 'The email could not be sent', errorName: 'EmailNotSentError' });
         return;
       }
       else {

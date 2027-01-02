@@ -8,6 +8,7 @@ import {
   AccountApplicationNotConfirmedError,
 } from '@/server/accounts/exceptions';
 import { ValidationError } from '@/common/exceptions/base';
+import { EmailNotSentError } from '@/common/exceptions/email';
 import { logError } from '@/server/common/helper/error-logger';
 import { createLogger } from '@/server/common/helper/logger';
 import {
@@ -166,6 +167,10 @@ export default class AccountApplicationRouteHandlers {
     catch (error) {
       if (error instanceof AccountApplicationNotConfirmedError) {
         res.status(409).json({ error: 'application_not_confirmed', errorName: 'AccountApplicationNotConfirmedError' });
+        return;
+      }
+      if (error instanceof EmailNotSentError) {
+        res.status(502).json({ error: 'The email could not be sent', errorName: 'EmailNotSentError' });
         return;
       }
       // Don't expose internal error details - use generic translation key
