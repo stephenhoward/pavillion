@@ -58,7 +58,8 @@ out in every call (the Bash tool's zsh does not word-split a `$S` variable,
 and shell functions do not survive between calls):
 
 ```
-select <drafting|approved|revise>   JSON rows: pass candidates; approved and revise by priority, then rank, then oldest; drafting by priority, then oldest
+select <drafting|approved|revise>   JSON rows: pass candidates; approved and revise by priority, then rank, then oldest; drafting by slot
+not-taken drafting                  JSON: what select drafting leaves, counted by type, and each plan:N root with its reason
 inspect <root>                      JSON: status, labels, field presence, last_heading, routing headings
 leaves <root>                       JSON rows: leaves still to analyse
 last-block <root> "<heading>"       text: body of the last block with that heading; exit 1 if none
@@ -76,11 +77,12 @@ substring. Tests: `npx vitest run --config .agents/tools/vitest.config.ts`.
 ## Order of work
 
 Each run takes the **approved pass** (no cap), the **revise pass** (cap
-**2** roots per run), then the **drafting pass** (cap **3** roots per run).
-Each cap is the pass's own: revisions never reduce the drafting pass's three.
-A pass counts every root it selects against its cap, refused or
-*skipped (taken mid-run)* included. The rest are *not taken (revise cap)* or
-*not taken (drafting cap)*.
+**2** roots per run), then the **drafting pass** (every root that fills a
+slot: drafting-pass.md, *Select*). Revisions never use a drafting slot. The
+revise pass counts every root it selects against its cap, refused or
+*skipped (taken mid-run)* included; the rest are *not taken (revise cap)*. A
+drafting slot whose root is refused or *skipped (taken mid-run)* is not
+refilled.
 
 ## Write discipline
 
@@ -102,4 +104,5 @@ Every pass writes under these rules:
   selected it, someone took it this run: write nothing; report *skipped
   (taken mid-run)*.
 - **needs-human.** Every selection flags `needs_human`. Such a root is not
-  selected, takes no cap slot, and is reported *skipped (needs-human)*.
+  selected, takes no slot and no place in a cap, and is reported *skipped
+  (needs-human)*.

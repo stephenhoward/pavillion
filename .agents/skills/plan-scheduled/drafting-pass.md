@@ -8,14 +8,32 @@ SKILL.md.
 
 ## Select
 
-`spec.ts select drafting` lists the candidates: open `office:*` roots
-carrying no `spec:*` label and no Advisory Review heading, none of whose
-children is `in_progress` or `closed` (started children mean shipped work;
-all-open children are author-written, part of the brief). Take as many rows
-not flagged `needs_human` as this pass's own cap of **3** allows (*Order of
-work*, SKILL.md); revise-pass roots do not count against it. The rule
-lives in `selectDrafting` in `scripts/lib/spec.ts`; amend it there and
-nowhere else.
+Run `spec.ts select drafting` and `spec.ts not-taken drafting` together,
+once, before the pass writes anything, and work from those two outputs. Both
+read the live store: after a write, a second call would fill the drafted
+root's slot with the next root.
+
+Draft every row whose `slot` is not null. The slots, filled in this order,
+no root twice:
+
+| Slot | Roots |
+|---|---|
+| `p0` | every eligible P0 root |
+| `product` | two `office:product` roots carrying `plan:N`: lowest N, then priority, then oldest |
+| `health` | one `office:engineering` or `office:operations` root carrying `plan:N`: priority, then lowest N, then oldest |
+| `bug` | one P1 or P2 root of type `bug`, planned or not: priority, then oldest |
+
+A slot with no candidate stays empty, and one whose root is refused or
+*skipped (taken mid-run)* is not refilled with another root. A row with
+`slot: null` is a `needs_human` root that would have competed for a slot;
+report it and do not take it.
+
+Eligible roots are open `office:*` roots carrying no `spec:*` label and no
+Advisory Review heading, none of whose children is `in_progress` or `closed`
+(started children mean shipped work; all-open children are author-written,
+part of the brief). Eligibility lives in `draftingCandidates` and the slots
+in `selectDrafting`, both in `scripts/lib/spec.ts`; amend them there, and
+this section with them.
 
 ## Draft
 
@@ -89,6 +107,7 @@ created.
 
 ## Report lines
 
-For report.md: id, title, resulting label, advisor verdict lines, count of
-decisions made, any refusals; rows *skipped (needs-human)* and
-*not taken (drafting cap)* with priority and title.
+For report.md: id, title, the slot filled, resulting label, advisor verdict
+lines, count of decisions made, any refusals; rows *skipped (needs-human)*
+with priority and title; and from `not-taken drafting`, the count by type and
+each leftover `plan:N` root with its reason.
