@@ -59,10 +59,12 @@ cp config/local.yaml.example config/local.yaml
 docker compose up -d
 ```
 
-This will start three containers:
+This will start five containers:
 - **app** - Web server handling HTTP requests (port 3000)
 - **worker** - Background job processor for backups and monitoring
 - **db** - PostgreSQL database
+- **socket-proxy** - The only container that touches the Docker socket
+- **autoheal** - Restarts unhealthy containers through `socket-proxy`
 
 For detailed deployment instructions, see the [Deployment Guide](docs/deployment.md).
 
