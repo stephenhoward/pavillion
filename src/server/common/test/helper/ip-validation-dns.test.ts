@@ -96,6 +96,26 @@ describe('resolvePublicAddress', () => {
     );
   });
 
+  it('accepts a public IPv4 address beside its NAT64 translation', async () => {
+    answer(['8.8.8.8'], ['64:ff9b::808:808']);
+
+    await expect(validateUrlNotPrivate('https://example.com/actor')).resolves.toBe(true);
+  });
+
+  it('returns a NAT64 address holding a public IPv4 when there is no IPv4 record', async () => {
+    answer([], ['64:ff9b::808:808']);
+
+    await expect(resolvePublicAddress('https://example.com/actor')).resolves.toBe('64:ff9b::808:808');
+  });
+
+  it('rejects a NAT64 address holding a private IPv4, even beside a public IPv4', async () => {
+    answer(['8.8.8.8'], ['64:ff9b::a00:1']);
+
+    await expect(resolvePublicAddress('https://evil.example/actor')).rejects.toThrow(
+      'resolves to a private IP address',
+    );
+  });
+
   it('rejects a hostname that resolves to nothing, since there is no address to pin', async () => {
     answer([]);
 

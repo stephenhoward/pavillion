@@ -54,6 +54,12 @@ const SSRF_FIXTURES: readonly SsrfFixture[] = [
 
   // --- IPv6 translation, tunnel and former site-local ranges
   ['64:ff9b::a00:1', true, 'IPv4/IPv6 translation (RFC 6052)'],
+  ['64:ff9b::7f00:1', true, 'NAT64 loopback (127.0.0.1)'],
+  ['64:ff9b::a9fe:a9fe', true, 'NAT64 metadata endpoint (169.254.169.254)'],
+  ['64:ff9b::c0a8:101', true, 'NAT64 RFC 1918 (192.168.1.1)'],
+  ['64:ff9b::6440:1', true, 'NAT64 CGNAT (100.64.0.1)'],
+  ['64:ff9b::', true, 'NAT64 unspecified (0.0.0.0)'],
+  ['64:ff9b:1::808:808', true, 'local-use translation prefix (RFC 8215), refused whole'],
   ['::ffff:0:a00:1', true, 'IPv4-translated (RFC 6145)'],
   ['2002:a00:1::1', true, '6to4'],
   ['2001:0:4136:e378:8000:63bf:3fff:fdd2', true, 'Teredo'],
@@ -111,6 +117,10 @@ const SSRF_FIXTURES: readonly SsrfFixture[] = [
 
   // --- IPv4-mapped IPv6 with PUBLIC underlying (should pass)
   ['::ffff:8.8.8.8', false, 'IPv4-mapped public IPv4'],
+
+  // --- NAT64 (64:ff9b::/96) with PUBLIC underlying (should pass)
+  ['64:ff9b::808:808', false, 'NAT64 public IPv4 (8.8.8.8)'],
+  ['64:ff9b::8.8.8.8', false, 'NAT64 public IPv4 (dotted form)'],
 ];
 
 describe('IP Validation', () => {
@@ -187,6 +197,12 @@ describe('IP Validation', () => {
       // private IPv4 must be unwrapped and rejected.
       await expect(ipValidation.validateUrlNotPrivate('https://[::ffff:10.0.0.1]/api')).rejects.toThrow(
         /Access to private IP address/,
+      );
+    });
+
+    it('should reject NAT64 URLs pointing to private IPv4', async () => {
+      await expect(ipValidation.validateUrlNotPrivate('https://[64:ff9b::a00:1]/')).rejects.toThrow(
+        'Access to private IP address 64:ff9b::a00:1 is not allowed',
       );
     });
 

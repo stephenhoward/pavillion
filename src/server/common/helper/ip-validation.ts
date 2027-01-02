@@ -21,8 +21,8 @@
  * - Link-local: fe80::/10
  * - Unique local: fc00::/7
  * - Multicast: ff00::/8
- * - Translation: 64:ff9b::/96 and 64:ff9b:1::/48 (RFC 6052, RFC 8215),
- *   ::ffff:0:0:0/96 (RFC 6145)
+ * - Translation: 64:ff9b:1::/48 (RFC 8215), ::ffff:0:0:0/96 (RFC 6145)
+ * - NAT64: 64:ff9b::/96 (RFC 6052) — unwrapped and the underlying IPv4 validated
  * - Tunnel: 6to4 (2002::/16), Teredo (2001::/32)
  * - Former site-local: fec0::/10
  * - IPv4-mapped (::ffff:X.X.X.X) — unwrapped and the underlying IPv4 validated
@@ -70,13 +70,16 @@ const BLOCKED_IPV6_RANGES: ReadonlySet<string> = new Set([
   'multicast',     // ff00::/8
   'loopback',      // ::1
   'uniqueLocal',   // fc00::/7
-  'rfc6052',       // 64:ff9b::/96 and 64:ff9b:1::/48 (IPv4/IPv6 translation)
+  'rfc6052',       // 64:ff9b:1::/48; 64:ff9b::/96 is unwrapped before this set is read
   'rfc6145',       // ::ffff:0:0:0/96 (IPv4-translated)
   '6to4',          // 2002::/16
   'teredo',        // 2001::/32
   'deprecatedSiteLocal', // fec0::/10
   // ipv4Mapped is handled explicitly via unwrap + recursive IPv4 validation
 ]);
+
+/** NAT64 prefix (RFC 6052): the last 32 bits hold an IPv4 address. */
+const NAT64_PREFIX = ipaddr.IPv6.parseCIDR('64:ff9b::/96');
 
 /**
  * Checks if an IPv4 address is a private or internal address.
@@ -97,9 +100,11 @@ function isPrivateIPv4(ip: string): boolean {
  * Checks if an IPv6 address is a private or internal address. IPv4-mapped IPv6
  * addresses (`::ffff:X.X.X.X`) are unwrapped and the underlying IPv4 is
  * validated, preventing bypass via IPv6 encoding of an IPv4 private address.
+ * NAT64 addresses (`64:ff9b::/96`) are judged the same way, by the IPv4 address
+ * in their last 32 bits, so an IPv6-only server can reach public IPv4 hosts.
  *
  * @param ip - The IPv6 address to check
- * @returns True if the IP is private, internal, or an IPv4-mapped private IPv4
+ * @returns True if the IP is private, internal, or holds a private IPv4 (IPv4-mapped or NAT64)
  */
 function isPrivateIPv6(ip: string): boolean {
   const parsed = ipaddr.IPv6.parse(ip);
@@ -109,6 +114,13 @@ function isPrivateIPv6(ip: string): boolean {
   // the IPv4 private-range check.
   if (parsed.isIPv4MappedAddress()) {
     return BLOCKED_IPV4_RANGES.has(parsed.toIPv4Address().range());
+  }
+
+  // A NAT64 translator forwards to the embedded IPv4 address, so accepting one
+  // reaches nothing the plain IPv4 address would not.
+  if (parsed.match(NAT64_PREFIX)) {
+    const embedded = new ipaddr.IPv4(parsed.toByteArray().slice(12));
+    return BLOCKED_IPV4_RANGES.has(embedded.range());
   }
 
   return BLOCKED_IPV6_RANGES.has(parsed.range());
