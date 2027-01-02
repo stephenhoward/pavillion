@@ -167,6 +167,29 @@ describe('Blocking a follower (integration)', () => {
     return follower.id;
   }
 
+  /** Has a calendar on this instance follow the calendar under test, through the follow API. */
+  const follow = (follower: TestCalendar, token: string) =>
+    env.authPost(token, '/api/v1/social/follows', {
+      calendarId: follower.id,
+      remoteCalendar: `${calendar.urlName}@${new URL(calendar.actorUri).hostname}`,
+    });
+
+  /** Creates an event on the calendar under test, and waits for it to reach every follower. */
+  async function publishEvent(name: string): Promise<void> {
+    const created = await env.authPost(ownerToken, '/api/v1/events', {
+      calendarId: calendar.id,
+      content: { en: { name, description: '' } },
+      schedules: [{ start: '2030-05-08T18:00:00.000Z', eventEndTime: '2030-05-08T20:00:00.000Z', timezone: 'UTC' }],
+    });
+    expect(created.status).toBe(201);
+    // The Create of the event and its paired Note.
+    await waitFor(
+      async () => await ActivityPubOutboxMessageEntity.count({ where: { calendar_id: calendar.id, type: 'Create' } }) === 2,
+      { label: 'Create rows' },
+    );
+    await settle();
+  }
+
   const block = (followerId: string, { token = ownerToken, calendarId = calendar.id } = {}) =>
     env.authPost(token, `/api/v1/social/followers/${followerId}/block`, { calendarId });
 
@@ -200,18 +223,7 @@ describe('Blocking a follower (integration)', () => {
 
     // The calendar's next event reaches the other follower only.
     deliveries = [];
-    const created = await env.authPost(ownerToken, '/api/v1/events', {
-      calendarId: calendar.id,
-      content: { en: { name: 'After the block', description: '' } },
-      schedules: [{ start: '2030-05-08T18:00:00.000Z', eventEndTime: '2030-05-08T20:00:00.000Z', timezone: 'UTC' }],
-    });
-    expect(created.status).toBe(201);
-    // The Create of the event and its paired Note.
-    await waitFor(
-      async () => await ActivityPubOutboxMessageEntity.count({ where: { calendar_id: calendar.id, type: 'Create' } }) === 2,
-      { label: 'Create rows' },
-    );
-    await settle();
+    await publishEvent('After the block');
     expect(deliveries.map(d => [d.inbox, d.activity.type, d.activity.object.type])).toEqual([
       [inboxOf(bystander), 'Create', 'Event'],
       [inboxOf(bystander), 'Create', 'Note'],
@@ -240,13 +252,12 @@ describe('Blocking a follower (integration)', () => {
     expect(followedPayloads()).toHaveLength(1);
   });
 
-  it("removes a same-instance follower's own following row", async () => {
+  it("removes a same-instance follower's own following row, and again when it follows after the block", async () => {
     const follower = await createCalendar(strangerToken, `followerblocklocal${testCount}`);
-    const followed = await env.authPost(strangerToken, '/api/v1/social/follows', {
-      calendarId: follower.id,
-      remoteCalendar: `${calendar.urlName}@${new URL(calendar.actorUri).hostname}`,
-    });
-    expect(followed.status).toBe(200);
+    // A second follower shows that the next event does reach followers here.
+    const bystander = await createCalendar(ownerToken, `followerblockbystander${testCount}`);
+    expect((await follow(bystander, ownerToken)).status).toBe(200);
+    expect((await follow(follower, strangerToken)).status).toBe(200);
     const [row] = await waitFor(
       async () => {
         const rows = await followersFrom(follower.actorUri);
@@ -269,7 +280,49 @@ describe('Blocking a follower (integration)', () => {
     expect(response.status).toBe(201);
     expect(await followersFrom(follower.actorUri)).toHaveLength(0);
     expect(await FollowingCalendarEntity.count({ where: { calendar_id: follower.id } })).toBe(0);
+
+    // The follow API takes the new Follow; the Reject then removes its row.
+    emit.resetHistory();
+    recordActivity.resetHistory();
+    expect((await follow(follower, strangerToken)).status).toBe(200);
+    await waitFor(
+      async () => await FollowingCalendarEntity.count({ where: { calendar_id: follower.id } }) === 0,
+      { label: 'following row removed after the refused Follow' },
+    );
+    await settle();
+
+    expect(await followersFrom(follower.actorUri)).toHaveLength(0);
+    // One Reject for the follow the block ended, one for the refused Follow.
+    expect(await ActivityPubOutboxMessageEntity.count({ where: { calendar_id: calendar.id, type: 'Reject' } })).toBe(2);
+    expect(followedPayloads()).toEqual([]);
+
+    await publishEvent('After the refused Follow');
+    const createsReceivedBy = (calendarId: string) =>
+      ActivityPubInboxMessageEntity.count({ where: { calendar_id: calendarId, type: 'Create' } });
+    expect(await createsReceivedBy(bystander.id)).toBe(2);
+    expect(await createsReceivedBy(follower.id)).toBe(0);
     expect(deliveries).toEqual([]);
+  });
+
+  it('lets an editor who is not the owner block a follower', async () => {
+    const granted = await env.authPost(ownerToken, `/api/v1/calendars/${calendar.id}/editors`, {
+      email: 'follower-block-stranger@pavillion.dev',
+    });
+    expect(granted.status).toBe(201);
+    // The grant notifies the new editor. Let that finish, and leave it out of
+    // the follow notifications that settle() counts.
+    await waitFor(async () => recordActivity.callCount === 1, { label: 'editor notification' });
+    await Promise.allSettled(recordActivity.returnValues);
+    recordActivity.resetHistory();
+    const actorUri = remoteActor('editorblocked');
+    const followerId = await addFollower(actorUri);
+
+    const response = await block(followerId, { token: strangerToken });
+    await settle();
+
+    expect(response.status).toBe(201);
+    expect(await followersFrom(actorUri)).toHaveLength(0);
+    expect(await BlockedActorEntity.count({ where: { actor_uri: actorUri, calendar_id: calendar.id } })).toBe(1);
   });
 
   it('refuses a Follow whose actor differs only by host case and an explicit default port', async () => {
