@@ -2006,7 +2006,7 @@ class CalendarService {
       eventCount: 'upcoming_event_count',
     };
     const sortByKey = filters.sortBy ?? 'created';
-    if (!(sortByKey in sortColumnMap)) {
+    if (!Object.prototype.hasOwnProperty.call(sortColumnMap, sortByKey)) {
       throw new ValidationError(`Invalid sortBy value: must be one of ${Object.keys(sortColumnMap).join(', ')}`);
     }
 

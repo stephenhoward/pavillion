@@ -109,6 +109,15 @@ describe('CalendarService.listAllCalendarsForAdmin', () => {
       ).rejects.toThrow(ValidationError);
     });
 
+    it.each(['constructor', 'toString', '__proto__'])(
+      'throws ValidationError for the inherited property name %s as sortBy',
+      async (sortBy) => {
+        await expect(
+          service.listAllCalendarsForAdmin({ sortBy: sortBy as any }),
+        ).rejects.toThrow(ValidationError);
+      },
+    );
+
     it('throws ValidationError for an unknown sortDir value', async () => {
       await expect(
         service.listAllCalendarsForAdmin({ sortDir: 'sideways' as any }),

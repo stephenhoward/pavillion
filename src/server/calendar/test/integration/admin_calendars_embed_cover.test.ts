@@ -196,6 +196,13 @@ describe('GET /api/v1/admin/calendars: embeds without cover', () => {
     }
   });
 
+  it('answers 400 for a sort key that is only an inherited property name', async () => {
+    const response = await list('?sortBy=constructor');
+
+    expect(response.status).toBe(400);
+    expect(response.body.errorName).toBe('ValidationError');
+  });
+
   it('refuses a calendar owner who is not an administrator, without naming a domain', async () => {
     const ownerToken = await env.login(ownerAccount.email, password);
 
