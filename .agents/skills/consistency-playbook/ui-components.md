@@ -33,9 +33,9 @@ import CalendarService from '@/client/service/calendar';
 import EventService from '@/client/service/event';
 
 // 7. Components
-import EventImage from '@/client/components/common/media/EventImage.vue';
+import EventImage from '@/client/components/common/media/event-image.vue';
 import EmptyLayout from '@/client/components/common/empty_state.vue';
-import PillButton from '@/client/components/common/PillButton.vue';
+import PillButton from '@/client/components/common/pill-button.vue';
 
 // 8. Composables
 import { useBulkSelection } from '@/client/composables/useBulkSelection';
@@ -92,26 +92,34 @@ const { selectedEvents, hasSelection, toggleEventSelection } = useBulkSelection(
 
 ### Established Convention
 
-Component files use **PascalCase** for shared/reusable components and **kebab-case** or **camelCase** for page-level or feature-specific components:
+Component files use **kebab-case**, shared and feature components alike:
 
 ```
-# Shared components — PascalCase
-src/client/components/common/PillButton.vue
-src/client/components/common/EmptyState.vue
-src/client/components/common/ModalDialog.vue
+# Shared components
+src/client/components/common/pill-button.vue
+src/client/components/common/toggle-chip.vue
+src/client/components/common/sheet.vue
+src/client/components/common/modal.vue
 
-# Feature components — mixed (see Known Drift)
-src/client/components/logged_in/calendar/calendar.vue
-src/client/components/logged_in/calendar/SearchFilter.vue
-src/client/components/logged_in/calendar/BulkOperationsMenu.vue
-src/client/components/logged_in/calendar/CategorySelectionDialog.vue
+# Feature components
+src/client/components/logged_in/calendar/search-filter.vue
+src/client/components/logged_in/calendar/bulk-operations-menu.vue
 ```
+
+Three folders are PascalCase throughout, and a new file there follows its folder:
+
+- `src/client/components/logged_in/calendar-management/import-sources/`
+- `src/client/components/logged_in/calendar-switcher/`
+- `src/common/ui/` (components shared between apps)
 
 ### Known Drift
 
-**Convention going forward:** PascalCase for all new components. Existing lowercase files don't need to be renamed.
+**Convention going forward:** kebab-case for all new components outside those folders. Existing files don't need to be renamed.
 
-Current state: shared components already use PascalCase (`PillButton.vue`, `ModalDialog.vue`), newer feature components use PascalCase (`SearchFilter.vue`, `CategorySelectionDialog.vue`), but some older page-level components use lowercase (`calendar.vue`, `event.vue`).
+Examples of drift, not a full list:
+
+- PascalCase: `CopyButton.vue` and `FundingUpsellCard.vue` in `src/client/components/common/`, `CreateCalendarForm.vue` in `src/client/components/logged_in/calendar/`
+- snake_case: `empty_state.vue` and `toggle_switch.vue` in `src/client/components/common/`, `edit_event.vue` in `src/client/components/logged_in/calendar/`
 
 ---
 

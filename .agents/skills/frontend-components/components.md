@@ -2,15 +2,16 @@
 
 ## File Naming
 
-Use PascalCase for all component files:
+Use kebab-case for new component files:
 
 ```
-✓ CategorySelector.vue
-✓ EventImage.vue
-✓ ToggleSwitch.vue
-✗ category_selector.vue
-✗ languagePicker.vue
+✓ pill-button.vue
+✓ toggle-chip.vue
+✗ PillButton.vue
+✗ pill_button.vue
 ```
+
+Import them under a PascalCase name: `import PillButton from '@/client/components/common/pill-button.vue'`. A new file in a folder that is PascalCase throughout follows its folder. For those folders and the existing drift, see "Component File Naming" in the `consistency-playbook` skill's `ui-components.md`.
 
 ## Component Locations
 
@@ -121,7 +122,7 @@ A single request's `loading` or `saving` flag doesn't need a union. Convert an e
 Cross-app shared components in `common/components/` must meet WCAG AA:
 
 - **Keyboard navigation**: All interactive elements operable via Tab/Enter/Space/Arrow keys
-- **ARIA labels**: Use `aria-label` or `aria-labelledby` on buttons, inputs, interactive elements
+- **ARIA labels**: Use `aria-label` or `aria-labelledby` on controls that are not form fields and have no visible text, such as icon-only buttons. Form fields follow "Form fields" below
 - **Focus management**: Visible focus indicators, focus trapping in modals
 - **Screen reader support**: Use `sr-only` class for context text (see `accessibility.md`)
 
@@ -132,6 +133,21 @@ Component checklist before moving to common/:
 - [ ] Tested with screen reader (VoiceOver/NVDA)
 
 See the `frontend-accessibility` skill for patterns.
+
+## Form fields
+
+These rules cover the client app. A form field here is a text, email, URL, password, number, select, date, time or textarea control; checkboxes, radios and file inputs are not covered.
+
+- **Component**: use `src/client/components/common/float-field.vue` for a labelled text, email, URL, select, date, time or textarea field; it has no password or number type. The header of `src/client/assets/style/components/_float-field.scss` lists its `float-field*` classes.
+- **Accessible name**: a visible `<label for>` names the field, never a placeholder, `title` or `aria-label`. Two exceptions: a search capsule may use an `sr-only` label that matches its visible text, and auth pages keep their current labelling.
+- **Radius**: every field has an 8px radius, from `--pav-border-radius-input` (which reads `--pav-border-radius-md`).
+- **Search capsule**: only a standalone search or filter bar is a capsule: a single field with a search icon that is not part of a submitted form. It reads `--pav-border-radius-search`. Its visible "Search…" text and its accessible name match: where that text is the placeholder, add an `sr-only` `<label for>` using the same translation key.
+- **Hand-built fields**: build a field with a prefix, suffix, inline button or counter by hand, with a visible label above it and the shared `float-field*` classes.
+  - Link help, error and counter text to the control with `aria-describedby`; an error also sets `aria-invalid="true"`.
+  - Give each inline icon button its own accessible name.
+- **Required**: the caller puts a visible "required" marker in the label text; the component never adds one. The control also carries `required` or `aria-required="true"`.
+- **Older mixins**: `form-input-rounded` and `admin-form-input` fold into the component as their forms adopt it. Don't add new uses, and delete each mixin with its last user.
+- **Auth pages are exempt**: `src/client/components/logged_out/` and `src/client/assets/style/components/_authentication.scss` keep the capsule and their current labelling until a later decision.
 
 ## Reuse Before Build
 

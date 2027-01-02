@@ -46,7 +46,7 @@ Use the `sr-only` mixin for content that should be read by screen readers but hi
 
 ```vue
 <label for="search" class="sr-only">Search events</label>
-<input id="search" type="text" placeholder="Search..." />
+<input id="search" type="text" placeholder="Search events" />
 ```
 
 ```scss
@@ -57,7 +57,7 @@ Use the `sr-only` mixin for content that should be read by screen readers but hi
 
 ### When to use
 
-- Labels for inputs that have visible placeholders
+- Labels for the inputs listed under "Hidden labels with sr-only" below
 - Additional context for icon-only buttons (use `aria-label` instead when possible)
 - Skip links that appear only on focus
 
@@ -107,7 +107,6 @@ Use `aria-expanded` on buttons/triggers that show/hide content.
 <button
   type="button"
   :aria-expanded="isOpen"
-  :aria-label="t('filter_by_date')"
   @click="toggle"
 >
   <span>{{ buttonText }}</span>
@@ -122,7 +121,7 @@ Use `aria-expanded` on buttons/triggers that show/hide content.
 ### Required attributes
 
 - `aria-expanded` — must reflect open state (`true`/`false`)
-- `aria-label` — provide context if button text isn't descriptive
+- `aria-label` — only on an icon-only trigger; on a button with visible text it replaces that text, so make the text descriptive instead
 
 ### When to add `aria-controls`
 
@@ -139,11 +138,11 @@ Mark dropdown chevrons and icons as `aria-hidden="true"`:
 
 ## Form Labeling
 
-Every form input must have an accessible name. Choose the approach based on UI design.
+Every form input must have an accessible name. Form fields in the client app follow "Form fields" in the `frontend-components` skill, which requires a visible label.
 
 ### Visible labels (preferred)
 
-Use when there's space for visible text:
+Use for every form field unless a case below applies:
 
 ```vue
 <div class="form-group">
@@ -154,19 +153,18 @@ Use when there's space for visible text:
 
 ### Hidden labels with sr-only
 
-Use when placeholder provides visual context but input needs accessible name:
+Use only where a visible placeholder stands in for the label: standalone search bars, the site and widget, and the auth pages. Give the label and the placeholder the same text:
 
 ```vue
 <label for="search" class="sr-only">Search events</label>
-<input id="search" type="text" placeholder="Search..." />
+<input id="search" type="text" placeholder="Search events" />
 ```
 
 ### aria-label
 
-Use for inputs where context is clear visually (e.g., icon buttons, inline inputs):
+Use for icon-only buttons, and for table-row and select-all checkboxes with no visible label. Don't use it for form fields as "Form fields" in the `frontend-components` skill defines them:
 
 ```vue
-<input type="date" :aria-label="t('start_date')" />
 <button :aria-label="t('clear_search')">✕</button>
 ```
 
