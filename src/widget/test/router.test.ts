@@ -18,10 +18,27 @@ import I18NextVue from 'i18next-vue';
 import i18next from 'i18next';
 
 import { WIDGET_CONFIG_DEFAULTS } from '@/common/model/widget_config';
+import ListResult from '@/client/service/list-result';
+import enSystem from '@/site/locales/en/system.json';
+import esSystem from '@/site/locales/es/system.json';
 
 // ---------------------------------------------------------------------------
 // Mocks — declared before subject import
 // ---------------------------------------------------------------------------
+
+// Hoisted so tests can assert on the requests the routed views make. The list
+// loads its events and categories through ModelService, not CalendarService.
+const {
+  getCalendarByUrlNameMock,
+  loadEventInstanceMock,
+  loadCalendarEventsMock,
+  listModelsMock,
+} = vi.hoisted(() => ({
+  getCalendarByUrlNameMock: vi.fn(),
+  loadEventInstanceMock: vi.fn(),
+  loadCalendarEventsMock: vi.fn(),
+  listModelsMock: vi.fn(),
+}));
 
 function buildInstanceMock() {
   const localized = {
@@ -49,16 +66,15 @@ function buildInstanceMock() {
 vi.mock('@/site/service/calendar', () => ({
   default: vi.fn().mockImplementation(function () {
     return {
-      getCalendarByUrlName: vi.fn().mockResolvedValue({
-        urlName: 'test_calendar',
-        content: () => ({ name: 'Test Calendar', description: '' }),
-        hasContent: () => true,
-        getLanguages: () => ['en'],
-      }),
-      loadEventInstance: vi.fn().mockImplementation(() => Promise.resolve(buildInstanceMock())),
-      loadCalendarEvents: vi.fn().mockImplementation(() => Promise.resolve([buildInstanceMock()])),
+      getCalendarByUrlName: getCalendarByUrlNameMock,
+      loadEventInstance: loadEventInstanceMock,
+      loadCalendarEvents: loadCalendarEventsMock,
     };
   }),
+}));
+
+vi.mock('@/client/service/models', () => ({
+  default: { listModels: listModelsMock },
 }));
 
 vi.mock('@/site/components/not-found.vue', () => ({
@@ -86,15 +102,35 @@ import { useWidgetStore } from '@/widget/stores/widgetStore';
 
 const SERVER_CONFIG = { view: 'list', accentColor: '#669c35', colorMode: 'light' };
 
-function stubFetch(response: { ok: boolean; body?: unknown } | Error) {
+interface StubbedResponse {
+  ok: boolean;
+  status?: number;
+  body?: unknown;
+  /** Makes `response.json()` reject, as a non-JSON body does. */
+  unparsable?: boolean;
+}
+
+/** The widget endpoint's answer when the calendar's cover has ended. */
+const COVER_ENDED: StubbedResponse = {
+  ok: false,
+  status: 402,
+  body: { error: 'subscription_required', errorName: 'SubscriptionRequiredError', feature: 'widget_embedding' },
+};
+
+function buildResponse({ ok, status = ok ? 200 : 500, body, unparsable }: StubbedResponse) {
+  return {
+    ok,
+    status,
+    json: () => unparsable ? Promise.reject(new SyntaxError('Unexpected token')) : Promise.resolve(body),
+  };
+}
+
+function stubFetch(response: StubbedResponse | Error) {
   const fetchMock = vi.fn().mockImplementation(() => {
     if (response instanceof Error) {
       return Promise.reject(response);
     }
-    return Promise.resolve({
-      ok: response.ok,
-      json: () => Promise.resolve(response.body),
-    });
+    return Promise.resolve(buildResponse(response));
   });
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
@@ -122,15 +158,22 @@ function widgetConfigCalls(fetchMock: ReturnType<typeof vi.fn>): string[] {
  * router resolves it.
  */
 async function enterWidgetAt(path: string, pinia: ReturnType<typeof createPinia>): Promise<VueWrapper> {
+  const { wrapper, navigation } = startWidgetAt(path, pinia);
+  await navigation;
+  await flushPromises();
+  return wrapper;
+}
+
+/** As `enterWidgetAt`, without waiting for the navigation to finish. */
+function startWidgetAt(path: string, pinia: ReturnType<typeof createPinia>) {
   window.history.replaceState(window.history.state, '', path);
   const wrapper = mount(AppVue, {
     global: {
       plugins: [pinia, router, [I18NextVue, { i18next }]],
+      provide: { site_config: { settings: () => ({}) } },
     },
   });
-  await router.push(path);
-  await flushPromises();
-  return wrapper;
+  return { wrapper, navigation: router.push(path) };
 }
 
 // ---------------------------------------------------------------------------
@@ -138,13 +181,31 @@ async function enterWidgetAt(path: string, pinia: ReturnType<typeof createPinia>
 // ---------------------------------------------------------------------------
 
 beforeAll(async () => {
-  const resources = { back: 'Back', loading_events: 'Loading event...', powered_by: 'Powered by Pavillion' };
+  const resources = {
+    back: 'Back',
+    loading_events: 'Loading event...',
+    powered_by: 'Powered by Pavillion',
+    cover_ended: enSystem.cover_ended,
+  };
   if (!i18next.isInitialized) {
     await i18next.init({ lng: 'en', resources: { en: { system: resources } } });
   }
   else {
     i18next.addResourceBundle('en', 'system', resources, true, true);
   }
+  i18next.addResourceBundle('es', 'system', { cover_ended: esSystem.cover_ended }, true, true);
+});
+
+beforeEach(() => {
+  getCalendarByUrlNameMock.mockReset().mockImplementation((urlName: string) => Promise.resolve({
+    urlName,
+    content: () => ({ name: 'Test Calendar', description: '' }),
+    hasContent: () => true,
+    getLanguages: () => ['en'],
+  }));
+  loadEventInstanceMock.mockReset().mockImplementation(() => Promise.resolve(buildInstanceMock()));
+  loadCalendarEventsMock.mockReset().mockImplementation(() => Promise.resolve([buildInstanceMock()]));
+  listModelsMock.mockReset().mockImplementation(() => Promise.resolve(ListResult.fromArray([])));
 });
 
 describe('widget router server-config guard', () => {
@@ -263,6 +324,176 @@ describe('widget router server-config guard', () => {
     expect(router.currentRoute.value.params.urlName).toBe('offline_cal');
     expect(wrapper.find('[data-test="event-detail-body"]').exists()).toBe(true);
     warnSpy.mockRestore();
+  });
+});
+
+describe('widget for a calendar whose cover has ended', () => {
+  let pinia: ReturnType<typeof createPinia>;
+  let wrapper: VueWrapper | null = null;
+
+  /** Each widget address, with the request that loads its events. */
+  const ADDRESSES = [
+    { label: 'the list', slug: 'list', suffix: '', eventRequest: listModelsMock },
+    { label: 'an event', slug: 'event', suffix: '/events/evt-1', eventRequest: loadCalendarEventsMock },
+    { label: 'an occurrence', slug: 'occurrence', suffix: '/events/evt-1/20261105-1800', eventRequest: loadEventInstanceMock },
+  ];
+
+  /** Every argument the routed views passed to a data request. */
+  function requestedFor(urlName: string): unknown[] {
+    return [getCalendarByUrlNameMock, loadEventInstanceMock, loadCalendarEventsMock, listModelsMock]
+      .flatMap((mock) => mock.mock.calls.flat())
+      .filter((arg) => typeof arg === 'string' && arg.includes(urlName));
+  }
+
+  function expectNotice(urlName: string) {
+    const alert = wrapper!.get('[role="alert"]');
+    expect(alert.get('main h1').text()).toBe("This calendar isn't available here.");
+    const link = alert.get('main p a');
+    expect(link.text()).toBe('See it on its public page (opens in a new tab)');
+    expect(link.attributes()).toMatchObject({ href: `/${urlName}`, target: '_blank', rel: 'noopener' });
+  }
+
+  function expectNoNotice() {
+    expect(wrapper!.text()).not.toContain("This calendar isn't available here.");
+    expect(wrapper!.get('.widget-root > [role="alert"]').element.childElementCount).toBe(0);
+  }
+
+  /** Answer 402 for the named calendar and the ordinary config for any other. */
+  function stubFetchLapsedOnly(lapsedUrlName: string) {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) => Promise.resolve(buildResponse(
+      url.endsWith(`/${lapsedUrlName}`) ? COVER_ENDED : { ok: true, body: { widgetConfig: SERVER_CONFIG } },
+    ))));
+  }
+
+  beforeEach(() => {
+    pinia = createPinia();
+    setActivePinia(pinia);
+    stubDarkSystem();
+    vi.stubGlobal('ResizeObserver', vi.fn().mockImplementation(function () {
+      return { observe: vi.fn(), disconnect: vi.fn() };
+    }));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(async () => {
+    wrapper?.unmount();
+    wrapper = null;
+    await i18next.changeLanguage('en');
+    delete document.documentElement.dataset.theme;
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it.each(ADDRESSES)('shows the notice and requests nothing from $label', async ({ slug, suffix }) => {
+    stubFetch(COVER_ENDED);
+
+    wrapper = await enterWidgetAt(`/widget/lapsed_${slug}${suffix}`, pinia);
+
+    expectNotice(`lapsed_${slug}`);
+    expect(wrapper.find('.widget-footer').exists()).toBe(true);
+    expect(getCalendarByUrlNameMock).not.toHaveBeenCalled();
+    expect(loadEventInstanceMock).not.toHaveBeenCalled();
+    expect(loadCalendarEventsMock).not.toHaveBeenCalled();
+    expect(listModelsMock).not.toHaveBeenCalled();
+  });
+
+  it.each(ADDRESSES)('still loads the calendar from $label when cover cannot be read', async ({ slug, suffix, eventRequest }) => {
+    stubFetch({ ok: false, status: 500, body: { errorName: 'UnknownError' } });
+
+    wrapper = await enterWidgetAt(`/widget/unread_${slug}${suffix}`, pinia);
+
+    expectNoNotice();
+    expect(getCalendarByUrlNameMock).toHaveBeenCalledWith(`unread_${slug}`);
+    expect(eventRequest).toHaveBeenCalled();
+  });
+
+  it.each([
+    { label: 'a network error', slug: 'network', response: new Error('network down') },
+    { label: 'a 402 without the error name', slug: 'unnamed', response: { ok: false, status: 402, body: { error: 'subscription_required' } } },
+    { label: 'a 402 with an unparsable body', slug: 'unparsable', response: { ok: false, status: 402, unparsable: true } },
+    { label: 'the error name on another status', slug: 'other_status', response: { ...COVER_ENDED, status: 403 } },
+  ])('shows the calendar with the default look on $label', async ({ slug, response }) => {
+    stubFetch(response);
+
+    wrapper = await enterWidgetAt(`/widget/failed_${slug}`, pinia);
+
+    expectNoNotice();
+    expect(getCalendarByUrlNameMock).toHaveBeenCalledWith(`failed_${slug}`);
+    expect(listModelsMock).toHaveBeenCalled();
+    const store = useWidgetStore();
+    expect(store.colorMode).toBe(WIDGET_CONFIG_DEFAULTS.colorMode);
+    expect(store.accentColor).toBe(WIDGET_CONFIG_DEFAULTS.accentColor);
+  });
+
+  it('replaces the notice with the calendar when moving to a covered one', async () => {
+    stubFetchLapsedOnly('ended_then');
+    wrapper = await enterWidgetAt('/widget/ended_then', pinia);
+    expectNotice('ended_then');
+
+    await router.push('/widget/covered_next');
+    await flushPromises();
+
+    expectNoNotice();
+    expect(wrapper.find('.widget-container').exists()).toBe(true);
+    expect(requestedFor('ended_then')).toEqual([]);
+    expect(getCalendarByUrlNameMock).toHaveBeenCalledWith('covered_next');
+    expect(requestedFor('/covered_next/events')).not.toEqual([]);
+  });
+
+  it('replaces the calendar with the notice, and releases the held height, when moving to a lapsed one', async () => {
+    stubFetchLapsedOnly('ended_next');
+    wrapper = await enterWidgetAt('/widget/covered_then', pinia);
+    expectNoNotice();
+
+    await router.push('/widget/ended_next');
+    await flushPromises();
+
+    expectNotice('ended_next');
+    expect(wrapper.find('.widget-container').exists()).toBe(false);
+    expect(requestedFor('ended_next')).toEqual([]);
+    expect((wrapper.get('.widget-root').element as HTMLElement).style.minHeight).toBe('');
+  });
+
+  it('keeps the notice across navigations within the lapsed calendar', async () => {
+    const fetchMock = stubFetch(COVER_ENDED);
+    wrapper = await enterWidgetAt('/widget/ended_still', pinia);
+
+    await router.push('/widget/ended_still/events/evt-1');
+    await flushPromises();
+
+    expect(widgetConfigCalls(fetchMock)).toHaveLength(1);
+    expectNotice('ended_still');
+    expect(requestedFor('ended_still')).toEqual([]);
+  });
+
+  it('links a Spanish embed to the Spanish public page', async () => {
+    await i18next.changeLanguage('es');
+    stubFetch(COVER_ENDED);
+
+    wrapper = await enterWidgetAt('/widget/ended_es?lang=es', pinia);
+
+    expect(wrapper.get('[role="alert"] h1').text()).toBe(esSystem.cover_ended.message);
+    expect(wrapper.get('[role="alert"] a').attributes('href')).toBe('/es/ended_es');
+  });
+
+  it('fills an alert region that was already there, empty, before the answer', async () => {
+    let resolveFetch!: (value: unknown) => void;
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => new Promise((resolve) => {
+      resolveFetch = resolve;
+    })));
+
+    const started = startWidgetAt('/widget/ended_slowly', pinia);
+    wrapper = started.wrapper;
+    await flushPromises();
+    const before = wrapper.get('[role="alert"]').element;
+    expect(before.childElementCount).toBe(0);
+
+    resolveFetch(buildResponse(COVER_ENDED));
+    await started.navigation;
+    await flushPromises();
+
+    expectNotice('ended_slowly');
+    expect(wrapper.get('[role="alert"]').element).toBe(before);
   });
 });
 

@@ -18,6 +18,30 @@ const routes: RouteRecordRaw[] = [
 ];
 
 /**
+ * Calendars whose config load found their cover ended. Kept per calendar
+ * because the load and the navigation that shows its outcome are separate
+ * steps, and a calendar already loaded is not fetched again.
+ */
+const coverEndedUrlNames = new Set<string>();
+
+/**
+ * Whether a widget endpoint response says the calendar's cover has ended.
+ *
+ * Both the status and the `errorName` must match: a server that could not read
+ * the cover answers 500, and that must never hide a calendar.
+ *
+ * @param response - Response from the widget calendar endpoint
+ * @returns True only for a 402 naming SubscriptionRequiredError
+ */
+async function isCoverEndedResponse(response: Response): Promise<boolean> {
+  if (response.status !== 402) {
+    return false;
+  }
+  const body = await response.json();
+  return body?.errorName === 'SubscriptionRequiredError';
+}
+
+/**
  * Load the calendar's widget display config (view/accentColor/colorMode)
  * into the store, once per calendar.
  *
@@ -28,7 +52,8 @@ const routes: RouteRecordRaw[] = [
  *
  * Server config is authoritative; admin-preview URL params are applied AFTER
  * it so they take precedence (see `widgetStore.parseConfig`). A failed fetch
- * falls back to defaults and still lets the navigation through.
+ * falls back to defaults and still lets the navigation through, as does ended
+ * cover, which is recorded in `coverEndedUrlNames` for afterEach to apply.
  *
  * @param urlName - Calendar URL name from the route
  */
@@ -38,6 +63,7 @@ async function loadWidgetConfig(urlName: string): Promise<void> {
     return;
   }
 
+  coverEndedUrlNames.delete(urlName);
   try {
     const response = await fetch(`/api/widget/v1/calendars/${encodeURIComponent(urlName)}`, {
       credentials: 'omit',
@@ -49,6 +75,9 @@ async function loadWidgetConfig(urlName: string): Promise<void> {
     }
     else {
       store.applyServerConfig(null);
+      if (await isCoverEndedResponse(response)) {
+        coverEndedUrlNames.add(urlName);
+      }
     }
   }
   catch (err) {
@@ -107,6 +136,12 @@ router.beforeEach(async (to) => {
   await loadWidgetConfig(to.params.urlName);
 });
 
+// Show or clear the cover-ended notice for the calendar just arrived at. Done
+// here, not in the guard above: while the guard runs the current route is still
+// the previous calendar's, so clearing the flag there would mount that
+// calendar's view and request its events. Here the route has changed and
+// nothing has rendered yet.
+//
 // Remember the list's query whenever the visitor leaves it for event detail,
 // so the detail's Back button can restore the same filters and date range.
 // Done here rather than in each view's click handler because the list, week
@@ -120,6 +155,8 @@ router.afterEach((to, from, failure) => {
     return;
   }
   const store = useWidgetStore();
+  const { urlName } = to.params;
+  store.setCoverEnded(typeof urlName === 'string' && coverEndedUrlNames.has(urlName));
   if (from.params.urlName !== to.params.urlName) {
     store.clearLastListQuery();
     return;
