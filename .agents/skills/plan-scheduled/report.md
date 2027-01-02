@@ -21,6 +21,9 @@ Contents, from the *Report lines* section of each pass file:
   root), or the leaves still unanalysed if it stays `spec:decomposing`; each
   `Decide:` leaf it created, for the maintainer to decide; and whether the
   gate bound blocked it, with what never completed
+- each root the approved pass held, with its lane and that lane's ready count:
+  the row's `held` text, from the pass's last `select approved`; one flagged
+  `needs_human` is reported as skipped, not held
 - the roots *skipped (taken mid-run)*, *skipped (needs-human)*, or skipped by
   the approved pass for also carrying `spec:revise`; and those
   **not taken (revise cap)**, with priority and title

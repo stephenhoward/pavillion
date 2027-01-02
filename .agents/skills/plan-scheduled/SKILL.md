@@ -76,13 +76,14 @@ substring. Tests: `npx vitest run --config .agents/tools/vitest.config.ts`.
 
 ## Order of work
 
-Each run takes the **approved pass** (no cap), the **revise pass** (cap
-**2** roots per run), then the **drafting pass** (every root that fills a
-slot: drafting-pass.md, *Select*). Revisions never use a drafting slot. The
-revise pass counts every root it selects against its cap, refused or
-*skipped (taken mid-run)* included; the rest are *not taken (revise cap)*. A
-drafting slot whose root is refused or *skipped (taken mid-run)* is not
-refilled.
+Each run takes the **approved pass** (no cap, but it holds the roots of a lane
+that already has eight at `spec:ready`: approved-pass.md, *Select*), the
+**revise pass** (cap **2** roots per run), then the **drafting pass** (every
+root that fills a slot: drafting-pass.md, *Select*). Revisions never use a
+drafting slot. The revise pass counts every root it selects against its cap,
+refused or *skipped (taken mid-run)* included; the rest are *not taken (revise
+cap)*. A drafting slot whose root is refused or *skipped (taken mid-run)* is
+not refilled.
 
 ## Write discipline
 
