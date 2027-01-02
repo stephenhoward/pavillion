@@ -494,6 +494,7 @@ behaviour.
 | `mediaUpload.byAccount` | Account | 60 image uploads per 15 minutes |
 | `notifications.byAccount` | Account | 60 notification list requests per minute |
 | `calendarFollow.byAccount` | Account | 30 follow, unfollow, block or unblock requests, an administrator's instance-wide blocks included, per 15 minutes |
+| `remoteCalendarLookup.byAccount` | Account | 60 remote calendar lookups per 15 minutes |
 | `eventStatusChange.byAccount` | Account | 30 cancel or restore requests per 15 minutes |
 | `calendarExport.byAccount` | Account | 10 calendar export requests per 15 minutes |
 | `calendarFundingPlan.byAccount` | Account | 30 per 15 minutes |

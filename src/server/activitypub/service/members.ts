@@ -1101,7 +1101,8 @@ class ActivityPubService {
       if (error.response?.status === 404) {
         throw new RemoteCalendarNotFoundError(`Calendar "${username}" not found on ${domain}`);
       }
-      throw new RemoteProfileFetchError(`Failed to lookup calendar: ${error.message}`);
+      logger.warn({ err: error, domain, stage: 'webfinger' }, 'Remote calendar lookup failed');
+      throw new RemoteProfileFetchError();
     }
 
     // Find the ActivityPub actor URL from WebFinger links
@@ -1129,9 +1130,10 @@ class ActivityPubService {
     }
     catch (error: any) {
       if (error.response?.status === 404) {
-        throw new RemoteCalendarNotFoundError(`Calendar not found at ${actorUrl}`);
+        throw new RemoteCalendarNotFoundError();
       }
-      throw new RemoteProfileFetchError(`Failed to fetch calendar profile: ${error.message}`);
+      logger.warn({ err: error, domain, stage: 'actor' }, 'Remote calendar lookup failed');
+      throw new RemoteProfileFetchError();
     }
 
     const profile = profileResponse.data;

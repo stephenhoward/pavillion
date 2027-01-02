@@ -292,7 +292,19 @@ describe('ActivityPubService Exception Handling', () => {
 
       await expect(
         service.lookupRemoteCalendar('user@example.com'),
-      ).rejects.toThrow(RemoteCalendarNotFoundError);
+      ).rejects.toSatisfy((error: Error) =>
+        error instanceof RemoteCalendarNotFoundError && error.message === 'Remote calendar not found',
+      );
+    });
+
+    it('throws RemoteProfileFetchError when the WebFinger request fails', async () => {
+      sandbox.stub(axios, 'get').rejects(new Error('connect ETIMEDOUT 10.0.0.5:443'));
+
+      await expect(
+        service.lookupRemoteCalendar('user@example.com'),
+      ).rejects.toSatisfy((error: Error) =>
+        error instanceof RemoteProfileFetchError && error.message === 'Failed to fetch remote actor profile',
+      );
     });
 
     it('throws RemoteProfileFetchError when actor profile fetch fails', async () => {
@@ -312,7 +324,9 @@ describe('ActivityPubService Exception Handling', () => {
 
       await expect(
         service.lookupRemoteCalendar('user@example.com'),
-      ).rejects.toThrow(RemoteProfileFetchError);
+      ).rejects.toSatisfy((error: Error) =>
+        error instanceof RemoteProfileFetchError && error.message === 'Failed to fetch remote actor profile',
+      );
     });
 
     it('throws RemoteProfileFetchError when webfingerUrl resolves to a private IP (SSRF)', async () => {
@@ -323,7 +337,9 @@ describe('ActivityPubService Exception Handling', () => {
 
       await expect(
         service.lookupRemoteCalendar('user@private-domain.example'),
-      ).rejects.toThrow(RemoteProfileFetchError);
+      ).rejects.toSatisfy((error: Error) =>
+        error instanceof RemoteProfileFetchError && error.message === 'Failed to fetch remote actor profile',
+      );
     });
 
     it('throws RemoteProfileFetchError when actorUrl resolves to a private IP (SSRF)', async () => {
@@ -348,7 +364,9 @@ describe('ActivityPubService Exception Handling', () => {
 
       await expect(
         service.lookupRemoteCalendar('user@example.com'),
-      ).rejects.toThrow(RemoteProfileFetchError);
+      ).rejects.toSatisfy((error: Error) =>
+        error instanceof RemoteProfileFetchError && error.message === 'Failed to fetch remote actor profile',
+      );
     });
   });
 });

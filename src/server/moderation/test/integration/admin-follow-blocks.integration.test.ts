@@ -346,6 +346,7 @@ describe('Blocking an actor from following any calendar (integration)', () => {
 
     expect(response.status).toBe(400);
     expect(response.body.errorName).toBe(errorName);
+    expect(response.body.error).not.toContain('lookup failed');
     expect(await BlockedActorEntity.count()).toBe(0);
   });
 

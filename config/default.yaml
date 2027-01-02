@@ -250,6 +250,12 @@ rateLimit:
     byAccount:
       windowMs: 900000  # 15 minutes in milliseconds
       max: 30  # 30 follow, unfollow, block or unblock requests per account per 15 minutes
+  # GET /api/v1/social/lookup. Looks up a calendar by its handle, asking the
+  # handle's server for a remote one. Its bucket is separate from calendarFollow.
+  remoteCalendarLookup:
+    byAccount:
+      windowMs: 900000  # 15 minutes in milliseconds
+      max: 60  # 60 remote calendar lookups per account per 15 minutes
   # POST /api/v1/calendars/:calendarId/editors and
   # POST /api/v1/calendars/:calendarId/invitations/:invitationId/resend share
   # this bucket. Adding an editor emails an existing account and answers
