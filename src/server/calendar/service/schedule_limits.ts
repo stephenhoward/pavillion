@@ -16,6 +16,15 @@ import { isExclusionEntry, withStoredStartAndZone } from '@/server/calendar/serv
 /** The most schedules that add dates one event can have. */
 export const MAX_SCHEDULES_PER_EVENT = 100;
 
+/**
+ * The most upcoming dates of one event that a rebuild of its stored dates
+ * keeps, soonest first across all its schedules. Past one-off dates are stored
+ * in addition. An event with more upcoming dates inside the generation horizon
+ * is listed less far ahead, and later rebuilds fill in dates as time passes.
+ * Its owner is not told; the cut is logged.
+ */
+export const MAX_UPCOMING_DATES_PER_REBUILD = 5000;
+
 /** The longest interval an author can set. A stored schedule can hold a longer one. */
 export const MAX_INTERVAL = 1000;
 

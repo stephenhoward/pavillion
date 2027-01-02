@@ -43,6 +43,7 @@ import {
 } from '@/common/utils/recurrence-by-day';
 import {
   MAX_COUNTED_STEPS,
+  MAX_UPCOMING_DATES_PER_REBUILD,
   MAX_WALK_DATES,
   UPCOMING_WINDOW_YEARS,
   capInboundSchedules,
@@ -2313,7 +2314,8 @@ export default class EventInstanceService {
    * 1. **Recurring expansions** are materialized for a forward
    *    rolling window of [now, {@link generationWindowEnd}]. Bounded
    *    schedules (with `count` or `until`) still end where they say —
-   *    `between()` intersects the bounded series with the window.
+   *    `between()` intersects the bounded series with the window. Only the
+   *    soonest {@link MAX_UPCOMING_DATES_PER_REBUILD} of the window are kept.
    *
    * 2. **Non-recurring single occurrences (rdate)** are materialized 1:1
    *    with their schedule regardless of whether the start is in the past.
@@ -2338,7 +2340,9 @@ export default class EventInstanceService {
     const windowEnd = generationWindowEnd(now, horizonMonths);
 
     // Recurring expansions + any rdates that happen to fall inside the window.
-    const windowedDates = rruleSet.between(now, windowEnd);
+    // They come in instant order, so the cut keeps the soonest.
+    const upcomingDates = rruleSet.between(now, windowEnd);
+    const windowedDates = upcomingDates.slice(0, MAX_UPCOMING_DATES_PER_REBUILD);
 
     // Past rdates below the window's lower bound must still be materialized,
     // so that a one-off event's row (and its shareable anonymous URL) does
@@ -2356,6 +2360,14 @@ export default class EventInstanceService {
         return true;
       })
       .sort((a, b) => a.getTime() - b.getTime());
+
+    const leftOut = upcomingDates.length - windowedDates.length;
+    if (leftOut > 0) {
+      logger.warn(
+        { eventId: event.id, generated: allDates.length + leftOut, kept: allDates.length },
+        'upcoming dates cut to the limit',
+      );
+    }
 
     return allDates.map((date: Date) => {
       // Minute-truncation invariant: event_instance.start_time is stored at
