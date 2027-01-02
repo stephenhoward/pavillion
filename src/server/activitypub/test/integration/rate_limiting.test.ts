@@ -503,3 +503,45 @@ describeOrSkip('Calendar follow rate limiting (real routes)', () => {
     expect(other.status).not.toBe(429);
   });
 });
+
+describeOrSkip('Remote calendar lookup rate limiting (real routes)', () => {
+  let env: TestEnvironment;
+  let accountService: AccountService;
+  const lookupMax = config.get<number>('rateLimit.remoteCalendarLookup.byAccount.max');
+
+  beforeAll(async () => {
+    env = new TestEnvironment();
+    await env.init();
+    accountService = new AccountService(new EventEmitter(), new ConfigurationInterface(), new SetupInterface());
+  });
+
+  afterAll(async () => {
+    await env.cleanup();
+  });
+
+  // Requests carry no identifier, so the handler answers 400 before any
+  // outbound call; the limiter sits ahead of it and still counts them.
+  it('limits lookups per account, in a bucket separate from follows', async () => {
+    const stamp = Date.now();
+    const { account: accountA } = await accountService._setupAccount(`lookup-a-${stamp}@pavillion.dev`, 'testpassword123');
+    const { account: accountB } = await accountService._setupAccount(`lookup-b-${stamp}@pavillion.dev`, 'testpassword123');
+    const tokenA = ExpressHelper.generateJWT(accountA);
+    const tokenB = ExpressHelper.generateJWT(accountB);
+
+    for (let i = 0; i < lookupMax; i++) {
+      const response = await env.authGet(tokenA, '/api/v1/social/lookup');
+      expect(response.status).toBe(400);
+    }
+
+    const limited = await env.authGet(tokenA, '/api/v1/social/lookup');
+    expect(limited.status).toBe(429);
+    expect(limited.body.errorName).toBe('RateLimitError');
+    expect(limited.headers['ratelimit-limit']).toBe(String(lookupMax));
+
+    const other = await env.authGet(tokenB, '/api/v1/social/lookup');
+    expect(other.status).not.toBe(429);
+
+    const follow = await env.authPost(tokenA, '/api/v1/social/follows', {});
+    expect(follow.status).not.toBe(429);
+  });
+});

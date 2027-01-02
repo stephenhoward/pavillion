@@ -277,6 +277,21 @@ export const limitCalendarFollowByAccount: RequestHandler = isRateLimitEnabled()
   : noOpMiddleware;
 
 /**
+ * Remote calendar lookup rate limiter for authenticated users.
+ * Limits: 60 requests per account per 15 minutes (default config).
+ * GET /social/lookup asks the handle's server about a remote calendar. Kept
+ * separate from the follow limiter so previewing a calendar does not use up
+ * follows.
+ */
+export const limitRemoteCalendarLookupByAccount: RequestHandler = isRateLimitEnabled()
+  ? createAccountRateLimiter(
+    config.get<number>('rateLimit.remoteCalendarLookup.byAccount.max'),
+    config.get<number>('rateLimit.remoteCalendarLookup.byAccount.windowMs'),
+    'remote-calendar-lookup',
+  )
+  : noOpMiddleware;
+
+/**
  * Editor grant rate limiter for authenticated users.
  * Limits: 20 requests per account per hour (default config).
  * POST /calendars/:calendarId/editors and

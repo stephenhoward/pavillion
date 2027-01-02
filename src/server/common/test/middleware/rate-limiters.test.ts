@@ -24,6 +24,7 @@ import {
   limitEventStatusChangeByAccount,
   limitBillingPortalByAccount,
   limitCalendarFollowByAccount,
+  limitRemoteCalendarLookupByAccount,
   limitEditorGrantByAccount,
   limitImportSourceVerifyBySource,
   limitImportSourceSyncBySource,
@@ -162,6 +163,14 @@ describe('rate-limiters', () => {
       const windowMs = config.get<number>('rateLimit.calendarFollow.byAccount.windowMs');
 
       expect(maxRequests).toBe(30);
+      expect(windowMs).toBe(900000); // 15 minutes
+    });
+
+    it('should use correct config values for remote calendar lookup by account', () => {
+      const maxRequests = config.get<number>('rateLimit.remoteCalendarLookup.byAccount.max');
+      const windowMs = config.get<number>('rateLimit.remoteCalendarLookup.byAccount.windowMs');
+
+      expect(maxRequests).toBe(60);
       expect(windowMs).toBe(900000); // 15 minutes
     });
 
@@ -406,6 +415,11 @@ describe('rate-limiters', () => {
     it('should export limitCalendarFollowByAccount limiter', () => {
       expect(limitCalendarFollowByAccount).toBeDefined();
       expect(typeof limitCalendarFollowByAccount).toBe('function');
+    });
+
+    it('should export limitRemoteCalendarLookupByAccount limiter', () => {
+      expect(limitRemoteCalendarLookupByAccount).toBeDefined();
+      expect(typeof limitRemoteCalendarLookupByAccount).toBe('function');
     });
 
     it('should export limitEditorGrantByAccount limiter', () => {

@@ -164,6 +164,8 @@ const HIGH_ABUSE_RISK_ROUTES: { method: string; path: string }[] = [
   // per calendar followed and may fetch from a remote server; same bucket.
   { method: 'POST', path: '/api/v1/admin/moderation/follow-blocks' },
   { method: 'DELETE', path: '/api/v1/admin/moderation/follow-blocks/:id' },
+  // Remote calendar lookup — fetches from a remote server; per-account limited.
+  { method: 'GET', path: '/api/v1/social/lookup' },
   // Cancel / restore a whole event — each change sends an Update to every
   // follower; one shared per-account limiter (limitEventStatusChangeByAccount).
   { method: 'POST', path: '/api/v1/events/:eventId/cancel' },
