@@ -336,6 +336,24 @@ describe('Public Events API - Search and Filtering', () => {
       expect(response.status).toBe(500);
       expect(response.body.error).toBe('Failed to retrieve events');
     });
+
+    it('should return a fixed message when the events list fails', async () => {
+      const calendar = new Calendar('cal-id', 'test-calendar');
+      apiSandbox.stub(publicInterface, 'getCalendarByName').resolves(calendar);
+      apiSandbox.stub(publicInterface, 'listEventInstances').rejects(new Error('thrown-from-service'));
+
+      router.get('/handler', (req, res) => {
+        req.params.calendar = 'test-calendar';
+        routes.listInstances(req, res);
+      });
+
+      const response = await request(testApp(router))
+        .get('/handler');
+
+      expect(response.status).toBe(500);
+      expect(response.body).toEqual({ error: 'Failed to retrieve events' });
+      expect(response.text).not.toContain('thrown-from-service');
+    });
   });
 });
 
