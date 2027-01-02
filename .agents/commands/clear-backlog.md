@@ -3,7 +3,8 @@
 Easy-win-first backlog sweep. Surveys open beads, triages them into tiers,
 preflights the candidates to drop stale/blocked work, and ships the **Tier A
 easy wins** autonomously — one branch/PR per bead — regardless of priority
-(a scheduled run orders each tier first; see Phase 3).
+(a scheduled run orders each tier first, and ships small docs or test fixes
+together as one PR, the bundle; see Phase 3).
 Reports what shipped and surfaces the beads that need a human decision.
 
 Use it to drain the long tail of small, well-scoped chores quickly.
@@ -120,6 +121,11 @@ For each `<id> <n>` pair, read `gh pr view <n> --json state,mergedAt`:
   does not ship it again until the maintainer removes the label. This step is
   the only writer of `needs-human` on fix-route beads.
 - **OPEN**: leave it alone.
+
+The beads of a bundle (Phase 3) share one pull request. The query prints one pair
+for each and each is settled alone, so all close when it merges and all reopen if
+it closes unmerged. If review removes one bead's commit from an open bundle, set
+that bead back to `open`; otherwise this step closes it when the rest merges.
 
 A bead that is `in_progress` without such a note (for example the run's own
 tracking bead) is never touched by this step. Record every bead closed or
@@ -332,12 +338,53 @@ come first, by priority (0 is highest), then by age (`created_at`, oldest
 first); then every other bead in the same order. Dispatch in that order. The fix
 tier keeps its query's order.
 
-Docs-only and test-only beads keep ordinary Tier-A places, in this order.
+**The bundle (`--scheduled` only).** Standalone docs fixes, or standalone test
+and CI fixes, ship together as one pull request. Form it from the Tier-A beads
+that passed Phase 2, before the Tier-A cap is applied:
 
-Dispatch one **lightweight implementer** subagent per surviving Tier A bead,
-on Sonnet (Agent tool `model: "sonnet"`; see "Model rule" below).
+- **Which night.** Run `date +%u` on the host once, when the run starts. `4`
+  (Thursday) bundles tests and CI; any other day bundles docs. The tests bundle
+  therefore needs a run on a Thursday: if the schedule stops including one,
+  change this rule too. A run opens at most one bundle, and docs and tests from
+  separate beads never share a pull request. A bead of the other night's kind is
+  not shipped alone; list it as *deferred (bundle night)*.
+- **What goes in.** What the bead changes decides, before its type, so a
+  docs-only bug goes in the bundle.
+  - *Docs*: changes only under `docs/`, but not `docs/.vitepress/`, which is code
+    the docs build runs. `AGENTS.md`, `README.md` and `.agents/**/*.md` are not
+    docs here either.
+  - *Tests and CI*: changes only test files or workflow files, with no production
+    source.
 
-- **Default: serial**, one branch/PR per bead. Wait for each to finish, confirm
+  Take up to **5** beads of the night's kind, in the order above; list the rest
+  as *deferred (bundle full)*.
+- **What does not.** These are ordinary Tier-A beads, on any night, each with its
+  own pull request and its ordinary place:
+  - a bead that changes docs and tests together, or also changes anything else;
+  - an edit to `docs/decisions.md` or anything under `docs/decisions/`;
+  - an edit to anything under `docs/.vitepress/`;
+  - a bead labelled `security` or `cve-watch`, or any watch or escalation bead;
+  - a bead whose notes hold a `## Decisions made for you` block;
+  - a workflow change to permissions, triggers, secrets or action pins.
+
+  Fix-tier, Tier-B and medium beads never go in a bundle.
+- **Place in the order.** After the Tier-A bugs outside the bundle and before the
+  other Tier-A beads. The bundle takes one Tier-A place and counts as one pull
+  request against every cap and stop, in flight or opened; its beads take none.
+  If those bugs fill the cap there is no bundle that night, and its beads are
+  *deferred (Tier-A cap)*.
+- **How it is built.** One lightweight implementer, with the bundle variant of
+  its prompt, takes the beads in order on one branch, one commit a bead. A bead
+  that fails is *dropped from bundle* and does not stop the others; it stays
+  `open` with no `PR:` note. If none is left, no pull request opens and the
+  bundle gives its place back.
+
+Dispatch one **lightweight implementer** subagent per surviving Tier A bead
+(one for the whole bundle), on Sonnet (Agent tool `model: "sonnet"`; see "Model
+rule" below).
+
+- **Default: serial**, one branch/PR per bead (the bundle is the one exception,
+  and is dispatched as if it were one bead). Wait for each to finish, confirm
   it shipped (or handle its blocker), then dispatch the next.
 - `--parallel`: up to **3** concurrent (HARD CAP). **Same-file overlap
   warning:** two beads that edit the same file produce branches that may
@@ -426,7 +473,8 @@ file already holds every line except the tally and suggested-next — each was
 appended when it happened (see "Scheduled mode") — so Phase 5 appends only
 those two and records the number of PRs opened under the gate reading:
 
-- **Shipped** table: `bead | PR # | one-line what`. Each bead is held
+- **Shipped** table: `bead | PR # | one-line what`. A bundle has one row for each
+  bead it shipped, marked *bundle*, all with the same PR number. Each bead is held
   `in_progress` with its PR noted; a later run's settle step closes it once
   the pull request merges.
 - **Fix route** (`--scheduled` only): every fix-tier bead that shipped (PR number
@@ -446,8 +494,8 @@ those two and records the number of PRs opened under the gate reading:
   candidate dropped as a duplicate of a spec-tree bead, with that bead. No
   tagging — the spec pipeline owns them.
 - **Tally**: open beads before → after; PRs opened this run, fix-route PRs
-  included; beads closed by merge in Phase 0b, counted separately from PRs
-  opened.
+  included and a bundle counted once; beads closed by merge in Phase 0b, counted
+  separately from PRs opened.
 - **Suggested next**: what's left and why it's not for this command.
 
 ## The Tier-B advisor
@@ -575,6 +623,8 @@ would do, in the order it would do it. It differs from a scheduled run as follow
   they say; neither the gate nor the sweep stop ends it;
 - it prints the fix tier, Tier A, Tier B and medium, each in its scheduled order
   (Phase 3), with each bead's type and priority;
+- it prints the bundle for both nights, docs and tests and CI, whatever the day
+  is, and marks tonight's, which also shows its place in the Tier-A order;
 - it dispatches nothing and consults no advisor: a call that would go to the
   advisor is printed as such;
 - it writes no report file, and writes to no bead outside Phase 0b: no label, no
@@ -589,6 +639,8 @@ counting its own. The running count, across every tier, is:
 - the start reading from the queue gate, plus
 - the PRs this run has opened, whatever their CI says, plus
 - the implementers dispatched and not yet heard back from.
+
+A bundle is one pull request and one implementer, so it counts once.
 
 When it reaches 9, stop dispatching. In-flight work counts because implementers
 can run in parallel, so counting opened PRs alone would overshoot. An implementer
@@ -612,19 +664,21 @@ so a sweep alone never closes that gate. Before it existed, the scheduled runs o
 **Fix-route cap.** At most **3 fix-route PRs** per scheduled run (Phase 3),
 dispatched before Tier A.
 
-**Tier-A cap.** At most **8 Tier-A PRs** per scheduled run (Phase 3); the
+**Tier-A cap.** At most **8 Tier-A PRs** per scheduled run (Phase 3), the bundle
+counting as one. At most one bundle per run, of up to **5** beads. The
 3-PR Tier-B cap applies as in every `--include-b` run.
 
 **Medium cap.** At most **2 medium PRs** per scheduled run (Phase 3), dispatched
 after Tier B.
 
-The queue-gate values, the sweep stop and the fix-route, Tier-A, Tier-B and
-medium caps are fixed constants sized to the maintainer's review capacity — they
-change only by a deliberate edit to this command, never inline by a running
-agent. The gate, the stop and the caps exist so an unattended run cannot pile PRs
-onto an already-full review queue; a human running this command by hand is making
-that call themselves, which is why manual invocations skip the gate and the stop,
-have no Tier-A cap, and run no fix or medium tier.
+The queue-gate values, the sweep stop, the bundle size and the fix-route,
+Tier-A, Tier-B and medium caps are fixed constants sized to the maintainer's
+review capacity — they change only by a deliberate edit to this command, never
+inline by a running agent. The gate, the stop and the caps exist so an
+unattended run cannot pile PRs onto an already-full review queue; a human
+running this command by hand is making that call themselves, which is why manual
+invocations skip the gate and the stop, have no Tier-A cap, and run no fix or
+medium tier.
 
 **Per-run report, written as the run goes.** The report lives at
 `reports/clear-backlog/<YYYY-MM-DD>.md` in the workspace (`reports/` is
@@ -647,13 +701,19 @@ incrementally so a run cut off mid-sweep still leaves a record of what it did:
      leaves the bead undispatched, and a **waiting** line for a blocked fix root;
    - a **deferred (sweep stop)** line, with the bead's tier, when the sweep stop
      leaves it undispatched;
+   - a **deferred (bundle night)** or **deferred (bundle full)** line when the
+     bundle is formed;
+   - a **bundle** line naming its kind and its beads, when it is dispatched;
+   - a **dropped from bundle** line, with the reason, for each bead the bundle's
+     implementer reports dropped;
    - on every **deferred** line above, the bead's type and priority;
    - each **Tier-B** or **medium decision**, with the advisor's rationale, when the advisor
      returns, in full even if the pull request withholds it;
    - a **withheld** line naming the bead, what was left out of its public text
      and why, when the orchestrator withholds it or a subagent reports it;
    - a **shipped** line (PR number and a one-line what) when the implementer
-     reports its PR, or a needs-decision line if it refused on a blocker.
+     reports its PR, or a needs-decision line if it refused on a blocker. For a
+     bundle, one shipped line for each bead with a commit in the PR.
 
    Fix-tier shipped, deferred and waiting lines go under *Fix route*.
 3. **Phase 5 appends only** the before/after open-bead tally (PRs opened and
@@ -666,8 +726,9 @@ remain forbidden in branches, commits, and PRs.
 
 ## The lightweight implementer (variant of `implementer-prompt-template`)
 
-Dispatch a **general-purpose** subagent per bead on Sonnet
-(`model: "sonnet"`), for the fix tier, Tier A, Tier B and medium alike. The prompt MUST include:
+Dispatch a **general-purpose** subagent per bead (one for a whole bundle) on
+Sonnet (`model: "sonnet"`), for the fix tier, Tier A, Tier B and medium alike.
+The prompt MUST include:
 
 - **Read the bead first** (`bd show <id>`), including its NOTES/DESIGN. The bead
   is the source of truth; do not paste its body into the prompt — summarize the
@@ -687,6 +748,49 @@ Dispatch a **general-purpose** subagent per bead on Sonnet
     missing. These replace the triggers in the "Refuse-and-report on blockers"
     bullet below; what to do on a refusal is unchanged. Size or an excluded
     surface alone is not a reason to refuse.
+- **Bundle variant.** For a bundle, the prompt gives the bead ids in order, a
+  scope paragraph for each bead, the bundle's kind, and Phase 3's list of what a
+  bundle does not take. It also carries the instructions below, written out.
+  Where these instructions differ from the later bullets of this section, these
+  instructions win, with one exception: the public-text rule always wins over
+  them.
+  - Create one branch for the bundle and take the beads in order, one commit a
+    bead. Commit each bead before starting the next.
+  - Just before starting each bead, re-read its labels and notes (`bd show <id>`).
+    Drop it if they now exclude it from a bundle.
+  - Then note what `git status --porcelain --untracked-files=all` shows. The
+    checkout is shared, and what is already there belongs to others. If the bead
+    needs a file already listed there, drop the bead without touching the file.
+  - Make the change, then run lint and the bead's targeted tests, if it has any.
+  - Commit by explicit path: `git add -- <paths>`, then
+    `git commit -m "<message>" -- <paths>`, naming every file the bead changed or
+    created and no other. The `git add` is needed for created files; the paths on
+    `git commit` keep out anything else that is staged. Never `git add -A`, and
+    never commit without paths.
+  - A bead fails if its lint or tests cannot be made to pass, if it meets a
+    blocker in the "Refuse-and-report on blockers" bullet, or if it needs a change
+    that is outside the bundle's kind or that a bundle does not take. Do not stop:
+    drop that bead and go on to the next.
+  - To drop a bead, discard only its own uncommitted changes. For each tracked
+    file it changed: `git restore --staged --worktree -- <path>`. For each file it
+    created: `git restore --staged -- <path>` if it was staged, then delete it by
+    name. Never `git clean`, `git checkout .`, `git restore .`,
+    `git reset --hard` or `git stash`. Write nothing to the dropped bead.
+  - If a budget band stops you part-way through a bead, discard that bead's
+    changes as for a drop. Ship what is committed, and report that bead and the
+    beads not reached as dropped, with that reason.
+  - When every bead is done or dropped and the branch has no commit, push nothing
+    and open no PR. Otherwise check that
+    `git diff --name-only origin/main...HEAD` lists only the shipped beads' files;
+    if it lists any other, do not push, and report it. Then push and open one PR.
+  - One title covers the bundle: `docs:` for docs, `test:` for tests, `ci:` if
+    only workflow files change. The body keeps the three sections of
+    `pull-requests.md`. Under *Approach*, write one line for each bead with a
+    commit in the PR, saying what changed and where. No bead ids. Dropped beads
+    and their reasons go only in the report back, never in the PR.
+  - Write the `PR: <url>` note and `in_progress` on every bead with a commit in
+    the PR, each with its own `bd update`, and on no other.
+  - Report a result for each bead: shipped, or dropped with the reason.
 - **Say whether the run is scheduled.** If it is, paste in the whole public-text
   rule (see "Public text") and the *Scheduled run: choices* bullet below. Leave
   both out of a manual run's prompt.
@@ -795,6 +899,16 @@ This command has no automated tests. To sanity-check after an edit:
    ship.
 9. `/clear-backlog --scheduled --triage-only` — confirm it prints the queue-gate
    reading and then the tiers whatever that reading is, lists every Tier-A bug
-   ahead of every other Tier-A bead (Tier B and medium likewise), dispatches
-   nothing, consults no advisor and writes no report file. It cannot show a
-   withheld rationale or a cap deferral: check those in the next run reports.
+   outside the bundle ahead of every other Tier-A bead (in Tier B and medium,
+   every bug ahead of every other bead), dispatches nothing, consults no advisor
+   and writes no report file. It cannot show a withheld rationale or a cap
+   deferral: check those in the next run reports.
+10. For the bundle, in the same dry read: confirm it prints the docs bundle and
+    the tests and CI bundle and marks tonight's; that no bead is in both; that no
+    bundled bead is labelled `security` or `cve-watch`, is a watch or escalation
+    bead, has a `## Decisions made for you` block, or makes an excluded workflow
+    change; and that tonight's comes after the Tier-A bugs outside the bundle and
+    before the other Tier-A beads. Run the Phase 0b query on a fixture of two
+    beads noting one pull request and confirm it prints one pair for each. A
+    dropped bead is first seen in a run report. Confirm a manual `--triage-only`
+    mentions no bundle.
