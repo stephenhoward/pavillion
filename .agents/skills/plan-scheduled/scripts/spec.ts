@@ -45,7 +45,8 @@ commands:
                                       needs-human roots with a null slot
   not-taken drafting                  what select drafting leaves: eligible roots counted
                                       by type, and each plan:N root with its reason (JSON)
-  inspect <root-id>                   status, labels, field presence, routing headings (JSON)
+  inspect <root-id>                   status, labels, field presence, routing headings,
+                                      maintainer check, null if missing or unreadable (JSON)
   leaves <root-id>                    leaves under the root still to analyse (JSON rows)
   last-block <root-id> <heading>      body of the last block with that heading (text)
   revise-note <root-id>               the maintainer's revise note, empty if none (text)

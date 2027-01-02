@@ -1,6 +1,6 @@
 ---
 name: plan-scheduled
-description: Use when running `/plan --scheduled` (the unattended spec pipeline), when reading or writing a `spec:*` label, a `Decisions made for you`, `Advisory Review` or `Planned hierarchy` notes block, or the `reports/spec-plan/` run report, or when another command needs to know which `spec:*` labels the scheduled planner owns (the build labels `spec:building`, `spec:built` and `spec:stalled` belong to build-scheduled).
+description: Use when running `/plan --scheduled` (the unattended spec pipeline), when reading or writing a `spec:*` label, a `Decisions made for you`, `Advisory Review`, `Maintainer check` or `Planned hierarchy` notes block, or the `reports/spec-plan/` run report, or when another command needs to know which `spec:*` labels the scheduled planner owns (the build labels `spec:building`, `spec:built` and `spec:stalled` belong to build-scheduled).
 ---
 
 # Plan, scheduled
@@ -19,7 +19,7 @@ cross-references it names.
 
 | Task | File |
 |---|---|
-| Setting, clearing or interpreting a `spec:*` label; writing or parsing a `Decisions made for you` or `Advisory Review` block; design rulings | [labels-and-blocks.md](labels-and-blocks.md) |
+| Setting, clearing or interpreting a `spec:*` label; writing or parsing a `Decisions made for you`, `Advisory Review` or `Maintainer check` block; design rulings | [labels-and-blocks.md](labels-and-blocks.md) |
 | Taking a `spec:approved` or `spec:decomposing` root to `spec:ready` (plan, decompose, analyse, gate) | [approved-pass.md](approved-pass.md) |
 | Re-drafting a `spec:revise` root | [revise-pass.md](revise-pass.md) (reads drafting-pass.md too) |
 | Drafting and advising a new `office:*` root; the refuse-rather-than-guess list | [drafting-pass.md](drafting-pass.md) |
@@ -41,6 +41,9 @@ CONFIRM-AND-WRITE, DECOMPOSE, ANALYZE) apply as written, except:
   `### Phase DECOMPOSE prompt` and `### Phase ANALYZE prompt`; the approved
   pass still spawns the `### Phase DECOMPOSE` and `### Phase ANALYZE`
   subagents. The per-run report replaces Step Final.
+- Skip CONFIRM-AND-WRITE's step that marks a Maintainer check outdated: the
+  drafting and revise passes write a new check instead (labels-and-blocks.md,
+  *Note blocks*).
 - Add `advised` only when an advisor ran and none still requests changes
   (agent-discovery: never advance as if review passed).
 - Never change a bead's status: `open` is part of every selection, so a
@@ -60,7 +63,7 @@ and shell functions do not survive between calls):
 ```
 select <drafting|approved|revise>   JSON rows: pass candidates; approved and revise by priority, then rank, then oldest; drafting by slot
 not-taken drafting                  JSON: what select drafting leaves, counted by type, and each plan:N root with its reason
-inspect <root>                      JSON: status, labels, field presence, last_heading, routing headings
+inspect <root>                      JSON: status, labels, field presence, last_heading, routing headings, maintainer_check (null if missing or unreadable)
 leaves <root>                       JSON rows: leaves still to analyse
 last-block <root> "<heading>"       text: body of the last block with that heading; exit 1 if none
 revise-note <root>                  text: the maintainer's note, empty if none

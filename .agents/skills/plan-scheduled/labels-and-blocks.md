@@ -2,7 +2,8 @@
 
 The state vocabulary and the notes contract every pass writes against. Read
 this when setting, clearing or interpreting a `spec:*` label, or when writing
-or parsing a `Decisions made for you` or `Advisory Review` block.
+or parsing a `Decisions made for you`, `Advisory Review` or `Maintainer check`
+block.
 
 ## Labels
 
@@ -18,10 +19,10 @@ rows, and each script accepts only its own labels as a write target.
 
 | Label | Meaning | Set by |
 |---|---|---|
-| `spec:drafted` | Description, design and acceptance written; advisors reviewed (or none applied — then without `advised`). Waiting for the maintainer to approve or revise. | this mode |
+| `spec:drafted` | Description, design and acceptance written; advisors reviewed (or none applied — then without `advised`). Waiting for the maintainer to approve or revise, or for tooling outside this repo to approve (the `spec:approved` row). | this mode |
 | `spec:blocked` | Drafting or revising was refused in whole or part, an advisor still requested changes after one refinement, a revise reached an already-decomposed root, decomposition missed its gate three times, or a fix-route root needs more than one pull request. Waiting for the maintainer, who restarts it by setting a label, never by removing one: `spec:approved` if its notes hold a Planned hierarchy heading (the approved pass resumes it), otherwise `spec:revise` with a note. Exception: a stopped fix-route root needs a new Planned hierarchy block with a row per leaf before `spec:approved`, or it stops again (the `route:fix` paragraph below). | this mode |
 | `spec:revise` | The maintainer sent the spec back with a note in the notes field. The next run re-drafts it and ends it on an *Outcome labels* row (`spec:drafted`, or `spec:blocked` on a refusal). | maintainer only |
-| `spec:approved` | The maintainer approved the spec. The next run decomposes it, unless the ready hold (below) keeps it at this label while its lane has eight ready. | maintainer only |
+| `spec:approved` | The maintainer approved the spec. The next run decomposes it, unless the ready hold (below) keeps it at this label while its lane has eight ready. | the maintainer, or tooling outside this repo, under the maintainer's rule for bug fixes whose Maintainer check needs nothing; never by this mode |
 | `spec:decomposing` | Decomposition or analysis is in progress, or was interrupted. The next run completes it rather than starting over. | this mode |
 | `spec:ready` | Every leaf except `decision`-type `Decide:` leaves has an Implementation Context block; for a single-bead root, the root's own notes hold it. An open `Decide:` leaf awaits the maintainer and blocks its dependents. This mode is finished with the root. | this mode |
 | `spec:building` | A scheduled build is under way, was cut between firings, or is parked: it can only wait for a PR to merge or a bead to close. A later scheduled build resumes it once it is neither held nor parked. | build-scheduled |
@@ -109,10 +110,10 @@ reviewed spec in place.
 
 ## Note blocks
 
-Tooling outside this repo parses the first two blocks in the root's notes,
-whatever their suffix, so their shape is a contract; build-scheduled parses
-the third. Nothing else goes under
-a *Decisions made for you* heading: status, how a note was addressed and
+Tooling outside this repo parses *Decisions made for you*, *Advisory Review*
+and *Maintainer check* in the root's notes, whatever their suffix, so their
+shape is a contract; build-scheduled parses *Spec state*. Nothing else goes
+under a *Decisions made for you* heading: status, how a note was addressed and
 hierarchy notes go in their own blocks (`## Revision notes`,
 `## Decomposition notes`, `## Decomposition gate`).
 
@@ -135,6 +136,100 @@ only, in the Phase ADVISE format, and per adjustment a verdict-free line
 `- adjusted for <advisor>: <change>`. Consumers scan for `REQUEST CHANGES`,
 so it appears only as a final verdict. With no advisor applicable, the block
 is `- none applicable — <why>`.
+
+**`## Maintainer check`** records whether anything in a bug fix is the
+maintainer's to decide. Every drafting or revise write to a root of type
+`bug`, or whose title starts `fix:` or `fix(`, carries a new one, including a
+write that refuses or re-drafts nothing. It is either
+
+```
+## Maintainer check
+pull requests: 1
+needs: none
+```
+
+or, in place of `needs: none`, one or more question lines:
+
+```
+- **Q:** <question> — **Recommended:** <answer> — **Because:** <reason>
+```
+
+- The first line is `pull requests: 1` or `pull requests: more than 1`; write
+  `more than 1` when the number cannot be told.
+- Each question is one unwrapped line, and `<reason>` is exactly one of the
+  four words below. Any other line that is not blank makes the whole block
+  unreadable, and the spec then waits for approval.
+- The heading is exactly `## Maintainer check`, or that with ` (revision N)`.
+  Readers take the last heading that starts with the name; any other form of
+  it, such as `(outdated)`, makes the check unreadable, and an earlier block
+  never counts in its place.
+- It stands directly before `## Decisions made for you`, in the same
+  `bd update`, so every write that carries a check also writes a new Decisions
+  block after it, `none` if there is nothing to say. After that block, the
+  check would hide a plain-text revise note.
+- The two blocks end the notes. After the check's own lines the next line that
+  starts with `#` is the Decisions heading, and after that come only its
+  items, or `none`, and blank lines. Anything else makes the check
+  unreadable: a missing Decisions block, a sub-heading, a line such as
+  `#1844 …`, or the code fence or comment that closes around the blocks.
+- The Decisions heading carries the check's suffix: none when the check has
+  none, otherwise the same ` (revision N)`.
+- Each Decisions item has the form `- **Q:** <question> — **A:** <answer>…`. A
+  question without an answer makes the check unreadable.
+- `needs: none` beside an item whose answer starts `refused` contradicts
+  itself, and is unreadable too.
+
+So any note added after the check makes it unreadable, and the spec waits for
+the maintainer: a revise note, an office's note, a design ruling, or what an
+attended command appends, such as the `## Advisory Review` of
+`/plan <id> --readvise` or of `/plan <id>` on a `shaped` root, and the notes of
+an attended analysis.
+
+The reasons:
+
+- `visible`: more than one reasonable answer for what a user sees or does.
+- `sensitive`: changes stored data, federation, a public URL, payments,
+  sign-in, privacy or security; or workflow permissions, triggers, secrets or
+  action pins; or agent hooks or permissions; or anything under `.agents/` or
+  in `AGENTS.md` that decides what runs, is approved or is published without a
+  person; or removes or weakens a CI check or a guard script; or adds or
+  changes a dependency; or the root is labelled `security`.
+- `decision`: adds to, changes or contradicts a record in `docs/decisions/`.
+- `unsure`: the planner cannot tell whether one of these holds.
+
+Stored data is wider than database rows. It includes anything a fix makes
+`bin/deploy.sh`, `bin/provision.sh`, `bin/entrypoint.sh`, the backup and
+restore commands or `docker-compose.yml` delete, overwrite, regenerate or move
+on a host that is already running: the database, backups, uploads, volumes,
+`.env` and secrets.
+Operators install by cloning `main`, so such a fix can reach them at merge,
+before any release. A fix to these files that only changes a message, an exit
+code, or a check that refuses earlier is not `sensitive` for this reason. If
+the planner cannot tell which it is, the reason is `unsure`.
+
+Past cases where a question line must appear:
+
+- autosave or an explicit Save on a settings screen (`visible`);
+- whether an instance block covers subdomains (`sensitive`);
+- a change that amends a decision record (`decision`);
+- a change to how a restore runs over a live database (`sensitive`).
+
+A refusal is always a question line here as well as a *Decisions made for you*
+item. From the refuse list (drafting-pass.md), a public URL, federation or a
+destructive migration is `sensitive` and a decision record is `decision`; a
+root blocked because a field is still empty, and a refusal in step 0 or 1 of
+the revise pass, is `unsure`. A root labelled `security` always gets a
+`sensitive` line, and waits even when its block lacks one. A routine choice
+goes only under *Decisions made for you*, with the alternatives named.
+
+A check counts only while the root is `spec:drafted`, so a root blocked on an
+advisor never counts as clear. It judges the spec it was written with: whoever
+changes the description, design or acceptance by hand marks it outdated, as
+attended `/plan` does (`.agents/commands/plan.md`, CONFIRM-AND-WRITE).
+`maintainerCheck` in `scripts/lib/spec.ts` parses the block, and
+`spec.ts inspect` prints it as `maintainer_check`: `null` when it is missing,
+unreadable or followed by a later note, or lacks the `sensitive` line of a
+`security` root.
 
 **`## Spec state`** records when a root reached `spec:ready`. The state
 write to `spec:ready` appends it in the same `bd update`, always under a

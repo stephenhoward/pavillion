@@ -26,6 +26,7 @@ import {
   selectRevise,
   unanalysedLeaves,
   reviseNote,
+  maintainerCheck,
   revisionNumber,
   gateMisses,
   inspect,
@@ -719,6 +720,197 @@ describe('reviseNote', () => {
   });
 });
 
+describe('maintainerCheck', () => {
+  const question = (reason: string, text = 'Which one?'): string =>
+    `- **Q:** ${text} — **Recommended:** the first — **Because:** ${reason}`;
+  const decisions = '\n## Decisions made for you\nnone';
+  const body = ['pull requests: 1', 'needs: none'];
+  /** A check with these lines and the Decisions block the contract puts after it. */
+  const check = (...lines: string[]): string => ['## Maintainer check', ...lines, decisions].join('\n');
+  const headed = (heading: string): string => [heading, ...body, decisions].join('\n');
+  const clear = check(...body);
+  /** A check that needs nothing, over a Decisions block of these lines. */
+  const decided = (...lines: string[]): string =>
+    ['## Maintainer check', ...body, '', '## Decisions made for you', ...lines].join('\n');
+  const item = '- **Q:** a? — **A:** b — c';
+  const clearWithItem = decided(item);
+  const nothingNeeded = { pull_requests: '1', needs: [] };
+  const revision = "## Maintainer's revision (2026-11-02)\n\nDrop the admin page.";
+
+  it('parses needs: none as an empty list', () => {
+    expect(maintainerCheck(clear)).toEqual(nothingNeeded);
+  });
+
+  it('parses more than 1 pull request', () => {
+    expect(maintainerCheck(check('pull requests: more than 1', 'needs: none')))
+      .toEqual({ pull_requests: 'more than 1', needs: [] });
+  });
+
+  it.each(['visible', 'sensitive', 'decision', 'unsure'])('parses a question with the reason %s', (reason) => {
+    expect(maintainerCheck(check('pull requests: 1', question(reason)))).toEqual({
+      pull_requests: '1',
+      needs: [{ question: 'Which one?', recommended: 'the first', reason }],
+    });
+  });
+
+  it('parses two questions in order and ignores blank lines', () => {
+    const notes = check('', 'pull requests: 1', '', question('visible', 'A?'), '  ', question('unsure', 'B?'), '');
+    expect(maintainerCheck(notes)?.needs.map(n => [n.question, n.reason])).toEqual([['A?', 'visible'], ['B?', 'unsure']]);
+  });
+
+  it('accepts a revision suffix on both headings', () => {
+    expect(maintainerCheck([
+      '## Maintainer check (revision 2)', ...body, '', '## Decisions made for you (revision 2)', 'none',
+    ].join('\n'))).toEqual(nothingNeeded);
+  });
+
+  it('accepts item lines and blank lines in the Decisions block', () => {
+    expect(maintainerCheck([
+      '## Maintainer check', ...body, '## Decisions made for you', '',
+      '- **Q:** a? — **A:** b — c', '', '- **Q:** d? — **A:** e — f', '', '',
+    ].join('\n'))).toEqual(nothingNeeded);
+  });
+
+  it.each([
+    ['undefined notes', undefined],
+    ['no block', '## Advisory Review\n- ok'],
+    ['an empty block', check('')],
+    ['a missing first line', check('needs: none')],
+    ['an unknown pull request count', check('pull requests: 2', 'needs: none')],
+    ['text after the pull request count', check('pull requests: 1 or 2', 'needs: none')],
+    ['text before the pull request count', check('about pull requests: 1', 'needs: none')],
+    ['a first line with nothing after it', check('pull requests: 1')],
+    ['an unknown reason', check('pull requests: 1', question('risky'))],
+    ['a reason with text after it', check('pull requests: 1', question('visible, mostly'))],
+    ['an empty question', check('pull requests: 1', question('visible', ''))],
+    ['an empty recommendation', check('pull requests: 1', '- **Q:** Which one? — **Recommended:**  — **Because:** visible')],
+    ['text before the question', check('pull requests: 1', `maybe ${question('visible')}`)],
+    ['a valid question beside one with an unknown reason', check('pull requests: 1', question('visible'), question('risky'))],
+    ['needs: none followed by a question', check(...body, question('visible'))],
+    ['needs: none after a question', check('pull requests: 1', question('visible'), 'needs: none')],
+    ['needs: none followed by prose', check(...body, 'but ask about the copy')],
+    ['a question wrapped before its reason', check('pull requests: 1', '- **Q:** Which', '  one? — **Recommended:** the first — **Because:** visible')],
+    ['a complete question followed by a continuation line', check('pull requests: 1', question('visible'), '  and more')],
+    ['a sub-heading in the block', check(...body, '### But', 'ask about the copy')],
+    ['a line starting with a pull request number', check(...body, '#1844 changes the copy too')],
+  ])('is null for %s', (_name, notes) => {
+    expect(maintainerCheck(notes)).toBeNull();
+  });
+
+  it.each([
+    ['an office note', '## Note — office:engineering (2026-12-23)\n\nAsk about the copy.'],
+    ['a design ruling', '## Design ruling — copy (2026-12-23)\nKeep it.'],
+    ['an advisory review', '## Advisory Review\n- **privacy-advisor:** REQUEST CHANGES — logs an address'],
+    ['another Decisions block', '## Decisions made for you (fix route)\n- **Q:** a? — **A:** stopped — b'],
+    ['plain text', 'Ask about the copy.'],
+    ['an indented line', '  Ask about the copy.'],
+    ['a dated revision', revision],
+    ['a sub-heading', '### Also'],
+    ['a line starting with a pull request number', '#1844 changes the copy too'],
+    ['a closing code fence', '```'],
+    ['a closing comment', '-->'],
+  ])('is null when the Decisions block is followed by %s', (_name, added) => {
+    for (const base of [clear, clearWithItem]) {
+      expect(maintainerCheck(base)).toEqual(nothingNeeded);
+      expect(maintainerCheck(`${base}\n${added}`)).toBeNull();
+      expect(maintainerCheck(`${base}\n\n${added}`)).toBeNull();
+    }
+  });
+
+  it.each([
+    ['none twice', ['none', 'none']],
+    ['none before an item', ['none', item]],
+    ['none after an item', [item, 'none']],
+    ['a sentence that starts with none', ['none of this is settled']],
+    ['a plain bullet after an item', [item, '- ask about the copy']],
+    ['an indented line after an item', [item, '  ask about the copy']],
+    ['an empty question marker after an item', [item, '- **Q:**']],
+    ['text before the question marker after an item', [item, `see ${item}`]],
+    ['a bad line between two items', [item, 'ask about the copy', item]],
+    ['a question with no answer', ['- **Q:** a?']],
+    ['a question with no answer after an item', [item, '- **Q:** should the copy change?']],
+    ['a question with an empty answer', ['- **Q:** a? — **A:** ']],
+    ['an answer with no question', ['- **Q:**  — **A:** b — c']],
+    ['a refusal under needs: none', ['- **Q:** a? — **A:** refused — c']],
+    ['a refusal after an item under needs: none', [item, '- **Q:** a? — **A:** refused — c']],
+    ['a refusal before an item under needs: none', ['- **Q:** a? — **A:** refused — c', item]],
+    ['a capitalised refusal under needs: none', ['- **Q:** a? — **A:** Refused — c']],
+  ])('is null for a Decisions block with %s', (_name, lines) => {
+    expect(maintainerCheck(decided(...lines))).toBeNull();
+  });
+
+  it('parses a refusal beside a question line', () => {
+    expect(maintainerCheck([
+      '## Maintainer check', 'pull requests: 1', question('sensitive'),
+      '## Decisions made for you', '- **Q:** a? — **A:** refused — c',
+    ].join('\n'))?.needs).toHaveLength(1);
+  });
+
+  it.each([
+    ['## Maintainer check', '## Decisions made for you (revision 1)'],
+    ['## Maintainer check (revision 1)', '## Decisions made for you'],
+    ['## Maintainer check (revision 1)', '## Decisions made for you (revision 2)'],
+    ['## Maintainer check', '## Decisions made for you (fix route)'],
+    ['## Maintainer check', '### Decisions made for you'],
+  ])('is null for "%s" over "%s"', (checkHeading, decisionsHeading) => {
+    expect(maintainerCheck([checkHeading, ...body, '', decisionsHeading, 'none'].join('\n'))).toBeNull();
+  });
+
+  it.each([
+    ['no Decisions block', ['## Maintainer check', ...body].join('\n')],
+    ['an empty Decisions block', ['## Maintainer check', ...body, '## Decisions made for you'].join('\n')],
+    ['a block between the check and the Decisions block', ['## Maintainer check', ...body, '## Revision notes', 'x', decisions].join('\n')],
+    ['a near-miss Decisions heading', ['## Maintainer check', ...body, '## Decisions made for you to review', 'none'].join('\n')],
+    ['a fenced block', `\`\`\`\n${clear}\n\`\`\``],
+    ['a fence closed before the Decisions block', ['```', '## Maintainer check', ...body, '```', decisions].join('\n')],
+    ['a commented block', `<!--\n${clear}\n-->`],
+  ])('is null for %s', (_name, notes) => {
+    expect(maintainerCheck(notes)).toBeNull();
+  });
+
+  it.each([
+    '## Maintainer check (outdated)',
+    '## Maintainer check-list for the reviewer',
+    '## Maintainer check is NOT clear',
+    '## Maintainer check (revision 2) (outdated)',
+    '## Maintainer checks',
+    '### Maintainer check',
+  ])('is null under the heading "%s", alone or after a clear block', (heading) => {
+    expect(maintainerCheck(headed(heading))).toBeNull();
+    expect(maintainerCheck(`${clear}\n\n${headed(heading)}`)).toBeNull();
+  });
+
+  it('reads the last block', () => {
+    expect(maintainerCheck(`${clear}\n\n${check('pull requests: more than 1', question('decision'))}`))
+      .toMatchObject({ pull_requests: 'more than 1', needs: [{ reason: 'decision' }] });
+  });
+
+  it('is null when a malformed block follows a valid one', () => {
+    expect(maintainerCheck(`${clear}\n\n${check('pull requests: 1')}`)).toBeNull();
+  });
+
+  it('is null when a dated revision follows two clear blocks, and parses a clear block after one', () => {
+    expect(maintainerCheck([clear, clear, revision].join('\n\n'))).toBeNull();
+    expect(maintainerCheck([clear, revision, clear].join('\n\n'))).toEqual(nothingNeeded);
+  });
+
+  it('is null after the outdated pair, and reviseNote still finds a plain-text note after it', () => {
+    const pair = [
+      clear,
+      '',
+      '## Maintainer check (outdated)',
+      'outdated: the spec changed',
+      '',
+      '## Decisions made for you',
+      '- **Q:** a? — **A:** b — c',
+    ].join('\n');
+    expect(maintainerCheck(pair)).toBeNull();
+    const noted = `${pair}\n\nKeep the old wording.`;
+    expect(maintainerCheck(noted)).toBeNull();
+    expect(reviseNote(noted)).toBe('Keep the old wording.');
+  });
+});
+
 describe('revisionNumber', () => {
   it('is 1 with no revision headings', () => {
     expect(revisionNumber('## Decisions made for you\nnone')).toBe(1);
@@ -784,6 +976,31 @@ describe('inspect', () => {
         advisory_review: false,
         decisions: false,
       },
+      maintainer_check: null,
+    });
+  });
+});
+
+describe('inspect maintainer_check', () => {
+  const decisions = '\n\n## Decisions made for you\nnone';
+  const clear = `## Maintainer check\npull requests: 1\nneeds: none${decisions}`;
+  const asking = (reason: string): string =>
+    `## Maintainer check\npull requests: 1\n- **Q:** a? — **Recommended:** b — **Because:** ${reason}${decisions}`;
+  const checkOf = (notes: string, labels: string[]) => inspect(bead({ id: 'r', labels, notes })).maintainer_check;
+
+  it('prints the parsed block', () => {
+    expect(checkOf(clear, ['office:product'])).toEqual({ pull_requests: '1', needs: [] });
+  });
+
+  it('is null for a security root whose block has no sensitive line', () => {
+    expect(checkOf(clear, ['security'])).toBeNull();
+    expect(checkOf(asking('visible'), ['security'])).toBeNull();
+  });
+
+  it('prints the block of a security root that has a sensitive line', () => {
+    expect(checkOf(asking('sensitive'), ['security'])).toEqual({
+      pull_requests: '1',
+      needs: [{ question: 'a?', recommended: 'b', reason: 'sensitive' }],
     });
   });
 });

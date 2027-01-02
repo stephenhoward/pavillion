@@ -68,7 +68,8 @@ Refuse when drafting would require any of these, unless a design ruling
 
 On a refusal, write whatever fields are complete, skip ADVISE (an Advisory
 Review block would make the bead read as advised), make the refusal the first
-*Decisions made for you* item, and end on the refusal row.
+*Decisions made for you* item and, on a bug fix, a question line in its
+Maintainer check (labels-and-blocks.md), and end on the refusal row.
 
 ## Advise
 
@@ -80,7 +81,9 @@ single Task batch, same plan template — except:
   re-run only the affected advisors once, and add an `- adjusted for` line.
 - If no advisor plausibly applies, proceed without `advised`.
 - If REQUEST CHANGES survives the single refinement, still write the fields
-  and both blocks, end on that row, and stop on that root.
+  and every block *Write* lists (three on a bug fix: `## Advisory Review`,
+  `## Maintainer check` and `## Decisions made for you`), end on that row, and
+  stop on that root.
 
 ## Write
 
@@ -98,9 +101,11 @@ bd update <id> --description "$(cat $F-description.md)" \
 ```
 
 The notes file holds references, applicable standards, `## Advisory Review`
-(omitted on a refusal) and `## Decisions made for you`, in that order. A cut
-before the write leaves the root as the bead's author left it, so the next
-run drafts from the original brief without doubling the opening paragraph.
+(omitted on a refusal), `## Maintainer check` (bug fixes only, refusals
+included: labels-and-blocks.md, *Note blocks*) and `## Decisions made for you`,
+in that order, with nothing between the last two or after them. A cut before the write
+leaves the root as the bead's author left it, so the next run drafts from the
+original brief without doubling the opening paragraph.
 Read back with `bd show <id>` and run the CONFIRM-AND-WRITE checklist. Stop
 there: **no decomposition and no analysis in this pass**, and no children
 created.
