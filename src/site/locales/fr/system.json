@@ -6,6 +6,10 @@
     "beta_label": "Beta"
   },
   "powered_by": "Propulsé par Pavillion",
+  "cover_ended": {
+    "message": "Ce calendrier n'est pas disponible ici.",
+    "link": "Le voir sur sa page publique (s'ouvre dans un nouvel onglet)"
+  },
   "footer": {
     "login_link": "Se connecter"
   },

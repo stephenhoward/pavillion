@@ -3,6 +3,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useTranslation } from 'i18next-vue';
 import { useWidgetStore } from '../stores/widgetStore';
+import CoverEndedNotice from './cover-ended-notice.vue';
 
 const { t } = useTranslation('system');
 const widgetStore = useWidgetStore();
@@ -153,7 +154,13 @@ watch(() => route.fullPath, (newPath) => {
   <div
     ref="rootRef"
     class="widget-root">
-    <RouterView />
+    <!-- Always rendered: a live region added together with its content may
+         not be announced. -->
+    <div role="alert">
+      <CoverEndedNotice v-if="widgetStore.coverEnded" />
+    </div>
+    <!-- Not mounted once cover has ended, so no view can request events. -->
+    <RouterView v-if="!widgetStore.coverEnded" />
     <footer class="widget-footer">
       <a href="https://pavillion.social" target="_blank" rel="noopener noreferrer">
         <span class="pavillion-logo" aria-hidden="true"/> {{ t('powered_by') }}

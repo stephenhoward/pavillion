@@ -22,6 +22,9 @@ export interface WidgetState {
   // Calendar whose server config has been applied; the router guard skips
   // the fetch while navigation stays within this calendar.
   configLoadedForUrlName: string | null;
+  // The calendar's funding cover has ended: the app shell shows a notice in
+  // place of every routed view. Written by the router once navigation lands.
+  coverEnded: boolean;
   // Query (filters, date range, lang) of the calendar list the visitor last
   // left for event detail; the detail's Back button restores it when it
   // cannot simply step back to the list's own history entry. Scoped to the
@@ -36,6 +39,7 @@ export const useWidgetStore = defineStore('widget', {
     colorMode: WIDGET_CONFIG_DEFAULTS.colorMode,
     calendarUrlName: null,
     configLoadedForUrlName: null,
+    coverEnded: false,
     lastListQuery: null,
   }),
 
@@ -159,6 +163,15 @@ export const useWidgetStore = defineStore('widget', {
      */
     setConfigLoadedForUrlName(urlName: string) {
       this.configLoadedForUrlName = urlName;
+    },
+
+    /**
+     * Record whether the calendar being shown has lost its funding cover.
+     *
+     * @param coverEnded - True when the server said cover has ended
+     */
+    setCoverEnded(coverEnded: boolean) {
+      this.coverEnded = coverEnded;
     },
 
     /**
