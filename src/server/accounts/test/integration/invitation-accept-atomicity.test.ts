@@ -48,7 +48,7 @@ describe('Invitation accept is atomic with the password write (integration)', ()
 
     sandbox = sinon.createSandbox();
     const emailInterface = new EmailInterface();
-    sandbox.stub(emailInterface, 'sendEmail').resolves();
+    sandbox.stub(emailInterface, 'sendEmailOrThrow').resolves();
     sandbox.stub(ConfigurationInterface.prototype, 'getAllSettings')
       .resolves({ registrationMode: 'invitation' });
 
