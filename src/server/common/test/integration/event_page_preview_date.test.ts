@@ -139,4 +139,29 @@ describe('Event page preview date', () => {
     expect(page.status).toBe(200);
     expect(page.description).toMatch(statesDate(NEXT_START.plus({ weeks: 1 })));
   });
+
+  it('states the next date of an event with several dates, not a past one', async () => {
+    const eventId = await storeEvent(
+      new CalendarEventSchedule(uuidv4(), NEXT_START.minus({ weeks: 2 })),
+      new CalendarEventSchedule(uuidv4(), NEXT_START),
+    );
+
+    const page = await requestPage(eventId);
+
+    expect(page.status).toBe(200);
+    expect(page.description).toMatch(statesDate(NEXT_START));
+  });
+
+  it('never states a hidden date of an event with several dates', async () => {
+    const eventId = await storeEvent(
+      new CalendarEventSchedule(uuidv4(), NEXT_START),
+      new CalendarEventSchedule(uuidv4(), NEXT_START.plus({ weeks: 1 })),
+    );
+    await storeSchedule(eventId, hiddenExclusion(new CalendarEventSchedule(uuidv4(), NEXT_START)));
+
+    const page = await requestPage(eventId);
+
+    expect(page.status).toBe(200);
+    expect(page.description).toMatch(statesDate(NEXT_START.plus({ weeks: 1 })));
+  });
 });
