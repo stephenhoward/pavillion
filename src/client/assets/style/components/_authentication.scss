@@ -13,7 +13,7 @@
 
 .auth-field {
   width: 100%;
-  border-radius: var(--pav-border-radius-input); /* Full pill */
+  border-radius: var(--pav-border-radius-full); /* Full pill: auth pages keep the capsule, not the 8px form-field radius */
   border: var(--pav-border-width-1) solid var(--pav-border-color-medium);
   padding: 1.125rem 1.5rem; /* 18px 24px — matches .welcome-card input (no matching --pav-space-* token) */
   font-size: var(--pav-font-size-base); /* 18px — matches .welcome-card input */
