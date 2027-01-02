@@ -26,7 +26,7 @@ export default class AccountRouteHandlers {
     // is disabled in config. The email limiter increments uniformly on every
     // attempt regardless of account existence, so it cannot leak which emails
     // are registered (DEC-004).
-    router.post('/register', limitRegisterByIp, limitRegisterByEmail, ...ExpressHelper.noUserOnly, validateStringFields(['email']), this.registerHandler.bind(this));
+    router.post('/register', limitRegisterByIp, limitRegisterByEmail, validateStringFields(['email']), this.registerHandler.bind(this));
     router.get('/accounts/me', ...ExpressHelper.loggedInOnly, this.getCurrentUser.bind(this));
     router.patch('/accounts/me/profile', ...ExpressHelper.loggedInOnly, this.updateProfile.bind(this));
     app.use(routePrefix, router);

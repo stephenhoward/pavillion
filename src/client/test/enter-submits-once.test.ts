@@ -39,6 +39,7 @@ describe('Enter in the last password field calls the service once', () => {
   it('accept invitation', async () => {
     const accept_invitation = vi.fn().mockResolvedValue({ signedIn: false });
     const authn = {
+      userEmail: vi.fn().mockReturnValue(null),
       check_invite_token: vi.fn().mockResolvedValue({ valid: true, email: 'a@example.com' }),
       accept_invitation,
     };
@@ -59,6 +60,7 @@ describe('Enter in the last password field calls the service once', () => {
     let resolve: (v: any) => void = () => {};
     const accept_invitation = vi.fn().mockReturnValue(new Promise(r => { resolve = r; }));
     const authn = {
+      userEmail: vi.fn().mockReturnValue(null),
       check_invite_token: vi.fn().mockResolvedValue({ valid: true, email: 'a@example.com' }),
       accept_invitation,
     };

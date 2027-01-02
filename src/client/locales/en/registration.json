@@ -62,6 +62,9 @@
     "rate_limited": "Too many requests have come from your network. Wait a few minutes, then try again.",
     "check_failed_title": "We could not check your invitation",
     "check_failed": "The invitation could not be checked. This may be a connection problem. Try again with the same link.",
-    "try_again": "Try again"
+    "try_again": "Try again",
+    "signed_in_title": "Sign out to accept this invitation",
+    "signed_in_explanation": "You are signed in as {{email}}. Sign out first to create the account for this invitation.",
+    "sign_out_button": "Sign out"
   }
 }

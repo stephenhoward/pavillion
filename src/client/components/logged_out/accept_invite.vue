@@ -38,6 +38,16 @@
     </router-link>
   </div>
 
+  <!-- Accepting would replace this session, so it has to end first -->
+  <div v-else-if="state.signedInAs" class="welcome-card">
+    <h3 ref="resultHeading" tabindex="-1">{{ t('signed_in_title') }}</h3>
+    <p class="instructions signed-in">{{ t('signed_in_explanation', { email: state.signedInAs }) }}</p>
+
+    <button type="button" class="btn btn--pill btn--primary" @click="signOut">
+      {{ t('sign_out_button') }}
+    </button>
+  </div>
+
   <!-- Password Setup Form -->
   <form
     v-else
@@ -115,6 +125,7 @@ import { useRouter, useRoute } from 'vue-router';
 import { useTranslation } from 'i18next-vue';
 import { validatePassword, MIN_PASSWORD_LENGTH } from '@/common/validation/password';
 import { ACCOUNT_CREATED_NOTICE } from '@/client/service/authn';
+import { resetUserStores } from '@/client/stores/reset-user-stores';
 import ErrorAlert from './error-alert.vue';
 
 const router = useRouter();
@@ -133,6 +144,8 @@ const state = reactive({
   // 'checking' | 'valid' | 'invalid' | 'rate_limited' | 'failed'
   check: route.query.code ? 'checking' : 'invalid',
   email: '',
+  // The signed-in account's email, or null when signed out.
+  signedInAs: authn.userEmail(),
   password: '',
   password2: '',
   submitting: false,
@@ -182,6 +195,16 @@ async function checkInvitationCode() {
     // Not logged: the request URL carries the invitation code.
     state.check = checkOutcomeFor(error);
   }
+  await nextTick();
+  resultHeading.value?.focus();
+}
+
+async function signOut() {
+  // Same order as the logout view: the stores re-read storage on reset.
+  // That view is not used here because it leaves the page and loses the code.
+  authn.logout();
+  resetUserStores();
+  state.signedInAs = null;
   await nextTick();
   resultHeading.value?.focus();
 }
@@ -250,6 +273,13 @@ async function setPassword() {
   if ( state.submitting ) {
     return;
   }
+  // Someone may have signed in from another tab since the form was shown.
+  state.signedInAs = authn.userEmail();
+  if ( state.signedInAs ) {
+    await nextTick();
+    resultHeading.value?.focus();
+    return;
+  }
   if ( ! state.password.length ) {
     state.form_error = 'missing_password';
     return;
@@ -301,6 +331,11 @@ async function setPassword() {
   @media (prefers-color-scheme: dark) {
     color: var(--pav-color-stone-300);
   }
+}
+
+// A long address must wrap rather than overflow the card.
+.signed-in {
+  overflow-wrap: anywhere;
 }
 
 .form-stack {

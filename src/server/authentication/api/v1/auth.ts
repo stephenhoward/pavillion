@@ -36,7 +36,7 @@ export default class AuthenticationRouteHandlers {
   installHandlers(app: Application, routePrefix: string): void {
     const router = express.Router();
 
-    router.post('/login', limitLoginByIp, limitLoginByEmail, ...ExpressHelper.noUserOnly, validateStringFields(['email', 'password']), this.login.bind(this) );
+    router.post('/login', limitLoginByIp, limitLoginByEmail, validateStringFields(['email', 'password']), this.login.bind(this) );
     router.get('/token', ...ExpressHelper.loggedInOnly, this.getToken.bind(this) );
     router.get('/reset-password/:code', this.checkPasswordResetCode.bind(this) );
     router.post('/reset-password', limitPasswordResetByIp, limitPasswordResetByEmail, validateStringFields(['email']), this.generatePasswordResetCode.bind(this) );

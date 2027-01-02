@@ -29,8 +29,8 @@ export default class AccountInvitationRouteHandlers {
     var router = express.Router();
     router.get('/invitations', ExpressHelper.loggedInOnly, this.listInvitations.bind(this));
     router.post('/invitations', ExpressHelper.loggedInOnly, validateStringFields(['email']), this.inviteToRegister.bind(this));
-    router.get('/invitations/:code', noStore, limitInvitationCheckByIp, ...ExpressHelper.noUserOnly, this.checkInviteCode.bind(this));
-    router.post('/invitations/:code', noStore, limitAcceptInvitationByIp, ...ExpressHelper.noUserOnly, validateStringFields(['password']), this.acceptInvite.bind(this));
+    router.get('/invitations/:code', noStore, limitInvitationCheckByIp, this.checkInviteCode.bind(this));
+    router.post('/invitations/:code', noStore, limitAcceptInvitationByIp, validateStringFields(['password']), this.acceptInvite.bind(this));
     router.delete('/invitations/:id', ExpressHelper.adminOnly, this.cancelInvite.bind(this));
     router.post('/invitations/:id/resend', ExpressHelper.adminOnly, this.resendInvite.bind(this));
     app.use(routePrefix, router);

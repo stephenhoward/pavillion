@@ -83,16 +83,6 @@ export default {
       }
     },
   ],
-  noUserOnly: [
-    async (req: express.Request, res: express.Response, next: (err?: any) => void) => {
-      if ( !req.user ) {
-        next();
-      }
-      else {
-        res.status(403).json({message: 'forbidden'});
-      }
-    },
-  ],
   loggedInOnly: [
     passport.authenticate('jwt', {session: false}),
     async (req: express.Request, res: express.Response, next: (err?: any) => void) => {

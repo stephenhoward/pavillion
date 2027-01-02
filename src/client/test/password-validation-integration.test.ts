@@ -33,6 +33,7 @@ describe('Password Validation Integration', () => {
       });
 
       const defaultAuthn = {
+        userEmail: vi.fn().mockReturnValue(null),
         check_invite_token: vi.fn().mockResolvedValue({ valid: true, email: 'invitee@example.com' }),
         accept_invitation: vi.fn().mockResolvedValue({ signedIn: true }),
       };
@@ -48,6 +49,7 @@ describe('Password Validation Integration', () => {
 
     it('should show error for passwords that are too short', async () => {
       const { wrapper } = mountAcceptInvite({
+        userEmail: vi.fn().mockReturnValue(null),
         check_invite_token: vi.fn().mockResolvedValue({ valid: true }),
         accept_invitation: vi.fn(),
       });
@@ -75,6 +77,7 @@ describe('Password Validation Integration', () => {
 
     it('should show error for passwords lacking character variety', async () => {
       const { wrapper } = mountAcceptInvite({
+        userEmail: vi.fn().mockReturnValue(null),
         check_invite_token: vi.fn().mockResolvedValue({ valid: true }),
         accept_invitation: vi.fn(),
       });
@@ -102,6 +105,7 @@ describe('Password Validation Integration', () => {
     it('should accept valid passwords', async () => {
       const acceptInvitationMock = vi.fn().mockResolvedValue({ signedIn: true });
       const { wrapper, router } = mountAcceptInvite({
+        userEmail: vi.fn().mockReturnValue(null),
         check_invite_token: vi.fn().mockResolvedValue({ valid: true, email: 'invitee@example.com' }),
         accept_invitation: acceptInvitationMock,
       });

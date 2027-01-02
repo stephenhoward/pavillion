@@ -53,41 +53,6 @@ describe('adminOnly', async () => {
   });
 });
 
-describe('noUserOnly', async () => {
-  let sandbox = sinon.createSandbox();
-
-  afterEach(() => {
-    sandbox.restore();
-  });
-
-  it('should fail on user present', async () => {
-
-    let req = { user: new Account('testUser') };
-    let res = { status: sinon.stub(), json: sinon.stub() };
-    let next = sinon.stub();
-    res.status.returns(res);
-
-    await expressHelper.noUserOnly[0](req,res,next);
-
-    expect(res.status.calledWith(403)).toBe(true);
-    expect(next.called).toBe(false);
-  });
-
-  it('should succeed on user missing', async () => {
-
-    let req = { user: null };
-    let res = { status: sinon.stub(), json: sinon.stub() };
-    let next = sinon.stub();
-
-    res.status.returns(res);
-
-    await expressHelper.noUserOnly[0](req,res,next);
-
-    expect(res.status.called).toBe(false);
-    expect(next.called).toBe(true);
-  });
-});
-
 describe('loggedInOnly', async () => {
   let sandbox = sinon.createSandbox();
 
