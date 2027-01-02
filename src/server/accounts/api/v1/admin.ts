@@ -4,6 +4,7 @@ import AccountsInterface from '@/server/accounts/interface';
 import { Account } from '@/common/model/account';
 import { AccountApplicationNotConfirmedError } from '@/server/accounts/exceptions';
 import { ValidationError } from '@/common/exceptions/base';
+import { EmailNotSentError } from '@/common/exceptions/email';
 import { logError } from '@/server/common/helper/error-logger';
 
 export default class AdminAccountRouteHandlers {
@@ -99,6 +100,10 @@ export default class AdminAccountRouteHandlers {
         res.status(409).json({ error: 'application_not_confirmed', errorName: 'AccountApplicationNotConfirmedError' });
         return;
       }
+      if (error instanceof EmailNotSentError) {
+        res.status(502).json({ error: 'The email could not be sent', errorName: 'EmailNotSentError' });
+        return;
+      }
       logError(error, 'Error approving application');
       res.status(500).json({ error: 'Failed to approve application' });
     }
@@ -164,6 +169,10 @@ export default class AdminAccountRouteHandlers {
     catch (error) {
       if (error instanceof ValidationError) {
         ExpressHelper.sendValidationError(res, error);
+        return;
+      }
+      if (error instanceof EmailNotSentError) {
+        res.status(502).json({ error: 'The email could not be sent', errorName: 'EmailNotSentError' });
         return;
       }
       logError(error, 'Error sending invitation');

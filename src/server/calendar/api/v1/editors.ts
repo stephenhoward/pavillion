@@ -10,6 +10,7 @@ import CalendarInterface from '../../interface';
 import { CalendarEditorPermissionError, EditorAlreadyExistsError, EditorNotFoundError } from '@/common/exceptions/editor';
 import { CalendarNotFoundError } from '@/common/exceptions/calendar';
 import { ValidationError } from '@/common/exceptions/base';
+import { EmailNotSentError } from '@/common/exceptions/email';
 import { MAX_INVITATION_MESSAGE_LENGTH, isValidInvitationMessage } from '@/common/validation/invitationMessage';
 import { noAccountExistsError, AccountInviteAlreadyExistsError, AccountInvitationPermissionError } from '@/server/accounts/exceptions';
 
@@ -170,6 +171,12 @@ class EditorRoutes {
         res.status(404).json({
           "error": error.message,
           errorName: 'NotFoundError',
+        });
+      }
+      else if (error instanceof EmailNotSentError) {
+        res.status(502).json({
+          "error": "The email could not be sent",
+          errorName: 'EmailNotSentError',
         });
       }
       else {
@@ -394,6 +401,12 @@ class EditorRoutes {
         res.status(404).json({
           "error": "Invitation not found",
           errorName: 'NotFoundError',
+        });
+      }
+      else if (error instanceof EmailNotSentError) {
+        res.status(502).json({
+          "error": "The email could not be sent",
+          errorName: 'EmailNotSentError',
         });
       }
       else {
