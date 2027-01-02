@@ -12,6 +12,7 @@ import type {
 export interface AdminCalendarFilters {
   search: string;
   hasOpenReports: boolean;
+  embeddedWithoutCover: boolean;
   sortBy: 'created' | 'lastActivity' | 'eventCount';
   sortDir: 'asc' | 'desc';
 }
@@ -32,6 +33,8 @@ export type AdminCalendarFilterValue<K extends AdminCalendarFilterKey> = AdminCa
 interface CalendarAdminState {
   items: AdminCalendarRow[];
   pagination: AdminCalendarPagination;
+  /** Null until a load succeeds, or when the server could not read cover. */
+  embeddedWithoutCoverCount: number | null;
   filters: AdminCalendarFilters;
   page: number;
   loading: boolean;
@@ -60,6 +63,7 @@ function defaultFilters(): AdminCalendarFilters {
   return {
     search: '',
     hasOpenReports: false,
+    embeddedWithoutCover: false,
     sortBy: 'lastActivity',
     sortDir: 'desc',
   };
@@ -77,6 +81,7 @@ export const useCalendarAdminStore = defineStore('calendarAdmin', {
   state: (): CalendarAdminState => ({
     items: [],
     pagination: defaultPagination(),
+    embeddedWithoutCoverCount: null,
     filters: defaultFilters(),
     page: 1,
     loading: false,
@@ -86,7 +91,8 @@ export const useCalendarAdminStore = defineStore('calendarAdmin', {
   actions: {
     /**
      * Fetches the current page of calendars using the current filter state.
-     * Populates items, pagination, and error/loading flags.
+     * Populates items, pagination, the embedded-without-cover count, and
+     * error/loading flags. Rethrows a failure after recording it in error.
      */
     async loadCalendars() {
       this.loading = true;
@@ -96,6 +102,7 @@ export const useCalendarAdminStore = defineStore('calendarAdmin', {
         const result = await adminCalendarService.listCalendars({
           search: this.filters.search || undefined,
           hasOpenReports: this.filters.hasOpenReports || undefined,
+          embeddedWithoutCover: this.filters.embeddedWithoutCover || undefined,
           sortBy: this.filters.sortBy,
           sortDir: this.filters.sortDir,
           page: this.page,
@@ -104,8 +111,10 @@ export const useCalendarAdminStore = defineStore('calendarAdmin', {
 
         this.items = result.items;
         this.pagination = result.pagination;
+        this.embeddedWithoutCoverCount = result.embeddedWithoutCoverCount;
       }
       catch (error) {
+        this.embeddedWithoutCoverCount = null;
         this.error = error instanceof Error ? error.message : 'Failed to load calendars';
         throw error;
       }
@@ -146,6 +155,7 @@ export const useCalendarAdminStore = defineStore('calendarAdmin', {
     reset() {
       this.items = [];
       this.pagination = defaultPagination();
+      this.embeddedWithoutCoverCount = null;
       this.filters = defaultFilters();
       this.page = 1;
       this.loading = false;

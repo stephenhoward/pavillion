@@ -25,8 +25,22 @@ const state = reactive<LocalFilterState>({
 
 const searchTimeout = ref<ReturnType<typeof setTimeout> | null>(null);
 
+/**
+ * Waits for a store load. A failed load is rethrown by the store after it
+ * records the message in store.error, which the alert shows, so there is
+ * nothing left to do with the rejection here.
+ */
+async function settle(load: Promise<void>) {
+  try {
+    await load;
+  }
+  catch {
+    // Already shown through store.error.
+  }
+}
+
 onMounted(() => {
-  store.loadCalendars();
+  settle(store.loadCalendars());
 });
 
 /**
@@ -37,7 +51,7 @@ function onSearchInput() {
     clearTimeout(searchTimeout.value);
   }
   searchTimeout.value = setTimeout(() => {
-    store.setFilter('search', state.search);
+    settle(store.setFilter('search', state.search));
   }, 300);
 }
 
@@ -46,7 +60,15 @@ function onSearchInput() {
  */
 function onHasOpenReportsChange(event: Event) {
   const checked = (event.target as HTMLInputElement).checked;
-  store.setFilter('hasOpenReports', checked);
+  settle(store.setFilter('hasOpenReports', checked));
+}
+
+/**
+ * Toggles the "embedded without cover" filter via the store.
+ */
+function onEmbeddedWithoutCoverChange(event: Event) {
+  const checked = (event.target as HTMLInputElement).checked;
+  settle(store.setFilter('embeddedWithoutCover', checked));
 }
 
 /**
@@ -57,7 +79,7 @@ function onSortByChange(event: Event) {
     | 'created'
     | 'lastActivity'
     | 'eventCount';
-  store.setFilter('sortBy', value);
+  settle(store.setFilter('sortBy', value));
 }
 
 /**
@@ -65,7 +87,7 @@ function onSortByChange(event: Event) {
  */
 function onSortDirChange(event: Event) {
   const value = (event.target as HTMLSelectElement).value as 'asc' | 'desc';
-  store.setFilter('sortDir', value);
+  settle(store.setFilter('sortDir', value));
 }
 
 function onResetFilters() {
@@ -73,15 +95,16 @@ function onResetFilters() {
   store.$patch((s) => {
     s.filters.search = '';
     s.filters.hasOpenReports = false;
+    s.filters.embeddedWithoutCover = false;
     s.filters.sortBy = 'lastActivity';
     s.filters.sortDir = 'desc';
     s.page = 1;
   });
-  store.loadCalendars();
+  settle(store.loadCalendars());
 }
 
 function changePage(page: number) {
-  store.setPage(page);
+  settle(store.setPage(page));
 }
 
 /**
@@ -131,10 +154,25 @@ function viewOpenReports(calendarId: string) {
   });
 }
 
-const hasActiveFilters = computed(() => {
+const embeddedWithoutCoverLabel = computed(() => {
+  // Compared with null because a count of 0 must still show.
+  return store.embeddedWithoutCoverCount === null
+    ? t('embedded_without_cover_label_no_count')
+    : t('embedded_without_cover_label', { number: store.embeddedWithoutCoverCount });
+});
+
+/** Whether a search or filter can hide calendars. The sort order cannot. */
+const hasNarrowingFilters = computed(() => {
   return (
     store.filters.search !== ''
     || store.filters.hasOpenReports
+    || store.filters.embeddedWithoutCover
+  );
+});
+
+const hasActiveFilters = computed(() => {
+  return (
+    hasNarrowingFilters.value
     || store.filters.sortBy !== 'lastActivity'
     || store.filters.sortDir !== 'desc'
   );
@@ -220,6 +258,17 @@ const hasActiveFilters = computed(() => {
             <span>{{ t('has_open_reports_label') }}</span>
           </label>
         </div>
+
+        <div class="filter-group filter-group--checkbox">
+          <label class="filter-checkbox-label">
+            <input
+              type="checkbox"
+              :checked="store.filters.embeddedWithoutCover"
+              @change="onEmbeddedWithoutCoverChange"
+            />
+            <span>{{ embeddedWithoutCoverLabel }}</span>
+          </label>
+        </div>
       </div>
 
       <button
@@ -232,20 +281,26 @@ const hasActiveFilters = computed(() => {
       </button>
     </section>
 
+    <!-- Error. Always mounted, so that a new error is announced; visually
+         hidden while empty, so that it adds no gap. -->
+    <div :class="store.error ? 'error-message' : 'sr-only'" role="alert">
+      <p v-if="store.error">{{ t('error') }}: {{ store.error }}</p>
+    </div>
+
     <!-- Loading -->
     <LoadingMessage
       v-if="store.loading"
       :description="t('loading')"
     />
 
-    <!-- Error -->
-    <div v-else-if="store.error" class="error-message" role="alert">
-      <p>{{ t('error') }}: {{ store.error }}</p>
-    </div>
-
     <!-- Content -->
-    <div v-else class="calendars-content">
-      <div v-if="store.items.length === 0" class="empty-state">
+    <div v-else-if="!store.error" class="calendars-content">
+      <div v-if="store.items.length === 0 && hasNarrowingFilters" class="empty-state">
+        <p>{{ t('no_calendars_filtered') }}</p>
+        <p class="empty-state-description">{{ t('no_calendars_filtered_description') }}</p>
+      </div>
+
+      <div v-else-if="store.items.length === 0" class="empty-state">
         <p>{{ t('no_calendars') }}</p>
         <p class="empty-state-description">{{ t('no_calendars_description') }}</p>
       </div>
@@ -265,6 +320,7 @@ const hasActiveFilters = computed(() => {
                 <th scope="col">{{ t('column_event_count') }}</th>
                 <th scope="col">{{ t('column_last_activity') }}</th>
                 <th scope="col">{{ t('column_funding_status') }}</th>
+                <th scope="col">{{ t('column_embed_domain') }}</th>
                 <th scope="col">{{ t('column_open_reports') }}</th>
               </tr>
             </thead>
@@ -292,6 +348,9 @@ const hasActiveFilters = computed(() => {
                   <span :class="fundingBadgeClass(calendar.fundingStatus)">
                     {{ fundingStatusLabel(calendar.fundingStatus) }}
                   </span>
+                </td>
+                <td class="cell-embed-domain">
+                  {{ calendar.widgetAllowedDomain ?? t('never') }}
                 </td>
                 <td class="cell-open-reports">
                   <button

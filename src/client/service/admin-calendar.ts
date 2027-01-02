@@ -11,6 +11,8 @@ import { handleApiError } from '@/client/service/utils';
 export interface AdminCalendarListFilters {
   search?: string;
   hasOpenReports?: boolean;
+  /** Only calendars with an embed domain whose cover does not allow the widget. */
+  embeddedWithoutCover?: boolean;
   sortBy?: 'created' | 'lastActivity' | 'eventCount';
   sortDir?: 'asc' | 'desc';
   page?: number;
@@ -45,6 +47,7 @@ export interface AdminCalendarRow {
   lastActivityAt: string | null;
   fundingStatus: 'subscribed' | 'grant' | 'none';
   openReportCount: number;
+  widgetAllowedDomain: string | null;
 }
 
 /**
@@ -53,6 +56,8 @@ export interface AdminCalendarRow {
 export interface AdminCalendarListResponse {
   items: AdminCalendarRow[];
   pagination: AdminCalendarPagination;
+  /** Instance-wide, whatever the filters. Null when cover could not be read. */
+  embeddedWithoutCoverCount: number | null;
 }
 
 /**
@@ -95,6 +100,9 @@ function buildFilterQuery(filters?: AdminCalendarListFilters): string {
   if (filters.hasOpenReports) {
     params.set('hasOpenReports', 'true');
   }
+  if (filters.embeddedWithoutCover) {
+    params.set('embeddedWithoutCover', 'true');
+  }
   if (filters.sortBy) {
     params.set('sortBy', filters.sortBy);
   }
@@ -129,6 +137,7 @@ export default class AdminCalendarService {
       return {
         items: response.data.items,
         pagination: response.data.pagination,
+        embeddedWithoutCoverCount: response.data.embeddedWithoutCoverCount,
       };
     }
     catch (error: unknown) {

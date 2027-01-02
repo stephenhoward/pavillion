@@ -29,6 +29,7 @@ describe('calendarAdminStore', () => {
       lastActivityAt: null,
       fundingStatus: 'none',
       openReportCount: 0,
+      widgetAllowedDomain: null,
       ...overrides,
     };
   }
@@ -49,6 +50,7 @@ describe('calendarAdminStore', () => {
         limit: 20,
         ...paginationOverrides,
       },
+      embeddedWithoutCoverCount: 0,
     };
   }
 
@@ -76,9 +78,11 @@ describe('calendarAdminStore', () => {
       expect(store.filters).toEqual({
         search: '',
         hasOpenReports: false,
+        embeddedWithoutCover: false,
         sortBy: 'lastActivity',
         sortDir: 'desc',
       });
+      expect(store.embeddedWithoutCoverCount).toBeNull();
       expect(store.page).toBe(1);
       expect(store.loading).toBe(false);
       expect(store.error).toBeNull();
@@ -139,6 +143,18 @@ describe('calendarAdminStore', () => {
       expect(store.error).toBe('boom');
       expect(store.loading).toBe(false);
     });
+
+    it('should keep the count from the response, and drop it when a later load fails', async () => {
+      listStub.onFirstCall().resolves({ ...mockResponse(), embeddedWithoutCoverCount: 4 });
+      listStub.onSecondCall().rejects(new Error('boom'));
+
+      const store = useCalendarAdminStore();
+      await store.loadCalendars();
+      expect(store.embeddedWithoutCoverCount).toBe(4);
+
+      await expect(store.loadCalendars()).rejects.toThrow('boom');
+      expect(store.embeddedWithoutCoverCount).toBeNull();
+    });
   });
 
   describe('setFilter', () => {
@@ -162,6 +178,17 @@ describe('calendarAdminStore', () => {
       expect(store.filters.hasOpenReports).toBe(true);
       expect(listStub.calledOnce).toBe(true);
       expect(listStub.firstCall.args[0]).toMatchObject({ hasOpenReports: true });
+    });
+
+    it('should update embeddedWithoutCover filter and trigger a re-fetch', async () => {
+      listStub.resolves(mockResponse([]));
+
+      const store = useCalendarAdminStore();
+      await store.setFilter('embeddedWithoutCover', true);
+
+      expect(store.filters.embeddedWithoutCover).toBe(true);
+      expect(listStub.calledOnce).toBe(true);
+      expect(listStub.firstCall.args[0]).toMatchObject({ embeddedWithoutCover: true });
     });
 
     it('should update sortBy filter and trigger a re-fetch', async () => {
@@ -198,6 +225,21 @@ describe('calendarAdminStore', () => {
       expect(store.page).toBe(4);
       expect(listStub.calledOnce).toBe(true);
       expect(listStub.firstCall.args[0]).toMatchObject({ page: 4 });
+    });
+  });
+
+  describe('reset', () => {
+    it('should clear the embedded without cover filter and count', async () => {
+      listStub.resolves({ ...mockResponse(), embeddedWithoutCoverCount: 4 });
+
+      const store = useCalendarAdminStore();
+      await store.setFilter('embeddedWithoutCover', true);
+      expect(store.embeddedWithoutCoverCount).toBe(4);
+
+      store.reset();
+
+      expect(store.filters.embeddedWithoutCover).toBe(false);
+      expect(store.embeddedWithoutCoverCount).toBeNull();
     });
   });
 });
