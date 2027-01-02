@@ -8,6 +8,17 @@ description: Set up Stripe so calendar owners can support your instance with vol
 
 Pavillion supports voluntary funding plans — recurring contributions from the calendar owners on your instance that help you keep it online, closer to public radio than to a paywall. The plumbing for this is Stripe. As the instance administrator, you're the merchant of record: you create the Stripe account, get the keys into config, and the contributions support your operating costs. How to talk to your community about it is its own guide: [asking your community for money](./asking-your-community-for-money).
 
+## Find embedded calendars without cover
+
+On the admin **Calendars** page, **Embedded without cover** lists the calendars that have a website set for embedding but no cover that allows it. The number beside it is how many there are on your instance. A later release will show visitors to those websites a notice in place of the calendar's events, and this list lets you act first.
+
+For each calendar listed, do one of two things:
+
+- **Cover it yourself.** On the admin **Funding** page, open **Complimentary Grants** and grant the calendar access.
+- **Tell the owner.** They can cover the calendar with [a funding plan](/guides/calendar-owners/funding), or take the embed off their website.
+
+A calendar can show **Supporter** under **Funding status** and still be on this list. Go by the list.
+
 ## Planned scope
 
 - Creating a Stripe account for your instance — you, the admin, are the merchant of record. This is not Stripe Connect; calendar owners don't onboard into Stripe individually
