@@ -37,6 +37,7 @@ It's worth knowing what data imports smoothly and what will take a bit of work o
 
 **Pavillion does not bring in:**
 
+- **Private and confidential events.** An event marked private or confidential in your old calendar is not imported, from a file or a feed, and one occurrence marked that way is left out of its series. Events imported before this change stay as they are until you delete them, and so does an event that was marked after you imported it.
 - **Locations as places.** ICS doesn't carry a structured address — just a free-text `LOCATION` field — so Pavillion appends that text to the event's description and leaves the **Place** field empty. After import, you can attach proper places to events from your **Places** list. The places guide covers that; the "Things that trip people up" section below covers why this matters for migration.
 - **Categories or tags.** The ICS file may have categories on each event, but Pavillion's category system depends on your calendar's category list, and reading a category name off a feed isn't the same as picking which bucket of yours it belongs to. After import, tag events from your own category list — see [the categories guide](./categories).
 - **Attendees and organizers.** ICS files in the wild often carry personal data (email addresses on `ORGANIZER` and `ATTENDEE`) that has no business being on a public events page. Pavillion drops these fields on import by design.

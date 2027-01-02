@@ -400,7 +400,9 @@ class ImportSourceService {
         + (run.eventsPreservedLocalEdits ?? 0)
         + (run.eventsUnchanged ?? 0)
         + run.eventsSkippedLocallyEdited;
-      if (usableEvents === 0) {
+      // A file whose events are all private or confidential is not a failure.
+      const onlyNotPublic = prepared.kind === 'ready' && prepared.skippedNotPublic > 0;
+      if (usableEvents === 0 && !onlyNotPublic) {
         // Valid VCALENDAR but nothing to import (no VEVENTs). Roll back — a
         // no-op upload should not create a source row. 422 distinguishes this
         // from a malformed file.

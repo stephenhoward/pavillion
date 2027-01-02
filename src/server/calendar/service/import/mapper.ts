@@ -54,6 +54,9 @@ export const MAX_LOCATION_LENGTH = 1024;
  */
 export const MAX_EXDATES_PER_EVENT = 1000;
 
+/** iCalendar CLASS values whose VEVENT is not imported. */
+const NOT_PUBLIC_CLASSES = new Set(['PRIVATE', 'CONFIDENTIAL']);
+
 /** Longest unrecognised time zone name copied into the warn log. */
 const MAX_LOGGED_TZID_LENGTH = 64;
 
@@ -371,6 +374,39 @@ function extractExternalUrl(vevent: VEvent): string | null {
 // ---------------------------------------------------------------------------
 
 /**
+ * Whether the VEVENT's CLASS says it is not for the public. The value is
+ * compared without regard to case, and a repeated CLASS counts if any line
+ * does.
+ */
+export function isMarkedNotPublic(vevent: VEvent): boolean {
+  const raw: unknown = (vevent as unknown as { class?: unknown }).class;
+  return (Array.isArray(raw) ? raw : [raw]).some((line) => {
+    const value: unknown = unwrapParam(line);
+    return typeof value === 'string' && NOT_PUBLIC_CLASSES.has(value.trim().toUpperCase());
+  });
+}
+
+/**
+ * The single-occurrence overrides (RECURRENCE-ID) of a series. node-ical nests
+ * them under the series' `recurrences`, once per date key and once per instant.
+ */
+export function overridesOf(vevent: VEvent): VEvent[] {
+  const recurrences = (vevent as unknown as { recurrences?: Record<string, VEvent> }).recurrences;
+  return [...new Set(Object.values(recurrences ?? {}))];
+}
+
+/** The pair that identifies a VEVENT across imports of the same source. */
+export function externalIdentity(
+  vevent: VEvent,
+): Pick<MapperOutput, 'external_uid' | 'external_recurrence_id'> {
+  const recurrenceId = vevent.recurrenceid;
+  return {
+    external_uid: truncate(vevent.uid ?? '', MAX_EXTERNAL_UID_LENGTH),
+    external_recurrence_id: recurrenceId instanceof Date ? recurrenceId.toISOString() : undefined,
+  };
+}
+
+/**
  * Maps a parsed VEVENT into Pavillion's native event shape.
  *
  * The function is pure and idempotent: calling it twice with the same input
@@ -386,13 +422,7 @@ export function mapVEvent(input: MapperInput): MapperOutput {
 
   // --- UID + RECURRENCE-ID -------------------------------------------------
 
-  const uidRaw = vevent.uid ?? '';
-  const externalUid = truncate(uidRaw, MAX_EXTERNAL_UID_LENGTH);
-
-  const recurrenceIdValue = vevent.recurrenceid;
-  const externalRecurrenceId = recurrenceIdValue instanceof Date
-    ? recurrenceIdValue.toISOString()
-    : undefined;
+  const { external_uid: externalUid, external_recurrence_id: externalRecurrenceId } = externalIdentity(vevent);
 
   // --- Timezone resolution -------------------------------------------------
 
@@ -489,13 +519,23 @@ export function mapVEvent(input: MapperInput): MapperOutput {
   // --- EXDATE --------------------------------------------------------------
 
   const exclusions: CalendarEventSchedule[] = [];
+  // An occurrence overridden by a private or confidential VEVENT is skipped
+  // like an EXDATE, so the series does not publish that date. These come first
+  // so that the cap below drops EXDATEs before them.
+  const privateDates: unknown[] = vevent.rrule
+    ? overridesOf(vevent).filter(isMarkedNotPublic).map(override => override.recurrenceid)
+    : [];
   const exdateMap = vevent.exdate;
-  if (exdateMap && typeof exdateMap === 'object') {
+  const skippedDates = [
+    ...privateDates,
+    ...(exdateMap && typeof exdateMap === 'object' ? Object.values(exdateMap) : []),
+  ];
+  if (skippedDates.length > 0) {
     // node-ical uses a dual-key layout (date-only + ISO). Deduplicate by the
     // underlying Date value, which is identical across both keys.
     const seen = new Set<number>();
     let dropped = 0;
-    for (const d of Object.values(exdateMap as Record<string, unknown>)) {
+    for (const d of skippedDates) {
       // An unreadable entry is left out on its own; the others still map.
       if (!(d instanceof Date)) continue;
       const startDate = toDateTime(d, zone);
