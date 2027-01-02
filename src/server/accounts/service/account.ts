@@ -86,6 +86,7 @@ export default class AccountService {
     * @throws AccountAlreadyExistsError if an account already exists for the provided email
     * @throws AccountInviteAlreadyExistsError if an invitation already exists for the provided email
     * @throws AccountInvitationPermissionError if the inviter lacks permission to send invitations
+    * @throws EmailNotSentError if the invitation email is refused; the invitation is not kept
     */
   async inviteNewAccount(inviter: Account, email:string, message: string, calendarId?: string): Promise<AccountInvitation> {
 
@@ -135,7 +136,19 @@ export default class AccountService {
     const invitation = invitationEntity.toModel();
     invitation.invitedBy = inviter;
 
-    this.sendNewAccountInvite(inviter, invitationEntity, calendarId);
+    try {
+      await this.sendNewAccountInvite(inviter, invitationEntity, calendarId);
+    }
+    catch (error) {
+      // Nobody received the link, and a kept row would block inviting again.
+      try {
+        await invitationEntity.destroy();
+      }
+      catch (undoError) {
+        logError(undoError, `[Accounts] Failed to remove unsent invitation ${invitationEntity.id}`);
+      }
+      throw error;
+    }
 
     return invitation;
   }
@@ -144,6 +157,7 @@ export default class AccountService {
     * Resends an invitation email and resets the expiration time
     * @param id - The ID of the invitation to resend
     * @returns a promise that resolves to the updated invitation or undefined if not found
+    * @throws EmailNotSentError if the email is refused; the previous expiration time is restored
     */
   async resendInvite(id: string): Promise<AccountInvitation|undefined> {
     const invitation = await AccountInvitationEntity.findByPk(id, { include: [ 'inviter' ] });
@@ -161,7 +175,9 @@ export default class AccountService {
       return invitation.toModel();
     }
 
-    // Reset expiration time to 1 week from now
+    // Reset expiration time to 1 week from now. Saved before the send, so a
+    // delivered email never carries a link shorter than it says.
+    const previousExpiration = invitation.expiration_time;
     const oneWeekFromNow = new Date();
     oneWeekFromNow.setDate(oneWeekFromNow.getDate() + 7);
     invitation.expiration_time = oneWeekFromNow;
@@ -169,7 +185,19 @@ export default class AccountService {
     await invitation.save();
 
     // Resend the invitation email
-    await this.sendNewAccountInvite(invitation.inviter.toModel(), invitation, invitation.calendar_id ?? undefined);
+    try {
+      await this.sendNewAccountInvite(invitation.inviter.toModel(), invitation, invitation.calendar_id ?? undefined);
+    }
+    catch (error) {
+      try {
+        invitation.expiration_time = previousExpiration;
+        await invitation.save();
+      }
+      catch (undoError) {
+        logError(undoError, `[Accounts] Failed to restore the expiration of invitation ${invitation.id}`);
+      }
+      throw error;
+    }
 
     return invitation.toModel();
   }
@@ -194,6 +222,9 @@ export default class AccountService {
     * Creates a new account for the provided email address, if it does not yet exist
     * @param - email the email address to associate with the new account
     * @returns a promise that resolves to an account
+    * @throws AccountAlreadyExistsError if the address has an account; its owner is emailed
+    * @throws EmailNotSentError if the email is refused, whether or not the address
+    *   has an account, so a mail outage does not reveal who is registered (DEC-004)
     */
   async registerNewAccount(email:string): Promise<Account> {
 
@@ -217,15 +248,21 @@ export default class AccountService {
         const existingAccount = await this.getAccountByEmail(email);
         if (existingAccount) {
           const message = new AccountAlreadyExistsEmail(existingAccount, instanceName);
-          await this.emailInterface.sendEmail(message.buildMessage(existingAccount.language));
+          await this.emailInterface.sendEmailOrThrow(message.buildMessage(existingAccount.language));
         }
         throw error;
       }
       throw error;
     }
 
-    const message = new AccountRegistrationEmail(accountInfo.account, accountInfo.password_code, instanceName);
-    await this.emailInterface.sendEmail(message.buildMessage(accountInfo.account.language));
+    try {
+      const message = new AccountRegistrationEmail(accountInfo.account, accountInfo.password_code, instanceName);
+      await this.emailInterface.sendEmailOrThrow(message.buildMessage(accountInfo.account.language));
+    }
+    catch (error) {
+      await this.undoAccountCreation(accountInfo.account.id, accountInfo.password_code);
+      throw error;
+    }
     return accountInfo.account;
   }
 
@@ -533,6 +570,37 @@ export default class AccountService {
   }
 
   /**
+   * Removes an account the current request created, when its owner could not
+   * be told about it. Leaves the account alone if, while the send was pending,
+   * it gained a password or its reset code was replaced: another request (a
+   * second approval, a password reset) may then have sent the person a working
+   * code. Never throws: a failure is logged, so the caller can rethrow the
+   * error that led here.
+   *
+   * @param accountId - The account created by the current request
+   * @param issuedCode - The password reset code the current request issued for it
+   */
+  private async undoAccountCreation(accountId: string, issuedCode: string): Promise<void> {
+    try {
+      await db.transaction(async (transaction) => {
+        // Secrets first: the checks and the delete are one statement, and
+        // deleting the account first would cascade to the secrets row
+        // whatever it holds.
+        const removed = await AccountSecretsEntity.destroy({
+          where: { account_id: accountId, password: null, password_reset_code: issuedCode },
+          transaction,
+        });
+        if (removed === 1) {
+          await AccountEntity.destroy({ where: { id: accountId }, transaction });
+        }
+      });
+    }
+    catch (undoError) {
+      logError(undoError, `[Accounts] Failed to remove account ${accountId} after its email was not sent`);
+    }
+  }
+
+  /**
    * Generates a password reset code for a specific account.
    *
    * @param {Account} account - The account to generate a password reset code for
@@ -703,10 +771,12 @@ export default class AccountService {
   }
 
   /**
-   * Sends an email invitation to a new account.
+   * Sends an email invitation to a new account. Only sends: it never changes
+   * or deletes the invitation, so undoing a failed send is the caller's job.
    *
    * @param {AccountInvitationEntity} invitation - The invitation entity to send
-   * @returns {Promise<boolean>} True if the email was sent successfully
+   * @returns {Promise<boolean>} True once the email has been accepted for delivery
+   * @throws {EmailNotSentError} if the email is refused
    */
   async sendNewAccountInvite(inviter: Account, invitation:AccountInvitationEntity, calendarId?: string): Promise<boolean> {
 
@@ -727,7 +797,7 @@ export default class AccountService {
       ? new EditorInvitationEmail(invitation.toModel(), invitation.invitation_code, calendar, context)
       : new AccountInvitationEmail(invitation.toModel(), invitation.invitation_code, context);
 
-    await this.emailInterface.sendEmail(message.buildMessage(await this.getNoAccountLanguage()));
+    await this.emailInterface.sendEmailOrThrow(message.buildMessage(await this.getNoAccountLanguage()));
     return true;
   }
 
@@ -738,6 +808,8 @@ export default class AccountService {
     * @returns {Promise<Account>} A promise that resolves to the newly created account
     * @throws {noAccountApplicationExistsError} if no application exists with the given ID
     * @throws {AccountApplicationNotConfirmedError} if the applicant has not confirmed their email
+    * @throws {EmailNotSentError} if the approval email is refused; the application stays
+    *   and an account created by this call is removed
     */
   async acceptAccountApplication(id: string): Promise<Account> {
 
@@ -753,17 +825,20 @@ export default class AccountService {
     }
 
     let accountInfo: AccountInfo;
+    let createdAccount = false;
     try {
       accountInfo = await this._setupAccount(application.email);
+      createdAccount = true;
     }
     catch (error) {
       if (!(error instanceof AccountAlreadyExistsError)) {
         throw error;
       }
 
-      // An earlier approval created the account but failed before the
-      // application was removed (typically the acceptance email). Approving
-      // again finishes that approval instead of failing on the account.
+      // The account already exists: an earlier approval stopped before the
+      // application was removed (a crash, or a failed undo), or the account
+      // was created some other way. Approving again finishes the approval
+      // instead of failing on the account.
       const existingAccount = await this.getAccountByEmail(application.email);
       if (!existingAccount) {
         throw error;
@@ -784,9 +859,21 @@ export default class AccountService {
 
     // Send email before destroying the application, so a failed send leaves
     // the application in place for the admin to approve again.
-    const instanceName = await resolveInstanceName(this.configurationInterface);
-    const message = new ApplicationAcceptedEmail(accountInfo.account, accountInfo.password_code, instanceName);
-    await this.emailInterface.sendEmail(message.buildMessage(accountInfo.account.language));
+    try {
+      const instanceName = await resolveInstanceName(this.configurationInterface);
+      const message = new ApplicationAcceptedEmail(accountInfo.account, accountInfo.password_code, instanceName);
+      await this.emailInterface.sendEmailOrThrow(message.buildMessage(accountInfo.account.language));
+    }
+    catch (error) {
+      if (createdAccount) {
+        await this.undoAccountCreation(accountInfo.account.id, accountInfo.password_code);
+      }
+      throw error;
+    }
+
+    // Anything the approval gives the person (such as calendar access from
+    // pending invitations) goes below this line: a refused email must leave
+    // nothing granted.
 
     // Delete the application now that it's been accepted and account created
     await application.destroy();

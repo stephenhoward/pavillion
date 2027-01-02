@@ -16,6 +16,7 @@ import AccountsInterface from '@/server/accounts/interface';
 import ConfigurationInterface from '@/server/configuration/interface';
 import SetupInterface from '@/server/setup/interface';
 import EmailInterface from '@/server/email/interface';
+import EmailService from '@/server/email/service/email';
 import { AccountAlreadyExistsError, AccountInviteAlreadyExistsError } from '@/server/accounts/exceptions';
 import { TestEnvironment } from '@/server/common/test/lib/test_environment';
 import { initI18Next } from '@/server/common/test/lib/i18next';
@@ -62,7 +63,7 @@ describe('Email normalization (integration, real SQLite DB)', () => {
     const configurationInterface = new ConfigurationInterface();
     const setupInterface = new SetupInterface();
     emailInterface = new EmailInterface();
-    sandbox.stub(emailInterface, 'sendEmail').resolves();
+    sandbox.stub(EmailService.transportInstance, 'sendMail').resolves({ messageId: 'test-message' } as any);
 
     accountService = new AccountService(eventBus, configurationInterface, setupInterface, emailInterface);
     authService = new AuthenticationService(

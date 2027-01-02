@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import sinon from 'sinon';
-import { Op } from 'sequelize';
+import pino from 'pino';
+import { DatabaseError, Op } from 'sequelize';
 import { DateTime } from 'luxon';
 import config from 'config';
 import { Calendar, CalendarContent } from '@/common/model/calendar';
@@ -13,7 +14,9 @@ import EmailInterface from '@/server/email/interface';
 import ServiceSettings from '@/server/configuration/service/settings';
 import AccountService from '@/server/accounts/service/account';
 import { AccountAlreadyExistsError, AccountInviteAlreadyExistsError, AccountRegistrationClosedError, AccountApplicationsClosedError, noAccountInviteExistsError, noAccountApplicationExistsError, AccountApplicationNotConfirmedError, AccountInvitationPermissionError } from '@/server/accounts/exceptions';
+import { EmailNotSentError } from '@/common/exceptions';
 import { ValidationError } from '@/common/exceptions/base';
+import logger from '@/server/common/helper/logger';
 import { initI18Next } from '@/server/common/test/lib/i18next';
 import EventEmitter from 'events';
 import ConfigurationInterface from '@/server/configuration/interface';
@@ -246,7 +249,7 @@ describe('registerNewAccount', () => {
   it('no registration allowed', async () => {
     let getSettingStub = sandbox.stub(ServiceSettings.prototype, 'get');
     let initSettingsStub = sandbox.stub(ServiceSettings.prototype, 'init');
-    let emailStub = sandbox.stub(emailInterface, 'sendEmail');
+    let emailStub = sandbox.stub(emailInterface, 'sendEmailOrThrow');
 
     for (let mode of ['closed', 'apply', 'invite']) {
       getSettingStub.withArgs('registrationMode').returns(mode);
@@ -260,7 +263,7 @@ describe('registerNewAccount', () => {
   it('open registration', async () => {
     let getSettingStub = sandbox.stub(ServiceSettings.prototype, 'get');
     let setupAccountStub = sandbox.stub(accountService, '_setupAccount');
-    let emailStub = sandbox.stub(emailInterface, 'sendEmail');
+    let emailStub = sandbox.stub(emailInterface, 'sendEmailOrThrow');
 
     getSettingStub.withArgs('registrationMode').returns('open');
     setupAccountStub.resolves({ account: new Account('id', 'testme', 'test@example.com'), password_code: 'test_code' });
@@ -275,7 +278,7 @@ describe('registerNewAccount', () => {
     let getSettingStub = sandbox.stub(ServiceSettings.prototype, 'get');
     let setupAccountStub = sandbox.stub(accountService, '_setupAccount');
     let getAccountStub = sandbox.stub(accountService, 'getAccountByEmail');
-    let emailStub = sandbox.stub(emailInterface, 'sendEmail');
+    let emailStub = sandbox.stub(emailInterface, 'sendEmailOrThrow');
 
     getSettingStub.withArgs('registrationMode').returns('open');
     setupAccountStub.rejects(new AccountAlreadyExistsError());
@@ -1130,7 +1133,7 @@ describe('acceptAccountApplication', () => {
   it('application found', async () => {
     let findApplicationStub = acceptSandbox.stub(AccountApplicationEntity, 'findByPk');
     let setupAccountStub = acceptSandbox.stub(accountService, '_setupAccount');
-    let sendEmailStub = acceptSandbox.stub(emailInterface, 'sendEmail');
+    let sendEmailStub = acceptSandbox.stub(emailInterface, 'sendEmailOrThrow');
 
     const application = AccountApplicationEntity.build({ email: 'test@example.com' });
     const destroyStub = acceptSandbox.stub(application, 'destroy').resolves();
@@ -1148,7 +1151,7 @@ describe('acceptAccountApplication', () => {
   it('approves a rejected application', async () => {
     let findApplicationStub = acceptSandbox.stub(AccountApplicationEntity, 'findByPk');
     let setupAccountStub = acceptSandbox.stub(accountService, '_setupAccount');
-    acceptSandbox.stub(emailInterface, 'sendEmail');
+    acceptSandbox.stub(emailInterface, 'sendEmailOrThrow');
 
     const application = AccountApplicationEntity.build({ email: 'test@example.com', status: 'rejected' });
     const destroyStub = acceptSandbox.stub(application, 'destroy').resolves();
@@ -1165,7 +1168,7 @@ describe('acceptAccountApplication', () => {
   it('refuses an application still pending confirmation', async () => {
     let findApplicationStub = acceptSandbox.stub(AccountApplicationEntity, 'findByPk');
     let setupAccountStub = acceptSandbox.stub(accountService, '_setupAccount');
-    let sendEmailStub = acceptSandbox.stub(emailInterface, 'sendEmail');
+    let sendEmailStub = acceptSandbox.stub(emailInterface, 'sendEmailOrThrow');
 
     const application = AccountApplicationEntity.build({ email: 'test@example.com', status: 'pending_confirmation' });
     const destroyStub = acceptSandbox.stub(application, 'destroy').resolves();
@@ -1934,7 +1937,7 @@ describe('sendNewAccountInvite', () => {
   beforeEach(() => {
     emailInterface = new EmailInterface();
     accountService = new AccountService(new EventEmitter(), new ConfigurationInterface(), new SetupInterface(), emailInterface);
-    sendEmail = sandbox.stub(emailInterface, 'sendEmail').resolves();
+    sendEmail = sandbox.stub(emailInterface, 'sendEmailOrThrow').resolves();
     getAllSettings = sandbox.stub(ConfigurationInterface.prototype, 'getAllSettings').resolves({ siteTitle: 'Riverside Events' });
     getCalendar = sandbox.stub().resolves(undefined);
     accountService.setCalendarInterface({ getCalendar } as any);
@@ -1993,6 +1996,117 @@ describe('sendNewAccountInvite', () => {
     expect(getCalendar.calledWith('calendar-id')).toBe(true);
     expect(sendEmail.firstCall.args[0].subject).toContain('Town Hall');
   });
+
+  it('only throws on a refused send, leaving the invitation to the caller', async () => {
+    sendEmail.rejects(new EmailNotSentError());
+    const save = sandbox.stub(AccountInvitationEntity.prototype, 'save');
+    const destroy = sandbox.stub(AccountInvitationEntity.prototype, 'destroy');
+
+    await expect(accountService.sendNewAccountInvite(inviterAccount('dana', 'Dana'), inviteEntity()))
+      .rejects.toThrow(EmailNotSentError);
+
+    expect(save.called).toBe(false);
+    expect(destroy.called).toBe(false);
+  });
+});
+
+describe('undo after a refused account email', () => {
+  const sandbox = sinon.createSandbox();
+  const email = 'person@example.com';
+  let accountService: AccountService;
+  let getAllSettings: sinon.SinonStub;
+  let logLines: string[];
+  let restoreLogger: () => void;
+
+  // A database error as the driver raises it, quoting the address.
+  const undoFailure = () => new DatabaseError(Object.assign(
+    new Error(`delete failed for ${email}`),
+    { sql: `DELETE ... '${email}'`, parameters: [email] },
+  ));
+
+  const expectUndoLogged = (id: string) => {
+    const written = logLines.join('');
+    expect(written).toContain(id);
+    expect(written).not.toContain(email);
+  };
+
+  beforeEach(() => {
+    const emailInterface = new EmailInterface();
+    accountService = new AccountService(new EventEmitter(), new ConfigurationInterface(), new SetupInterface(), emailInterface);
+    sandbox.stub(emailInterface, 'sendEmailOrThrow').rejects(new EmailNotSentError());
+    getAllSettings = sandbox.stub(ConfigurationInterface.prototype, 'getAllSettings').resolves({ registrationMode: 'open' });
+    sandbox.stub(accountService, '_setupAccount').resolves({
+      account: new Account('new-account-id', '', email),
+      password_code: 'code',
+    });
+
+    // The logger is silent under test: capture what pino would write, so the
+    // serialized error is covered and not only the call arguments.
+    logLines = [];
+    const loggerState = logger as any;
+    const originalStream = loggerState[pino.symbols.streamSym];
+    const originalLevel = logger.level;
+    loggerState[pino.symbols.streamSym] = { write: (line: string) => { logLines.push(line); } };
+    logger.level = 'error';
+    restoreLogger = () => {
+      loggerState[pino.symbols.streamSym] = originalStream;
+      logger.level = originalLevel;
+    };
+  });
+
+  afterEach(() => {
+    restoreLogger();
+    sandbox.restore();
+  });
+
+  it('registration: reports the refusal and logs the failed undo by account id', async () => {
+    const destroySecrets = sandbox.stub(AccountSecretsEntity, 'destroy').rejects(undoFailure());
+
+    await expect(accountService.registerNewAccount(email)).rejects.toThrow(EmailNotSentError);
+
+    expect(destroySecrets.calledOnce).toBe(true);
+    expectUndoLogged('new-account-id');
+  });
+
+  it('approval: reports the refusal, logs the failed undo by account id and keeps the application', async () => {
+    const application = AccountApplicationEntity.build({ id: 'app-id', email, status: 'pending' });
+    const destroyApplication = sandbox.stub(application, 'destroy').resolves();
+    sandbox.stub(AccountApplicationEntity, 'findByPk').resolves(application);
+    const destroySecrets = sandbox.stub(AccountSecretsEntity, 'destroy').rejects(undoFailure());
+
+    await expect(accountService.acceptAccountApplication('app-id')).rejects.toThrow(EmailNotSentError);
+
+    expect(destroySecrets.calledOnce).toBe(true);
+    expectUndoLogged('new-account-id');
+    expect(destroyApplication.called).toBe(false);
+  });
+
+  it('invitation: reports the refusal and logs the failed undo by invitation id', async () => {
+    getAllSettings.resolves({ registrationMode: 'invitation' });
+    sandbox.stub(accountService, 'getAccountByEmail').resolves(undefined);
+    sandbox.stub(AccountInvitationEntity, 'findOne').resolves(null);
+    const save = sandbox.stub(AccountInvitationEntity.prototype, 'save').resolves();
+    sandbox.stub(AccountInvitationEntity.prototype, 'destroy').rejects(undoFailure());
+
+    await expect(accountService.inviteNewAccount(new Account('inviter-id', 'dana', 'dana@pavillion.dev'), email, 'join'))
+      .rejects.toThrow(EmailNotSentError);
+
+    expectUndoLogged((save.firstCall.thisValue as AccountInvitationEntity).id);
+  });
+
+  it('resend: reports the refusal and logs the failed undo by invitation id', async () => {
+    const invitation = AccountInvitationEntity.build({ id: 'invite-id', email, invited_by: 'inviter-id', invitation_code: 'code' });
+    invitation.inviter = AccountEntity.build({ id: 'inviter-id', username: 'dana', email: 'dana@pavillion.dev' });
+    sandbox.stub(AccountInvitationEntity, 'findByPk').resolves(invitation);
+    sandbox.stub(accountService, 'getAccountByEmail').resolves(undefined);
+    const save = sandbox.stub(invitation, 'save');
+    save.onFirstCall().resolves(invitation);
+    save.onSecondCall().rejects(undoFailure());
+
+    await expect(accountService.resendInvite('invite-id')).rejects.toThrow(EmailNotSentError);
+
+    expectUndoLogged('invite-id');
+  });
 });
 
 describe('account-less email language', () => {
@@ -2048,11 +2162,12 @@ describe('account-less email language', () => {
       });
 
       it('invitation', async () => {
+        const inviteStub = sb.stub(emailInterface, 'sendEmailOrThrow').resolves();
         const invitation = AccountInvitationEntity.build({ id: 'i', email: 'invitee@example.com', invitation_code: 'c' });
         const inviter = new Account('a', 'admin', 'admin@pavillion.dev');
         sb.stub(invitation, 'toModel').returns(new AccountInvitation('i', 'invitee@example.com', inviter));
         await accountService.sendNewAccountInvite(inviter, invitation);
-        expect(emailStub.firstCall.args[0].subject).toContain(SUBJECTS[lang].invitation);
+        expect(inviteStub.firstCall.args[0].subject).toContain(SUBJECTS[lang].invitation);
       });
 
       it('new application confirmation', async () => {
