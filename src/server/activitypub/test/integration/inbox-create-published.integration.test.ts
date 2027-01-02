@@ -1,6 +1,7 @@
 /**
- * Integration test: the `published` time of a signed Create delivery becomes
- * the inbox row's `message_time`, the drain's first ordering key (DEC-013).
+ * Integration test: the `published` time of a signed Create, Update, Delete or
+ * Announce delivery becomes the inbox row's `message_time`, the drain's first
+ * ordering key (DEC-013).
  */
 
 import { describe, it, expect, afterEach, beforeAll, beforeEach, afterAll, vi } from 'vitest';
@@ -32,7 +33,7 @@ beforeEach(() => {
   mockDnsLookup(vi.mocked(dns.lookup), [PUBLIC_IP]);
 });
 
-describe('ActivityPub inbox: the published time of a Create', () => {
+describe('ActivityPub inbox: the published time of an activity', () => {
   let env: TestEnvironment;
   const sandbox: sinon.SinonSandbox = sinon.createSandbox();
 
@@ -57,10 +58,12 @@ describe('ActivityPub inbox: the published time of a Create', () => {
     }
   });
 
-  /** Posts a signed Create(Event) and returns the row the inbox stored for it. */
-  async function deliverCreate(key: string, published: string): Promise<ActivityPubInboxMessageEntity | null> {
+  /** Posts a signed activity and returns the row the inbox stored for it. */
+  async function deliver(type: string, key: string, published: string): Promise<ActivityPubInboxMessageEntity | null> {
     const remoteActorUri = `https://${REMOTE_DOMAIN}/calendars/${REMOTE_CALENDAR}`;
     const remoteEventUrl = `https://${REMOTE_DOMAIN}/events/${key}`;
+    const activityId = `${remoteEventUrl}/${type.toLowerCase()}`;
+    const embedded = { id: remoteEventUrl, type: 'Event', attributedTo: remoteActorUri };
 
     const getStub = sandbox.stub(axios, 'get');
     sandbox.stub(httpSignature, 'verifySignature').returns(true);
@@ -71,27 +74,34 @@ describe('ActivityPub inbox: the published time of a Create', () => {
       env.fakeRemoteAuth(REMOTE_DOMAIN, REMOTE_CALENDAR),
       {
         '@context': 'https://www.w3.org/ns/activitystreams',
-        id: `${remoteEventUrl}/create`,
-        type: 'Create',
+        id: activityId,
+        type,
         actor: remoteActorUri,
         published,
-        object: { id: remoteEventUrl, type: 'Event', attributedTo: remoteActorUri },
+        object: type === 'Create' || type === 'Update' ? embedded : remoteEventUrl,
       });
 
     expect(response.status, 'inbox accepted the delivery').toBe(200);
-    return ActivityPubInboxMessageEntity.findByPk(`${remoteEventUrl}/create`);
+    return ActivityPubInboxMessageEntity.findByPk(activityId);
   }
 
-  it('stores a valid published time as message_time', async () => {
-    const row = await deliverCreate('valid', '2026-08-01T12:00:00Z');
+  describe.each(['Create', 'Update', 'Delete', 'Announce'])('%s', (type) => {
+    const key = type.toLowerCase();
 
-    expect(row?.message_time).toEqual(new Date('2026-08-01T12:00:00Z'));
-  });
+    it('stores a valid published time as message_time', async () => {
+      const row = await deliver(type, `${key}-valid`, '2026-08-01T12:00:00Z');
 
-  it('accepts a Create with an impossible date and stores no message_time', async () => {
-    const row = await deliverCreate('impossible', '2026-13-01T00:00:00Z');
+      expect(row?.message_time).toEqual(new Date('2026-08-01T12:00:00Z'));
+    });
 
-    expect(row).not.toBeNull();
-    expect(row!.message_time).toBeNull();
+    it.each([
+      ['an impossible date', 'impossible', '2026-13-01T00:00:00Z'],
+      ['a year-0000 date', 'year-zero', '0000-01-01T00:00:00Z'],
+    ])('accepts %s and stores no message_time', async (_label, suffix, published) => {
+      const row = await deliver(type, `${key}-${suffix}`, published);
+
+      expect(row).not.toBeNull();
+      expect(row!.message_time).toBeNull();
+    });
   });
 });

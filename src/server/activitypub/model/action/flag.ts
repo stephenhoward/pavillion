@@ -1,4 +1,5 @@
 import { ActivityPubActivity, ActivityPubObject } from '../base';
+import { parsePublished } from '@/server/activitypub/helper/parse-published';
 
 /**
  * Hashtag representation for Flag activity tags.
@@ -123,12 +124,7 @@ class FlagActivity extends ActivityPubActivity {
       activity.summary = obj.summary;
     }
 
-    if (obj.published) {
-      const published = new Date(obj.published);
-      if (!isNaN(published.getTime())) {
-        activity.published = published;
-      }
-    }
+    activity.published = parsePublished(obj.published);
 
     if (obj.attributedTo) {
       activity.attributedTo = obj.attributedTo;

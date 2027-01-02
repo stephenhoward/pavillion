@@ -1,4 +1,5 @@
 import { ActivityPubActivity, ActivityPubObject } from '@/server/activitypub/model/base';
+import { parsePublished } from '@/server/activitypub/helper/parse-published';
 
 class CreateActivity extends ActivityPubActivity {
 
@@ -36,12 +37,7 @@ class CreateActivity extends ActivityPubActivity {
     if (json.cc) {
       activity.cc = json.cc;
     }
-    if (json.published) {
-      const published = new Date(json.published);
-      if (!isNaN(published.getTime())) {
-        activity.published = published;
-      }
-    }
+    activity.published = parsePublished(json.published);
 
     return activity;
   }
