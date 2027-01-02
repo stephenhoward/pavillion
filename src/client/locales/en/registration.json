@@ -35,7 +35,9 @@
     "success_message": "Thank you. Your application is now under review.",
     "go_login": "← back to sign in",
     "invalid_message": "This confirmation link is invalid or has expired. Please re-apply.",
-    "reapply_link": "Apply again"
+    "reapply_link": "Apply again",
+    "confirm_failed": "Your application could not be confirmed. This may be a connection problem. Try again in a moment. If the link is then refused, your application may already be under review.",
+    "try_again": "Try again"
   },
   "accept_invite": {
     "bad_invite_title": "This invitation can't be used",
