@@ -1,4 +1,5 @@
 import { ActivityPubActivity } from '@/server/activitypub/model/base';
+import { parsePublished } from '@/server/activitypub/helper/parse-published';
 
 class DeleteActivity extends ActivityPubActivity {
 
@@ -48,9 +49,7 @@ class DeleteActivity extends ActivityPubActivity {
     if ( object.cc ) {
       activity.cc = object.cc;
     }
-    if ( object.published ) {
-      activity.published = new Date(object.published);
-    }
+    activity.published = parsePublished(object.published);
 
     return activity;
   }

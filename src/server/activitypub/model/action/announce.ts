@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import { ActivityPubActivity } from '@/server/activitypub/model/base';
+import { parsePublished } from '@/server/activitypub/helper/parse-published';
 
 class AnnounceActivity extends ActivityPubActivity {
 
@@ -33,9 +34,7 @@ class AnnounceActivity extends ActivityPubActivity {
     if ( typeof object.cc === 'string' || Array.isArray(object.cc) ) {
       activity.cc = object.cc;
     }
-    if ( object.published ) {
-      activity.published = new Date(object.published);
-    }
+    activity.published = parsePublished(object.published);
 
     return activity;
   }

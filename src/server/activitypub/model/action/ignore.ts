@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import { ActivityPubActivity } from '@/server/activitypub/model/base';
+import { parsePublished } from '@/server/activitypub/helper/parse-published';
 
 /**
  * Represents an Ignore activity in the ActivityPub protocol.
@@ -47,12 +48,7 @@ class IgnoreActivity extends ActivityPubActivity {
     if (object.id) {
       activity.id = object.id;
     }
-    if (object.published) {
-      const published = new Date(object.published);
-      if (!isNaN(published.getTime())) {
-        activity.published = published;
-      }
-    }
+    activity.published = parsePublished(object.published);
     // Preserve direct addressing so the delivered Ignore stays scoped to the
     // sender (never public).
     if (object.to && Array.isArray(object.to)) {
